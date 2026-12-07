@@ -5,7 +5,7 @@ import { query } from '../lib/db.js'
 import crypto from 'crypto'
 import insforge from '../lib/insforge.js'
 import { sendEmail } from '../lib/smtp.js'
-import { deleteCachedPattern, clearMemoryCachePrefix, deleteCached } from '../lib/fastCache.js'
+import { getCached, setCached, deleteCachedPattern, clearMemoryCachePrefix, deleteCached } from '../lib/fastCache.js'
 import { clearProductsCache } from './products.js'
 import { clearProductHsnCache } from '../lib/productCache.js'
 
@@ -915,7 +915,12 @@ When presenting data tables, format them cleanly with proper columns and values.
 
 /* GET /api/chat/sessions — list chat sessions for the user */
 router.get('/sessions', async (req, res) => {
+  const cacheKey = req.query._t ? null : `chat:sessions:${req.workspaceId}`
   try {
+    if (cacheKey) {
+      const cached = await getCached(redis, cacheKey, 200)
+      if (cached) return res.json(cached)
+    }
     const { rows } = await query(
       `SELECT id, conversation_id, title, last_message, updated_at 
        FROM chat_sessions 
@@ -924,6 +929,7 @@ router.get('/sessions', async (req, res) => {
        LIMIT 20`,
       [req.workspaceId]
     )
+    if (cacheKey) setCached(redis, cacheKey, rows, 60)
     res.json(rows)
   } catch (err) {
     console.error('Sessions list error')
@@ -933,7 +939,11 @@ router.get('/sessions', async (req, res) => {
 
 /* GET /api/chat/sessions/:id — get full session details and messages */
 router.get('/sessions/:id', async (req, res) => {
+  const cacheKey = `chat:session:${req.workspaceId}:${req.params.id}`
   try {
+    const cached = await getCached(redis, cacheKey, 200)
+    if (cached) return res.json(cached)
+
     const { rows } = await query(
       `SELECT id, conversation_id, title, messages, last_message, updated_at 
        FROM chat_sessions 
@@ -942,14 +952,16 @@ router.get('/sessions/:id', async (req, res) => {
     )
 
     if (rows.length > 0) {
-      return res.json({
+      const payload = {
         id: rows[0].id,
         conversation_id: rows[0].conversation_id,
         title: rows[0].title,
         messages: rows[0].messages || [],
         last_message: rows[0].last_message,
         updated_at: rows[0].updated_at
-      })
+      }
+      setCached(redis, cacheKey, payload, 60)
+      return res.json(payload)
     }
 
     // Fallback check for deal peer-to-peer chats if needed
@@ -964,14 +976,16 @@ router.get('/sessions/:id', async (req, res) => {
 
     if (!dealRows.length) return res.status(404).json({ error: 'Session not found' })
 
-    res.json({
+    const dealPayload = {
       id: dealRows[0].id,
       conversation_id: dealRows[0].conversation_id,
       title: dealRows[0].title,
       messages: dealRows[0].messages || [],
       last_message: dealRows[0].last_message,
       updated_at: dealRows[0].updated_at
-    })
+    }
+    setCached(redis, cacheKey, dealPayload, 60)
+    res.json(dealPayload)
   } catch (err) {
     console.error('Session load error')
     res.status(500).json({ error: err.message })
@@ -985,6 +999,10 @@ router.delete('/sessions/:id', async (req, res) => {
       `DELETE FROM chat_sessions WHERE id = $1 AND user_id = $2`,
       [req.params.id, req.workspaceId]
     )
+    await Promise.all([
+      deleteCached(redis, `chat:sessions:${req.workspaceId}`),
+      deleteCached(redis, `chat:session:${req.workspaceId}:${req.params.id}`)
+    ]).catch(() => {})
     res.json({ message: 'Session deleted' })
   } catch (err) {
     res.status(500).json({ error: err.message })
@@ -1019,6 +1037,11 @@ async function saveSession(userId, conversationId, messages, aiResponse, title) 
       [userId, sessionTitle, JSON.stringify(allMessages), lastUserMsg.slice(0, 255)]
     )
   }
+  clearMemoryCachePrefix(`chat:session:${userId}:`)
+  await Promise.all([
+    deleteCached(redis, `chat:sessions:${userId}`),
+    deleteCachedPattern(redis, `chat:session:${userId}:*`)
+  ]).catch(() => {})
 }
 
 export default router

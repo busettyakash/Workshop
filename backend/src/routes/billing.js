@@ -49,23 +49,38 @@ router.use(requireAuth)
 let ensureBillingSchemaPromise
 
 async function ensureBillingSchema() {
-  // Run all migrations in parallel to avoid 7 serial round-trips on first request
-  await Promise.all([
-    query(`ALTER TABLE bill_items ALTER COLUMN quantity TYPE NUMERIC(10, 2) USING quantity::numeric(10, 2)`).catch(() => {}),
-    query(`ALTER TABLE shop_profiles ADD COLUMN IF NOT EXISTS address TEXT`).catch(() => {}),
-    query(`ALTER TABLE bills ADD COLUMN IF NOT EXISTS bill_number VARCHAR(50)`).catch(() => {}),
-    query(`ALTER TABLE bills ADD COLUMN IF NOT EXISTS created_by_name VARCHAR(255)`).catch(() => {}),
-    query(`ALTER TABLE bills ADD COLUMN IF NOT EXISTS created_by_email VARCHAR(255)`).catch(() => {}),
-    query(`ALTER TABLE bills ADD COLUMN IF NOT EXISTS created_by_role VARCHAR(50)`).catch(() => {}),
-    query(`ALTER TABLE bills DROP CONSTRAINT IF EXISTS bills_customer_id_fkey`).catch(() => {}),
-    query(`ALTER TABLE products ADD COLUMN IF NOT EXISTS loose_kg NUMERIC(10, 2) DEFAULT 0`).catch(() => {}),
+  const checkRes = await query(`
+    SELECT
+      (SELECT COUNT(*) FROM information_schema.columns
+       WHERE table_schema = 'public' AND table_name = 'bills'
+         AND column_name IN ('bill_number','created_by_name','created_by_email','created_by_role')) AS b_cols,
+      (SELECT COUNT(*) FROM information_schema.columns
+       WHERE table_schema = 'public' AND table_name = 'shop_profiles'
+         AND column_name = 'address') AS sp_col,
+      (SELECT COUNT(*) FROM information_schema.columns
+       WHERE table_schema = 'public' AND table_name = 'products'
+         AND column_name = 'loose_kg') AS p_col
+  `).catch(() => ({ rows: [] }))
 
-    // ── Critical indexes — fix full table scans on billing page loads ──────────
-    query(`CREATE INDEX IF NOT EXISTS idx_bills_user_id_status ON bills (user_id, status)`).catch(() => {}),
-    query(`CREATE INDEX IF NOT EXISTS idx_bills_user_id_created_at ON bills (user_id, created_at DESC)`).catch(() => {}),
-    query(`CREATE INDEX IF NOT EXISTS idx_bill_items_bill_id ON bill_items (bill_id)`).catch(() => {}),
-    query(`CREATE INDEX IF NOT EXISTS idx_products_user_id_name ON products (user_id, name)`).catch(() => {}),
-  ])
+  const row = checkRes.rows[0]
+  if (Number(row?.b_cols) === 4 && Number(row?.sp_col) === 1 && Number(row?.p_col) === 1) {
+    return
+  }
+
+  await query(`
+    ALTER TABLE bill_items ALTER COLUMN quantity TYPE NUMERIC(10, 2) USING quantity::numeric(10, 2);
+    ALTER TABLE shop_profiles ADD COLUMN IF NOT EXISTS address TEXT;
+    ALTER TABLE bills ADD COLUMN IF NOT EXISTS bill_number VARCHAR(50);
+    ALTER TABLE bills ADD COLUMN IF NOT EXISTS created_by_name VARCHAR(255);
+    ALTER TABLE bills ADD COLUMN IF NOT EXISTS created_by_email VARCHAR(255);
+    ALTER TABLE bills ADD COLUMN IF NOT EXISTS created_by_role VARCHAR(50);
+    ALTER TABLE bills DROP CONSTRAINT IF EXISTS bills_customer_id_fkey;
+    ALTER TABLE products ADD COLUMN IF NOT EXISTS loose_kg NUMERIC(10, 2) DEFAULT 0;
+    CREATE INDEX IF NOT EXISTS idx_bills_user_id_status ON bills (user_id, status);
+    CREATE INDEX IF NOT EXISTS idx_bills_user_id_created_at ON bills (user_id, created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_bill_items_bill_id ON bill_items (bill_id);
+    CREATE INDEX IF NOT EXISTS idx_products_user_id_name ON products (user_id, name);
+  `).catch(() => {})
 }
 
 router.use((_req, _res, next) => {

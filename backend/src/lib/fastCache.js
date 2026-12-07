@@ -90,7 +90,7 @@ export async function deleteCachedPattern(redis, pattern) {
     clearMemoryCachePrefix(prefix.slice(6))
   }
   try {
-    const keys = await redis.keys(pattern).catch(() => [])
+    const keys = await withTimeout(redis.keys(pattern).catch(() => []), 600)
     if (keys && keys.length > 0) {
       for (const k of keys) {
         deleteMemoryCache(k)
@@ -100,10 +100,12 @@ export async function deleteCachedPattern(redis, pattern) {
       }
       // Delete in batches from Redis to avoid huge single-line limits
       const chunkSize = 50
+      const delTasks = []
       for (let i = 0; i < keys.length; i += chunkSize) {
         const chunk = keys.slice(i, i + chunkSize)
-        await redis.del(...chunk).catch(() => {})
+        delTasks.push(redis.del(...chunk).catch(() => {}))
       }
+      await withTimeout(Promise.all(delTasks), 600)
     }
   } catch (_err) {
     // Intentionally ignored: cache invalidation failure should not disrupt the request flow

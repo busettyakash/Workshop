@@ -15,18 +15,22 @@ import { parsePaginationParams, encodeCursor } from '../utils/pagination.js'
 
 let ensureImportStockSchemaPromise
 
-async function clearImportStockCache(userId) {
+async function clearImportStockCache(userId, { includeProducts = true } = {}) {
   try {
     // Use prefix deletion (avoids slow O(N) redis.keys scan)
     clearMemoryCachePrefix(`import_stock:${userId}`)
     clearMemoryCachePrefix(`import_stock_note:${userId}`)
-    deleteCached(redis, `profit_margin:${userId}`)
-    clearProductHsnCache()
-    await Promise.all([
+    clearMemoryCachePrefix(`profit_margin:${userId}`)
+    const tasks = [
+      deleteCached(redis, `profit_margin:${userId}`),
       deleteCachedPattern(redis, `import_stock:${userId}*`),
       deleteCachedPattern(redis, `import_stock_note:${userId}*`),
-      clearProductsCache(userId),
-    ]).catch(() => {})
+    ]
+    if (includeProducts) {
+      clearProductHsnCache()
+      tasks.push(clearProductsCache(userId))
+    }
+    await Promise.all(tasks).catch(() => {})
   } catch (_err) {
     console.warn('%s Failed to clear import stock cache: %s', LOG_PREFIX, _err?.message || _err)
   }
@@ -964,9 +968,14 @@ router.delete('/:id', async (req, res) => {
   const userId = req.workspaceId
   console.log('%s DELETE /:id', LOG_PREFIX)
   try {
-    await query('DELETE FROM import_stock WHERE id = $1 AND user_id = $2', [req.params.id, userId])
-    await query('DELETE FROM import_stock_payments WHERE import_stock_id = $1 AND user_id = $2', [req.params.id, userId]).catch(() => {})
-    await clearImportStockCache(userId)
+    await query(
+      `WITH deleted_stock AS (
+         DELETE FROM import_stock WHERE id = $1 AND user_id = $2
+       )
+       DELETE FROM import_stock_payments WHERE import_stock_id = $1 AND user_id = $2`,
+      [req.params.id, userId]
+    )
+    await clearImportStockCache(userId, { includeProducts: false })
     console.log('%s DELETE /:id — SUCCESS', LOG_PREFIX)
     res.json({ message: 'Import stock deleted' })
   } catch (err) {

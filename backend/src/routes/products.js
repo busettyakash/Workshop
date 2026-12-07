@@ -31,7 +31,7 @@ export async function clearProductsCache(userId) {
       deleteCachedPattern(redis, `profit_margin:${userId}*`),
       deleteCachedPattern(redis, `reports:dashboard:${userId}*`),
       deleteCachedPattern(redis, `reports:categories:${userId}*`),
-    ]).catch(() => {})
+    ]).catch(() => { })
   } catch (_e) {
     // Intentionally ignored: cache invalidation failure should not interrupt response
   }
@@ -42,17 +42,36 @@ import { parsePaginationParams, encodeCursor } from '../utils/pagination.js'
 let ensureProductsSchemaPromise
 
 async function ensureProductsSchema() {
-  // Run all migrations in parallel instead of serially to avoid 9 sequential round-trips
-  await Promise.all([
-    query(`ALTER TABLE products ADD COLUMN IF NOT EXISTS next_restock_time TEXT DEFAULT 'TBD'`).catch(() => {}),
-    query(`ALTER TABLE products ADD COLUMN IF NOT EXISTS updated_price DECIMAL(10, 2)`).catch(() => {}),
-    query(`ALTER TABLE products ADD COLUMN IF NOT EXISTS updated_price_date DATE DEFAULT CURRENT_DATE`).catch(() => {}),
-    query(`ALTER TABLE products ADD COLUMN IF NOT EXISTS hsn_code VARCHAR(50)`).catch(() => {}),
-    query(`ALTER TABLE products ADD COLUMN IF NOT EXISTS price_covers DECIMAL(10, 2)`).catch(() => {}),
-    query(`ALTER TABLE products ADD COLUMN IF NOT EXISTS created_by_name VARCHAR(255)`).catch(() => {}),
-    query(`ALTER TABLE products ADD COLUMN IF NOT EXISTS created_by_email VARCHAR(255)`).catch(() => {}),
-    query(`ALTER TABLE products ADD COLUMN IF NOT EXISTS created_by_role VARCHAR(50)`).catch(() => {}),
-    query(`CREATE TABLE IF NOT EXISTS product_price_history (
+  const checkRes = await query(`
+    SELECT
+      (SELECT COUNT(*) FROM information_schema.columns
+       WHERE table_schema = 'public' AND table_name = 'products'
+         AND column_name IN ('next_restock_time','updated_price','updated_price_date','hsn_code','price_covers','created_by_name','created_by_email','created_by_role')) AS p_cols,
+      (SELECT COUNT(*) FROM information_schema.columns
+       WHERE table_schema = 'public' AND table_name = 'product_stock_history'
+         AND column_name = 'loose_kg_after') AS psh_col,
+      (SELECT COUNT(*) FROM information_schema.tables
+       WHERE table_schema = 'public' AND table_name = 'product_price_history') AS pph_tbl
+  `).catch(() => ({ rows: [] }))
+
+  const row = checkRes.rows[0]
+  if (Number(row?.p_cols) === 8 && Number(row?.psh_col) === 1 && Number(row?.pph_tbl) === 1) {
+    return
+  }
+
+  await query(`
+    DO $$
+    BEGIN
+      ALTER TABLE products ADD COLUMN IF NOT EXISTS next_restock_time TEXT DEFAULT 'TBD';
+      ALTER TABLE products ADD COLUMN IF NOT EXISTS updated_price DECIMAL(10, 2);
+      ALTER TABLE products ADD COLUMN IF NOT EXISTS updated_price_date DATE DEFAULT CURRENT_DATE;
+      ALTER TABLE products ADD COLUMN IF NOT EXISTS hsn_code VARCHAR(50);
+      ALTER TABLE products ADD COLUMN IF NOT EXISTS price_covers DECIMAL(10, 2);
+      ALTER TABLE products ADD COLUMN IF NOT EXISTS created_by_name VARCHAR(255);
+      ALTER TABLE products ADD COLUMN IF NOT EXISTS created_by_email VARCHAR(255);
+      ALTER TABLE products ADD COLUMN IF NOT EXISTS created_by_role VARCHAR(50);
+    END $$;
+    CREATE TABLE IF NOT EXISTS product_price_history (
       id SERIAL PRIMARY KEY,
       product_id INT NOT NULL,
       user_id TEXT NOT NULL,
@@ -61,8 +80,8 @@ async function ensureProductsSchema() {
       effective_date DATE DEFAULT CURRENT_DATE,
       notes TEXT,
       created_at TIMESTAMP DEFAULT NOW()
-    )`).catch(() => {}),
-    query(`CREATE TABLE IF NOT EXISTS product_stock_history (
+    );
+    CREATE TABLE IF NOT EXISTS product_stock_history (
       id SERIAL PRIMARY KEY,
       product_id INT NOT NULL,
       user_id TEXT NOT NULL,
@@ -70,16 +89,15 @@ async function ensureProductsSchema() {
       qty_change NUMERIC(10, 2) NOT NULL,
       stock_before NUMERIC(10, 2),
       stock_after NUMERIC(10, 2),
+      loose_kg_after NUMERIC(10, 2),
       source TEXT,
       source_ref TEXT,
       notes TEXT,
       created_at TIMESTAMP DEFAULT NOW()
-    )`).catch(() => {}),
-    query(`ALTER TABLE product_stock_history ADD COLUMN IF NOT EXISTS loose_kg_after NUMERIC(10, 2)`).catch(() => {}),
-    query(`ALTER TABLE product_price_history ENABLE ROW LEVEL SECURITY; ALTER TABLE product_price_history FORCE ROW LEVEL SECURITY;`).catch(() => {}),
-    query(`ALTER TABLE product_stock_history ENABLE ROW LEVEL SECURITY; ALTER TABLE product_stock_history FORCE ROW LEVEL SECURITY;`).catch(() => {}),
-    query(`CREATE INDEX IF NOT EXISTS idx_products_user_sku ON products (user_id, sku)`).catch(() => {})
-  ])
+    );
+    ALTER TABLE product_stock_history ADD COLUMN IF NOT EXISTS loose_kg_after NUMERIC(10, 2);
+    CREATE INDEX IF NOT EXISTS idx_products_user_sku ON products (user_id, sku);
+  `).catch(() => {})
 }
 
 router.use((_req, _res, next) => {
@@ -113,17 +131,17 @@ export async function logStockHistory(paramsOrProductId, ...rest) {
   const opts = (typeof paramsOrProductId === 'object' && paramsOrProductId !== null)
     ? paramsOrProductId
     : {
-        productId: paramsOrProductId,
-        userId: rest[0],
-        changeType: rest[1],
-        qtyChange: rest[2],
-        stockBefore: rest[3],
-        stockAfter: rest[4],
-        source: rest[5],
-        sourceRef: rest[6],
-        notes: rest[7],
-        looseKgAfter: rest[8] ?? null
-      }
+      productId: paramsOrProductId,
+      userId: rest[0],
+      changeType: rest[1],
+      qtyChange: rest[2],
+      stockBefore: rest[3],
+      stockAfter: rest[4],
+      source: rest[5],
+      sourceRef: rest[6],
+      notes: rest[7],
+      looseKgAfter: rest[8] ?? null
+    }
 
   const { productId, userId, changeType, qtyChange, stockBefore, stockAfter, source, sourceRef, notes, looseKgAfter } = opts
 
@@ -218,12 +236,12 @@ router.get('/', async (req, res) => {
   const params = [userId]
   const conditions = ['(products.user_id::text = $1::text OR products.user_id = \'default-user\' OR $1 = \'default-user\')']
 
-  if (search?.trim()) { 
+  if (search?.trim()) {
     params.push(`%${search.trim()}%`)
-    conditions.push(`(COALESCE(products.name, '') ILIKE $${params.length} OR COALESCE(products.sku, '') ILIKE $${params.length} OR COALESCE(products.hsn_code, '') ILIKE $${params.length})`) 
+    conditions.push(`(COALESCE(products.name, '') ILIKE $${params.length} OR COALESCE(products.sku, '') ILIKE $${params.length} OR COALESCE(products.hsn_code, '') ILIKE $${params.length})`)
   }
   if (category) { params.push(category); conditions.push(`products.category = $${params.length}`) }
-  
+
   const finalStatus = status === 'all' ? null : (status || 'active')
   if (finalStatus) {
     params.push(finalStatus)
@@ -483,7 +501,7 @@ router.post('/', async (req, res) => {
         `INSERT INTO product_stock_history (product_id, user_id, change_type, qty_change, stock_before, stock_after, source, notes, created_at)
          VALUES ($1, $2, 'added', $3, 0, $4, 'Initial Base Stock', $5, NOW())`,
         [newProduct.id, userId, initialQty, initialQty, `Initial base stock of ${initialQty} ${unitName}`]
-      ).catch(() => {})
+      ).catch(() => { })
     }
 
     res.status(201).json(newProduct)
@@ -550,7 +568,7 @@ async function recordProductStockAndPriceUpdates(updatedProd, oldProduct, userId
       `INSERT INTO product_stock_history (product_id, user_id, change_type, qty_change, stock_before, stock_after, source, notes, created_at)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NOW())`,
       [updatedProd.id, userId, changeType, stockDiff, oldStockVal, newStockVal, 'Stock Update', changeNotes]
-    ).catch(() => {})
+    ).catch(() => { })
   }
 
   if (isUpdatedPriceChanged && updatedProd.updated_price) {
@@ -678,7 +696,7 @@ router.patch('/:id/stock', async (req, res) => {
         `INSERT INTO product_stock_history (product_id, user_id, change_type, qty_change, stock_before, stock_after, source, notes, created_at)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NOW())`,
         [oldProduct.id, userId, changeType, qtyDiff, oldStock, newStock, 'Stock Update', changeNotes]
-      ).catch(() => {})
+      ).catch(() => { })
     }
 
     // Note: import_stock table is NOT synced here so it preserves the original purchased quantity

@@ -20,6 +20,27 @@ const router = express.Router()
 // One-time schema migration — runs in parallel only once per server start
 let _initSchemaPromise = null
 async function initSchema() {
+  const checkRes = await pool.query(`
+    SELECT
+      (SELECT COUNT(*) FROM information_schema.columns
+       WHERE table_schema = 'public' AND table_name = 'quotes'
+         AND column_name IN ('tax_rate','order_number','created_by_name','created_by_email','created_by_role')) AS q_cols,
+      (SELECT COUNT(*) FROM information_schema.columns
+       WHERE table_schema = 'public' AND table_name = 'bill_items'
+         AND column_name IN ('product_name','line_total')) AS bi_cols,
+      (SELECT COUNT(*) FROM information_schema.columns
+       WHERE table_schema = 'public' AND table_name = 'bills'
+         AND column_name = 'order_number') AS b_col,
+      (SELECT COUNT(*) FROM information_schema.columns
+       WHERE table_schema = 'public' AND table_name = 'emails'
+         AND column_name = 'to_email') AS e_col
+  `).catch(() => ({ rows: [] }))
+
+  const row = checkRes.rows[0]
+  if (Number(row?.q_cols) === 5 && Number(row?.bi_cols) === 2 && Number(row?.b_col) === 1 && Number(row?.e_col) === 1) {
+    return
+  }
+
   await pool.query(`
     CREATE TABLE IF NOT EXISTS bill_items (
       id SERIAL PRIMARY KEY,
@@ -30,21 +51,19 @@ async function initSchema() {
       price NUMERIC(10,2),
       line_total NUMERIC(10,2),
       created_at TIMESTAMP DEFAULT NOW()
-    )
+    );
+    ALTER TABLE bill_items ADD COLUMN IF NOT EXISTS product_name TEXT;
+    ALTER TABLE bill_items ADD COLUMN IF NOT EXISTS line_total NUMERIC(10,2);
+    ALTER TABLE quotes ADD COLUMN IF NOT EXISTS tax_rate NUMERIC(5,2);
+    ALTER TABLE quotes ADD COLUMN IF NOT EXISTS order_number VARCHAR(50);
+    ALTER TABLE quotes ADD COLUMN IF NOT EXISTS created_by_name VARCHAR(255);
+    ALTER TABLE quotes ADD COLUMN IF NOT EXISTS created_by_email VARCHAR(255);
+    ALTER TABLE quotes ADD COLUMN IF NOT EXISTS created_by_role VARCHAR(50);
+    ALTER TABLE bills ADD COLUMN IF NOT EXISTS order_number VARCHAR(50);
+    ALTER TABLE emails ADD COLUMN IF NOT EXISTS to_email TEXT;
+    CREATE INDEX IF NOT EXISTS idx_quotes_user_created ON quotes (user_id, created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_quotes_number ON quotes (quote_number);
   `).catch(() => {})
-  await Promise.all([
-    pool.query(`ALTER TABLE bill_items ADD COLUMN IF NOT EXISTS product_name TEXT`).catch(() => {}),
-    pool.query(`ALTER TABLE bill_items ADD COLUMN IF NOT EXISTS line_total NUMERIC(10,2)`).catch(() => {}),
-    pool.query(`ALTER TABLE quotes ADD COLUMN IF NOT EXISTS tax_rate NUMERIC(5,2)`).catch(() => {}),
-    pool.query(`ALTER TABLE quotes ADD COLUMN IF NOT EXISTS order_number VARCHAR(50)`).catch(() => {}),
-    pool.query(`ALTER TABLE quotes ADD COLUMN IF NOT EXISTS created_by_name VARCHAR(255)`).catch(() => {}),
-    pool.query(`ALTER TABLE quotes ADD COLUMN IF NOT EXISTS created_by_email VARCHAR(255)`).catch(() => {}),
-    pool.query(`ALTER TABLE quotes ADD COLUMN IF NOT EXISTS created_by_role VARCHAR(50)`).catch(() => {}),
-    pool.query(`ALTER TABLE bills ADD COLUMN IF NOT EXISTS order_number VARCHAR(50)`).catch(() => {}),
-    pool.query(`ALTER TABLE emails ADD COLUMN IF NOT EXISTS to_email TEXT`).catch(() => {}),
-    pool.query(`CREATE INDEX IF NOT EXISTS idx_quotes_user_created ON quotes (user_id, created_at DESC)`).catch(() => {}),
-    pool.query(`CREATE INDEX IF NOT EXISTS idx_quotes_number ON quotes (quote_number)`).catch(() => {})
-  ])
 }
 router.use((_req, _res, next) => {
   if (!_initSchemaPromise) {

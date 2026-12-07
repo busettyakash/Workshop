@@ -38,8 +38,9 @@ const ROUTE_TTL_MAP = [
   { prefix: '/import-stock',   ttl: TTL.SHORT  },
   { prefix: '/notes',          ttl: TTL.SHORT  },
   { prefix: '/emails',         ttl: TTL.SHORT  },
+  { prefix: '/chat/sessions',  ttl: 15 * 1000  },
 
-  // Never cache auth / chat / real-time
+  // Never cache auth / live chat completions
   { prefix: '/auth',           ttl: TTL.NONE   },
   { prefix: '/chat',           ttl: TTL.NONE   },
 ]
@@ -47,6 +48,9 @@ const ROUTE_TTL_MAP = [
 /** Returns the TTL for a given URL path, or SHORT as a safe default. */
 export function getTTLForUrl(url = '') {
   const path = url.split('?')[0] // strip query params for matching
+  if (path.startsWith('/workflows/') && (path.endsWith('/runs') || path.includes('/runs/'))) {
+    return TTL.NONE
+  }
   for (const { prefix, ttl } of ROUTE_TTL_MAP) {
     if (path.startsWith(prefix)) return ttl
   }

@@ -9,6 +9,7 @@ import DOMPurify from 'dompurify'
 import api from '../../api/client'
 import { useAuth } from '../../hooks/useAuth'
 import { hasModulePermission, getFirstAccessibleRoute } from '../../utils/permissionUtils'
+import PageLoader from '../../components/ui/PageLoader'
 import '../Dashboard/Dashboard.css'
 
 function getInitials(name = '') {
@@ -78,7 +79,8 @@ export default function Emails() {
     fetchRequestRef.current = requestId
     if (!options.silent) setLoading(true)
     try {
-      const params = new URLSearchParams({ direction: dir, _t: Date.now() })
+      const params = new URLSearchParams({ direction: dir })
+      if (options.silent) params.set('_t', String(Date.now()))
       if (q) params.set('search', q)
       const res = await api.get(`/emails?${params}`)
       if (requestId !== fetchRequestRef.current) return
@@ -321,9 +323,7 @@ export default function Emails() {
             {/* Email list */}
             <div style={{ flex: 1, overflowY: 'auto' }}>
               {loading && (
-                <div style={{ display: 'flex', justifyContent: 'center', padding: 40 }}>
-                  <Loader2 size={20} className="ws-chat-loader-spin" style={{ color: '#9ca3af' }} />
-                </div>
+                <PageLoader label="Loading emails..." rows={4} />
               )}
               {!loading && emails.length === 0 && (
                 <div style={{ padding: '48px 16px', textAlign: 'center', color: '#9ca3af' }}>

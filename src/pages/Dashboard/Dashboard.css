@@ -3170,6 +3170,10 @@ button.attio-page-btn.active {
   color: #334155 !important;
 }
 
+.ws-people-table td {
+  padding: 11px 8px !important;
+}
+
 .ws-table-styled tr:hover td,
 .attio-table tr:hover td {
   background: #f8fafc !important;

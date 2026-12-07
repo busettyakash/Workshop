@@ -10,7 +10,9 @@
     "build": "echo 'No build step for Node.js'",
     "db:init": "node init-db.js",
     "lint": "eslint .",
-    "test": "node --test"
+    "test": "node --test",
+    "audit:security": "node scripts/audit-api-sql.mjs",
+    "bench:api": "node scripts/bench-api-speed.mjs"
   },
   "dependencies": {
     "@insforge/sdk": "latest",

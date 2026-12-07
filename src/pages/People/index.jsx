@@ -3,13 +3,15 @@ import Sidebar from '../../components/layout/Sidebar'
 import Topbar from '../../components/layout/Topbar'
 import { useAppDispatch, useAppSelector } from '../../redux/hooks'
 import { setActiveNav, selectSidebarOpen, addToast } from '../../redux/slices/uiSlice'
-import { Plus, Filter, ArrowUpDown, Loader2, Trash2, Edit2, Search } from 'lucide-react'
+import { Plus, Filter, ArrowUpDown, Trash2, Edit2, Search } from 'lucide-react'
 import api from '../../api/client'
 import '../Dashboard/Dashboard.css'
+import '../Products/Products.css'
 import { getAvatarColor, getSingleLetter, getPillStyle } from '../../utils/tableHelpers'
 import { useNavigate, useLocation } from 'react-router'
 import ConfirmModal from '../../components/ui/ConfirmModal'
 import TablePagination from '../../components/ui/TablePagination'
+import PageLoader from '../../components/ui/PageLoader'
 import { getFirstAccessibleRoute, usePermissions } from '../../utils/permissionUtils'
 
 export default function People() {
@@ -217,9 +219,7 @@ export default function People() {
             <div className="attio-table-card">
               <div className="attio-table-wrap">
               {loading && (
-                <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', padding: '48px 0' }}>
-                  <Loader2 size={22} className="ws-chat-loader-spin" style={{ color: 'var(--color-gray-400)' }} />
-                </div>
+                <PageLoader label="Loading contacts..." />
               )}
               {!loading && people.length === 0 && (
                 <div style={{ padding: '48px 20px', textAlign: 'center' }}>
@@ -228,7 +228,7 @@ export default function People() {
                 </div>
               )}
               {!loading && people.length > 0 && (
-                <table className="attio-table">
+                <table className="attio-table ws-people-table">
                   <thead>
                     <tr>
                       <th style={{ width: 28, textAlign: 'left', paddingLeft: 4 }}>
@@ -274,7 +274,7 @@ export default function People() {
                                 <button 
                                   type="button"
                                   className="ws-table-primary-text" 
-                                  style={{ background: 'none', border: 'none', padding: 0, font: 'inherit', color: 'inherit', cursor: 'pointer', textAlign: 'left', fontWeight: 600 }}
+                                  style={{ background: 'none', border: 'none', padding: 0, textAlign: 'left', fontWeight: 535, fontSize: '0.89rem', color: '#1e293b', cursor: 'pointer' }}
                                   onClick={() => navigate(`/people/edit/${row.id}`)}
                                 >
                                   {row.name}
@@ -282,7 +282,7 @@ export default function People() {
                               ) : (
                                 <span 
                                   className="ws-table-primary-text" 
-                                  style={{ fontWeight: 600, color: '#1e293b' }}
+                                  style={{ fontWeight: 535, fontSize: '0.89rem', color: '#1e293b' }}
                                 >
                                   {row.name}
                                 </span>
@@ -296,12 +296,34 @@ export default function People() {
                             <span style={{ fontSize: '0.82rem', color: 'var(--color-gray-600)' }}>{row.phone || '—'}</span>
                           </td>
                           <td>
-                            <span className="ws-pill-topic" style={{ background: personaStyle.bg, color: personaStyle.text, borderColor: personaStyle.border }}>
+                            <span
+                              className="ws-pill-topic"
+                              style={{
+                                background: personaStyle.bg,
+                                color: personaStyle.text,
+                                borderColor: personaStyle.border,
+                                padding: '3px 10px',
+                                height: 24,
+                                fontWeight: 600,
+                                borderRadius: 6
+                              }}
+                            >
                               {row.persona || 'Lead'}
                             </span>
                           </td>
                           <td>
-                            <span className="ws-pill-topic" style={{ background: statusStyle.bg, color: statusStyle.text, borderColor: statusStyle.border }}>
+                            <span
+                              className="ws-pill-topic"
+                              style={{
+                                background: statusStyle.bg,
+                                color: statusStyle.text,
+                                borderColor: statusStyle.border,
+                                padding: '3px 10px',
+                                height: 24,
+                                minWidth: 56,
+                                borderRadius: 6
+                              }}
+                            >
                               {row.status}
                             </span>
                           </td>

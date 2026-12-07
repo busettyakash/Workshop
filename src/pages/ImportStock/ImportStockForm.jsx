@@ -4,8 +4,9 @@ import Sidebar from '../../components/layout/Sidebar'
 import Topbar from '../../components/layout/Topbar'
 import { useAppDispatch, useAppSelector } from '../../redux/hooks'
 import { setActiveNav, selectSidebarOpen, addToast } from '../../redux/slices/uiSlice'
-import { Loader2, ArrowRight } from 'lucide-react'
+import { ArrowRight } from 'lucide-react'
 import WorkflowJourneyHeader from '../../components/ui/WorkflowJourneyHeader'
+import PageLoader from '../../components/ui/PageLoader'
 import api from '../../api/client'
 import { getRandomInt } from '../../utils/cryptoUtils'
 import { usePermissions, getFirstAccessibleRoute } from '../../utils/permissionUtils'
@@ -61,6 +62,7 @@ export default function ImportStockForm() {
   const [step, setStep] = useState(1)
   const [loading, setLoading] = useState(!!id)
   const [saving, setSaving] = useState(false)
+  const [savedStatus, setSavedStatus] = useState('')
   const [errors, setErrors] = useState({})
   const [focus, setFocus] = useState(null)
 
@@ -128,6 +130,7 @@ export default function ImportStockForm() {
       const res = await api.get(`/import-stock/${id}`)
       const item = res.data?.data
       if (item) {
+        setSavedStatus(item.status || '')
         setForm({
           buyer_name: item.buyer_name || '',
           buyer_phone: item.buyer_phone || '',
@@ -389,7 +392,7 @@ Total Volume / Weight: ${(Number.parseFloat(form.stock || 0) * bw).toLocaleStrin
     submitButtonText = 'Update Product'
   }
 
-  const isStockSynced = form.status === 'active' || form.status === 'added'
+  const isStockSynced = Boolean(id) && savedStatus === 'added'
   const todayFormatted = new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
 
   const handleImportStepSelect = (nextStep) => {
@@ -398,8 +401,13 @@ Total Volume / Weight: ${(Number.parseFloat(form.stock || 0) * bw).toLocaleStrin
     } else if (nextStep === 2) {
       if (validateStep1()) setStep(2)
     } else if (nextStep === 3) {
-      if (!validateStep1()) return
+      if (!validateStep1()) {
+        dispatch(addToast({ message: 'Please fix supplier details on Step 1 before reviewing.', type: 'error' }))
+        setStep(1)
+        return
+      }
       if (!validateStep2()) {
+        dispatch(addToast({ message: 'Please enter required product name and selling price to continue to Step 3.', type: 'error' }))
         setStep(2)
         return
       }
@@ -479,9 +487,7 @@ Total Volume / Weight: ${(Number.parseFloat(form.stock || 0) * bw).toLocaleStrin
           />
 
           {loading ? (
-            <div style={{ display: 'flex', justifyContent: 'center', padding: '80px 0' }}>
-              <Loader2 size={28} className="ws-chat-loader-spin" style={{ color: '#9ca3af' }} />
-            </div>
+            <PageLoader label="Loading stock form..." rows={4} />
           ) : (
             <div>
 

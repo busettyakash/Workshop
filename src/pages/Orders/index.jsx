@@ -5,7 +5,8 @@ import { useAppDispatch, useAppSelector } from '../../redux/hooks'
 import { addToast, selectSidebarOpen, setActiveNav } from '../../redux/slices/uiSlice'
 import api from '../../api/client'
 import TablePagination from '../../components/ui/TablePagination'
-import { ArrowUpDown, Eye, Loader2, Search, ArrowLeftRight, X } from 'lucide-react'
+import PageLoader from '../../components/ui/PageLoader'
+import { ArrowUpDown, Eye, Search, ArrowLeftRight, X } from 'lucide-react'
 import { getAvatarColor, getSingleLetter } from '../../utils/tableHelpers'
 import { useNavigate } from 'react-router'
 import { usePermissions, getFirstAccessibleRoute } from '../../utils/permissionUtils'
@@ -483,9 +484,7 @@ export default function Orders() {
             <div className="attio-table-card">
               <div className="attio-table-wrap">
                 {loading && (
-                  <div style={{ display: 'flex', justifyContent: 'center', padding: 50 }}>
-                    <Loader2 size={24} style={{ color: '#2563eb', animation: 'spin 1s linear infinite' }} />
-                  </div>
+                  <PageLoader label="Loading orders..." />
                 )}
                 {!loading && sortedOrders.length === 0 && (
                   <div style={{ padding: 50, textAlign: 'center', color: '#9ca3af' }}>

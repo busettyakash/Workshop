@@ -14,6 +14,7 @@ import {
   Activity
 } from 'lucide-react'
 import './Reports.css'
+import PageLoader from '../../components/ui/PageLoader'
 
 const MODE_TABS = [
   { key: 'billing', title: 'Billing & Sales', sub: 'Revenue & GST', icon: Receipt, route: '/billing', routeLabel: 'Open billing' },
@@ -189,7 +190,7 @@ export default function ReportsDashboardView({
         if (!hideUnpaidColumn) base.push(r.secondaryValue)
         base.push(r.status)
         if (r.qtyLabel !== undefined) base.push(r.qtyLabel)
-        base.push(r.extraMetric, r.dateLabel)
+        base.push(activeTab === 'inventory' ? (r.looseLabel || `${r.extraMetric} kg`) : r.extraMetric, r.dateLabel)
         return base.map(escapeCell).join(',')
       })
     ]
@@ -211,6 +212,7 @@ export default function ReportsDashboardView({
 
   return (
     <div className="ws-reports-wrap">
+      {loading && <div className="ws-route-progress-bar" aria-hidden="true" />}
       {/* ── Page Header + Top-Right Switcher Pills ── */}
       <div className="ws-rep-header">
         <div>
@@ -336,6 +338,10 @@ export default function ReportsDashboardView({
         <div className="ws-rep-card" style={{ borderColor: '#fecaca', background: '#fef2f2', color: '#b91c1c', fontSize: '0.82rem' }}>
           {error}
         </div>
+      )}
+
+      {!summary && loading && !isLandingPreview && (
+        <PageLoader label="Loading report analytics..." rows={6} />
       )}
 
       {/* ── 4 KPI Summary Cards ── */}
@@ -717,7 +723,7 @@ export default function ReportsDashboardView({
                         {row.qtyLabel !== undefined && <td>{row.qtyLabel}</td>}
                         <td>
                           {activeTab === 'inventory'
-                            ? `${row.extraMetric} kg`
+                            ? (row.looseLabel || `${row.extraMetric} kg`)
                             : formatExactINR(row.extraMetric)}
                         </td>
                         <td style={{ color: '#64748b' }}>{row.dateLabel}</td>

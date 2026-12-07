@@ -16,6 +16,7 @@ import '../Dashboard/Dashboard.css'
 import '../Products/Products.css'
 import './Workflows.css'
 import ConfirmModal from '../../components/ui/ConfirmModal'
+import PageLoader from '../../components/ui/PageLoader'
 import { useAuth } from '../../hooks/useAuth'
 import { getRandomString } from '../../utils/cryptoUtils'
 
@@ -426,9 +427,7 @@ export default function Workflows() {
             <div className="attio-table-card">
               <div className="attio-table-wrap">
                 {loading && (
-                  <div style={{ display: 'flex', justifyContent: 'center', padding: 50 }}>
-                    <Loader2 size={24} style={{ color: '#2563eb', animation: 'spin 1s linear infinite' }} />
-                  </div>
+                  <PageLoader label="Loading workflows..." />
                 )}
                 {!loading && filteredWorkflows.length === 0 && (
                   <div style={{ padding: 50, textAlign: 'center', color: '#9ca3af' }}>
@@ -847,7 +846,7 @@ function WorkflowRunsView({ workflowId, currentWf, initialSelectedRun = null, wo
     if (!isBackground) setLoading(true)
     try {
       const endpoint = workflowId ? `/workflows/${workflowId}/runs` : '/workflows/all-runs'
-      const res = await api.get(`${endpoint}?_t=${Date.now()}`)
+      const res = await api.get(endpoint)
       setRuns(res.data || [])
     } catch { /* silent */ }
     if (!isBackground) setLoading(false)
@@ -857,18 +856,7 @@ function WorkflowRunsView({ workflowId, currentWf, initialSelectedRun = null, wo
     void fetchRuns()
   }, [workflowId])
 
-  // Auto-refresh for a short window when the tab opens (catches new runs that completed quickly)
-  useEffect(() => {
-    let count = 0
-    const startTimer = setInterval(() => {
-      void fetchRuns(true)
-      count++
-      if (count >= 6) clearInterval(startTimer) // poll 6 times = 30s window
-    }, 5000)
-    return () => clearInterval(startTimer)
-  }, [workflowId])
-
-  // Also poll continuously while any run is actively executing
+  // Poll continuously while any run is actively executing
   useEffect(() => {
     const isAnyExecuting = runs.some(r => r.status === 'Executing')
     if (!isAnyExecuting) return
@@ -879,14 +867,14 @@ function WorkflowRunsView({ workflowId, currentWf, initialSelectedRun = null, wo
     return () => clearInterval(timer)
   }, [runs, workflowId])
 
-  // Live polling for selected run logs while executing or shortly after completion
+  // Live polling for selected run logs while executing
   useEffect(() => {
     if (!selectedRun) return
     let isMounted = true
 
     const fetchLogs = async () => {
       try {
-        const res = await api.get(`/workflows/${workflowId || selectedRun.workflow_id}/runs/${selectedRun.id}/logs?_t=${Date.now()}`)
+        const res = await api.get(`/workflows/${workflowId || selectedRun.workflow_id}/runs/${selectedRun.id}/logs`)
         if (isMounted) setLogs(res.data || [])
       } catch { /* silent */ }
     }
@@ -904,14 +892,8 @@ function WorkflowRunsView({ workflowId, currentWf, initialSelectedRun = null, wo
       }
     }
 
-    // When status is Completed, trigger a quick follow-up fetch to capture any trailing logs
-    const graceTimer = setTimeout(() => {
-      void fetchLogs()
-    }, 1200)
-
     return () => {
       isMounted = false
-      clearTimeout(graceTimer)
     }
   }, [selectedRun?.id, selectedRun?.status, workflowId])
 

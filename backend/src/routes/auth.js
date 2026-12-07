@@ -1772,8 +1772,9 @@ router.get('/profile', apiLimiter, requireAuth, async (req, res) => {
       }
     }
 
+    let profilePayload
     if (rows.length === 0) {
-      return res.json({
+      profilePayload = {
         email,
         firstName:  req.user?.firstName || req.user?.name?.split(' ')[0]              || '',
         lastName:   req.user?.lastName  || req.user?.name?.split(' ').slice(1).join(' ') || '',
@@ -1781,22 +1782,22 @@ router.get('/profile', apiLimiter, requireAuth, async (req, res) => {
         phone: '', gstin: '', address: '',
         avatarUrl: '', logoUrl: '',
         role, permissions,
-      })
-    }
-
-    const row = rows[0]
-    const profilePayload = {
-      userId:     row.user_id,
-      email:      row.email,
-      firstName:  row.first_name || req.user?.firstName || req.user?.name?.split(' ')[0]              || '',
-      lastName:   row.last_name  || req.user?.lastName  || req.user?.name?.split(' ').slice(1).join(' ') || '',
-      shopName:   row.shop_name  || req.user?.shopName  || '',
-      phone:      row.phone      || '',
-      gstin:      row.gstin      || '',
-      address:    row.address    || '',
-      avatarUrl:  row.avatar_url || '',
-      logoUrl:    row.logo_url   || '',
-      role, permissions,
+      }
+    } else {
+      const row = rows[0]
+      profilePayload = {
+        userId:     row.user_id,
+        email:      row.email,
+        firstName:  row.first_name || req.user?.firstName || req.user?.name?.split(' ')[0]              || '',
+        lastName:   row.last_name  || req.user?.lastName  || req.user?.name?.split(' ').slice(1).join(' ') || '',
+        shopName:   row.shop_name  || req.user?.shopName  || '',
+        phone:      row.phone      || '',
+        gstin:      row.gstin      || '',
+        address:    row.address    || '',
+        avatarUrl:  row.avatar_url || '',
+        logoUrl:    row.logo_url   || '',
+        role, permissions,
+      }
     }
     void setCached(redis, cacheKey, profilePayload, 120)
     res.json(profilePayload)

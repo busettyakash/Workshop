@@ -226,6 +226,11 @@
   appearance: none;
   width: 15px;
   height: 15px;
+  min-width: 15px;
+  min-height: 15px;
+  margin: 0;
+  flex-shrink: 0;
+  vertical-align: middle;
   border: 1px solid #d1d5db;
   border-radius: 4px;
   background: #ffffff;

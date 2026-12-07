@@ -74,7 +74,7 @@ const createPool = () => new Pool({
   application_name: process.env.PG_APPLICATION_NAME || 'workshop-backend',
   ssl: { rejectUnauthorized: false },
   max: getPoolMax(),
-  min: process.env.VERCEL ? 0 : 1,
+  min: (process.env.VERCEL || process.env.NODE_ENV === 'test') ? 0 : 3,
   idleTimeoutMillis: process.env.VERCEL ? 60000 : 120000, // Keep warm serverless sockets alive across rapid UI clicks
   connectionTimeoutMillis: 10000,
   statement_timeout: 30000,

@@ -8,6 +8,7 @@ import { ArrowLeft, Loader2, Info } from 'lucide-react'
 import api from '../../api/client'
 import '../Dashboard/Dashboard.css'
 import { canEditModule } from '../../utils/permissionUtils'
+import PageLoader from '../../components/ui/PageLoader'
 
 const PERSONA_OPTIONS = ['Lead', 'Prospect', 'Customer', 'Partner', 'Vendor', 'Other']
 const STATUS_OPTIONS  = ['active', 'inactive']
@@ -177,9 +178,7 @@ export default function PersonForm() {
           </div>
 
           {loading ? (
-            <div style={{ display: 'flex', justifyContent: 'center', padding: '80px 0' }}>
-              <Loader2 size={28} className="ws-chat-loader-spin" style={{ color: '#9ca3af' }} />
-            </div>
+            <PageLoader label="Loading contact details..." rows={4} />
           ) : (
             <form onSubmit={handleSubmit} style={{ display: 'grid', gridTemplateColumns: '1fr 320px', gap: 20, alignItems: 'start' }}>
 

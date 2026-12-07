@@ -3,11 +3,12 @@ import Sidebar from '../../components/layout/Sidebar'
 import Topbar from '../../components/layout/Topbar'
 import { useAppDispatch, useAppSelector } from '../../redux/hooks'
 import { setActiveNav, selectSidebarOpen, addToast } from '../../redux/slices/uiSlice'
-import { Trash2, Loader2, Check, Search, Filter, ArrowUpDown, Eye } from 'lucide-react'
+import { Trash2, Check, Search, Filter, ArrowUpDown, Eye } from 'lucide-react'
 import { getAvatarColor, getSingleLetter, getPillStyle } from '../../utils/tableHelpers'
 import api from '../../api/client'
 import '../Dashboard/Dashboard.css'
 import ConfirmModal from '../../components/ui/ConfirmModal'
+import PageLoader from '../../components/ui/PageLoader'
 import TablePagination from '../../components/ui/TablePagination'
 import BillPreview from '../Billing/BillPreview'
 import { useNavigate } from 'react-router'
@@ -203,9 +204,7 @@ export default function UnpaidBills() {
 
               <div className="attio-table-wrap" style={{ flex: 1 }}>
                 {loading && (
-                  <div style={{ display: 'flex', justifyContent: 'center', padding: 40 }}>
-                    <Loader2 size={24} className="ws-chat-loader-spin" />
-                  </div>
+                  <PageLoader label="Loading unpaid invoices..." />
                 )}
                 {!loading && bills.length === 0 && (
                   <div style={{ padding: 40, textAlign: 'center', color: '#9ca3af' }}>

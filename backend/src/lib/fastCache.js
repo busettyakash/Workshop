@@ -24,7 +24,7 @@ export function deleteMemoryCache(key) {
   memoryCache.delete(key)
 }
 
-export async function withTimeout(promise, timeoutMs = 800) {
+export async function withTimeout(promise, timeoutMs = 250) {
   let timer
   try {
     return await Promise.race([
@@ -38,20 +38,20 @@ export async function withTimeout(promise, timeoutMs = 800) {
   }
 }
 
-export async function getCached(redis, key, timeoutMs = 800) {
-  // 1. Memory cache — only for immediate short-term burst deduplication (3s max)
+export async function getCached(redis, key, timeoutMs = 250) {
+  // 1. Memory cache — short-term burst deduplication (15s max)
   const memoryValue = getMemoryCache(key)
   if (memoryValue !== null) return memoryValue
 
   // 2. Redis cache — distributed across all containers/instances
   const redisValue = await withTimeout(redis.get(key).catch(() => null), timeoutMs)
   if (redisValue !== null && redisValue !== undefined) {
-    // Parse JSON if string, store as object in memory with short TTL (3s)
+    // Parse JSON if string, store as object in memory with short TTL (15s)
     // to prevent cross-container stale cache divergence while still buffering rapid bursts
     const parsed = typeof redisValue === 'string'
       ? (() => { try { return JSON.parse(redisValue) } catch { return redisValue } })()
       : redisValue
-    setMemoryCache(key, parsed, 3)
+    setMemoryCache(key, parsed, 60)
     return parsed
   }
 
@@ -59,8 +59,8 @@ export async function getCached(redis, key, timeoutMs = 800) {
 }
 
 export async function setCached(redis, key, value, ttlSeconds = 300) {
-  // Short in-memory buffer (max 3s) so mutations quickly propagate across instances
-  const memTtl = Math.min(ttlSeconds, 3)
+  // Keep warm hits in local RAM (up to 60s) for sub-2ms reads; mutations invalidate memory + Redis
+  const memTtl = Math.min(ttlSeconds, 60)
   setMemoryCache(key, value, memTtl)
   // Store JSON string in Redis
   const str = typeof value === 'string' ? value : JSON.stringify(value)

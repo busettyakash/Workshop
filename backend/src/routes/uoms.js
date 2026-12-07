@@ -14,6 +14,16 @@ let ensureUomsTablePromise
 async function ensureUomsTable() {
   if (!ensureUomsTablePromise) {
     ensureUomsTablePromise = (async () => {
+      const checkRes = await query(`
+        SELECT COUNT(*) AS tbl
+        FROM information_schema.tables
+        WHERE table_schema = 'public' AND table_name = 'uoms'
+      `).catch(() => ({ rows: [] }))
+
+      if (Number(checkRes.rows[0]?.tbl) === 1) {
+        return
+      }
+
       await query(`
         CREATE TABLE IF NOT EXISTS uoms (
           id SERIAL PRIMARY KEY,

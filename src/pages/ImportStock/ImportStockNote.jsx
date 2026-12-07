@@ -6,6 +6,7 @@ import { useAppDispatch, useAppSelector } from '../../redux/hooks'
 import { setActiveNav, selectSidebarOpen, addToast } from '../../redux/slices/uiSlice'
 import { Loader2, Trash2, Check, CheckCircle2, AlertTriangle } from 'lucide-react'
 import WorkflowJourneyHeader from '../../components/ui/WorkflowJourneyHeader'
+import PageLoader from '../../components/ui/PageLoader'
 import api from '../../api/client'
 import { getBulkUnitDetails } from '../../utils/unitHelpers'
 import '../Dashboard/Dashboard.css'
@@ -198,9 +199,7 @@ export default function ImportStockNote() {
         <Topbar />
         <main className="ws-dash-body">
           {loading ? (
-            <div style={{ display: 'flex', justifyContent: 'center', padding: 100 }}>
-              <Loader2 size={32} className="ws-chat-loader-spin" style={{ color: '#2563eb' }} />
-            </div>
+            <PageLoader label="Loading supplier details..." rows={4} />
           ) : (
             <div>
               <WorkflowJourneyHeader

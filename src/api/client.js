@@ -6,15 +6,43 @@ import {
   cacheSet,
   clearCache,
   getCacheStats,
+  getInFlight,
   getTTLForUrl,
   invalidatePrefix,
+  setInFlight,
 } from '../utils/apiCache'
+
+function cloneResponseData(data) {
+  try {
+    return structuredClone(data)
+  } catch {
+    return data
+  }
+}
 
 // ── Axios instance ────────────────────────────────────────────────────────────
 const api = axios.create({
   baseURL: import.meta.env.VITE_API_URL || '/api',
   timeout: 15000,
 })
+
+const rawGet = api.get.bind(api)
+api.get = (url, config = {}) => {
+  const urlStr = String(url || '')
+  const ttl = getTTLForUrl(urlStr)
+  const hasCacheBuster = urlStr.includes('_t=') || Boolean(config?.params?._t)
+  if (ttl > 0 && !hasCacheBuster) {
+    const key = buildCacheKey(urlStr, config?.params || {})
+    const inFlight = getInFlight(key)
+    if (inFlight) {
+      return inFlight.then((res) => ({ ...res, data: cloneResponseData(res.data) }))
+    }
+    const reqPromise = rawGet(url, config)
+    setInFlight(key, reqPromise)
+    return reqPromise.then((res) => ({ ...res, data: cloneResponseData(res.data) }))
+  }
+  return rawGet(url, config)
+}
 
 // ── Request interceptor ───────────────────────────────────────────────────────
 // For GET requests: check cache / deduplicate in-flight requests.

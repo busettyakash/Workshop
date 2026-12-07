@@ -4,7 +4,7 @@ import Sidebar from '../../components/layout/Sidebar'
 import Topbar from '../../components/layout/Topbar'
 import { useAppDispatch, useAppSelector } from '../../redux/hooks'
 import { setActiveNav, selectSidebarOpen, addToast } from '../../redux/slices/uiSlice'
-import { Filter, ArrowUpDown, X, Loader2, Search, ArrowLeft } from 'lucide-react'
+import { Filter, ArrowUpDown, X, Search, ArrowLeft } from 'lucide-react'
 import { getAvatarColor, getSingleLetter, getCategoryTagStyle } from '../../utils/tableHelpers'
 import { getBulkUnitDetails, formatStockDisplay } from '../../utils/unitHelpers'
 import api from '../../api/client'
@@ -12,6 +12,7 @@ import '../Dashboard/Dashboard.css'
 import '../Products/Products.css'
 import TablePagination from '../../components/ui/TablePagination'
 import PriceHistoryLogTable from '../../components/ui/PriceHistoryLogTable'
+import PageLoader from '../../components/ui/PageLoader'
 
 const formatINR = (val) => {
   if (val === null || val === undefined || val === '') return '—'
@@ -448,9 +449,7 @@ function ProductPriceHistoryDetail({ product, onBack }) {
 
               <div className="attio-table-wrap">
                 {loadingHistory && (
-                  <div style={{ display: 'flex', justifyContent: 'center', padding: 50 }}>
-                    <Loader2 size={24} style={{ color: '#2563eb', animation: 'spin 1s linear infinite' }} />
-                  </div>
+                  <PageLoader label="Loading price history..." rows={4} />
                 )}
                 {!loadingHistory && history.length === 0 && (
                   <div style={{ padding: 50, textAlign: 'center', color: '#9ca3af' }}>
@@ -476,9 +475,7 @@ function ProductPriceHistoryDetail({ product, onBack }) {
 
             <div className="attio-table-wrap">
               {loadingStock && (
-                <div style={{ display: 'flex', justifyContent: 'center', padding: 50 }}>
-                  <Loader2 size={24} style={{ color: '#2563eb', animation: 'spin 1s linear infinite' }} />
-                </div>
+                <PageLoader label="Loading stock movements..." rows={4} />
               )}
               {!loadingStock && stockHistory.length === 0 && (
                 <div style={{ padding: 50, textAlign: 'center', color: '#9ca3af' }}>
@@ -774,9 +771,7 @@ export default function PriceHistory() {
                 <div className="attio-table-card">
                   <div className="attio-table-wrap">
                     {loading && (
-                      <div style={{ display: 'flex', justifyContent: 'center', padding: 50 }}>
-                        <Loader2 size={24} style={{ color: '#2563eb', animation: 'spin 1s linear infinite' }} />
-                      </div>
+                      <PageLoader label="Loading product history..." />
                     )}
                     {!loading && products.length === 0 && (
                       <div style={{ padding: 50, textAlign: 'center', color: '#9ca3af' }}>

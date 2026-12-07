@@ -2,6 +2,7 @@ import express from 'express'
 import crypto from 'node:crypto'
 import pool from '../lib/db.js'
 import { sendEmail } from '../lib/smtp.js'
+import { requireAuth } from '../middleware/auth.js'
 import { apiLimiter, emailLimiter } from '../middleware/rateLimit.js'
 import { getInvoiceEmailTemplate, getQuoteEmailTemplate } from '../utils/emailTemplates.js'
 import { getProductHsnMap, enrichItemsWithCache } from '../lib/productCache.js'
@@ -11,6 +12,7 @@ import redis from '../lib/redis.js'
 import { getCached, setCached, deleteCachedPattern, clearMemoryCachePrefix } from '../lib/fastCache.js'
 import { generateInvoicePdfBuffer } from '../utils/generateInvoicePdf.js'
 import { executeWorkflowPipeline } from './workflows.js'
+import { dispatchDurableWorkflowEvent, linkOutboxRunId, setOutboxExecutor } from '../lib/workflowOutbox.js'
 import { clearBillingCache } from './billing.js'
 import { clearOrdersCache } from './orders.js'
 import { clearPeopleCache } from './people.js'
@@ -79,7 +81,12 @@ router.use(async (_req, _res, next) => {
   }
 })
 
-const getUserId = (req) => req.workspaceId || req.headers['x-workspace-id'] || req.user?.id || 'default-user'
+router.use((req, res, next) => {
+  if (req.path === '/respond') return next()
+  return requireAuth(req, res, next)
+})
+
+const getUserId = (req) => req.workspaceId || req.user?.id || 'default-user'
 
 export async function clearQuoteCache(userId) {
   try {
@@ -87,22 +94,40 @@ export async function clearQuoteCache(userId) {
     await deleteCachedPattern(redis, `quotes:${userId}:*`)
     await deleteCachedPattern(redis, `quotes:default-user:*`)
     await deleteCachedPattern(redis, `quotes:*`)
-  } catch {}
+  } catch { }
 }
 
-const triggerWorkflowForQuote = async (userId, quote, actionName = 'Record created') => {
+const triggerWorkflowForQuote = async (userId, quote, actionName = 'Record created', options = {}) => {
+  const { outboxId = null, existingRunId = null, throwOnError = false } = options
   try {
     let effectiveUserId = userId || quote?.user_id || '00000000-0000-0000-0000-000000000000'
     const quoteId = quote?.id || quote?.quote_number || 'new'
+    const isDeclined = actionName === 'Declined'
+    const branch = isDeclined ? 'declined' : 'accepted'
+
+    // If outbox retry is resuming an already-created workflow run, pick up from next unfinished step
+    if (existingRunId) {
+      const existingRes = await pool.query('SELECT * FROM workflow_runs WHERE id = $1', [existingRunId]).catch(() => ({ rows: [] }))
+      const existingRun = existingRes.rows[0]
+      if (existingRun) {
+        if (existingRun.status === 'Completed') {
+          return { runId: existingRun.id, status: 'Completed' }
+        }
+        const nextStep = Math.max(1, Number(existingRun.current_step || 0) + 1)
+        await executeWorkflowPipeline({ runId: existingRun.id, startStep: nextStep, branch })
+        return { runId: existingRun.id, status: 'Completed' }
+      }
+    }
+
     // Debounce / Deduplication Lock: Prevent duplicate runner if triggered within 10 seconds for the same quote action
     const dedupKey = `workflow:dedup:quote:${effectiveUserId}:${quoteId}:${actionName}`
     const alreadyTriggered = await redis.get(dedupKey).catch(() => null)
-    if (alreadyTriggered) {
+    if (alreadyTriggered && !outboxId) {
       console.log(`[Quote Workflow] ⏸️ Duplicate workflow runner prevented for quote #${quoteId} (Event: ${actionName}). Already dispatched.`)
-      return
+      return null
     }
     // Set 10s cooldown lock to prevent duplicate runners
-    await redis.set(dedupKey, '1', { ex: 10 }).catch(() => {})
+    await redis.set(dedupKey, '1', { ex: 10 }).catch(() => { })
 
     // 1. Fetch only active LIVE workflows
     const wfRes = await pool.query(
@@ -115,11 +140,11 @@ const triggerWorkflowForQuote = async (userId, quote, actionName = 'Record creat
 
     if (wfRes.rows.length === 0) {
       console.log('[Quote Workflow] ⏸️ Skipping automation: No LIVE workflow found')
-      return
+      return null
     }
     if (!wfRes.rows[0].is_live) {
       console.log('[Quote Workflow] ⏸️ Skipping automation: Workflow is in Draft mode')
-      return
+      return null
     }
 
     const wf = wfRes.rows[0]
@@ -129,14 +154,13 @@ const triggerWorkflowForQuote = async (userId, quote, actionName = 'Record creat
     const cachedLive = await redis.get(`workflow:${wfId}:is_live`).catch(() => null)
     if (cachedLive === '0') {
       console.log(`[Quote Workflow] ⏸️ Workflow #${wfId} is paused in Redis. Skipping execution.`)
-      return
+      return null
     }
 
     if (wfId && quote) {
       const custName = quote.customer_name || 'Customer'
       const totalVal = Number.parseFloat(quote.total_amount || 0)
       const quoteNum = quote.quote_number || `QT-${quote.id || 'New'}`
-      const isDeclined = actionName === 'Declined'
       const companyLabel = isDeclined ? `${custName} (${quoteNum}) · Declined` : `${custName} (${quoteNum})`
 
       const runRes = await pool.query(
@@ -147,33 +171,81 @@ const triggerWorkflowForQuote = async (userId, quote, actionName = 'Record creat
 
       const run = runRes.rows[0]
       if (run) {
-        await redis.set(`run:${run.id}:quote_id`, String(quote.id)).catch(() => {})
-        await redis.expire(`run:${run.id}:quote_id`, 86400).catch(() => {})
+        if (outboxId) {
+          await linkOutboxRunId(outboxId, run.id)
+        }
+        await redis.set(`run:${run.id}:quote_id`, String(quote.id)).catch(() => { })
+        await redis.expire(`run:${run.id}:quote_id`, 86400).catch(() => { })
 
         const logKey = `run:${run.id}:logs`
         await redis.rpush(logKey, JSON.stringify({
           time: new Date().toISOString(),
           step: 0,
           text: `Trigger: ${actionName} — Customer '${custName}' (#${quoteNum}) for ₹${totalVal.toLocaleString('en-IN')}`
-        })).catch(() => {})
-        await redis.expire(logKey, 86400).catch(() => {})
+        })).catch(() => { })
+        await redis.expire(logKey, 86400).catch(() => { })
 
-        // Invalidate workflows list cache
-        await redis.del(`workflows:list:${effectiveUserId}`).catch(() => {})
+        // Invalidate workflows list & runs caches
+        await redis.del(`workflows:list:${effectiveUserId}`).catch(() => { })
+        clearMemoryCachePrefix('workflow_runs:')
+        clearMemoryCachePrefix('workflow_run_logs:')
 
         // Immediately advance workflow pipeline in-process
         await executeWorkflowPipeline({
           runId: run.id,
           workflowId: wfId,
           startStep: 1,
-          branch: isDeclined ? 'declined' : 'accepted'
-        }).catch(e => console.error('[Workflow Pipeline Execution Error]', e.message))
+          branch
+        })
 
-        console.log(`[Quote Workflow Triggered] ✅ Run #${run.id} started for LIVE workflow #${wfId} (${actionName}, branch: ${isDeclined ? 'declined' : 'accepted'})`)
+        console.log(`[Quote Workflow Triggered] ✅ Run #${run.id} started for LIVE workflow #${wfId} (${actionName}, branch: ${branch})`)
+        return { runId: run.id, status: 'Completed' }
       }
     }
+    return null
   } catch (err) {
     console.error('[Quote Workflow Trigger Error]', err.message)
+    if (throwOnError) throw err
+    return null
+  }
+}
+
+setOutboxExecutor(async (job) => {
+  const payload = typeof job.payload === 'string' ? JSON.parse(job.payload) : (job.payload || {})
+  return triggerWorkflowForQuote(
+    payload.userId || job.user_id,
+    payload.quote,
+    payload.actionName || 'Accepted',
+    { outboxId: job.id, existingRunId: job.run_id, throwOnError: true }
+  )
+})
+
+async function enqueueQuoteWorkflow(userId, quote, actionName = 'Accepted', { waitUntilFinished = false } = {}) {
+  const quoteId = quote?.id || null
+  const dedupKey = `quote:${quoteId || quote?.quote_number || 'new'}:${actionName}`
+  const eventType = `quote.${String(actionName).toLowerCase()}`
+  try {
+    await dispatchDurableWorkflowEvent({
+      eventType,
+      dedupKey,
+      userId: userId || quote?.user_id || 'default-user',
+      quoteId,
+      payload: {
+        userId: userId || quote?.user_id || 'default-user',
+        quote,
+        actionName
+      },
+      waitUntilFinished
+    })
+  } catch (err) {
+    console.error('[Durable Outbox Enqueue Error, falling back direct]', err.message)
+    if (waitUntilFinished) {
+      await triggerWorkflowForQuote(userId, quote, actionName)
+    } else {
+      setImmediate(() => {
+        triggerWorkflowForQuote(userId, quote, actionName).catch(() => { })
+      })
+    }
   }
 }
 
@@ -193,7 +265,7 @@ const decreaseProductStockForQuote = async (items, userId, quoteRef) => {
       deleteCachedPattern(redis, `import_stock:${userId}*`),
       deleteCachedPattern(redis, `import_stock_note:${userId}*`),
       deleteCachedPattern(redis, `profit_margin:${userId}*`),
-    ]).catch(() => {})
+    ]).catch(() => { })
   }
 }
 
@@ -672,7 +744,7 @@ async function resolveCustomerForQuote(quote, userId) {
   })
   const createdId = newPerson.rows[0]?.id || null
   if (createdId && userId) {
-    clearPeopleCache(userId).catch(() => {})
+    clearPeopleCache(userId).catch(() => { })
   }
   return createdId
 }
@@ -696,7 +768,7 @@ async function insertBillItemsForConvertedQuote(billId, items) {
     returnRows: true
   })
   clearMemoryCachePrefix('reports:')
-  await deleteCachedPattern(redis, 'reports:*').catch(() => {})
+  await deleteCachedPattern(redis, 'reports:*').catch(() => { })
   return createdItems
 }
 
@@ -738,15 +810,12 @@ async function handleQuoteAcceptedResponse(quote, generatedOrderNum) {
 
     const isEmailEnabled = await isEmailStepActiveInWorkflow(quote.user_id)
     const isServerless = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME || process.env.RENDER || process.env.PREVIEW)
-    if (isServerless) {
-      await triggerWorkflowForQuote(quote.user_id || 'default-user', { ...quote, status: 'Accepted', order_number: generatedOrderNum }, 'Accepted')
-        .catch(e => console.error('[Workflow Trigger Error]', e.message))
-    } else {
-      setImmediate(() => {
-        triggerWorkflowForQuote(quote.user_id || 'default-user', { ...quote, status: 'Accepted', order_number: generatedOrderNum }, 'Accepted')
-          .catch(e => console.error('[Workflow Trigger Error]', e.message))
-      })
-    }
+    await enqueueQuoteWorkflow(
+      quote.user_id || 'default-user',
+      { ...quote, status: 'Accepted', order_number: generatedOrderNum },
+      'Accepted',
+      { waitUntilFinished: isServerless }
+    )
 
     const emailNoticeText = isEmailEnabled
       ? ` The official billing invoice will come to your mail (<strong>${quote.customer_email || 'your email'}</strong>) — please check your inbox!`
@@ -772,15 +841,12 @@ async function handleQuoteAcceptedResponse(quote, generatedOrderNum) {
 async function handleQuoteDeclinedResponse(quote) {
   const isEmailEnabled = await isEmailStepActiveInWorkflow(quote.user_id, 'declined')
   const isServerless = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME || process.env.RENDER || process.env.PREVIEW)
-  if (isServerless) {
-    await triggerWorkflowForQuote(quote.user_id || 'default-user', { ...quote, status: 'Declined' }, 'Declined')
-      .catch(e => console.error('[Workflow Trigger Error]', e.message))
-  } else {
-    setImmediate(() => {
-      triggerWorkflowForQuote(quote.user_id || 'default-user', { ...quote, status: 'Declined' }, 'Declined')
-        .catch(e => console.error('[Workflow Trigger Error]', e.message))
-    })
-  }
+  await enqueueQuoteWorkflow(
+    quote.user_id || 'default-user',
+    { ...quote, status: 'Declined' },
+    'Declined',
+    { waitUntilFinished: isServerless }
+  )
 
   await clearQuoteCache(quote.user_id)
   const emailNoticeText = isEmailEnabled
@@ -953,7 +1019,7 @@ async function convertQuoteToBillRecord(quote, userId) {
 
   const updatedQuote = { ...quote, status: 'Accepted', order_number: orderNum }
   await sendInvoiceEmailToCustomer(updatedQuote, bill, createdItems.length > 0 ? createdItems : items)
-  await triggerWorkflowForQuote(userId, updatedQuote, 'Accepted')
+  await enqueueQuoteWorkflow(userId, updatedQuote, 'Accepted', { waitUntilFinished: Boolean(process.env.VERCEL) })
 
   return bill
 }
@@ -1121,8 +1187,8 @@ router.post('/', apiLimiter, async (req, res) => {
     if (existingQuoteRes.rows.length > 0) {
       const existingId = existingQuoteRes.rows[0].id
       // If the quote was already Accepted, preserve its accepted status unless explicitly changing
-      const targetStatus = (existingQuoteRes.rows[0].status === 'Accepted' && status === 'Draft') 
-        ? 'Accepted' 
+      const targetStatus = (existingQuoteRes.rows[0].status === 'Accepted' && status === 'Draft')
+        ? 'Accepted'
         : (status || existingQuoteRes.rows[0].status)
 
       const updateRes = await pool.query(
@@ -1170,7 +1236,7 @@ router.post('/', apiLimiter, async (req, res) => {
 
     // Trigger workflow automation only when quote is marked Accepted
     if (quoteRecord.status === 'Accepted' && existingQuoteRes.rows.length === 0) {
-      await triggerWorkflowForQuote(userId, quoteRecord, 'Accepted')
+      await enqueueQuoteWorkflow(userId, quoteRecord, 'Accepted', { waitUntilFinished: Boolean(process.env.VERCEL) })
     }
 
     void clearQuoteCache(userId)
@@ -1217,9 +1283,9 @@ async function handleQuoteUpdateAccepted(updatedQuote, userId) {
     await clearBillingCache(userId)
   }
 
-  await triggerWorkflowForQuote(userId, updatedQuote, 'Accepted')
+  await enqueueQuoteWorkflow(userId, updatedQuote, 'Accepted', { waitUntilFinished: Boolean(process.env.VERCEL) })
 }
- 
+
 /* ── GET /api/quotes/:id ── */
 router.get('/:id', apiLimiter, async (req, res, next) => {
   if (req.params.id === 'respond') return next()
@@ -1388,11 +1454,9 @@ router.patch('/:id/status', apiLimiter, async (req, res) => {
 
     const updatedQuote = updateRes.rows[0]
 
-    // Trigger workflow asynchronously in background so response returns immediately
+    // Persist workflow event durably in PostgreSQL outbox before returning response
     if (status === 'Accepted') {
-      triggerWorkflowForQuote(userId, updatedQuote, 'Accepted').catch(e => {
-        console.error('[Async Quote Workflow Error]', e.message)
-      })
+      await enqueueQuoteWorkflow(userId, updatedQuote, 'Accepted', { waitUntilFinished: Boolean(process.env.VERCEL) })
     }
 
     void clearQuoteCache(userId)

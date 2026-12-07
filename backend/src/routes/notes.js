@@ -15,6 +15,18 @@ const clearNotesCache = async (userId) => {
 
 /* Ensure table exists */
 const ensureTable = async () => {
+  const checkRes = await query(`
+    SELECT COUNT(*) AS cols
+    FROM information_schema.columns
+    WHERE table_schema = 'public'
+      AND table_name = 'notes'
+      AND column_name IN ('attachment_name', 'attachment_data')
+  `).catch(() => ({ rows: [] }))
+
+  if (Number(checkRes.rows[0]?.cols) === 2) {
+    return
+  }
+
   await query(`
     CREATE TABLE IF NOT EXISTS notes (
       id               SERIAL PRIMARY KEY,

@@ -1,42 +1,43 @@
-import React, { useEffect } from 'react'
+import React, { Suspense, lazy, useEffect } from 'react'
 import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router'
 
-// Pages
-import Landing     from './pages/Landing/index'
-import Login       from './pages/Auth/Login'
-import Signup      from './pages/Auth/Signup'
-import ForgotPassword from './pages/Auth/ForgotPassword'
-import PrivacyPolicy from './pages/Legal/PrivacyPolicy'
-import TermsOfService from './pages/Legal/TermsOfService'
-import NotFound from './pages/NotFound/index'
+// Eager public entry pages
+import Landing from './pages/Landing/index'
+import Login   from './pages/Auth/Login'
 
-// Pages
-import Dashboard   from './pages/Dashboard/index'
-import Products    from './pages/Products/index'
-import Billing     from './pages/Billing/index'
-import BillForm    from './pages/Billing/BillForm'
-import Workflows   from './pages/Workflows/index'
-import ReportsPage from './pages/Reports/index'
-import ImportStock     from './pages/ImportStock/index'
-import ImportStockForm from './pages/ImportStock/ImportStockForm'
-import ImportStockNote from './pages/ImportStock/ImportStockNote'
-import ImportStockPricing from './pages/ImportStock/ImportStockPricing'
-import Paid    from './pages/Paid/index'
-import Unpaid  from './pages/Unpaid/index'
-import People   from './pages/People/index'
-import PersonForm from './pages/People/PersonForm'
-import PriceHistory from './pages/PriceHistory/index'
-import ProfitMargin from './pages/ProfitMargin/index'
-import Quotes from './pages/Quotes/index'
-import Orders from './pages/Orders/index'
-import Notes  from './pages/Notes/index'
-import Emails from './pages/Emails/index'
-import Settings from './pages/Settings/index'
+// Lazy route chunks for faster initial load and automatic transition spinner
+const Signup             = lazy(() => import('./pages/Auth/Signup'))
+const ForgotPassword     = lazy(() => import('./pages/Auth/ForgotPassword'))
+const PrivacyPolicy      = lazy(() => import('./pages/Legal/PrivacyPolicy'))
+const TermsOfService     = lazy(() => import('./pages/Legal/TermsOfService'))
+const NotFound           = lazy(() => import('./pages/NotFound/index'))
+const Dashboard          = lazy(() => import('./pages/Dashboard/index'))
+const Products           = lazy(() => import('./pages/Products/index'))
+const Billing            = lazy(() => import('./pages/Billing/index'))
+const BillForm           = lazy(() => import('./pages/Billing/BillForm'))
+const Workflows          = lazy(() => import('./pages/Workflows/index'))
+const ReportsPage        = lazy(() => import('./pages/Reports/index'))
+const ImportStock        = lazy(() => import('./pages/ImportStock/index'))
+const ImportStockForm    = lazy(() => import('./pages/ImportStock/ImportStockForm'))
+const ImportStockNote    = lazy(() => import('./pages/ImportStock/ImportStockNote'))
+const ImportStockPricing = lazy(() => import('./pages/ImportStock/ImportStockPricing'))
+const Paid               = lazy(() => import('./pages/Paid/index'))
+const Unpaid             = lazy(() => import('./pages/Unpaid/index'))
+const People             = lazy(() => import('./pages/People/index'))
+const PersonForm         = lazy(() => import('./pages/People/PersonForm'))
+const PriceHistory       = lazy(() => import('./pages/PriceHistory/index'))
+const ProfitMargin       = lazy(() => import('./pages/ProfitMargin/index'))
+const Quotes             = lazy(() => import('./pages/Quotes/index'))
+const Orders             = lazy(() => import('./pages/Orders/index'))
+const Notes              = lazy(() => import('./pages/Notes/index'))
+const Emails             = lazy(() => import('./pages/Emails/index'))
+const Settings           = lazy(() => import('./pages/Settings/index'))
 
 // UI
 import ToastContainer from './components/ui/Toast'
 import ErrorBoundary from './components/ui/ErrorBoundary'
 import AiChatDrawer from './components/chat/AiChatDrawer'
+import PageLoader from './components/ui/PageLoader'
 
 // Redux
 import { useAppSelector } from './redux/hooks'
@@ -69,6 +70,7 @@ export default function App() {
       <ErrorBoundary>
         <ToastContainer />
         <AiChatDrawer />
+        <Suspense fallback={<PageLoader variant="page" label="Loading page..." />}>
         <Routes>
         {/* Public */}
         <Route path="/"               element={<Landing />} />
@@ -111,6 +113,7 @@ export default function App() {
         {/* 404 */}
         <Route path="*" element={<NotFound />} />
       </Routes>
+      </Suspense>
       </ErrorBoundary>
     </BrowserRouter>
   )

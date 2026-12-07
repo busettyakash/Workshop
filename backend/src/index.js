@@ -48,7 +48,8 @@ import authRoutes from './routes/auth.js'
 import productRoutes from './routes/products.js'
 import billingRoutes from './routes/billing.js'
 import reportRoutes from './routes/reports.js'
-import workflowRoutes from './routes/workflows.js'
+import workflowRoutes, { recoverStalledWorkflowRuns } from './routes/workflows.js'
+import { startWorkflowOutboxWorker } from './lib/workflowOutbox.js'
 import chatRoutes from './routes/chat.js'
 import importStockRoutes from './routes/importStock.js'
 import peopleRoutes from './routes/people.js'
@@ -80,7 +81,7 @@ function sanitizeLogInput(input) {
 }
 
 /* ── Request Logger Middleware ── */
-if (!process.env.VERCEL) {
+if (!process.env.VERCEL && process.env.NODE_ENV !== 'test') {
   app.use((req, res, next) => {
     const start = Date.now()
     res.on('finish', () => {
@@ -131,7 +132,7 @@ app.use(cors({
       if (parsed.hostname.endsWith('.vercel.app')) {
         return callback(null, true)
       }
-    } catch {}
+    } catch { }
 
     // 3. Fallback: If no explicit origins are configured yet, allow with a warning
     // to ensure preview/production never breaks unintentionally
@@ -260,21 +261,29 @@ process.on('uncaughtException', (err) => {
 
 import pool from './lib/db.js'
 
-// ── Ensure schema health on startup (skip blocking DDL on Vercel cold starts) ──
-if (!process.env.VERCEL) {
+// ── Ensure schema health on startup (skip blocking DDL on Vercel cold starts & tests) ──
+if (!process.env.VERCEL && process.env.NODE_ENV !== 'test') {
   try {
-    await pool.query(`
-      CREATE TABLE IF NOT EXISTS workspace_members (
-        id SERIAL PRIMARY KEY,
-        workspace_owner_id TEXT NOT NULL,
-        member_email TEXT NOT NULL,
-        role TEXT DEFAULT 'Member',
-        permissions JSONB DEFAULT '{}'::jsonb,
-        created_at TIMESTAMP DEFAULT NOW(),
-        UNIQUE (workspace_owner_id, member_email)
-      );
-      ALTER TABLE workspace_members ADD COLUMN IF NOT EXISTS permissions JSONB DEFAULT '{}'::jsonb;
-    `)
+    const checkWs = await pool.query(`
+      SELECT COUNT(*) AS col
+      FROM information_schema.columns
+      WHERE table_schema = 'public' AND table_name = 'workspace_members' AND column_name = 'permissions'
+    `).catch(() => ({ rows: [] }))
+
+    if (Number(checkWs.rows[0]?.col) !== 1) {
+      await pool.query(`
+        CREATE TABLE IF NOT EXISTS workspace_members (
+          id SERIAL PRIMARY KEY,
+          workspace_owner_id TEXT NOT NULL,
+          member_email TEXT NOT NULL,
+          role TEXT DEFAULT 'Member',
+          permissions JSONB DEFAULT '{}'::jsonb,
+          created_at TIMESTAMP DEFAULT NOW(),
+          UNIQUE (workspace_owner_id, member_email)
+        );
+        ALTER TABLE workspace_members ADD COLUMN IF NOT EXISTS permissions JSONB DEFAULT '{}'::jsonb;
+      `)
+    }
   } catch (err) {
     console.warn('[DB Schema Init]', err.message)
   }
@@ -291,6 +300,7 @@ if (process.env.NODE_ENV !== 'test' && !process.env.VERCEL) {
       console.error('[Server Error]', err)
     }
   })
+  startWorkflowOutboxWorker({ onTick: recoverStalledWorkflowRuns })
 }
 
 export default app

@@ -306,7 +306,6 @@ router.get('/', async (req, res) => {
   const userId = req.workspaceId
   const { page, limit, offset, cursor } = parsePaginationParams(req.query, 20)
   const { search, status, sort } = req.query
-  console.log('%s GET /', LOG_PREFIX)
 
   const { params, conditions, orderCol } = buildImportStockFilters(userId, search, status, sort)
   const cacheKey = `import_stock:${userId}:${JSON.stringify({ search, status, sort, page, limit, cursor })}`

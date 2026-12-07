@@ -7,6 +7,7 @@ import { setActiveNav, selectSidebarOpen, addToast } from '../../redux/slices/ui
 import { FileText, Plus, Search, Trash2, Edit3, Loader2, StickyNote, Paperclip, X } from 'lucide-react'
 import api from '../../api/client'
 import { hasModulePermission, getFirstAccessibleRoute } from '../../utils/permissionUtils'
+import PageLoader from '../../components/ui/PageLoader'
 import '../Dashboard/Dashboard.css'
 
 function timeAgo(dateStr) {
@@ -69,8 +70,8 @@ export default function Notes() {
     fetchRequestRef.current = requestId
     setLoading(true)
     try {
-      const searchParam = q ? `search=${encodeURIComponent(q)}&` : ''
-      const res = await api.get(`/notes?${searchParam}_t=${Date.now()}`)
+      const searchParam = q ? `?search=${encodeURIComponent(q)}` : ''
+      const res = await api.get(`/notes${searchParam}`)
       if (requestId !== fetchRequestRef.current) return
       const data = res.data?.data || []
       setNotes(data)
@@ -89,8 +90,13 @@ export default function Notes() {
     }
   }
 
-  // Debounced search
+  const hasMountedSearchRef = useRef(false)
+  // Debounced search (skip duplicate fetch on initial mount)
   useEffect(() => {
+    if (!hasMountedSearchRef.current) {
+      hasMountedSearchRef.current = true
+      return undefined
+    }
     const t = setTimeout(() => fetchNotes(search), 300)
     return () => clearTimeout(t)
   }, [search])
@@ -319,9 +325,7 @@ export default function Notes() {
             {/* List */}
             <div style={{ flex: 1, overflowY: 'auto' }}>
               {loading && (
-                <div style={{ display: 'flex', justifyContent: 'center', padding: 40 }}>
-                  <Loader2 size={20} className="ws-chat-loader-spin" style={{ color: '#9ca3af' }} />
-                </div>
+                <PageLoader label="Loading notes..." rows={4} />
               )}
               {!loading && filtered.length === 0 && (
                 <div style={{ padding: 24, textAlign: 'center', color: '#9ca3af', fontSize: '0.82rem' }}>

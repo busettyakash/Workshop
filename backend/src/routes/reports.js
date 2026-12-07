@@ -1104,11 +1104,67 @@ async function buildBillingOverview(userId, timeConfig) {
   }
 }
 
+function resolveInventoryPackMeta(rawUnit) {
+  const raw = String(rawUnit || '').trim()
+  const u = raw.toLowerCase()
+  const unitCode = ['lit', 'lite', 'liter', 'liters', 'litre', 'litres'].includes(u) ? 'ltr' : raw
+
+  if (['kg', 'kgs', 'kilogram', 'kilograms', 'ton', 'tons', 'quintal', 'qtl'].includes(u)) {
+    return { normalizedUnit: raw || 'kgs', name: 'Bag', plural: 'Bags', looseShort: 'kg' }
+  }
+  if (['g', 'gm', 'gram', 'grams'].includes(u)) {
+    return { normalizedUnit: raw, name: 'Pack', plural: 'Packs', looseShort: 'g' }
+  }
+  if (['litres', 'litre', 'ltr', 'ltrs', 'liter', 'liters', 'l'].some(k => u.includes(k))) {
+    return { normalizedUnit: unitCode, name: 'Drum', plural: 'Drums', looseShort: 'ltr' }
+  }
+  if (['ml', 'milliliter', 'milliliters'].includes(u)) {
+    return { normalizedUnit: raw, name: 'Bottle', plural: 'Bottles', looseShort: 'ml' }
+  }
+  if (['meters', 'meter', 'mtr', 'mtrs', 'm'].some(k => u.includes(k))) {
+    return { normalizedUnit: raw, name: 'Roll', plural: 'Rolls', looseShort: 'mtr' }
+  }
+  if (['ft', 'feet', 'foot'].includes(u)) {
+    return { normalizedUnit: raw, name: 'Bundle', plural: 'Bundles', looseShort: 'ft' }
+  }
+  if (['box', 'boxes', 'pack', 'pkt', 'ctn', 'carton'].includes(u)) {
+    return { normalizedUnit: raw, name: 'Box', plural: 'Boxes', looseShort: 'pcs' }
+  }
+  if (['doz', 'dozen'].includes(u)) {
+    return { normalizedUnit: raw, name: 'Dozen', plural: 'Dozen', looseShort: 'doz' }
+  }
+  return { normalizedUnit: unitCode || 'pcs', name: 'Pack', plural: 'Packs', looseShort: unitCode || 'pcs' }
+}
+
+function formatInventoryStockLabels(stock, bagWeight, unit, looseKg) {
+  const bw = Number.parseFloat(bagWeight) || 1
+  const loose = Math.round((Number.parseFloat(looseKg) || 0) * 100) / 100
+  const meta = resolveInventoryPackMeta(unit)
+
+  if (bw > 1 || loose > 0) {
+    const fullPacks = Math.floor(stock)
+    const derivedLoose = loose > 0 ? loose : Math.round((stock - fullPacks) * bw * 100) / 100
+    const packLabel = fullPacks === 1 ? meta.name : meta.plural
+    return {
+      qtyLabel: `${fullPacks} ${packLabel}`,
+      looseVal: derivedLoose,
+      looseLabel: `${derivedLoose} ${meta.looseShort}`
+    }
+  }
+
+  return {
+    qtyLabel: `${stock} ${meta.normalizedUnit}`,
+    looseVal: 0,
+    looseLabel: `0 ${meta.looseShort}`
+  }
+}
+
 async function buildInventoryOverview(userId) {
   const { rows: prods } = await query(
     `SELECT id, name, COALESCE(NULLIF(TRIM(sku), ''), NULLIF(TRIM(hsn_code), ''), '—') AS sku_ref,
             COALESCE(NULLIF(TRIM(category), ''), 'Uncategorized') AS category,
             COALESCE(price, 0) AS price, COALESCE(stock, 0) AS stock,
+            COALESCE(bag_weight, 1) AS bag_weight,
             COALESCE(loose_kg, 0) AS loose_kg, COALESCE(NULLIF(TRIM(unit), ''), 'pcs') AS unit,
             COALESCE(status, 'active') AS prod_status, updated_at
      FROM products
@@ -1168,6 +1224,8 @@ async function buildInventoryOverview(userId) {
       catMap[p.category].barA += val
     }
 
+    const stockLabels = formatInventoryStockLabels(stock, p.bag_weight, p.unit, p.loose_kg)
+
     return {
       id: p.id,
       ref: p.name,
@@ -1176,8 +1234,9 @@ async function buildInventoryOverview(userId) {
       primaryValue: val,
       secondaryValue: Math.round(price),
       status: statusLabel,
-      qtyLabel: `${stock} ${p.unit}`,
-      extraMetric: Number.parseFloat(p.loose_kg) || 0,
+      qtyLabel: stockLabels.qtyLabel,
+      extraMetric: stockLabels.looseVal,
+      looseLabel: stockLabels.looseLabel,
       dateLabel: p.updated_at ? new Date(p.updated_at).toISOString().slice(0, 10) : '—'
     }
   })
@@ -1495,7 +1554,7 @@ router.get('/overview', async (req, res) => {
 
   const safeTab = ['billing', 'inventory', 'quotes'].includes(tab) ? tab : 'billing'
   const cacheKey = !_t
-    ? `reports:overview:v3:${userId}:${safeTab}:${dayFilter}:${startDate}:${endDate}`
+    ? `reports:overview:v4:${userId}:${safeTab}:${dayFilter}:${startDate}:${endDate}`
     : null
 
   try {

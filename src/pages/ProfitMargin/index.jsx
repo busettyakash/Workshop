@@ -5,7 +5,7 @@ import Topbar from '../../components/layout/Topbar'
 import { useAppDispatch, useAppSelector } from '../../redux/hooks'
 import { setActiveNav, selectSidebarOpen, addToast } from '../../redux/slices/uiSlice'
 import { 
-  Filter, ArrowUpDown, Download, Loader2, 
+  Filter, ArrowUpDown, Download, 
   Search, TrendingUp, TrendingDown 
 } from 'lucide-react'
 import { getAvatarColor, getSingleLetter, getCategoryTagStyle } from '../../utils/tableHelpers'
@@ -15,6 +15,7 @@ import api from '../../api/client'
 import '../Dashboard/Dashboard.css'
 import '../Products/Products.css'
 import TablePagination from '../../components/ui/TablePagination'
+import PageLoader from '../../components/ui/PageLoader'
 
 const formatINR = (val) => {
   if (val === null || val === undefined || val === '') return '—'
@@ -344,9 +345,7 @@ export default function ProfitMargin() {
             <div className="attio-table-card">
               <div className="attio-table-wrap">
                 {loading && (
-                  <div style={{ display: 'flex', justifyContent: 'center', padding: 50 }}>
-                    <Loader2 size={24} style={{ color: '#2563eb', animation: 'spin 1s linear infinite' }} />
-                  </div>
+                  <PageLoader label="Loading profit margins..." />
                 )}
                 {!loading && error && (
                   <div style={{ padding: 50, textAlign: 'center', color: '#dc2626' }}>

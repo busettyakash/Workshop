@@ -1178,16 +1178,33 @@ export default function Sidebar() {
         }
       } catch { }
 
-      // 2. Fetch latest chats in background
-      api.get('/chat/sessions')
-        .then(res => {
-          const data = res.data || []
-          setChats(data)
-          sessionStorage.setItem('ws_cached_chats', JSON.stringify(data))
-        })
-        .catch(() => { })
+      const hasCachedChats = Boolean(sessionStorage.getItem('ws_cached_chats'))
+      const hasCachedWorkspaces = Boolean(sessionStorage.getItem('ws_cached_workspaces'))
+      const now = Date.now()
+      const lastChatsSync = Number(window.__wsLastChatsSyncAt || 0)
+      const lastWsSync = Number(window.__wsLastWorkspacesSyncAt || 0)
+      const lastToken = window.__wsLastSidebarToken || ''
+      const tokenChanged = lastToken !== token
+      window.__wsLastSidebarToken = token
 
-      const syncWorkspaces = () => {
+      // 2. Fetch latest chats in background only if stale (>20s) or uncached
+      if (tokenChanged || !hasCachedChats || (now - lastChatsSync) > 20000) {
+        window.__wsLastChatsSyncAt = now
+        api.get('/chat/sessions')
+          .then(res => {
+            const data = res.data || []
+            setChats(data)
+            sessionStorage.setItem('ws_cached_chats', JSON.stringify(data))
+          })
+          .catch(() => { })
+      }
+
+      const syncWorkspaces = (force = false) => {
+        const ts = Date.now()
+        if (!force && !tokenChanged && hasCachedWorkspaces && (ts - Number(window.__wsLastWorkspacesSyncAt || 0)) < 30000) {
+          return
+        }
+        window.__wsLastWorkspacesSyncAt = ts
         authApi.getWorkspaces()
           .then(data => {
             if (data && Array.isArray(data)) {
@@ -1232,28 +1249,30 @@ export default function Sidebar() {
           .catch(() => { })
       }
 
-      // Initial run
-      syncWorkspaces()
+      // Initial run (skips duplicate HTTP request across rapid route switches)
+      if (tokenChanged || !hasCachedWorkspaces || (now - lastWsSync) > 30000) {
+        syncWorkspaces(true)
+      }
 
       // 1. Listen for storage events (e.g. Admin saved permissions in another tab)
       const handleStorage = (e) => {
         if (e.key === 'ws_permissions_sync_signal') {
-          syncWorkspaces()
+          syncWorkspaces(true)
         }
       }
       window.addEventListener('storage', handleStorage)
 
-      // 2. Listen for tab focus and visibility change
-      const handleFocus = () => syncWorkspaces()
+      // 2. Listen for tab focus and visibility change (throttled via syncWorkspaces cooldown)
+      const handleFocus = () => syncWorkspaces(false)
       window.addEventListener('focus', handleFocus)
       const handleVisibility = () => {
-        if (!document.hidden) syncWorkspaces()
+        if (!document.hidden) syncWorkspaces(false)
       }
       document.addEventListener('visibilitychange', handleVisibility)
 
       // 3. Periodic fallback sync (only when tab is actively visible, every 30s)
       const intervalId = setInterval(() => {
-        if (!document.hidden) syncWorkspaces()
+        if (!document.hidden) syncWorkspaces(true)
       }, 30000)
 
       return () => {

@@ -4,7 +4,7 @@ import Sidebar from '../../components/layout/Sidebar'
 import Topbar from '../../components/layout/Topbar'
 import { useAppDispatch, useAppSelector } from '../../redux/hooks'
 import { setActiveNav, selectSidebarOpen, addToast } from '../../redux/slices/uiSlice'
-import { Filter, ArrowUpDown, X, Trash2, Loader2, Search, Eye, ArrowLeftRight } from 'lucide-react'
+import { Filter, ArrowUpDown, X, Trash2, Search, Eye, ArrowLeftRight } from 'lucide-react'
 import { drawBarcode } from '../../utils/barcode'
 import { getAvatarColor, getSingleLetter, getCategoryTagStyle } from '../../utils/tableHelpers'
 import { getBulkUnitDetails, formatStockDisplay } from '../../utils/unitHelpers'
@@ -12,6 +12,7 @@ import api from '../../api/client'
 import '../Dashboard/Dashboard.css'
 import './Products.css'
 import ConfirmModal from '../../components/ui/ConfirmModal'
+import PageLoader from '../../components/ui/PageLoader'
 import PricingPreviewModal from '../../components/ui/PricingPreviewModal'
 import TablePagination from '../../components/ui/TablePagination'
 import { hasModulePermission, getFirstAccessibleRoute, usePermissions } from '../../utils/permissionUtils'
@@ -703,9 +704,7 @@ export default function Products() {
             <div className="attio-table-card">
               <div className="attio-table-wrap">
                 {loading && (
-                  <div style={{ display: 'flex', justifyContent: 'center', padding: 50 }}>
-                    <Loader2 size={24} style={{ color: '#2563eb', animation: 'spin 1s linear infinite' }} />
-                  </div>
+                  <PageLoader label="Loading products..." />
                 )}
                 {!loading && products.length === 0 && (
                   <div style={{ padding: 50, textAlign: 'center', color: '#9ca3af' }}>

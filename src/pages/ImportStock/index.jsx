@@ -4,12 +4,14 @@ import Sidebar from '../../components/layout/Sidebar'
 import Topbar from '../../components/layout/Topbar'
 import { useAppDispatch, useAppSelector } from '../../redux/hooks'
 import { setActiveNav, selectSidebarOpen, addToast } from '../../redux/slices/uiSlice'
-import { Plus, Download, Trash2, Edit2, Loader2, Check, Search, Filter, ArrowUpDown, Eye, FileText } from 'lucide-react'
+import { Plus, Download, Trash2, Edit2, Check, Search, Filter, ArrowUpDown, Eye, FileText } from 'lucide-react'
 import { getAvatarColor, getSingleLetter, getCategoryTagStyle } from '../../utils/tableHelpers'
 import { getBulkUnitDetails, formatStockDisplay } from '../../utils/unitHelpers'
 import api from '../../api/client'
 import '../Dashboard/Dashboard.css'
+import '../Products/Products.css'
 import ConfirmModal from '../../components/ui/ConfirmModal'
+import PageLoader from '../../components/ui/PageLoader'
 import PricingPreviewModal from '../../components/ui/PricingPreviewModal'
 import TablePagination from '../../components/ui/TablePagination'
 import { getFirstAccessibleRoute, usePermissions } from '../../utils/permissionUtils'
@@ -363,9 +365,7 @@ export default function ImportStock() {
             <div className="attio-table-card">
               <div className="attio-table-wrap">
                 {loading && (
-                  <div style={{ display: 'flex', justifyContent: 'center', padding: 40 }}>
-                    <Loader2 size={24} className="ws-chat-loader-spin" />
-                  </div>
+                  <PageLoader label="Loading import stock..." />
                 )}
                 {!loading && products.length === 0 && (
                   <div style={{ padding: 40, textAlign: 'center', color: '#9ca3af' }}>

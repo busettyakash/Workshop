@@ -15,6 +15,16 @@ router.use(requireAuth)
 
 /* Ensure bill_templates table */
 const ensureTable = async () => {
+  const checkRes = await query(`
+    SELECT COUNT(*) AS tbl
+    FROM information_schema.tables
+    WHERE table_schema = 'public' AND table_name = 'bill_templates'
+  `).catch(() => ({ rows: [] }))
+
+  if (Number(checkRes.rows[0]?.tbl) === 1) {
+    return
+  }
+
   await query(`
     CREATE TABLE IF NOT EXISTS bill_templates (
       id          SERIAL PRIMARY KEY,

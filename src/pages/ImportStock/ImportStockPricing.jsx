@@ -4,9 +4,9 @@ import Sidebar from '../../components/layout/Sidebar'
 import Topbar from '../../components/layout/Topbar'
 import { useAppDispatch, useAppSelector } from '../../redux/hooks'
 import { setActiveNav, selectSidebarOpen, addToast } from '../../redux/slices/uiSlice'
-import { Loader2 } from 'lucide-react'
 import WorkflowJourneyHeader from '../../components/ui/WorkflowJourneyHeader'
 import PriceHistoryLogTable from '../../components/ui/PriceHistoryLogTable'
+import PageLoader from '../../components/ui/PageLoader'
 import { getSingleLetter } from '../../utils/tableHelpers'
 import { getBulkUnitDetails, formatStockDisplay } from '../../utils/unitHelpers'
 import api from '../../api/client'
@@ -150,8 +150,8 @@ export default function ImportStockPricing() {
         <Sidebar />
         <div className={`ws-dash-content ${sidebarOpen ? 'sidebar-open' : 'sidebar-closed'}`}>
           <Topbar />
-          <main className="ws-dash-body" style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', minHeight: '60vh' }}>
-            <Loader2 size={32} className="ws-chat-loader-spin" style={{ color: '#2563eb' }} />
+          <main className="ws-dash-body">
+            <PageLoader label="Loading pricing view..." rows={5} />
           </main>
         </div>
       </div>
@@ -195,9 +195,7 @@ export default function ImportStockPricing() {
   const renderHistoryTable = () => {
     if (loadingHistory) {
       return (
-        <div style={{ display: 'flex', justifyContent: 'center', padding: 40 }}>
-          <Loader2 size={24} className="ws-chat-loader-spin" style={{ color: '#2563eb' }} />
-        </div>
+        <PageLoader label="Loading price history..." rows={4} />
       )
     }
     if (history.length === 0) {

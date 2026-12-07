@@ -26,6 +26,18 @@ const clearEmailsCache = async (userId) => {
 
 /* Ensure table exists */
 const ensureTable = async () => {
+  const checkRes = await query(`
+    SELECT COUNT(*) AS cols
+    FROM information_schema.columns
+    WHERE table_schema = 'public'
+      AND table_name = 'emails'
+      AND column_name IN ('attachment_name', 'attachment_data', 'to_email')
+  `).catch(() => ({ rows: [] }))
+
+  if (Number(checkRes.rows[0]?.cols) === 3) {
+    return
+  }
+
   await query(`
     CREATE TABLE IF NOT EXISTS emails (
       id               SERIAL PRIMARY KEY,

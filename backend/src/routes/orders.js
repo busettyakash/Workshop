@@ -22,6 +22,18 @@ export async function clearOrdersCache(userId) {
 let ensureOrdersSchemaPromise
 
 async function ensureOrdersSchema() {
+  const checkRes = await query(`
+    SELECT COUNT(*) AS cols
+    FROM information_schema.columns
+    WHERE table_schema = 'public'
+      AND table_name = 'quotes'
+      AND column_name IN ('order_number', 'customer_company', 'created_by_name', 'created_by_email', 'created_by_role')
+  `).catch(() => ({ rows: [] }))
+
+  if (Number(checkRes.rows[0]?.cols) === 5) {
+    return
+  }
+
   await query(`
     ALTER TABLE quotes ADD COLUMN IF NOT EXISTS order_number VARCHAR(50);
     ALTER TABLE quotes ADD COLUMN IF NOT EXISTS customer_company VARCHAR(255);

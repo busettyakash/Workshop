@@ -13,6 +13,7 @@ import '../Dashboard/Dashboard.css'
 import '../Products/Products.css'
 import TablePagination from '../../components/ui/TablePagination'
 import ConfirmModal from '../../components/ui/ConfirmModal'
+import PageLoader from '../../components/ui/PageLoader'
 import QuotePreviewModal from './QuotePreviewModal'
 import { usePermissions, getFirstAccessibleRoute } from '../../utils/permissionUtils'
 
@@ -1764,9 +1765,7 @@ export default function Quotes() {
                 <div className="attio-table-card">
                   <div className="attio-table-wrap">
                     {loading && (
-                      <div style={{ display: 'flex', justifyContent: 'center', padding: 50 }}>
-                        <Loader2 size={24} style={{ color: '#2563eb', animation: 'spin 1s linear infinite' }} />
-                      </div>
+                      <PageLoader label="Loading quotes..." />
                     )}
                     {!loading && quotes.length === 0 && (
                       <div style={{ padding: 50, textAlign: 'center', color: '#9ca3af' }}>

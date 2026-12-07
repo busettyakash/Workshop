@@ -87,6 +87,9 @@ dotenv.config();
       ALTER TABLE products ADD COLUMN IF NOT EXISTS updated_price DECIMAL(10, 2);
       ALTER TABLE products ADD COLUMN IF NOT EXISTS updated_price_date DATE DEFAULT CURRENT_DATE;
       ALTER TABLE products ADD COLUMN IF NOT EXISTS price_covers DECIMAL(10, 2);
+      ALTER TABLE products ADD COLUMN IF NOT EXISTS created_by_name VARCHAR(255);
+      ALTER TABLE products ADD COLUMN IF NOT EXISTS created_by_email VARCHAR(255);
+      ALTER TABLE products ADD COLUMN IF NOT EXISTS created_by_role VARCHAR(50);
 
       CREATE TABLE IF NOT EXISTS product_price_history (
         id SERIAL PRIMARY KEY,
@@ -148,6 +151,9 @@ dotenv.config();
       ALTER TABLE import_stock ADD COLUMN IF NOT EXISTS add_stock_qty NUMERIC;
       ALTER TABLE import_stock ADD COLUMN IF NOT EXISTS paid_amount DECIMAL(10, 2) DEFAULT 0;
       ALTER TABLE import_stock ADD COLUMN IF NOT EXISTS payment_mode VARCHAR(50);
+      ALTER TABLE import_stock ADD COLUMN IF NOT EXISTS created_by_name VARCHAR(255);
+      ALTER TABLE import_stock ADD COLUMN IF NOT EXISTS created_by_email VARCHAR(255);
+      ALTER TABLE import_stock ADD COLUMN IF NOT EXISTS created_by_role VARCHAR(50);
 
       CREATE TABLE IF NOT EXISTS people (
         id           SERIAL PRIMARY KEY,
@@ -164,6 +170,9 @@ dotenv.config();
 
       ALTER TABLE people ADD COLUMN IF NOT EXISTS company TEXT;
       ALTER TABLE people ADD COLUMN IF NOT EXISTS company_name TEXT;
+      ALTER TABLE people ADD COLUMN IF NOT EXISTS created_by_name VARCHAR(255);
+      ALTER TABLE people ADD COLUMN IF NOT EXISTS created_by_email VARCHAR(255);
+      ALTER TABLE people ADD COLUMN IF NOT EXISTS created_by_role VARCHAR(50);
 
 
       CREATE TABLE IF NOT EXISTS bills (
@@ -184,7 +193,9 @@ dotenv.config();
       ALTER TABLE bills ADD COLUMN IF NOT EXISTS user_id TEXT;
       ALTER TABLE bills ADD COLUMN IF NOT EXISTS bill_number VARCHAR(50);
       ALTER TABLE bills ADD COLUMN IF NOT EXISTS order_number VARCHAR(50);
+      ALTER TABLE bills ADD COLUMN IF NOT EXISTS created_by_name VARCHAR(255);
       ALTER TABLE bills ADD COLUMN IF NOT EXISTS created_by_email VARCHAR(255);
+      ALTER TABLE bills ADD COLUMN IF NOT EXISTS created_by_role VARCHAR(50);
 
       CREATE TABLE IF NOT EXISTS notifications (
         id SERIAL PRIMARY KEY,
@@ -261,6 +272,9 @@ dotenv.config();
       ALTER TABLE quotes ADD COLUMN IF NOT EXISTS customer_company VARCHAR(255);
       ALTER TABLE quotes ADD COLUMN IF NOT EXISTS tax_rate NUMERIC(5,2);
       ALTER TABLE quotes ADD COLUMN IF NOT EXISTS order_number VARCHAR(50);
+      ALTER TABLE quotes ADD COLUMN IF NOT EXISTS created_by_name VARCHAR(255);
+      ALTER TABLE quotes ADD COLUMN IF NOT EXISTS created_by_email VARCHAR(255);
+      ALTER TABLE quotes ADD COLUMN IF NOT EXISTS created_by_role VARCHAR(50);
       CREATE TABLE IF NOT EXISTS bill_items (
         id SERIAL PRIMARY KEY,
         bill_id INT,

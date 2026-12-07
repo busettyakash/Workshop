@@ -212,7 +212,7 @@ function SidebarWorkspaceDropdown({
 }) {
   return (
     <>
-      <div 
+      <div
         aria-hidden="true"
         style={{ position: 'fixed', inset: 0, zIndex: 9999, background: 'transparent' }}
         onClick={onClose}
@@ -1103,7 +1103,7 @@ export default function Sidebar() {
               window.dispatchEvent(new CustomEvent('ws_permissions_updated', { detail: { role, perms } }))
             }
           }
-        }).catch(() => {})
+        }).catch(() => { })
       }
     }
     const handlePermsUpdate = (e) => {
@@ -1169,14 +1169,14 @@ export default function Sidebar() {
         if (Array.isArray(cachedChats) && cachedChats.length > 0) {
           setChats(cachedChats)
         }
-      } catch {}
+      } catch { }
 
       try {
         const cachedWs = JSON.parse(sessionStorage.getItem('ws_cached_workspaces'))
         if (Array.isArray(cachedWs) && cachedWs.length > 0) {
           setWorkspaces(cachedWs)
         }
-      } catch {}
+      } catch { }
 
       // 2. Fetch latest chats in background
       api.get('/chat/sessions')
@@ -1309,11 +1309,11 @@ export default function Sidebar() {
         return next
       })
       dispatch(addToast({ message: 'Chat deleted', type: 'success' }))
-      window.dispatchEvent(new CustomEvent('ws-chats-updated', { 
-        detail: { 
+      window.dispatchEvent(new CustomEvent('ws-chats-updated', {
+        detail: {
           deletedId: chatId,
           deletedConvId: targetChat?.conversation_id
-        } 
+        }
       }))
       const searchParams = new URLSearchParams(window.location.search)
       const currentSessionParam = searchParams.get('session')
@@ -1339,7 +1339,7 @@ export default function Sidebar() {
             setChats(data)
             sessionStorage.setItem('ws_cached_chats', JSON.stringify(data))
           })
-          .catch(() => {})
+          .catch(() => { })
       }
     }
     window.addEventListener('ws-chats-updated', handleChatsUpdated)

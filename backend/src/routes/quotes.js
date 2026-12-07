@@ -63,16 +63,20 @@ async function initSchema() {
     ALTER TABLE emails ADD COLUMN IF NOT EXISTS to_email TEXT;
     CREATE INDEX IF NOT EXISTS idx_quotes_user_created ON quotes (user_id, created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_quotes_number ON quotes (quote_number);
-  `).catch(() => {})
+  `)
 }
-router.use((_req, _res, next) => {
-  if (!_initSchemaPromise) {
-    _initSchemaPromise = initSchema().catch(e => {
+router.use(async (_req, _res, next) => {
+  try {
+    _initSchemaPromise ||= initSchema().catch(e => {
       _initSchemaPromise = null
       console.warn('[Quotes Init Schema Warning]', e.message)
+      throw e
     })
+    await _initSchemaPromise
+    next()
+  } catch (err) {
+    next(err)
   }
-  next()
 })
 
 const getUserId = (req) => req.workspaceId || req.headers['x-workspace-id'] || req.user?.id || 'default-user'

@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react'
-import { 
-  Scale, Plus, Trash2, Edit2, Search, Check, X, Loader2 
+import {
+  Scale, Plus, Trash2, Edit2, Search, Check, X, Loader2
 } from 'lucide-react'
 import api from '../../api/client'
 import { useAppDispatch } from '../../redux/hooks'
@@ -14,7 +14,7 @@ export default function UomManager() {
   const [uomList, setUomList] = useState([])
   const [loading, setLoading] = useState(true)
   const [search, setSearch] = useState('')
-  
+
   // Modal state
   const [isModalOpen, setIsModalOpen] = useState(false)
   const [editingUom, setEditingUom] = useState(null)

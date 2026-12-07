@@ -60,17 +60,14 @@ async function ensureProductsSchema() {
   }
 
   await query(`
-    DO $$
-    BEGIN
-      ALTER TABLE products ADD COLUMN IF NOT EXISTS next_restock_time TEXT DEFAULT 'TBD';
-      ALTER TABLE products ADD COLUMN IF NOT EXISTS updated_price DECIMAL(10, 2);
-      ALTER TABLE products ADD COLUMN IF NOT EXISTS updated_price_date DATE DEFAULT CURRENT_DATE;
-      ALTER TABLE products ADD COLUMN IF NOT EXISTS hsn_code VARCHAR(50);
-      ALTER TABLE products ADD COLUMN IF NOT EXISTS price_covers DECIMAL(10, 2);
-      ALTER TABLE products ADD COLUMN IF NOT EXISTS created_by_name VARCHAR(255);
-      ALTER TABLE products ADD COLUMN IF NOT EXISTS created_by_email VARCHAR(255);
-      ALTER TABLE products ADD COLUMN IF NOT EXISTS created_by_role VARCHAR(50);
-    END $$;
+    ALTER TABLE products ADD COLUMN IF NOT EXISTS next_restock_time TEXT DEFAULT 'TBD';
+    ALTER TABLE products ADD COLUMN IF NOT EXISTS updated_price DECIMAL(10, 2);
+    ALTER TABLE products ADD COLUMN IF NOT EXISTS updated_price_date DATE DEFAULT CURRENT_DATE;
+    ALTER TABLE products ADD COLUMN IF NOT EXISTS hsn_code VARCHAR(50);
+    ALTER TABLE products ADD COLUMN IF NOT EXISTS price_covers DECIMAL(10, 2);
+    ALTER TABLE products ADD COLUMN IF NOT EXISTS created_by_name VARCHAR(255);
+    ALTER TABLE products ADD COLUMN IF NOT EXISTS created_by_email VARCHAR(255);
+    ALTER TABLE products ADD COLUMN IF NOT EXISTS created_by_role VARCHAR(50);
     CREATE TABLE IF NOT EXISTS product_price_history (
       id SERIAL PRIMARY KEY,
       product_id INT NOT NULL,
@@ -97,17 +94,21 @@ async function ensureProductsSchema() {
     );
     ALTER TABLE product_stock_history ADD COLUMN IF NOT EXISTS loose_kg_after NUMERIC(10, 2);
     CREATE INDEX IF NOT EXISTS idx_products_user_sku ON products (user_id, sku);
-  `).catch(() => {})
+  `)
 }
 
-router.use((_req, _res, next) => {
-  if (!ensureProductsSchemaPromise) {
-    ensureProductsSchemaPromise = ensureProductsSchema().catch((err) => {
+router.use(async (_req, _res, next) => {
+  try {
+    ensureProductsSchemaPromise ||= ensureProductsSchema().catch((err) => {
       ensureProductsSchemaPromise = null
       console.warn('[Products Schema Warning]', err.message)
+      throw err
     })
+    await ensureProductsSchemaPromise
+    next()
+  } catch (err) {
+    next(err)
   }
-  next()
 })
 
 function getIndianDateStr() {

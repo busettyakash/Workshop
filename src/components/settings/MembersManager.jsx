@@ -293,7 +293,7 @@ export default function MembersManager() {
   const [loading, setLoading] = useState(true)
   const [search, setSearch] = useState('')
   const [selectedRoleFilter, setSelectedRoleFilter] = useState('All')
-  
+
   // Full-page permissions / invite view state
   const [selectedMember, setSelectedMember] = useState(null)
   const [isInvitingNewMember, setIsInvitingNewMember] = useState(false)
@@ -345,10 +345,10 @@ export default function MembersManager() {
     setIsInvitingNewMember(false)
     const isMemberAdmin = member.isOwner || (member.role || '').toLowerCase() === 'admin' || (member.role || '').toLowerCase() === 'owner'
     const roleToSet = isMemberAdmin ? 'Admin' : (member.role || 'Member')
-    
+
     setSelectedMember(member)
     setActiveRole(roleToSet)
-    
+
     // Normalize permissions object with all default modules
     let current = member.permissions || {}
     if (typeof current === 'string') {
@@ -373,7 +373,7 @@ export default function MembersManager() {
     setActivePermissions(prev => {
       const mod = prev[moduleId] || { read: false, edit: false, delete: false }
       const nextVal = !mod[actionType]
-      
+
       const updated = {
         ...mod,
         [actionType]: nextVal
@@ -461,7 +461,7 @@ export default function MembersManager() {
         window.dispatchEvent(new CustomEvent('ws_permissions_updated', {
           detail: { role: nextRole, perms: nextPerms, memberEmail: targetMember.member_email }
         }))
-      } catch {}
+      } catch { }
     } catch (err) {
       console.error('[SAVE PERMISSIONS ERROR]', err)
       setMembers(prevMembers)
@@ -517,7 +517,7 @@ export default function MembersManager() {
   // Filtered List & Counts
   const roles = ['All', 'Admin', 'Member']
   const filteredMembers = members.filter(m => {
-    const matchSearch = 
+    const matchSearch =
       (m.member_email || '').toLowerCase().includes(search.toLowerCase()) ||
       (m.role || '').toLowerCase().includes(search.toLowerCase())
     const matchRole = selectedRoleFilter === 'All' || (m.role || 'Member') === selectedRoleFilter

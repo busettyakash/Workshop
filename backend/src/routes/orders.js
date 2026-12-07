@@ -13,7 +13,7 @@ router.use(requireAuth)
 export async function clearOrdersCache(userId) {
   try {
     clearMemoryCachePrefix(`orders:${userId}:`)
-    await deleteCachedPattern(redis, `orders:${userId}:*`).catch(() => {})
+    await deleteCachedPattern(redis, `orders:${userId}:*`).catch(() => { })
   } catch (_e) {
     // Intentionally ignored: cache invalidation failure should not throw
   }
@@ -22,7 +22,13 @@ export async function clearOrdersCache(userId) {
 let ensureOrdersSchemaPromise
 
 async function ensureOrdersSchema() {
-  await query(`ALTER TABLE quotes ADD COLUMN IF NOT EXISTS order_number VARCHAR(50)`).catch(() => { })
+  await query(`
+    ALTER TABLE quotes ADD COLUMN IF NOT EXISTS order_number VARCHAR(50);
+    ALTER TABLE quotes ADD COLUMN IF NOT EXISTS customer_company VARCHAR(255);
+    ALTER TABLE quotes ADD COLUMN IF NOT EXISTS created_by_name VARCHAR(255);
+    ALTER TABLE quotes ADD COLUMN IF NOT EXISTS created_by_email VARCHAR(255);
+    ALTER TABLE quotes ADD COLUMN IF NOT EXISTS created_by_role VARCHAR(50);
+  `)
 }
 
 router.use(async (_req, _res, next) => {

@@ -80,17 +80,21 @@ async function ensureBillingSchema() {
     CREATE INDEX IF NOT EXISTS idx_bills_user_id_created_at ON bills (user_id, created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_bill_items_bill_id ON bill_items (bill_id);
     CREATE INDEX IF NOT EXISTS idx_products_user_id_name ON products (user_id, name);
-  `).catch(() => {})
+  `)
 }
 
-router.use((_req, _res, next) => {
-  if (!ensureBillingSchemaPromise) {
-    ensureBillingSchemaPromise = ensureBillingSchema().catch((err) => {
+router.use(async (_req, _res, next) => {
+  try {
+    ensureBillingSchemaPromise ||= ensureBillingSchema().catch((err) => {
       ensureBillingSchemaPromise = null
       console.warn('[Billing Schema Warning]', err.message)
+      throw err
     })
+    await ensureBillingSchemaPromise
+    next()
+  } catch (err) {
+    next(err)
   }
-  next()
 })
 
 import { parsePaginationParams, encodeCursor } from '../utils/pagination.js'

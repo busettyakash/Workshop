@@ -81,7 +81,7 @@ async function ensureImportStockSchema() {
     DROP POLICY IF EXISTS import_stock_payments_user_policy ON public.import_stock_payments;
     DROP POLICY IF EXISTS user_isolation_policy ON public.import_stock_payments;
     CREATE POLICY user_isolation_policy ON public.import_stock_payments FOR ALL USING ((user_id = current_setting('app.current_user_id'::text, true)) OR (current_setting('app.bypass_rls'::text, true) = 'on'::text));
-  `).catch(() => {})
+  `)
 }
 
 async function syncImportStockFinancials(importStockId, userId) {
@@ -137,14 +137,18 @@ async function syncImportStockFinancials(importStockId, userId) {
   }
 }
 
-router.use((_req, _res, next) => {
-  if (!ensureImportStockSchemaPromise) {
-    ensureImportStockSchemaPromise = ensureImportStockSchema().catch((err) => {
+router.use(async (_req, _res, next) => {
+  try {
+    ensureImportStockSchemaPromise ||= ensureImportStockSchema().catch((err) => {
       ensureImportStockSchemaPromise = null
       console.warn('[ImportStock Schema Warning]', err.message)
+      throw err
     })
+    await ensureImportStockSchemaPromise
+    next()
+  } catch (err) {
+    next(err)
   }
-  next()
 })
 
 function getIndianDateStr() {

@@ -30,18 +30,22 @@ const ensureTable = async () => {
     ALTER TABLE people ADD COLUMN IF NOT EXISTS created_by_name VARCHAR(255);
     ALTER TABLE people ADD COLUMN IF NOT EXISTS created_by_email VARCHAR(255);
     ALTER TABLE people ADD COLUMN IF NOT EXISTS created_by_role VARCHAR(50);
-  `).catch(() => {})
+  `)
 }
 
 let ensureTablePromise
-router.use((_req, _res, next) => {
-  if (!ensureTablePromise) {
-    ensureTablePromise = ensureTable().catch((err) => {
+router.use(async (_req, _res, next) => {
+  try {
+    ensureTablePromise ||= ensureTable().catch((err) => {
       ensureTablePromise = null
       console.warn('[People Table Warning]', err.message)
+      throw err
     })
+    await ensureTablePromise
+    next()
+  } catch (err) {
+    next(err)
   }
-  next()
 })
 
 export async function clearPeopleCache(userId) {

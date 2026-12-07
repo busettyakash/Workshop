@@ -25,10 +25,6 @@ jobs:
         with:
           ref: ${{ inputs.checkout-ref || github.ref }}
           fetch-depth: 0 # Full history required for SonarCloud analysis
-      - name: Check SONAR_TOKEN presence
-        run: '[ -n "$SONAR_TOKEN" ] && echo "token set" || echo "token EMPTY"'
-        env:
-          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN || vars.SONAR_TOKEN }}
       - name: SonarCloud Scan
         uses: SonarSource/sonarcloud-github-action@v3.1.0
         with:
@@ -36,7 +32,7 @@ jobs:
             -Dsonar.scanner.skipJreProvisioning=true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN || vars.SONAR_TOKEN }}
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
 
   backend-checks:
     runs-on: ubuntu-latest

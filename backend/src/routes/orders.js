@@ -150,7 +150,7 @@ router.get('/', async (req, res) => {
       : null
 
     const result = { data: rows, total, page, limit, totalPages, hasNextPage, nextCursor }
-    if (cacheKey) setCached(redis, cacheKey, result, 30)
+    if (cacheKey) void setCached(redis, cacheKey, result, 30)
     return res.json(result)
   } catch (err) {
     return res.status(500).json({ error: err.message })
@@ -176,7 +176,7 @@ router.get('/summary', async (req, res) => {
       [userId]
     )
 
-    if (cacheKey) setCached(redis, cacheKey, rows, 30)
+    if (cacheKey) void setCached(redis, cacheKey, rows, 30)
     res.json(rows)
   } catch (err) {
     console.error('[Orders Summary Error]', err)
@@ -199,7 +199,7 @@ router.get('/:id', async (req, res) => {
     const { rows } = await query(ordersUnion(`WHERE ${conditions.join(' AND ')}`), params)
     if (!rows.length) return res.status(404).json({ error: 'Order not found' })
 
-    setCached(redis, cacheKey, rows[0], 60)
+    void setCached(redis, cacheKey, rows[0], 60)
     res.json(rows[0])
   } catch (err) {
     console.error('[Order GET Error]', err)

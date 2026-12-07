@@ -185,7 +185,7 @@ router.get('/', async (req, res) => {
       params
     )
     const resultPayload = { data: rows, total: rows.length }
-    if (cacheKey) setCached(redis, cacheKey, resultPayload, 30)
+    if (cacheKey) void setCached(redis, cacheKey, resultPayload, 30)
     res.json(resultPayload)
   } catch (err) {
     res.status(500).json({ error: err.message })
@@ -241,7 +241,7 @@ router.get('/:id', async (req, res) => {
       [req.params.id, userId]
     )
     if (!rows.length) return res.status(404).json({ error: 'Email not found' })
-    setCached(redis, cacheKey, rows[0], 60)
+    void setCached(redis, cacheKey, rows[0], 60)
     res.json(rows[0])
   } catch (err) {
     res.status(500).json({ error: err.message })

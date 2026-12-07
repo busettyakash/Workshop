@@ -34,7 +34,7 @@ router.get('/sales', async (req, res) => {
        GROUP BY (created_at AT TIME ZONE ${TZ})::date ORDER BY date ASC`,
       params
     )
-    if (cacheKey) setCached(redis, cacheKey, rows, 60)
+    if (cacheKey) void setCached(redis, cacheKey, rows, 60)
     res.json(rows)
   } catch (err) {
     res.status(500).json({ error: err.message })
@@ -63,7 +63,7 @@ router.get('/dashboard', async (req, res) => {
       unpaid_count: Number.parseInt(unpaid.rows[0].count),
       unpaid_amount: Number.parseFloat(unpaid.rows[0].amount),
     }
-    setCached(redis, cacheKey, payload, 60)
+    void setCached(redis, cacheKey, payload, 60)
     res.json(payload)
   } catch (err) {
     res.status(500).json({ error: err.message })
@@ -88,7 +88,7 @@ router.get('/top-products', async (req, res) => {
        GROUP BY p.id, p.name, p.category, p.unit ORDER BY revenue DESC LIMIT 15`,
       [userId]
     )
-    setCached(redis, cacheKey, rows, 120)
+    void setCached(redis, cacheKey, rows, 120)
     res.json(rows)
   } catch (err) {
     res.status(500).json({ error: err.message })
@@ -115,7 +115,7 @@ router.get('/top-customers', async (req, res) => {
        ORDER BY total_spent DESC LIMIT 15`,
       [userId]
     )
-    setCached(redis, cacheKey, rows, 120)
+    void setCached(redis, cacheKey, rows, 120)
     res.json(rows)
   } catch (err) {
     res.status(500).json({ error: err.message })
@@ -283,7 +283,7 @@ async function getDistinctCategories(userId) {
   }))
 
   const result = { cats, categoryColors, series }
-  setCached(redis, catCacheKey, result, 300)
+  void setCached(redis, catCacheKey, result, 300)
   return result
 }
 
@@ -543,7 +543,7 @@ router.get('/business-metrics', async (req, res) => {
     const tooltipData = computeTooltipData(timeConfig.buckets, barData, series)
     const result = { series, barData, donutData, tooltipData }
 
-    setCached(redis, cacheKey, result, 120)
+    void setCached(redis, cacheKey, result, 120)
     res.json(result)
   } catch (err) {
     console.error('[BUSINESS METRICS ERROR]', err)
@@ -837,7 +837,7 @@ router.get('/category-breakdown', async (req, res) => {
       totalProductsCount: allCategoryProducts.length
     }
 
-    setCached(redis, cacheKey, result, 120)
+    void setCached(redis, cacheKey, result, 120)
     res.json(result)
   } catch (err) {
     console.error('[CATEGORY BREAKDOWN ERROR]', err)

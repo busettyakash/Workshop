@@ -79,7 +79,7 @@ const getUserId = (req) => req.workspaceId || req.headers['x-workspace-id'] || r
 
 export async function clearQuoteCache(userId) {
   try {
-    clearOrdersCache(userId)
+    void clearOrdersCache(userId)
     await deleteCachedPattern(redis, `quotes:${userId}:*`)
     await deleteCachedPattern(redis, `quotes:default-user:*`)
     await deleteCachedPattern(redis, `quotes:*`)
@@ -408,7 +408,7 @@ router.get('/', apiLimiter, async (req, res) => {
       totalPages: Math.ceil(total / limit) || 1
     }
 
-    if (cacheKey) setCached(redis, cacheKey, payload, 30)
+    if (cacheKey) void setCached(redis, cacheKey, payload, 30)
     res.json(payload)
   } catch (err) {
     console.error('[Quotes GET Error]', err)
@@ -727,7 +727,7 @@ async function handleQuoteAcceptedResponse(quote, generatedOrderNum) {
     const bill = billRes.rows[0]
     await insertBillItemsForConvertedQuote(bill.id, items)
     await clearBillingCache(quote.user_id)
-    clearOrdersCache(quote.user_id)
+    void clearOrdersCache(quote.user_id)
     await clearQuoteCache(quote.user_id)
 
     await decreaseProductStockForQuote(items, quote.user_id, quote.quote_number || quote.id)
@@ -966,7 +966,7 @@ router.post('/:id/convert-to-bill', apiLimiter, async (req, res) => {
     }
 
     const bill = await convertQuoteToBillRecord(quoteRes.rows[0], userId)
-    clearQuoteCache(userId)
+    void clearQuoteCache(userId)
     res.json({ message: 'Converted to bill successfully and invoice sent to customer', bill })
   } catch (err) {
     console.error('[Convert to Bill Error]', err)
@@ -1169,7 +1169,7 @@ router.post('/', apiLimiter, async (req, res) => {
       await triggerWorkflowForQuote(userId, quoteRecord, 'Accepted')
     }
 
-    clearQuoteCache(userId)
+    void clearQuoteCache(userId)
     res.status(existingQuoteRes.rows.length > 0 ? 200 : 201).json(quoteRecord)
   } catch (err) {
     console.error('[Quotes POST Error]', err)
@@ -1235,7 +1235,7 @@ router.get('/:id', apiLimiter, async (req, res, next) => {
       [id, userId]
     )
     if (!rows.length) return res.status(404).json({ error: 'Quote not found' })
-    setCached(redis, cacheKey, rows[0], 60)
+    void setCached(redis, cacheKey, rows[0], 60)
     res.json(rows[0])
   } catch (err) {
     console.error('[Quote GET :id Error]', err)
@@ -1306,7 +1306,7 @@ router.put('/:id', apiLimiter, async (req, res) => {
       await handleQuoteUpdateAccepted(updatedQuote, userId)
     }
 
-    clearQuoteCache(userId)
+    void clearQuoteCache(userId)
     res.json(updatedQuote)
   } catch (err) {
     console.error('[Quotes PUT Error]', err)
@@ -1373,7 +1373,7 @@ router.patch('/:id/status', apiLimiter, async (req, res) => {
           console.error('[Quotes PATCH Status Bill Creation Error]', err.message)
         })
         await clearBillingCache(userId)
-        clearOrdersCache(userId)
+        void clearOrdersCache(userId)
       }
     }
 
@@ -1391,7 +1391,7 @@ router.patch('/:id/status', apiLimiter, async (req, res) => {
       })
     }
 
-    clearQuoteCache(userId)
+    void clearQuoteCache(userId)
     res.json(updatedQuote)
   } catch (err) {
     console.error('[Quotes Status PATCH Error]', err)

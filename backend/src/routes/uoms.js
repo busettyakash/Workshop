@@ -50,7 +50,7 @@ router.get('/', async (req, res) => {
       'SELECT * FROM uoms WHERE user_id::text = $1 ORDER BY id ASC',
       [String(workspaceId)]
     )
-    setCached(redis, cacheKey, rows, 300)
+    void setCached(redis, cacheKey, rows, 300)
     res.json(rows)
   } catch (err) {
     console.error('[GET /api/uoms Error]', err)

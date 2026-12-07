@@ -232,7 +232,7 @@ async function fetchImportStockCursor(res, { conditions, params, limit, orderCol
     : null
 
   const responsePayload = { data: rows, limit, hasNextPage, nextCursor }
-  setCached(redis, cacheKey, responsePayload, 120)
+  void setCached(redis, cacheKey, responsePayload, 120)
   return res.json(responsePayload)
 }
 
@@ -278,7 +278,7 @@ async function fetchImportStockOffset(res, { conditions, params, limit, offset, 
     hasNextPage,
     nextCursor
   }
-  setCached(redis, cacheKey, responsePayload, 120)
+  void setCached(redis, cacheKey, responsePayload, 120)
   return res.json(responsePayload)
 }
 
@@ -377,7 +377,7 @@ router.get('/:id', async (req, res) => {
     }
 
     // Cache for 60s — invalidated on any payment or stock edit
-    setCached(redis, noteKey, responsePayload, 60)
+    void setCached(redis, noteKey, responsePayload, 60)
     res.json(responsePayload)
   } catch (err) {
     console.error('%s GET /:id ERROR', LOG_PREFIX)

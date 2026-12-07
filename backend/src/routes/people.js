@@ -126,7 +126,7 @@ router.get('/', async (req, res) => {
         : null
 
       const result = { data: rows, limit, hasNextPage, nextCursor }
-      if (cacheKey) setCached(redis, cacheKey, result, 60)
+      if (cacheKey) void setCached(redis, cacheKey, result, 60)
       res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate')
       return res.json(result)
     }
@@ -154,7 +154,7 @@ router.get('/', async (req, res) => {
     const totalPages = Math.ceil(total / limit) || 1
 
     const result = { data: rows, total, page, limit, totalPages }
-    if (cacheKey) setCached(redis, cacheKey, result, 60)
+    if (cacheKey) void setCached(redis, cacheKey, result, 60)
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate')
     return res.json(result)
   } catch (err) {

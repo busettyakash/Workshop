@@ -80,7 +80,7 @@ async function mapLocalUserId(user) {
       )
       if (profileRes.rows.length > 0 && profileRes.rows[0].user_id) {
         localUserId = profileRes.rows[0].user_id
-        setCached(redis, cacheKey, localUserId, 3600)
+        void setCached(redis, cacheKey, localUserId, 3600)
       }
     }
 
@@ -133,7 +133,7 @@ async function checkUserRevocation(email) {
       )
       userExistsFlag = userCheck.rows.length > 0 ? 'true' : 'false'
       setMemoryCache(existsCacheKey, userExistsFlag, 600)
-      setCached(redis, existsCacheKey, userExistsFlag, 600)
+      void setCached(redis, existsCacheKey, userExistsFlag, 600)
     }
 
     if (userExistsFlag === 'false') {
@@ -187,7 +187,7 @@ async function resolveWorkspaceMembership(req, res, requestedWorkspaceId, user) 
       req.workspaceId       = resolvedOwnerId
       req.memberRole        = rows[0].role || 'Member'
       req.memberPermissions = rows[0].permissions || {}
-      setCached(redis, cacheKey, {
+      void setCached(redis, cacheKey, {
         granted: true,
         resolvedOwnerId,
         role: rows[0].role || 'Member',
@@ -196,7 +196,7 @@ async function resolveWorkspaceMembership(req, res, requestedWorkspaceId, user) 
       return { granted: true, resolvedOwnerId }
     }
 
-    setCached(redis, cacheKey, { granted: false }, 60)
+    void setCached(redis, cacheKey, { granted: false }, 60)
     return { granted: false }
   } catch (err) {
     console.error('[Auth Middleware] Workspace check exception:', err.message)

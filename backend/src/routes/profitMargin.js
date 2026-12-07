@@ -157,7 +157,7 @@ router.get(['/', '/profit-margins'], async (req, res) => {
     )
 
     const processed = rows.map(computeItemProfitMargin)
-    setCached(redis, cacheKey, processed, 60)
+    void setCached(redis, cacheKey, processed, 60)
     res.json(processed)
   } catch (err) {
     res.status(500).json({ error: err.message })

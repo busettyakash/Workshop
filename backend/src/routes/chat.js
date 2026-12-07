@@ -929,7 +929,7 @@ router.get('/sessions', async (req, res) => {
        LIMIT 20`,
       [req.workspaceId]
     )
-    if (cacheKey) setCached(redis, cacheKey, rows, 60)
+    if (cacheKey) void setCached(redis, cacheKey, rows, 60)
     res.json(rows)
   } catch (err) {
     console.error('Sessions list error')
@@ -960,7 +960,7 @@ router.get('/sessions/:id', async (req, res) => {
         last_message: rows[0].last_message,
         updated_at: rows[0].updated_at
       }
-      setCached(redis, cacheKey, payload, 60)
+      void setCached(redis, cacheKey, payload, 60)
       return res.json(payload)
     }
 
@@ -984,7 +984,7 @@ router.get('/sessions/:id', async (req, res) => {
       last_message: dealRows[0].last_message,
       updated_at: dealRows[0].updated_at
     }
-    setCached(redis, cacheKey, dealPayload, 60)
+    void setCached(redis, cacheKey, dealPayload, 60)
     res.json(dealPayload)
   } catch (err) {
     console.error('Session load error')

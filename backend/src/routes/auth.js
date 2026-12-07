@@ -375,7 +375,7 @@ async function issueOtp(email, logPrefix = 'OTP', knownUserName = null) {
     await storeOtp(email, otp)
 
     // Dispatch email asynchronously so client receives an instant response (<200ms vs 7000ms+)
-    sendOtpEmail(email, otp, logPrefix, knownUserName).then((emailResult) => {
+    sendOtpEmail(email, otp, logPrefix, knownUserName).then(() => {
       console.log('[%s] OTP email dispatched successfully', logPrefix)
     }).catch((err) => {
       console.error('[%s] Background email delivery failure:', logPrefix, err.message)
@@ -893,7 +893,7 @@ router.post('/register', async (req, res) => {
     // Clear stale user ID mapping and revocation flags
     await redis.del(`user_id_map:${email.toLowerCase()}`).catch(() => {})
     await redis.del(`revoked_user:${email.toLowerCase()}`).catch(() => {})
-    deleteCached(redis, `user_exists:${email.toLowerCase()}`)
+    void deleteCached(redis, `user_exists:${email.toLowerCase()}`)
 
     // Issue JWT
     const token = signLocalJwt({ sub: userId, email, shopName: actualShopName, firstName: actualFirstName, lastName: actualLastName })
@@ -971,7 +971,7 @@ router.post('/login', async (req, res) => {
       prof = profile.rows[0] || null
       if (prof) {
         setMemoryCache(profileCacheKey, prof, 1800)
-        setCached(redis, profileCacheKey, prof, 1800)
+        void setCached(redis, profileCacheKey, prof, 1800)
       }
     }
 
@@ -993,7 +993,7 @@ router.post('/login', async (req, res) => {
         query('UPDATE shop_profiles SET password = $1 WHERE LOWER(email) = LOWER($2)', [upgradedHash, email]).catch(() => {})
         prof.password = upgradedHash
         setMemoryCache(profileCacheKey, prof, 1800)
-        setCached(redis, profileCacheKey, prof, 1800)
+        void setCached(redis, profileCacheKey, prof, 1800)
       }
       userId = userId || getLocalUserId(email)
       token = signLocalJwt({ sub: userId, email, shopName, firstName, lastName })
@@ -1088,8 +1088,8 @@ router.post('/login', async (req, res) => {
     }
 
     // ── Fire background cleanups without blocking the response ──
-    redis.del(`revoked_user:${email.toLowerCase()}`).catch(() => {})
-    deleteCached(redis, `user_exists:${email.toLowerCase()}`)
+    void redis.del(`revoked_user:${email.toLowerCase()}`).catch(() => {})
+    void deleteCached(redis, `user_exists:${email.toLowerCase()}`)
 
     // ── Resolve workspace role/permissions in parallel with no extra wait ──
     const { activeRole, activePermissions, activeWorkspaceId, activeWorkspaceName } =
@@ -1360,7 +1360,7 @@ router.get('/workspaces', apiLimiter, requireAuth, async (req, res) => {
 
     // Store in both memory (120s) and Redis (120s)
     setMemoryCache(cacheKey, workspaces, 120)
-    setCached(redis, cacheKey, workspaces, 120)
+    void setCached(redis, cacheKey, workspaces, 120)
     res.json(workspaces)
   } catch (err) {
     res.status(500).json({ error: err.message })
@@ -1430,7 +1430,7 @@ router.get('/members', apiLimiter, requireAuth, async (req, res) => {
       })
 
     membersList = membersList.concat(invitedMembers)
-    setCached(redis, cacheKey, membersList, 120)
+    void setCached(redis, cacheKey, membersList, 120)
     res.json(membersList)
   } catch (err) {
     res.status(500).json({ error: err.message })
@@ -1798,7 +1798,7 @@ router.get('/profile', apiLimiter, requireAuth, async (req, res) => {
       logoUrl:    row.logo_url   || '',
       role, permissions,
     }
-    setCached(redis, cacheKey, profilePayload, 120)
+    void setCached(redis, cacheKey, profilePayload, 120)
     res.json(profilePayload)
   } catch (err) {
     res.status(500).json({ error: err.message })
@@ -2036,7 +2036,7 @@ router.delete('/workspace', apiLimiter, requireAuth, async (req, res) => {
         } catch {}
       }
       try {
-        deleteCached(redis, `user_id_map:${userEmail}`)
+        void deleteCached(redis, `user_id_map:${userEmail}`)
         deleteMemoryCache(`workspaces:${normalizeEmail(userEmail)}`)
       } catch {}
 
@@ -2062,7 +2062,7 @@ router.delete('/workspace', apiLimiter, requireAuth, async (req, res) => {
       ).catch(() => {})
       await query('DELETE FROM auth.users WHERE LOWER(email) = LOWER($1)', [userEmail]).catch(() => {})
       await redis.set(`revoked_user:${userEmail.toLowerCase()}`, 'true', { ex: 604800 }).catch(() => {})
-      deleteCached(redis, `user_exists:${userEmail.toLowerCase()}`)
+      void deleteCached(redis, `user_exists:${userEmail.toLowerCase()}`)
     } else {
       // Member leaving an invited workspace: remove from workspace_members
       await query(

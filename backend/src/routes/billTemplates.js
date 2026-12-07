@@ -55,7 +55,7 @@ router.get('/', async (req, res) => {
       [userId]
     )
     const payload = { data: rows }
-    setCached(redis, cacheKey, payload, 300)
+    void setCached(redis, cacheKey, payload, 300)
     res.json(payload)
   } catch (err) {
     res.status(500).json({ error: err.message })
@@ -75,7 +75,7 @@ router.get('/default/active', async (req, res) => {
       [userId]
     )
     const payload = rows[0] || null
-    setCached(redis, cacheKey, payload, 300)
+    void setCached(redis, cacheKey, payload, 300)
     res.json(payload)
   } catch (err) {
     res.status(500).json({ error: err.message })
@@ -95,7 +95,7 @@ router.get('/:id', async (req, res) => {
       [req.params.id, userId]
     )
     if (!rows.length) return res.status(404).json({ error: 'Template not found' })
-    setCached(redis, cacheKey, rows[0], 300)
+    void setCached(redis, cacheKey, rows[0], 300)
     res.json(rows[0])
   } catch (err) {
     res.status(500).json({ error: err.message })

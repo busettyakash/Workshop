@@ -855,7 +855,7 @@ router.get('/', async (req, res) => {
       ).catch(() => {})
     }
 
-    if (cacheKey) setCached(redis, cacheKey, resultRows, 120)
+    if (cacheKey) void setCached(redis, cacheKey, resultRows, 120)
     res.json(resultRows)
   } catch (err) {
     res.status(500).json({ error: err.message })

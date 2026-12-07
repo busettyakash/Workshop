@@ -269,7 +269,8 @@ router.get('/', async (req, res) => {
       return await fetchProductsWithCursor(res, { conditions, params, limit, orderCol, cursor })
     }
     const result = await fetchProductsWithOffset({ conditions, params, page, limit, offset, orderCol })
-    if (cacheKey && result) setCached(redis, cacheKey, result, 30)
+
+    if (cacheKey && result) void setCached(redis, cacheKey, result, 30)
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate')
     return res.json(result)
   } catch (err) {

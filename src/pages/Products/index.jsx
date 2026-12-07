@@ -81,15 +81,15 @@ function BarcodeModal({ sku, onClose }) {
           </button>
         </div>
         <div className="ws-modal-body" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: '32px 24px' }}>
-          <canvas 
-            ref={canvasRef} 
-            style={{ 
-              maxWidth: '100%', 
-              height: 'auto', 
-              border: '1px solid var(--color-border)', 
-              borderRadius: 8, 
-              boxShadow: '0 2px 8px rgba(0,0,0,0.05)' 
-            }} 
+          <canvas
+            ref={canvasRef}
+            style={{
+              maxWidth: '100%',
+              height: 'auto',
+              border: '1px solid var(--color-border)',
+              borderRadius: 8,
+              boxShadow: '0 2px 8px rgba(0,0,0,0.05)'
+            }}
           />
           <p style={{ marginTop: 12, fontSize: '0.8rem', color: 'var(--color-text-secondary)', fontWeight: 500, marginBottom: 0 }}>
             SKU: <code className="ws-td-mono" style={{ fontSize: '0.85rem' }}>{sku}</code>
@@ -650,13 +650,13 @@ function ProductComparisonModal({ products, onClose, onRemoveProduct, onClearAll
 }
 
 export default function Products() {
-  const dispatch  = useAppDispatch()
+  const dispatch = useAppDispatch()
   const sidebarOpen = useAppSelector(selectSidebarOpen)
   const navigate = useNavigate()
 
   const { canRead, canDelete, hasModulePermission: checkModPerm } = usePermissions('products')
   const canAccessImportStock = checkModPerm ? checkModPerm('import_stock') : hasModulePermission('import_stock')
-  
+
   const [products, setProducts] = useState([])
   const [loading, setLoading] = useState(true)
   const [selectedSku, setSelectedSku] = useState(null)
@@ -712,12 +712,12 @@ export default function Products() {
     }
   }
 
-  useEffect(() => { 
+  useEffect(() => {
     if (!canRead) {
       navigate(getFirstAccessibleRoute(), { replace: true })
       return
     }
-    dispatch(setActiveNav('Products')) 
+    dispatch(setActiveNav('Products'))
     fetchProducts(page)
   }, [dispatch, page, search, sort, filterCategory, filterStatus, canRead])
 
@@ -808,7 +808,7 @@ export default function Products() {
                 </div>
 
                 {/* Sort button */}
-                <button 
+                <button
                   className="attio-btn"
                   onClick={() => {
                     setSort(prev => prev === 'name_asc' ? 'name_desc' : prev === 'name_desc' ? '' : 'name_asc');
@@ -820,12 +820,12 @@ export default function Products() {
                     fontWeight: sort ? 600 : 500
                   }}
                 >
-                  <ArrowUpDown size={13} /> 
+                  <ArrowUpDown size={13} />
                   Sort {sort === 'name_asc' ? 'A-Z' : sort === 'name_desc' ? 'Z-A' : ''}
                 </button>
 
                 {/* Filter button */}
-                <button 
+                <button
                   className="attio-btn"
                   onClick={() => setShowFilterBar(prev => !prev)}
                   style={{
@@ -877,7 +877,7 @@ export default function Products() {
                 </div>
 
                 {(filterCategory || filterStatus !== 'active') && (
-                  <button 
+                  <button
                     onClick={() => { setFilterCategory(''); setFilterStatus('active'); setPage(1); }}
                     style={{ marginLeft: 'auto', background: 'none', border: 'none', color: '#2563eb', fontSize: '0.8125rem', cursor: 'pointer', fontWeight: 500 }}
                   >
@@ -905,9 +905,9 @@ export default function Products() {
                     <thead>
                       <tr>
                         <th style={{ width: 28, textAlign: 'left', paddingLeft: 4 }}>
-                          <input 
-                            type="checkbox" 
-                            className="attio-chk" 
+                          <input
+                            type="checkbox"
+                            className="attio-chk"
                             checked={allSelectedOnPage}
                             onChange={handleToggleSelectAll}
                             title="Select all on this page"
@@ -935,9 +935,9 @@ export default function Products() {
                         return (
                           <tr key={row.id} style={{ background: isSelected ? '#f0f5ff' : undefined }}>
                             <td style={{ textAlign: 'left', paddingLeft: 4 }}>
-                              <input 
-                                type="checkbox" 
-                                className="attio-chk" 
+                              <input
+                                type="checkbox"
+                                className="attio-chk"
                                 checked={isSelected}
                                 onChange={() => handleToggleSelectRow(row)}
                                 title="Select product"
@@ -953,86 +953,86 @@ export default function Products() {
                                 </span>
                               </div>
                             </td>
-                             <td>
-                               <span style={{ color: '#1e293b', fontWeight: 600, fontSize: '0.85rem' }}>
-                                 {row.hsn_code || row.sku || '10064000'}
-                               </span>
-                             </td>
-                             <td>
-                               {(() => {
-                                 const catStyle = getCategoryTagStyle(row.category)
-                                 return (
-                                   <span className="attio-category-tag" style={{ background: catStyle.bg, color: catStyle.text, border: `1px solid ${catStyle.border}`, borderRadius: 6, padding: '3px 10px', fontSize: '0.75rem', fontWeight: 600, display: 'inline-flex', alignItems: 'center' }}>
-                                     {row.category || 'Unassigned'}
-                                   </span>
-                                 )
-                               })()}
-                              </td>
-                              <td>
-                                {(() => {
-                                  const bulkUnit = getBulkUnitDetails(row.unit)
-                                  const uomShort = (bulkUnit?.short || row.unit || 'kg').toLowerCase().replace(/s$/, '')
-                                  const pc = Number.parseFloat(row.price_covers || 0)
-                                  const bw = Number.parseFloat(row.bag_weight || 1)
-                                  const rawP = Number.parseFloat(row.price || 0)
+                            <td>
+                              <span style={{ color: '#1e293b', fontWeight: 600, fontSize: '0.85rem' }}>
+                                {row.hsn_code || row.sku || '10064000'}
+                              </span>
+                            </td>
+                            <td>
+                              {(() => {
+                                const catStyle = getCategoryTagStyle(row.category)
+                                return (
+                                  <span className="attio-category-tag" style={{ background: catStyle.bg, color: catStyle.text, border: `1px solid ${catStyle.border}`, borderRadius: 6, padding: '3px 10px', fontSize: '0.75rem', fontWeight: 600, display: 'inline-flex', alignItems: 'center' }}>
+                                    {row.category || 'Unassigned'}
+                                  </span>
+                                )
+                              })()}
+                            </td>
+                            <td>
+                              {(() => {
+                                const bulkUnit = getBulkUnitDetails(row.unit)
+                                const uomShort = (bulkUnit?.short || row.unit || 'kg').toLowerCase().replace(/s$/, '')
+                                const pc = Number.parseFloat(row.price_covers || 0)
+                                const bw = Number.parseFloat(row.bag_weight || 1)
+                                const rawP = Number.parseFloat(row.price || 0)
 
-                                  let priceVal = rawP
-                                  if (pc > 0 && bw > 0 && pc !== bw) {
-                                    priceVal = (rawP / bw) * pc
-                                  }
+                                let priceVal = rawP
+                                if (pc > 0 && bw > 0 && pc !== bw) {
+                                  priceVal = (rawP / bw) * pc
+                                }
 
-                                  let subtext = `Per ${uomShort} price`
-                                  if (pc > 0) {
-                                    subtext = `${pc} ${uomShort} price`
-                                  } else if (bw > 1) {
-                                    subtext = `${bw} ${uomShort} price`
-                                  }
+                                let subtext = `Per ${uomShort} price`
+                                if (pc > 0) {
+                                  subtext = `${pc} ${uomShort} price`
+                                } else if (bw > 1) {
+                                  subtext = `${bw} ${uomShort} price`
+                                }
 
-                                  return (
-                                    <div style={{ display: 'flex', flexDirection: 'column' }}>
-                                      <span style={{ fontWeight: 600, color: '#1e293b' }}>
-                                        ₹{priceVal.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                                      </span>
-                                      <span style={{ fontSize: '0.72rem', color: '#64748b', fontWeight: 500 }}>
-                                        {subtext}
-                                      </span>
-                                    </div>
-                                  )
-                                })()}
-                              </td>
-                              <td>
-                                {(() => {
-                                  if (!row.updated_price) return <span style={{ color: '#9ca3af' }}>—</span>
-                                  const bulkUnit = getBulkUnitDetails(row.unit)
-                                  const uomShort = (bulkUnit?.short || row.unit || 'kg').toLowerCase().replace(/s$/, '')
-                                  const pc = Number.parseFloat(row.price_covers || 0)
-                                  const bw = Number.parseFloat(row.bag_weight || 1)
-                                  const rawUP = Number.parseFloat(row.updated_price || 0)
+                                return (
+                                  <div style={{ display: 'flex', flexDirection: 'column' }}>
+                                    <span style={{ fontWeight: 600, color: '#1e293b' }}>
+                                      ₹{priceVal.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                    </span>
+                                    <span style={{ fontSize: '0.72rem', color: '#64748b', fontWeight: 500 }}>
+                                      {subtext}
+                                    </span>
+                                  </div>
+                                )
+                              })()}
+                            </td>
+                            <td>
+                              {(() => {
+                                if (!row.updated_price) return <span style={{ color: '#9ca3af' }}>—</span>
+                                const bulkUnit = getBulkUnitDetails(row.unit)
+                                const uomShort = (bulkUnit?.short || row.unit || 'kg').toLowerCase().replace(/s$/, '')
+                                const pc = Number.parseFloat(row.price_covers || 0)
+                                const bw = Number.parseFloat(row.bag_weight || 1)
+                                const rawUP = Number.parseFloat(row.updated_price || 0)
 
-                                  let updatedPriceVal = rawUP
-                                  if (pc > 0 && bw > 0 && pc !== bw) {
-                                    updatedPriceVal = (rawUP / bw) * pc
-                                  }
+                                let updatedPriceVal = rawUP
+                                if (pc > 0 && bw > 0 && pc !== bw) {
+                                  updatedPriceVal = (rawUP / bw) * pc
+                                }
 
-                                  let subtext = `Per ${uomShort} price`
-                                  if (pc > 0) {
-                                    subtext = `${pc} ${uomShort} price`
-                                  } else if (bw > 1) {
-                                    subtext = `${bw} ${uomShort} price`
-                                  }
+                                let subtext = `Per ${uomShort} price`
+                                if (pc > 0) {
+                                  subtext = `${pc} ${uomShort} price`
+                                } else if (bw > 1) {
+                                  subtext = `${bw} ${uomShort} price`
+                                }
 
-                                  return (
-                                    <div style={{ display: 'flex', flexDirection: 'column' }}>
-                                      <span style={{ fontWeight: 600, color: '#2563eb' }}>
-                                        ₹{updatedPriceVal.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                                      </span>
-                                      <span style={{ fontSize: '0.72rem', color: '#64748b', fontWeight: 500 }}>
-                                        {subtext}
-                                      </span>
-                                    </div>
-                                  )
-                                })()}
-                              </td>
+                                return (
+                                  <div style={{ display: 'flex', flexDirection: 'column' }}>
+                                    <span style={{ fontWeight: 600, color: '#2563eb' }}>
+                                      ₹{updatedPriceVal.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                    </span>
+                                    <span style={{ fontSize: '0.72rem', color: '#64748b', fontWeight: 500 }}>
+                                      {subtext}
+                                    </span>
+                                  </div>
+                                )
+                              })()}
+                            </td>
                             <td>
                               <span className={`attio-stock-badge ${getStockBadgeClass(row.stock, row.loose_kg, row.bag_weight)}`}>
                                 {formatStockDisplay(row.stock, row.bag_weight, row.unit, row.loose_kg)}
@@ -1066,7 +1066,7 @@ export default function Products() {
                                 const computedStock = (Number.parseFloat(row.stock || 0) * bwMultiplier) + Number.parseFloat(row.loose_kg || 0)
                                 if (computedStock <= 0) {
                                   return (
-                                    <select 
+                                    <select
                                       value={restock}
                                       onChange={(e) => handleUpdateRestock(row, e.target.value)}
                                       className="attio-select"
@@ -1094,7 +1094,7 @@ export default function Products() {
                             </td>
                             <td>
                               <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: 6 }}>
-                                <button 
+                                <button
                                   onClick={() => setSelectedPricing(row)}
                                   style={{
                                     background: '#eff6ff',
@@ -1115,7 +1115,7 @@ export default function Products() {
                                   <Eye size={12} /> View
                                 </button>
                                 {canDelete && (
-                                  <button 
+                                  <button
                                     onClick={() => setConfirmDelete({ isOpen: true, id: row.id, name: row.name })}
                                     style={{
                                       background: 'none', border: 'none', color: '#9ca3af',

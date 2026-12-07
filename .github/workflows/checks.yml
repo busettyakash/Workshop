@@ -26,10 +26,7 @@ jobs:
           ref: ${{ inputs.checkout-ref || github.ref }}
           fetch-depth: 0 # Full history required for SonarCloud analysis
       - name: SonarCloud Scan
-        uses: SonarSource/sonarcloud-github-action@v3.1.0
-        with:
-          args: >
-            -Dsonar.scanner.skipJreProvisioning=true
+        uses: SonarSource/sonarqube-scan-action@v7
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}

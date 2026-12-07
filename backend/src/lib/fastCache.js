@@ -103,7 +103,7 @@ export async function deleteCachedPattern(redis, pattern) {
       const delTasks = []
       for (let i = 0; i < keys.length; i += chunkSize) {
         const chunk = keys.slice(i, i + chunkSize)
-        delTasks.push(redis.del(...chunk).catch(() => {}))
+        delTasks.push(redis.del(...chunk).catch(() => { }))
       }
       await withTimeout(Promise.all(delTasks), 600)
     }
@@ -115,8 +115,11 @@ export async function deleteCachedPattern(redis, pattern) {
 // Run multiple queries on the SAME db connection to avoid repeated pool.connect + set_config overhead
 export async function queryBatch(dbQuery, queries) {
   const results = []
-  for (const { text, params } of queries) {
-    results.push(await dbQuery(text, params))
-  }
+  await queries.reduce(
+    (chain, { text, params }) => chain.then(async () => {
+      results.push(await dbQuery(text, params))
+    }),
+    Promise.resolve()
+  )
   return results
 }

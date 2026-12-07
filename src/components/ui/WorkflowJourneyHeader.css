@@ -329,7 +329,7 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  color: #ffffff;
+  color: #475569;
   transition: border-color 0.15s ease, background-color 0.15s ease;
 }
 
@@ -349,6 +349,7 @@
 .ws-wjh-node.done {
   border-color: #2563eb;
   background: #2563eb;
+  color: #ffffff;
 }
 
 .ws-wjh-step-label {

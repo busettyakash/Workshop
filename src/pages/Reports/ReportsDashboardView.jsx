@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react'
+import React, { useState, useMemo, useRef, useEffect } from 'react'
 import {
   Receipt,
   Package,
@@ -95,6 +95,25 @@ export default function ReportsDashboardView({
   const [accountFilter, setAccountFilter] = useState('All')
   const [pageSize, setPageSize] = useState(isLandingPreview ? 4 : 10)
   const [page, setPage] = useState(1)
+  const filterWrapRef = useRef(null)
+
+  useEffect(() => {
+    if (!showFilterMenu || isLandingPreview) return undefined
+    const handleOutside = (e) => {
+      if (filterWrapRef.current && !filterWrapRef.current.contains(e.target)) {
+        setShowFilterMenu(false)
+      }
+    }
+    const handleEsc = (e) => {
+      if (e.key === 'Escape') setShowFilterMenu(false)
+    }
+    document.addEventListener('mousedown', handleOutside)
+    document.addEventListener('keydown', handleEsc)
+    return () => {
+      document.removeEventListener('mousedown', handleOutside)
+      document.removeEventListener('keydown', handleEsc)
+    }
+  }, [showFilterMenu, isLandingPreview, setShowFilterMenu])
 
   const handleSwitchTab = (key) => {
     setStatusTab('All')
@@ -112,12 +131,12 @@ export default function ReportsDashboardView({
 
   const secondaryOptions = useMemo(() => {
     const rows = tableData?.rows || []
-    return ['All', ...Array.from(new Set(rows.map(r => r.secondary).filter(Boolean))).sort()]
+    return ['All', ...Array.from(new Set(rows.map(r => r.secondary).filter(Boolean))).sort((a, b) => a.localeCompare(b))]
   }, [tableData])
 
   const accountOptions = useMemo(() => {
     const rows = tableData?.rows || []
-    return ['All', ...Array.from(new Set(rows.map(r => r.account).filter(Boolean))).sort()]
+    return ['All', ...Array.from(new Set(rows.map(r => r.account).filter(Boolean))).sort((a, b) => a.localeCompare(b))]
   }, [tableData])
 
   const filteredRows = useMemo(() => {
@@ -224,7 +243,7 @@ export default function ReportsDashboardView({
           })}
 
           {!isLandingPreview && (
-            <div className="ws-rep-filter-wrap">
+            <div ref={filterWrapRef} className="ws-rep-filter-wrap">
               <button
                 type="button"
                 className={`ws-rep-mode-tab ${showFilterMenu ? 'active' : ''}`}
@@ -448,13 +467,13 @@ export default function ReportsDashboardView({
             <div className="ws-rep-chart-body">
               <div className="ws-rep-plot-area">
                 <div className="ws-rep-y-axis">
-                  {[...monthlyTicks].reverse().map((tick, idx) => (
-                    <span key={idx}>{formatAxisINR(tick)}</span>
+                  {[...monthlyTicks].reverse().map((tick) => (
+                    <span key={`monthly-tick-${tick}`}>{formatAxisINR(tick)}</span>
                   ))}
                 </div>
                 <div className="ws-rep-gridlines">
-                  {monthlyTicks.map((_, idx) => (
-                    <div key={idx} className="ws-rep-gridline" />
+                  {monthlyTicks.map((tick) => (
+                    <div key={`monthly-grid-${tick}`} className="ws-rep-gridline" />
                   ))}
                 </div>
                 <div className="ws-rep-bars-row">
@@ -526,13 +545,13 @@ export default function ReportsDashboardView({
             <div className="ws-rep-chart-body">
               <div className="ws-rep-plot-area" style={{ paddingLeft: 32 }}>
                 <div className="ws-rep-y-axis" style={{ width: 28 }}>
-                  {[...spreadTicks].reverse().map((tick, idx) => (
-                    <span key={idx}>{tick}</span>
+                  {[...spreadTicks].reverse().map((tick) => (
+                    <span key={`spread-tick-${tick}`}>{tick}</span>
                   ))}
                 </div>
                 <div className="ws-rep-gridlines" style={{ left: 32 }}>
-                  {spreadTicks.map((_, idx) => (
-                    <div key={idx} className="ws-rep-gridline" />
+                  {spreadTicks.map((tick) => (
+                    <div key={`spread-grid-${tick}`} className="ws-rep-gridline" />
                   ))}
                 </div>
                 <div className="ws-rep-bars-row">
@@ -642,11 +661,14 @@ export default function ReportsDashboardView({
                   value={accountFilter}
                   onChange={e => { setAccountFilter(e.target.value); setPage(1) }}
                 >
-                  {accountOptions.map(opt => (
-                    <option key={opt} value={opt}>
-                      {opt === 'All' ? (activeTab === 'inventory' ? 'All SKUs' : 'All customers') : opt}
-                    </option>
-                  ))}
+                  {accountOptions.map(opt => {
+                    const allLabel = activeTab === 'inventory' ? 'All SKUs' : 'All customers'
+                    return (
+                      <option key={opt} value={opt}>
+                        {opt === 'All' ? allLabel : opt}
+                      </option>
+                    )
+                  })}
                 </select>
               </div>
             )}

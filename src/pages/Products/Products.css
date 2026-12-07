@@ -348,7 +348,8 @@
   text-align: center;
 }
 
-.attio-status-active, .attio-status-inactive {
+.attio-status-active,
+.attio-status-inactive {
   background: #e0e7ff;
   color: #3730a3;
   border: 1px solid #c7d2fe;
@@ -576,7 +577,7 @@
   font-size: 0.78rem;
   font-weight: 600;
   cursor: pointer;
-  transition: all 0.15s;
+  transition: background-color 0.15s, color 0.15s, box-shadow 0.15s;
 }
 
 .crm-view-btn.active {
@@ -609,6 +610,7 @@
     opacity: 0;
     transform: translate(-50%, 15px);
   }
+
   to {
     opacity: 1;
     transform: translate(-50%, 0);
@@ -678,7 +680,8 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .bulk-floating-bar {
+  .bulk-floating-bar,
+  .product-compare-floating-bar {
     animation: none;
   }
 
@@ -686,7 +689,8 @@
   .attio-btn,
   .attio-page-btn,
   .crm-product-card,
-  .crm-stepper-btn {
+  .crm-stepper-btn,
+  .crm-view-btn {
     transition: none;
   }
 }

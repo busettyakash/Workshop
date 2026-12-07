@@ -70,9 +70,16 @@ export default function PriceHistoryLogTable({
   const rateLabelQty = pc > 0 ? pc : bw
   const showPackBreakdown = bw > 1 && pc > 0 && pc !== bw
 
+  let edgePadX = '20px'
+  if (flushEdges) {
+    edgePadX = '0'
+  } else if (compact) {
+    edgePadX = '12px'
+  }
+
   const padY = compact ? '9px' : '11px'
-  const firstPadLeft = flushEdges ? '0' : (compact ? '12px' : '20px')
-  const lastPadRight = flushEdges ? '0' : (compact ? '12px' : '20px')
+  const firstPadLeft = edgePadX
+  const lastPadRight = edgePadX
   const midPadX = compact ? '10px' : '16px'
 
   return (

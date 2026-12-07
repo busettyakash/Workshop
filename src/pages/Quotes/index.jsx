@@ -316,7 +316,7 @@ function FullPageQuoteStepper({ quote, onBack, onSaved }) {
       .then(res => {
         let raw = res.data
         if (typeof raw === 'string') {
-          try { raw = JSON.parse(raw.startsWith('local:') ? raw.slice(6) : raw) } catch {}
+          try { raw = JSON.parse(raw.startsWith('local:') ? raw.slice(6) : raw) } catch { }
         }
         let prods = []
         if (Array.isArray(raw)) {
@@ -599,7 +599,8 @@ function FullPageQuoteStepper({ quote, onBack, onSaved }) {
   }
 
   const isQuoteSentOrAccepted = formData.status === 'Sent' || formData.status === 'Accepted'
-  const quoteSaveLabel = submitting ? 'Saving…' : (isEdit ? 'Save Changes' : 'Save Draft')
+  const draftOrEditLabel = isEdit ? 'Save Changes' : 'Save Draft'
+  const quoteSaveLabel = submitting ? 'Saving…' : draftOrEditLabel
   const todayFormatted = new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
 
   return (
@@ -1537,7 +1538,8 @@ export default function Quotes() {
     fetchRequestRef.current = requestId
     if (!isBackground) setLoading(true)
     try {
-      const res = await api.get(`/quotes?page=${currentPage}&limit=${limit}&search=${encodeURIComponent(search)}&status=${filterStatus}${isBackground ? `&_t=${Date.now()}` : ''}`)
+      const cacheBuster = isBackground ? `&_t=${Date.now()}` : ''
+      const res = await api.get(`/quotes?page=${currentPage}&limit=${limit}&search=${encodeURIComponent(search)}&status=${filterStatus}${cacheBuster}`)
       if (requestId !== fetchRequestRef.current) return
       setQuotes(res.data?.data || [])
       setTotal(res.data?.total || 0)
@@ -1776,9 +1778,9 @@ export default function Quotes() {
                         <thead>
                           <tr>
                             <th style={{ width: 28, textAlign: 'left', paddingLeft: 4 }}>
-                              <input 
-                                type="checkbox" 
-                                className="attio-chk" 
+                              <input
+                                type="checkbox"
+                                className="attio-chk"
                                 checked={allSelectedOnPage}
                                 onChange={handleToggleSelectAll}
                                 title="Select all on this page"
@@ -1807,9 +1809,9 @@ export default function Quotes() {
                             return (
                               <tr key={row.id} style={{ background: isSelected ? '#f0f5ff' : undefined }}>
                                 <td style={{ textAlign: 'left', paddingLeft: 4 }}>
-                                  <input 
-                                    type="checkbox" 
-                                    className="attio-chk" 
+                                  <input
+                                    type="checkbox"
+                                    className="attio-chk"
                                     checked={isSelected}
                                     onChange={() => handleToggleSelectRow(row)}
                                     title="Select quote"

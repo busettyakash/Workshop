@@ -143,7 +143,7 @@ export default function WorkflowJourneyHeader({
                       type="button"
                       className={`ws-wjh-step-btn ${stateClass}`}
                       disabled={!m.stepNumber}
-                      onClick={() => m.stepNumber && onStepSelect && onStepSelect(m.stepNumber)}
+                      onClick={() => { if (m.stepNumber) onStepSelect?.(m.stepNumber) }}
                     >
                       <div className="ws-wjh-step-node-row">
                         {!isFirst && <span className={`ws-wjh-line-left ${leftDone ? 'done' : ''}`} />}

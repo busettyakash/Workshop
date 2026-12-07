@@ -64,6 +64,17 @@ const app = express()
 app.disable('x-powered-by')
 const PORT = process.env.PORT || 5000
 
+app.use((_req, res, next) => {
+  if (process.env.NODE_ENV === 'production' || process.env.VERCEL) {
+    res.setHeader('Strict-Transport-Security', 'max-age=63072000; includeSubDomains; preload')
+  }
+  res.setHeader('X-Frame-Options', 'SAMEORIGIN')
+  res.setHeader('X-Content-Type-Options', 'nosniff')
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin')
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()')
+  next()
+})
+
 function sanitizeLogInput(input) {
   return typeof input === 'string' ? input.replace(/[\r\n]/g, '') : String(input || '').replace(/[\r\n]/g, '')
 }

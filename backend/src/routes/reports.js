@@ -1519,7 +1519,7 @@ router.get('/overview', async (req, res) => {
       dayFilter,
       periodLabels: {
         start: timeConfig.buckets[0]?.label || '',
-        end: timeConfig.buckets[timeConfig.buckets.length - 1]?.label || ''
+        end: timeConfig.buckets.at(-1)?.label || ''
       },
       ...payload
     }

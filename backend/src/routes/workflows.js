@@ -234,10 +234,10 @@ async function executeMultiContactAction(currentAction, run, companyName, logKey
       if (res?.data?.id) {
         sentCount++
         const logLine = `Email sent ✅ to ${recipientName} <${r.email}>`
-        await redis.rpush(logKey, JSON.stringify({ time: new Date().toISOString(), step, text: logLine })).catch(() => {})
+        await redis.rpush(logKey, JSON.stringify({ time: new Date().toISOString(), step, text: logLine })).catch(() => { })
       } else {
         const errLine = `Email delivery failed ❌ to ${recipientName} <${r.email}>: ${res?.error?.message || 'Unknown SMTP error'}`
-        await redis.rpush(logKey, JSON.stringify({ time: new Date().toISOString(), step, text: errLine })).catch(() => {})
+        await redis.rpush(logKey, JSON.stringify({ time: new Date().toISOString(), step, text: errLine })).catch(() => { })
       }
     })
   )
@@ -267,7 +267,7 @@ async function executeCustomerInvoiceEmailAction(currentAction, run, companyName
     console.log(`[Workflow Email] ⏸️ Duplicate order confirmation email prevented for order #${orderNum}. Already sent.`)
     return `Send Email: Delivered official Tax Invoice PDF & Order confirmation guidelines to ${companyName}.`
   }
-  await redis.set(dedupKey, '1', { ex: 300 }).catch(() => {})
+  await redis.set(dedupKey, '1', { ex: 300 }).catch(() => { })
 
   const catalogMap = await getProductHsnMap().catch(() => ({}))
   const enrichedBillItems = enrichItemsWithCache(billItems || [], catalogMap)
@@ -331,10 +331,10 @@ async function executeCustomerInvoiceEmailAction(currentAction, run, companyName
 
   if (res?.data?.id || !res?.error) {
     const logLine = `Email sent ✅ to ${customerName} <${customerEmail}>`
-    await redis.rpush(logKey, JSON.stringify({ time: new Date().toISOString(), step, text: logLine })).catch(() => {})
+    await redis.rpush(logKey, JSON.stringify({ time: new Date().toISOString(), step, text: logLine })).catch(() => { })
   } else {
     const errLine = `Email delivery failed ❌ to ${customerName} <${customerEmail}>: ${res?.error?.message || 'SMTP error'}`
-    await redis.rpush(logKey, JSON.stringify({ time: new Date().toISOString(), step, text: errLine })).catch(() => {})
+    await redis.rpush(logKey, JSON.stringify({ time: new Date().toISOString(), step, text: errLine })).catch(() => { })
   }
 
   return `Send Email: Delivered official Tax Invoice PDF & Order confirmation guidelines to ${companyName}.`
@@ -368,7 +368,7 @@ async function executeCustomerDeclineEmailAction(currentAction, run, companyName
     console.log(`[Workflow Email] ⏸️ Duplicate decline email prevented for quote #${quoteId}. Already sent.`)
     return `Send Email: Dispatched polite quotation decline follow-up & revision options email to ${companyName}.`
   }
-  await redis.set(dedupKey, '1', { ex: 300 }).catch(() => {})
+  await redis.set(dedupKey, '1', { ex: 300 }).catch(() => { })
 
   const declineHtml = getQuoteDeclinedTemplate({
     quote: quote || { quote_number: 'QT-Declined', customer_name: customerName },
@@ -385,7 +385,7 @@ async function executeCustomerDeclineEmailAction(currentAction, run, companyName
 
   if (res?.data?.id || !res?.error) {
     const logLine = `Email sent ✅ to ${customerName} <${customerEmail}>`
-    await redis.rpush(logKey, JSON.stringify({ time: new Date().toISOString(), step, text: logLine })).catch(() => {})
+    await redis.rpush(logKey, JSON.stringify({ time: new Date().toISOString(), step, text: logLine })).catch(() => { })
   }
 
   return `Send Email: Dispatched polite quotation decline follow-up & revision options email to ${companyName}.`
@@ -411,7 +411,7 @@ async function executeBillingAction(currentAction, run, companyName, _logKey, _s
       if (Array.isArray(quote?.line_items)) {
         rawItems = quote.line_items
       } else if (typeof quote?.line_items === 'string') {
-        try { rawItems = JSON.parse(quote.line_items) } catch {}
+        try { rawItems = JSON.parse(quote.line_items) } catch { }
       }
       await query(
         `INSERT INTO bills (bill_number, order_number, items, amount, status, due_date, notes, user_id, created_at)
@@ -435,7 +435,7 @@ async function executeBillingAction(currentAction, run, companyName, _logKey, _s
         deleteCachedPattern(redis, `billing:daily-stats:${targetUserId}:*`),
         deleteCachedPattern(redis, `orders:${targetUserId}:*`),
         deleteCachedPattern(redis, 'reports:*')
-      ]).catch(() => {})
+      ]).catch(() => { })
     }
 
     return `Generate Bill: Auto-generated Tax Invoice (${invNum}) and created order in Unpaid Bills for '${companyName}'.`
@@ -471,14 +471,14 @@ async function finalizeWorkflowRun(run, step, branchSteps, logKey) {
     time: new Date().toISOString(),
     step: step + 1,
     text: `Workflow completed: All ${branchSteps.length + 1} steps finished successfully. (duration: ${durationStr})`
-  })).catch(() => {})
+  })).catch(() => { })
 
   await query(
     `UPDATE workflow_runs SET current_step = $1, status = 'Completed', duration = $2 WHERE id = $3`,
     [step, durationStr, run.id]
   )
   if (run.user_id) {
-    await redis.del(`workflows:list:${run.user_id}`).catch(() => {})
+    await redis.del(`workflows:list:${run.user_id}`).catch(() => { })
     deleteMemoryCache(`workflows:list:${run.user_id}`)
   }
 
@@ -545,202 +545,205 @@ export async function executeWorkflowPipeline({ runId, startStep = 1, branch = '
 
   // STEPS 2 through branchSteps.length + 1
   const startActionIdx = Math.max(0, startStep - 2)
-  for (let idx = startActionIdx; idx < branchSteps.length; idx++) {
-    const stepNum = idx + 2
-    const currentAction = branchSteps[idx]
+    async function runWorkflowStepAt(idx) {
+      if (idx >= branchSteps.length) return
+      const stepNum = idx + 2
+      const currentAction = branchSteps[idx]
 
-    try {
-      const logText = await resolveStepActionLogText(currentAction, run, companyName, logKey, stepNum, isDeclinedBranch, sharedContext)
-      await redis.rpush(logKey, JSON.stringify({
-        time: new Date().toISOString(),
-        step: stepNum,
-        text: logText
-      })).catch(err => console.error('[REDIS LOG ERROR]', err.message))
+      try {
+        const logText = await resolveStepActionLogText(currentAction, run, companyName, logKey, stepNum, isDeclinedBranch, sharedContext)
+        await redis.rpush(logKey, JSON.stringify({
+          time: new Date().toISOString(),
+          step: stepNum,
+          text: logText
+        })).catch(err => console.error('[REDIS LOG ERROR]', err.message))
 
-      await query(
-        `UPDATE workflow_runs SET current_step = $1, status = 'Executing' WHERE id = $2`,
-        [stepNum, run.id]
-      )
-    } catch (stepErr) {
-      console.error(`[WORKFLOW STEP ${stepNum} ERROR]`, stepErr.message)
-      await redis.rpush(logKey, JSON.stringify({
-        time: new Date().toISOString(),
-        step: stepNum,
-        text: `Execution notice on step ${stepNum}: ${stepErr.message}`
-      })).catch(() => {})
+        await query(
+          `UPDATE workflow_runs SET current_step = $1, status = 'Executing' WHERE id = $2`,
+          [stepNum, run.id]
+        )
+      } catch (stepErr) {
+        console.error(`[WORKFLOW STEP ${stepNum} ERROR]`, stepErr.message)
+        await redis.rpush(logKey, JSON.stringify({
+          time: new Date().toISOString(),
+          step: stepNum,
+          text: `Execution notice on step ${stepNum}: ${stepErr.message}`
+        })).catch(() => { })
+      }
+      await runWorkflowStepAt(idx + 1)
     }
+    await runWorkflowStepAt(startActionIdx)
+
+    // Finalize workflow run
+    return finalizeWorkflowRun(run, branchSteps.length + 1, branchSteps, logKey)
   }
 
-  // Finalize workflow run
-  return finalizeWorkflowRun(run, branchSteps.length + 1, branchSteps, logKey)
-}
-
-/**
- * Execute a single step or start pipeline (backwards-compatible wrapper).
- */
-export async function executeWorkflowStep(payload) {
-  return executeWorkflowPipeline({
-    runId: payload.runId,
-    startStep: Number(payload.step) || 1,
-    branch: payload.branch || 'accepted'
-  })
-}
-
-// Register local execution fallback for offline development
-setLocalStepRunner(executeWorkflowPipeline)
-
-/* ─────────────────────────────────────────────────────────────
-   QStash Webhook Receiver Endpoint (Secured by Signature Verification)
-   Must be declared BEFORE router.use(requireAuth) because QStash calls
-   this endpoint directly with an HMAC/JWT signature header instead of JWT auth.
-───────────────────────────────────────────────────────────── */
-router.post('/qstash-callback', apiLimiter, verifyQStashSignature, async (req, res) => {
-  const payload = req.body || {}
-  const runId = payload.runId
-  const step = Number(payload.step) || 1
-
-  console.log('[QSTASH WEBHOOK] Received callback for workflow execution')
-
-  try {
-    const result = await executeWorkflowPipeline({
-      runId,
-      startStep: step,
+  /**
+   * Execute a single step or start pipeline (backwards-compatible wrapper).
+   */
+  export async function executeWorkflowStep(payload) {
+    return executeWorkflowPipeline({
+      runId: payload.runId,
+      startStep: Number(payload.step) || 1,
       branch: payload.branch || 'accepted'
     })
-    if (result.error) {
-      return res.status(400).json(result)
-    }
-    return res.status(200).json(result)
-  } catch (err) {
-    console.error('[QSTASH WEBHOOK ERROR] Processing failed for workflow execution:', err.message)
-    return res.status(500).json({
-      error: 'Step Execution Error',
-      message: err.message
-    })
   }
-})
 
-/* ─────────────────────────────────────────────────────────────
-   Authenticated Workflow Management Routes (Protected by requireAuth)
-───────────────────────────────────────────────────────────── */
-router.use(apiLimiter)
-router.use(requireAuth)
+  // Register local execution fallback for offline development
+  setLocalStepRunner(executeWorkflowPipeline)
 
-async function healStalledRuns() {
-  try {
-    const { rows } = await query(
-      `SELECT r.id, r.created_at, r.current_step
+  /* ─────────────────────────────────────────────────────────────
+     QStash Webhook Receiver Endpoint (Secured by Signature Verification)
+     Must be declared BEFORE router.use(requireAuth) because QStash calls
+     this endpoint directly with an HMAC/JWT signature header instead of JWT auth.
+  ───────────────────────────────────────────────────────────── */
+  router.post('/qstash-callback', apiLimiter, verifyQStashSignature, async (req, res) => {
+    const payload = req.body || {}
+    const runId = payload.runId
+    const step = Number(payload.step) || 1
+
+    console.log('[QSTASH WEBHOOK] Received callback for workflow execution')
+
+    try {
+      const result = await executeWorkflowPipeline({
+        runId,
+        startStep: step,
+        branch: payload.branch || 'accepted'
+      })
+      if (result.error) {
+        return res.status(400).json(result)
+      }
+      return res.status(200).json(result)
+    } catch (err) {
+      console.error('[QSTASH WEBHOOK ERROR] Processing failed for workflow execution:', err.message)
+      return res.status(500).json({
+        error: 'Step Execution Error',
+        message: err.message
+      })
+    }
+  })
+
+  /* ─────────────────────────────────────────────────────────────
+     Authenticated Workflow Management Routes (Protected by requireAuth)
+  ───────────────────────────────────────────────────────────── */
+  router.use(apiLimiter)
+  router.use(requireAuth)
+
+  async function healStalledRuns() {
+    try {
+      const { rows } = await query(
+        `SELECT r.id, r.created_at, r.current_step
        FROM workflow_runs r
        WHERE r.status = 'Executing' AND r.created_at < NOW() - INTERVAL '5 minutes'`
-    )
-    if (!rows.length) return
+      )
+      if (!rows.length) return
 
-    const ids = []
-    const durations = []
-    for (const run of rows) {
-      console.log(`[WORKFLOW HEALER] Finalizing timed-out stalled run #${run.id} (step: ${run.current_step})...`)
-      const rawElapsedSecs = Math.round((Date.now() - new Date(run.created_at).getTime()) / 1000)
-      ids.push(run.id)
-      durations.push(rawElapsedSecs > 60 ? '4s' : formatWorkflowDuration(run.created_at))
-    }
+      const ids = []
+      const durations = []
+      for (const run of rows) {
+        console.log(`[WORKFLOW HEALER] Finalizing timed-out stalled run #${run.id} (step: ${run.current_step})...`)
+        const rawElapsedSecs = Math.round((Date.now() - new Date(run.created_at).getTime()) / 1000)
+        ids.push(run.id)
+        durations.push(rawElapsedSecs > 60 ? '4s' : formatWorkflowDuration(run.created_at))
+      }
 
-    await query(
-      `UPDATE workflow_runs AS wr
+      await query(
+        `UPDATE workflow_runs AS wr
        SET status = 'Completed', duration = v.duration
        FROM (SELECT UNNEST($1::int[]) AS id, UNNEST($2::text[]) AS duration) AS v
        WHERE wr.id = v.id`,
-      [ids, durations]
-    )
-  } catch (err) {
-    console.error('[WORKFLOW HEALER ERROR]', err.message)
+        [ids, durations]
+      )
+    } catch (err) {
+      console.error('[WORKFLOW HEALER ERROR]', err.message)
+    }
   }
-}
 
-/* GET /api/workflows/all-runs — All recent workflow execution runs */
-router.get('/all-runs', async (req, res) => {
-  res.set('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate')
-  try {
-    await healStalledRuns()
-    const { rows } = await query(
-      `SELECT r.*, w.name as workflow_name 
+  /* GET /api/workflows/all-runs — All recent workflow execution runs */
+  router.get('/all-runs', async (req, res) => {
+    res.set('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate')
+    try {
+      await healStalledRuns()
+      const { rows } = await query(
+        `SELECT r.*, w.name as workflow_name 
        FROM workflow_runs r
        LEFT JOIN workflows w ON r.workflow_id = w.id
        WHERE (r.user_id::text = $1::text OR w.user_id::text = $1::text)
        ORDER BY r.created_at DESC LIMIT 100`,
-      [req.workspaceId]
-    )
-    res.json(rows)
-  } catch (err) {
-    res.status(500).json({ error: err.message })
+        [req.workspaceId]
+      )
+      res.json(rows)
+    } catch (err) {
+      res.status(500).json({ error: err.message })
+    }
+  })
+
+  // is_starred migration runs at server startup via init-db.js
+
+  export const DEFAULT_WORKFLOW_TEMPLATE = {
+    trigger: {
+      id: 'trigger',
+      title: 'When Quote updated',
+      desc: 'Event on Quote created or changed',
+      tag: 'Quotes',
+      entity: 'Quotes & Orders',
+      event: 'Record updated / created'
+    },
+    switch: {
+      id: 'switch',
+      title: 'Switch',
+      desc: 'Route if Quote is Accepted or Draft',
+      tag: 'Condition'
+    },
+    acceptedSteps: [
+      {
+        id: 'step-inventory',
+        title: 'Inventory Deduction',
+        tag: 'Inventory',
+        desc: 'Decreases stock & records stock history log',
+        iconType: 'layers',
+        themeColor: '#10b981',
+        tagBg: '#ecfdf5',
+        tagColor: '#059669'
+      },
+      {
+        id: 'step-bill',
+        title: 'Auto-generate Bill',
+        tag: 'Billing',
+        desc: 'Generates Tax Invoice #INV-... & Order in Unpaid Bills',
+        iconType: 'file-text',
+        themeColor: '#3b82f6',
+        tagBg: '#eff6ff',
+        tagColor: '#2563eb'
+      },
+      {
+        id: 'step-email',
+        title: 'Send Invoice Email',
+        tag: 'Email',
+        desc: 'Emails official PDF invoice & barcode guidelines',
+        iconType: 'send',
+        themeColor: '#ec4899',
+        tagBg: '#fdf2f8',
+        tagColor: '#db2777'
+      }
+    ],
+    declinedSteps: [
+      {
+        id: 'step-log',
+        title: 'Log Quote Record',
+        tag: 'Records',
+        desc: 'Update quote status in database (no bill issued)',
+        iconType: 'file-text',
+        themeColor: '#64748b',
+        tagBg: '#f1f5f9',
+        tagColor: '#475569'
+      }
+    ]
   }
-})
 
-// is_starred migration runs at server startup via init-db.js
-
-export const DEFAULT_WORKFLOW_TEMPLATE = {
-  trigger: {
-    id: 'trigger',
-    title: 'When Quote updated',
-    desc: 'Event on Quote created or changed',
-    tag: 'Quotes',
-    entity: 'Quotes & Orders',
-    event: 'Record updated / created'
-  },
-  switch: {
-    id: 'switch',
-    title: 'Switch',
-    desc: 'Route if Quote is Accepted or Draft',
-    tag: 'Condition'
-  },
-  acceptedSteps: [
-    {
-      id: 'step-inventory',
-      title: 'Inventory Deduction',
-      tag: 'Inventory',
-      desc: 'Decreases stock & records stock history log',
-      iconType: 'layers',
-      themeColor: '#10b981',
-      tagBg: '#ecfdf5',
-      tagColor: '#059669'
-    },
-    {
-      id: 'step-bill',
-      title: 'Auto-generate Bill',
-      tag: 'Billing',
-      desc: 'Generates Tax Invoice #INV-... & Order in Unpaid Bills',
-      iconType: 'file-text',
-      themeColor: '#3b82f6',
-      tagBg: '#eff6ff',
-      tagColor: '#2563eb'
-    },
-    {
-      id: 'step-email',
-      title: 'Send Invoice Email',
-      tag: 'Email',
-      desc: 'Emails official PDF invoice & barcode guidelines',
-      iconType: 'send',
-      themeColor: '#ec4899',
-      tagBg: '#fdf2f8',
-      tagColor: '#db2777'
-    }
-  ],
-  declinedSteps: [
-    {
-      id: 'step-log',
-      title: 'Log Quote Record',
-      tag: 'Records',
-      desc: 'Update quote status in database (no bill issued)',
-      iconType: 'file-text',
-      themeColor: '#64748b',
-      tagBg: '#f1f5f9',
-      tagColor: '#475569'
-    }
-  ]
-}
-
-// Lightweight backfill: Only restore workflows that are completely empty/null (not user-customized ones)
-try {
-  await query(`
+  // Lightweight backfill: Only restore workflows that are completely empty/null (not user-customized ones)
+  try {
+    await query(`
     UPDATE workflows 
     SET nodes = $1
     WHERE nodes IS NULL 
@@ -748,13 +751,13 @@ try {
        OR nodes::text = 'null'
        OR nodes->'acceptedSteps' IS NULL
   `, [JSON.stringify(DEFAULT_WORKFLOW_TEMPLATE)])
-} catch (e) {
-  console.warn('[Workflow Migration Notice]', e.message)
-}
+  } catch (e) {
+    console.warn('[Workflow Migration Notice]', e.message)
+  }
 
-// Single-active workflow enforcement: de-duplicate any legacy rows so only the latest remains Live
-try {
-  await query(`
+  // Single-active workflow enforcement: de-duplicate any legacy rows so only the latest remains Live
+  try {
+    await query(`
     WITH ranked_live AS (
       SELECT id, ROW_NUMBER() OVER (ORDER BY updated_at DESC, id DESC) as rn
       FROM workflows
@@ -764,26 +767,26 @@ try {
     SET is_live = false, updated_at = NOW()
     WHERE id IN (SELECT id FROM ranked_live WHERE rn > 1)
   `)
-  const wfListKeys = await redis.keys('workflows:list:*').catch(() => [])
-  if (wfListKeys?.length) {
-    await redis.del(wfListKeys).catch(() => {})
-  }
-} catch (e) {
-  console.warn('[Workflow Single-Live Migration Notice]', e.message)
-}
-
-/* GET /api/workflows */
-router.get('/', async (req, res) => {
-  res.set('Cache-Control', 'no-store')
-  const cacheKey = req.query._t ? null : `workflows:list:${req.workspaceId}`
-  try {
-    if (cacheKey) {
-      const cached = await getCached(redis, cacheKey, 200)
-      if (cached) return res.json(cached)
+    const wfListKeys = await redis.keys('workflows:list:*').catch(() => [])
+    if (wfListKeys?.length) {
+      await redis.del(wfListKeys).catch(() => { })
     }
+  } catch (e) {
+    console.warn('[Workflow Single-Live Migration Notice]', e.message)
+  }
 
-    const { rows } = await query(
-      `SELECT w.*, 
+  /* GET /api/workflows */
+  router.get('/', async (req, res) => {
+    res.set('Cache-Control', 'no-store')
+    const cacheKey = req.query._t ? null : `workflows:list:${req.workspaceId}`
+    try {
+      if (cacheKey) {
+        const cached = await getCached(redis, cacheKey, 200)
+        if (cached) return res.json(cached)
+      }
+
+      const { rows } = await query(
+        `SELECT w.*, 
               COALESCE(COUNT(r.id), 0)::int AS runs_count,
               MAX(r.created_at) AS last_run_at,
               (
@@ -800,589 +803,589 @@ router.get('/', async (req, res) => {
        WHERE w.user_id::text = $1::text
        GROUP BY w.id 
        ORDER BY w.is_starred DESC, w.created_at DESC`,
-      [req.workspaceId]
-    )
+        [req.workspaceId]
+      )
 
-    let resultRows = rows
-    // Auto-seed default Quotation Pipeline Workflow for new users / empty workspaces
-    if (resultRows.length === 0) {
-      try {
-        const initRes = await query(
-          `INSERT INTO workflows (user_id, name, is_live, nodes, is_starred, created_at, updated_at)
+      let resultRows = rows
+      // Auto-seed default Quotation Pipeline Workflow for new users / empty workspaces
+      if (resultRows.length === 0) {
+        try {
+          const initRes = await query(
+            `INSERT INTO workflows (user_id, name, is_live, nodes, is_starred, created_at, updated_at)
            VALUES ($1, 'Quotation Pipeline Workflow', true, $2, false, NOW(), NOW()) RETURNING *`,
-          [req.workspaceId, JSON.stringify(DEFAULT_WORKFLOW_TEMPLATE)]
-        )
-        if (initRes.rows.length) {
-          resultRows = [{
-            ...initRes.rows[0],
-            runs_count: 0,
-            last_run_at: null,
-            recent_runs: []
-          }]
+            [req.workspaceId, JSON.stringify(DEFAULT_WORKFLOW_TEMPLATE)]
+          )
+          if (initRes.rows.length) {
+            resultRows = [{
+              ...initRes.rows[0],
+              runs_count: 0,
+              last_run_at: null,
+              recent_runs: []
+            }]
+          }
+        } catch (seedErr) {
+          console.warn('[WORKFLOW SEED NOTICE]', seedErr.message)
         }
-      } catch (seedErr) {
-        console.warn('[WORKFLOW SEED NOTICE]', seedErr.message)
       }
-    }
 
-    // Ensure workflows with completely empty nodes get the default template (but respect user customizations)
-    resultRows = resultRows.map(w => {
-      let n = w.nodes
-      if (typeof n === 'string') {
-        try { n = JSON.parse(n) } catch { n = null }
-      }
-      // Only apply defaults if nodes is truly empty — never overwrite user-customized workflows
-      if (!n || typeof n !== 'object' || !Array.isArray(n.acceptedSteps) || n.acceptedSteps.length === 0) {
-        n = DEFAULT_WORKFLOW_TEMPLATE
-      }
-      return { ...w, nodes: n }
-    })
+      // Ensure workflows with completely empty nodes get the default template (but respect user customizations)
+      resultRows = resultRows.map(w => {
+        let n = w.nodes
+        if (typeof n === 'string') {
+          try { n = JSON.parse(n) } catch { n = null }
+        }
+        // Only apply defaults if nodes is truly empty — never overwrite user-customized workflows
+        if (!n || typeof n !== 'object' || !Array.isArray(n.acceptedSteps) || n.acceptedSteps.length === 0) {
+          n = DEFAULT_WORKFLOW_TEMPLATE
+        }
+        return { ...w, nodes: n }
+      })
 
-    // Guarantee that ONLY ONE workflow can be live at a time in response
-    const liveWfs = resultRows.filter(w => Boolean(w.is_live))
-    if (liveWfs.length > 1) {
-      const primaryLiveId = liveWfs.sort((a, b) => new Date(b.updated_at || b.created_at) - new Date(a.updated_at || a.created_at))[0].id
-      resultRows = resultRows.map(w => ({
-        ...w,
-        is_live: w.id === primaryLiveId
-      }))
-      // Sync DB in background
-      query(
-        `UPDATE workflows SET is_live = false, updated_at = NOW() 
+      // Guarantee that ONLY ONE workflow can be live at a time in response
+      const liveWfs = resultRows.filter(w => Boolean(w.is_live))
+      if (liveWfs.length > 1) {
+        const primaryLiveId = liveWfs.sort((a, b) => new Date(b.updated_at || b.created_at) - new Date(a.updated_at || a.created_at))[0].id
+        resultRows = resultRows.map(w => ({
+          ...w,
+          is_live: w.id === primaryLiveId
+        }))
+        // Sync DB in background
+        query(
+          `UPDATE workflows SET is_live = false, updated_at = NOW() 
          WHERE (user_id::text = $1::text OR user_id = 'default-user' OR $1 = 'default-user') 
            AND id <> $2 AND is_live = true`,
-        [req.workspaceId, primaryLiveId]
-      ).catch(() => {})
+          [req.workspaceId, primaryLiveId]
+        ).catch(() => { })
+      }
+
+      if (cacheKey) void setCached(redis, cacheKey, resultRows, 120)
+      res.json(resultRows)
+    } catch (err) {
+      res.status(500).json({ error: err.message })
     }
+  })
 
-    if (cacheKey) void setCached(redis, cacheKey, resultRows, 120)
-    res.json(resultRows)
-  } catch (err) {
-    res.status(500).json({ error: err.message })
-  }
-})
+  /* POST /api/workflows — Create a new workflow initialized with default pipeline template */
+  router.post('/', async (req, res) => {
+    const { name, nodes } = req.body
+    try {
+      const initialNodes = (nodes && typeof nodes === 'object' && Array.isArray(nodes.acceptedSteps) && nodes.acceptedSteps.length > 0)
+        ? nodes
+        : DEFAULT_WORKFLOW_TEMPLATE
 
-/* POST /api/workflows — Create a new workflow initialized with default pipeline template */
-router.post('/', async (req, res) => {
-  const { name, nodes } = req.body
-  try {
-    const initialNodes = (nodes && typeof nodes === 'object' && Array.isArray(nodes.acceptedSteps) && nodes.acceptedSteps.length > 0)
-      ? nodes
-      : DEFAULT_WORKFLOW_TEMPLATE
-
-    const { rows } = await query(
-      `INSERT INTO workflows (user_id, name, is_live, nodes, is_starred, created_at, updated_at)
+      const { rows } = await query(
+        `INSERT INTO workflows (user_id, name, is_live, nodes, is_starred, created_at, updated_at)
        VALUES ($1, $2, false, $3, false, NOW(), NOW()) RETURNING *`,
-      [req.workspaceId, name || 'Quotation Pipeline Workflow', JSON.stringify(initialNodes)]
-    )
-    const newWf = rows[0]
+        [req.workspaceId, name || 'Quotation Pipeline Workflow', JSON.stringify(initialNodes)]
+      )
+      const newWf = rows[0]
 
-    // Set initial draft status in Redis
-    await redis.set(`workflow:${newWf.id}:is_live`, '0').catch(() => {})
-    await redis.del(`workflows:list:${req.workspaceId}`).catch(() => {})
-    deleteMemoryCache(`workflows:list:${req.workspaceId}`)
+      // Set initial draft status in Redis
+      await redis.set(`workflow:${newWf.id}:is_live`, '0').catch(() => { })
+      await redis.del(`workflows:list:${req.workspaceId}`).catch(() => { })
+      deleteMemoryCache(`workflows:list:${req.workspaceId}`)
 
-    res.status(201).json(newWf)
-  } catch (err) {
-    res.status(500).json({ error: err.message })
-  }
-})
+      res.status(201).json(newWf)
+    } catch (err) {
+      res.status(500).json({ error: err.message })
+    }
+  })
 
-/* PUT /api/workflows/:id */
-router.put('/:id', async (req, res) => {
-  const userId = req.workspaceId
-  const { name, is_live, nodes, is_starred } = req.body
-  try {
-    if (is_live === true) {
-      // Deactivate all other workflows in this workspace so only ONE is Live
-      await query(
-        `UPDATE workflows 
+  /* PUT /api/workflows/:id */
+  router.put('/:id', async (req, res) => {
+    const userId = req.workspaceId
+    const { name, is_live, nodes, is_starred } = req.body
+    try {
+      if (is_live === true) {
+        // Deactivate all other workflows in this workspace so only ONE is Live
+        await query(
+          `UPDATE workflows 
          SET is_live = false, updated_at = NOW() 
          WHERE (user_id::text = $1::text OR user_id = 'default-user' OR $1 = 'default-user') 
            AND id <> $2`,
-        [userId, req.params.id]
-      ).catch(() => {})
-    }
+          [userId, req.params.id]
+        ).catch(() => { })
+      }
 
-    const { rows } = await query(
-      `UPDATE workflows 
+      const { rows } = await query(
+        `UPDATE workflows 
        SET name = COALESCE($1, name), 
            is_live = COALESCE($2, is_live), 
            nodes = COALESCE($3, nodes), 
            is_starred = COALESCE($4, is_starred),
            updated_at = NOW()
        WHERE id = $5 RETURNING *`,
-      [name, is_live, nodes ? JSON.stringify(nodes) : null, is_starred, req.params.id]
-    )
+        [name, is_live, nodes ? JSON.stringify(nodes) : null, is_starred, req.params.id]
+      )
 
-    if (!rows.length) {
-      return res.status(404).json({ error: 'Workflow not found or unauthorized' })
+      if (!rows.length) {
+        return res.status(404).json({ error: 'Workflow not found or unauthorized' })
+      }
+
+      const updated = rows[0]
+
+      // Sync live state to Redis
+      if (is_live !== undefined) {
+        await redis.set(`workflow:${req.params.id}:is_live`, is_live ? '1' : '0').catch(() => { })
+      }
+      await redis.del(`workflows:list:${userId}`).catch(() => { })
+
+      console.log('[WORKFLOW UPDATED] Workflow configuration updated')
+      res.json(updated)
+    } catch (err) {
+      res.status(500).json({ error: err.message })
     }
+  })
 
-    const updated = rows[0]
+  /* PATCH /api/workflows/:id/toggle-star */
+  router.patch('/:id/toggle-star', async (req, res) => {
+    try {
+      const wfRes = await query('SELECT id, is_starred FROM workflows WHERE id = $1', [req.params.id])
+      if (!wfRes.rows.length) {
+        return res.status(404).json({ error: 'Workflow not found' })
+      }
 
-    // Sync live state to Redis
-    if (is_live !== undefined) {
-      await redis.set(`workflow:${req.params.id}:is_live`, is_live ? '1' : '0').catch(() => {})
+      const currentStarred = Boolean(wfRes.rows[0].is_starred)
+      const nextStarred = req.body.is_starred !== undefined ? Boolean(req.body.is_starred) : !currentStarred
+
+      const { rows } = await query(
+        'UPDATE workflows SET is_starred = $1, updated_at = NOW() WHERE id = $2 RETURNING *',
+        [nextStarred, req.params.id]
+      )
+
+      await redis.del(`workflows:list:${req.workspaceId}`).catch(() => { })
+      deleteMemoryCache(`workflows:list:${req.workspaceId}`)
+
+      console.log('[WORKFLOW STAR TOGGLE] Workflow star status toggled')
+      res.json(rows[0])
+    } catch (err) {
+      res.status(500).json({ error: err.message })
     }
-    await redis.del(`workflows:list:${userId}`).catch(() => {})
+  })
 
-    console.log('[WORKFLOW UPDATED] Workflow configuration updated')
-    res.json(updated)
-  } catch (err) {
-    res.status(500).json({ error: err.message })
-  }
-})
+  /* PATCH /api/workflows/:id/toggle-live */
+  router.patch('/:id/toggle-live', async (req, res) => {
+    const userId = req.workspaceId
+    try {
+      const wfRes = await query('SELECT * FROM workflows WHERE id = $1', [req.params.id])
+      if (!wfRes.rows.length) {
+        return res.status(404).json({ error: 'Workflow not found' })
+      }
 
-/* PATCH /api/workflows/:id/toggle-star */
-router.patch('/:id/toggle-star', async (req, res) => {
-  try {
-    const wfRes = await query('SELECT id, is_starred FROM workflows WHERE id = $1', [req.params.id])
-    if (!wfRes.rows.length) {
-      return res.status(404).json({ error: 'Workflow not found' })
-    }
+      const currentLive = Boolean(wfRes.rows[0].is_live)
+      const nextLive = req.body.is_live !== undefined ? Boolean(req.body.is_live) : !currentLive
 
-    const currentStarred = Boolean(wfRes.rows[0].is_starred)
-    const nextStarred = req.body.is_starred !== undefined ? Boolean(req.body.is_starred) : !currentStarred
-
-    const { rows } = await query(
-      'UPDATE workflows SET is_starred = $1, updated_at = NOW() WHERE id = $2 RETURNING *',
-      [nextStarred, req.params.id]
-    )
-
-    await redis.del(`workflows:list:${req.workspaceId}`).catch(() => {})
-    deleteMemoryCache(`workflows:list:${req.workspaceId}`)
-
-    console.log('[WORKFLOW STAR TOGGLE] Workflow star status toggled')
-    res.json(rows[0])
-  } catch (err) {
-    res.status(500).json({ error: err.message })
-  }
-})
-
-/* PATCH /api/workflows/:id/toggle-live */
-router.patch('/:id/toggle-live', async (req, res) => {
-  const userId = req.workspaceId
-  try {
-    const wfRes = await query('SELECT * FROM workflows WHERE id = $1', [req.params.id])
-    if (!wfRes.rows.length) {
-      return res.status(404).json({ error: 'Workflow not found' })
-    }
-
-    const currentLive = Boolean(wfRes.rows[0].is_live)
-    const nextLive = req.body.is_live !== undefined ? Boolean(req.body.is_live) : !currentLive
-
-    if (nextLive) {
-      // Deactivate all other workflows for this workspace so only ONE is Live at any given time
-      await query(
-        `UPDATE workflows 
+      if (nextLive) {
+        // Deactivate all other workflows for this workspace so only ONE is Live at any given time
+        await query(
+          `UPDATE workflows 
          SET is_live = false, updated_at = NOW() 
          WHERE (user_id::text = $1::text OR user_id = 'default-user' OR $1 = 'default-user') 
            AND id <> $2`,
-        [userId, req.params.id]
-      ).catch(() => {})
+          [userId, req.params.id]
+        ).catch(() => { })
 
-      // Sync Redis keys for other workflows in parallel
-      const otherWfs = await query(
-        `SELECT id FROM workflows WHERE (user_id::text = $1::text OR user_id = 'default-user' OR $1 = 'default-user') AND id <> $2`,
-        [userId, req.params.id]
-      ).catch(() => ({ rows: [] }))
-      await Promise.all(
-        otherWfs.rows.map(other => redis.set(`workflow:${other.id}:is_live`, '0').catch(() => {}))
+        // Sync Redis keys for other workflows in parallel
+        const otherWfs = await query(
+          `SELECT id FROM workflows WHERE (user_id::text = $1::text OR user_id = 'default-user' OR $1 = 'default-user') AND id <> $2`,
+          [userId, req.params.id]
+        ).catch(() => ({ rows: [] }))
+        await Promise.all(
+          otherWfs.rows.map(other => redis.set(`workflow:${other.id}:is_live`, '0').catch(() => { }))
+        )
+      }
+
+      const { rows } = await query(
+        'UPDATE workflows SET is_live = $1, updated_at = NOW() WHERE id = $2 RETURNING *',
+        [nextLive, req.params.id]
       )
+
+      // Sync to Redis
+      await redis.set(`workflow:${req.params.id}:is_live`, nextLive ? '1' : '0').catch(() => { })
+      await redis.del(`workflows:list:${userId}`).catch(() => { })
+
+      console.log('[WORKFLOW LIVE TOGGLE] Single Live workflow enforced')
+      res.json(rows[0])
+    } catch (err) {
+      res.status(500).json({ error: err.message })
     }
+  })
 
-    const { rows } = await query(
-      'UPDATE workflows SET is_live = $1, updated_at = NOW() WHERE id = $2 RETURNING *',
-      [nextLive, req.params.id]
-    )
+  /* DELETE /api/workflows/:id */
+  router.delete('/:id', async (req, res) => {
+    try {
+      const { rows } = await query(
+        'DELETE FROM workflows WHERE id = $1 RETURNING *',
+        [req.params.id]
+      )
+      if (!rows.length) {
+        return res.status(404).json({ error: 'Workflow not found or unauthorized' })
+      }
 
-    // Sync to Redis
-    await redis.set(`workflow:${req.params.id}:is_live`, nextLive ? '1' : '0').catch(() => {})
-    await redis.del(`workflows:list:${userId}`).catch(() => {})
+      // Clean up Redis keys
+      await redis.del(`workflow:${req.params.id}:is_live`).catch(() => { })
+      await redis.del(`workflows:list:${req.workspaceId}`).catch(() => { })
+      deleteMemoryCache(`workflows:list:${req.workspaceId}`)
 
-    console.log('[WORKFLOW LIVE TOGGLE] Single Live workflow enforced')
-    res.json(rows[0])
-  } catch (err) {
-    res.status(500).json({ error: err.message })
-  }
-})
-
-/* DELETE /api/workflows/:id */
-router.delete('/:id', async (req, res) => {
-  try {
-    const { rows } = await query(
-      'DELETE FROM workflows WHERE id = $1 RETURNING *',
-      [req.params.id]
-    )
-    if (!rows.length) {
-      return res.status(404).json({ error: 'Workflow not found or unauthorized' })
+      res.json({ message: 'Workflow deleted successfully' })
+    } catch (err) {
+      res.status(500).json({ error: err.message })
     }
+  })
 
-    // Clean up Redis keys
-    await redis.del(`workflow:${req.params.id}:is_live`).catch(() => {})
-    await redis.del(`workflows:list:${req.workspaceId}`).catch(() => {})
-    deleteMemoryCache(`workflows:list:${req.workspaceId}`)
-
-    res.json({ message: 'Workflow deleted successfully' })
-  } catch (err) {
-    res.status(500).json({ error: err.message })
-  }
-})
-
-/* GET /api/workflows/:id/runs */
-router.get('/:id/runs', async (req, res) => {
-  res.set('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate')
-  try {
-    await healStalledRuns()
-    const { rows } = await query(
-      `SELECT r.*, w.name as workflow_name 
+  /* GET /api/workflows/:id/runs */
+  router.get('/:id/runs', async (req, res) => {
+    res.set('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate')
+    try {
+      await healStalledRuns()
+      const { rows } = await query(
+        `SELECT r.*, w.name as workflow_name 
        FROM workflow_runs r 
        LEFT JOIN workflows w ON r.workflow_id = w.id 
        WHERE r.workflow_id = $1 
        ORDER BY r.created_at DESC LIMIT 50`,
-      [req.params.id]
-    )
-    res.json(rows)
-  } catch (err) {
-    res.status(500).json({ error: err.message })
-  }
-})
+        [req.params.id]
+      )
+      res.json(rows)
+    } catch (err) {
+      res.status(500).json({ error: err.message })
+    }
+  })
 
-function extractWorkflowLogText(parsed) {
-  if (typeof parsed !== 'object' || parsed === null) {
-    return String(parsed || '')
+  function extractWorkflowLogText(parsed) {
+    if (typeof parsed !== 'object' || parsed === null) {
+      return String(parsed || '')
+    }
+    if (typeof parsed.text === 'string') {
+      return parsed.text
+    }
+    if (typeof parsed.text === 'object' && parsed.text !== null) {
+      return parsed.text.text || JSON.stringify(parsed.text)
+    }
+    if (typeof parsed.message === 'string') {
+      return parsed.message
+    }
+    return JSON.stringify(parsed)
   }
-  if (typeof parsed.text === 'string') {
-    return parsed.text
-  }
-  if (typeof parsed.text === 'object' && parsed.text !== null) {
-    return parsed.text.text || JSON.stringify(parsed.text)
-  }
-  if (typeof parsed.message === 'string') {
-    return parsed.message
-  }
-  return JSON.stringify(parsed)
-}
 
-function parseWorkflowLogEntry(l) {
-  let parsed = l
-  if (typeof l === 'string') {
-    try {
-      parsed = JSON.parse(l)
-    } catch {
-      parsed = { text: l }
+  function parseWorkflowLogEntry(l) {
+    let parsed = l
+    if (typeof l === 'string') {
+      try {
+        parsed = JSON.parse(l)
+      } catch {
+        parsed = { text: l }
+      }
+    }
+
+    const isObj = typeof parsed === 'object' && parsed !== null
+    return {
+      time: (isObj && parsed.time) ? parsed.time : new Date().toISOString(),
+      step: (isObj && parsed.step !== undefined) ? parsed.step : 0,
+      text: extractWorkflowLogText(parsed)
     }
   }
 
-  const isObj = typeof parsed === 'object' && parsed !== null
-  return {
-    time: (isObj && parsed.time) ? parsed.time : new Date().toISOString(),
-    step: (isObj && parsed.step !== undefined) ? parsed.step : 0,
-    text: extractWorkflowLogText(parsed)
-  }
-}
-
-function synthesizeDeclinedLogs(run, nodes, company, val, runTime) {
-  const declinedSteps = Array.isArray(nodes?.declinedSteps) && nodes.declinedSteps.length > 0
-    ? nodes.declinedSteps
-    : [
+  function synthesizeDeclinedLogs(run, nodes, company, val, runTime) {
+    const declinedSteps = Array.isArray(nodes?.declinedSteps) && nodes.declinedSteps.length > 0
+      ? nodes.declinedSteps
+      : [
         { id: 'step-record', title: 'Log Quote Record', tag: 'Records' },
         { id: 'step-decline-email', title: 'Send Rejection Follow-up Email', tag: 'Email' }
       ]
 
-  const syntheticLogs = [
-    { time: runTime, step: 0, text: `Trigger: Declined — Customer '${company}' for ₹${val}` },
-    { time: runTime, step: 1, text: `Check Condition: Evaluated quotation status ('Declined') and total value (₹${val}). Result: Routing to Declined Branch.` }
-  ]
-
-  declinedSteps.forEach((st, idx) => {
-    const stepNum = idx + 2
-    const title = st.title || 'Action'
-    const tag = String(st.tag || '').toLowerCase()
-    let logText = ''
-
-    if (tag === 'records' || title.toLowerCase().includes('record')) {
-      logText = `Log Quote Record: Archived quotation status as Declined in database for '${company}'. (No bill issued).`
-    } else if (title.toLowerCase().includes('rejection') || title.toLowerCase().includes('decline') || tag === 'email') {
-      logText = `Send Email: Delivered quotation decline follow-up & revision options email to ${company}.`
-    } else {
-      logText = `${title}: Executed successfully for '${company}'.`
-    }
-
-    syntheticLogs.push({ time: new Date(Date.parse(runTime) + (idx + 1) * 1000).toISOString(), step: stepNum, text: logText })
-  })
-
-  const totalSteps = declinedSteps.length + 1
-  syntheticLogs.push({
-    time: new Date(Date.parse(runTime) + (declinedSteps.length + 1) * 1000).toISOString(),
-    step: totalSteps + 1,
-    text: `Workflow completed: All ${totalSteps} steps finished successfully in ${run.duration || '3s'}.`
-  })
-
-  return syntheticLogs
-}
-
-function synthesizeAcceptedLogs(run, nodes, company, val, runTime) {
-  let acceptedSteps = []
-  if (Array.isArray(nodes?.acceptedSteps) && nodes.acceptedSteps.length > 0) {
-    acceptedSteps = nodes.acceptedSteps
-  } else if (Array.isArray(nodes) && nodes.length > 0) {
-    acceptedSteps = nodes
-  } else {
-    acceptedSteps = [
-      { id: 'step-inventory', title: 'Inventory Deduction', tag: 'Inventory' },
-      { id: 'step-bill', title: 'Auto-generate Bill', tag: 'Billing' },
-      { id: 'step-email', title: 'Send Invoice Email', tag: 'Email' }
+    const syntheticLogs = [
+      { time: runTime, step: 0, text: `Trigger: Declined — Customer '${company}' for ₹${val}` },
+      { time: runTime, step: 1, text: `Check Condition: Evaluated quotation status ('Declined') and total value (₹${val}). Result: Routing to Declined Branch.` }
     ]
-  }
 
-  const runMaxStep = Number(run.current_step || 0)
-  if (runMaxStep > 1 && runMaxStep - 1 < acceptedSteps.length) {
-    acceptedSteps = acceptedSteps.slice(0, runMaxStep - 1)
-  }
+    declinedSteps.forEach((st, idx) => {
+      const stepNum = idx + 2
+      const title = st.title || 'Action'
+      const tag = String(st.tag || '').toLowerCase()
+      let logText = ''
 
-  const syntheticLogs = [
-    { time: runTime, step: 0, text: `Trigger: Quotation Accepted — Customer '${company}' for ₹${val}` },
-    { time: runTime, step: 1, text: `Check Condition: Evaluated quotation status ('Accepted') and total value (₹${val}). Result: Condition Met (Accepted).` }
-  ]
-
-  acceptedSteps.forEach((st, idx) => {
-    const stepNum = idx + 2
-    const title = st.title || 'Action'
-    const tag = String(st.tag || '').toLowerCase()
-    let logText = ''
-
-    if (tag === 'multi-contact' || title.toLowerCase().includes('multiple') || st.id === 'act-multi-recipient') {
-      const recipients = Array.isArray(st.recipients) ? st.recipients : []
-      let recs = 'All designated team contacts'
-      if (recipients.length > 0) {
-        recs = recipients.map(r => {
-          const emailSuffix = r.email ? ` (${r.email})` : ''
-          return (r.name || 'Contact') + emailSuffix
-        }).join(', ')
+      if (tag === 'records' || title.toLowerCase().includes('record')) {
+        logText = `Log Quote Record: Archived quotation status as Declined in database for '${company}'. (No bill issued).`
+      } else if (title.toLowerCase().includes('rejection') || title.toLowerCase().includes('decline') || tag === 'email') {
+        logText = `Send Email: Delivered quotation decline follow-up & revision options email to ${company}.`
+      } else {
+        logText = `${title}: Executed successfully for '${company}'.`
       }
-      logText = `Multi-Contact Dispatch: Delivered official Tax Invoice PDF attachment to: ${recs}.`
-    } else if (tag === 'inventory' || title.toLowerCase().includes('inventory') || title.toLowerCase().includes('stock')) {
-      logText = `Inventory Sync: Automatically deducted item stock from warehouse and recorded history log for '${company}'.`
-    } else if (tag === 'billing' || title.toLowerCase().includes('bill')) {
-      logText = `Generate Bill: Auto-generated Tax Invoice and created order in Unpaid Bills for '${company}'.`
-    } else if (tag === 'email' || title.toLowerCase().includes('email')) {
-      logText = `Send Email: Delivered official Tax Invoice PDF & Order confirmation guidelines to ${company}.`
+
+      syntheticLogs.push({ time: new Date(Date.parse(runTime) + (idx + 1) * 1000).toISOString(), step: stepNum, text: logText })
+    })
+
+    const totalSteps = declinedSteps.length + 1
+    syntheticLogs.push({
+      time: new Date(Date.parse(runTime) + (declinedSteps.length + 1) * 1000).toISOString(),
+      step: totalSteps + 1,
+      text: `Workflow completed: All ${totalSteps} steps finished successfully in ${run.duration || '3s'}.`
+    })
+
+    return syntheticLogs
+  }
+
+  function synthesizeAcceptedLogs(run, nodes, company, val, runTime) {
+    let acceptedSteps = []
+    if (Array.isArray(nodes?.acceptedSteps) && nodes.acceptedSteps.length > 0) {
+      acceptedSteps = nodes.acceptedSteps
+    } else if (Array.isArray(nodes) && nodes.length > 0) {
+      acceptedSteps = nodes
     } else {
-      logText = `${title}: Executed step successfully for '${company}'.`
+      acceptedSteps = [
+        { id: 'step-inventory', title: 'Inventory Deduction', tag: 'Inventory' },
+        { id: 'step-bill', title: 'Auto-generate Bill', tag: 'Billing' },
+        { id: 'step-email', title: 'Send Invoice Email', tag: 'Email' }
+      ]
     }
 
-    syntheticLogs.push({ time: new Date(Date.parse(runTime) + (idx + 1) * 1000).toISOString(), step: stepNum, text: logText })
+    const runMaxStep = Number(run.current_step || 0)
+    if (runMaxStep > 1 && runMaxStep - 1 < acceptedSteps.length) {
+      acceptedSteps = acceptedSteps.slice(0, runMaxStep - 1)
+    }
+
+    const syntheticLogs = [
+      { time: runTime, step: 0, text: `Trigger: Quotation Accepted — Customer '${company}' for ₹${val}` },
+      { time: runTime, step: 1, text: `Check Condition: Evaluated quotation status ('Accepted') and total value (₹${val}). Result: Condition Met (Accepted).` }
+    ]
+
+    acceptedSteps.forEach((st, idx) => {
+      const stepNum = idx + 2
+      const title = st.title || 'Action'
+      const tag = String(st.tag || '').toLowerCase()
+      let logText = ''
+
+      if (tag === 'multi-contact' || title.toLowerCase().includes('multiple') || st.id === 'act-multi-recipient') {
+        const recipients = Array.isArray(st.recipients) ? st.recipients : []
+        let recs = 'All designated team contacts'
+        if (recipients.length > 0) {
+          recs = recipients.map(r => {
+            const emailSuffix = r.email ? ` (${r.email})` : ''
+            return (r.name || 'Contact') + emailSuffix
+          }).join(', ')
+        }
+        logText = `Multi-Contact Dispatch: Delivered official Tax Invoice PDF attachment to: ${recs}.`
+      } else if (tag === 'inventory' || title.toLowerCase().includes('inventory') || title.toLowerCase().includes('stock')) {
+        logText = `Inventory Sync: Automatically deducted item stock from warehouse and recorded history log for '${company}'.`
+      } else if (tag === 'billing' || title.toLowerCase().includes('bill')) {
+        logText = `Generate Bill: Auto-generated Tax Invoice and created order in Unpaid Bills for '${company}'.`
+      } else if (tag === 'email' || title.toLowerCase().includes('email')) {
+        logText = `Send Email: Delivered official Tax Invoice PDF & Order confirmation guidelines to ${company}.`
+      } else {
+        logText = `${title}: Executed step successfully for '${company}'.`
+      }
+
+      syntheticLogs.push({ time: new Date(Date.parse(runTime) + (idx + 1) * 1000).toISOString(), step: stepNum, text: logText })
+    })
+
+    const totalSteps = acceptedSteps.length + 1
+    syntheticLogs.push({
+      time: new Date(Date.parse(runTime) + (acceptedSteps.length + 1) * 1000).toISOString(),
+      step: totalSteps + 1,
+      text: `Workflow completed: All ${totalSteps} steps finished successfully in ${run.duration || '3s'}.`
+    })
+
+    return syntheticLogs
+  }
+
+  async function synthesizeWorkflowLogs(runId, logKey) {
+    const runRes = await query('SELECT * FROM workflow_runs WHERE id = $1', [runId]).catch(() => ({ rows: [] }))
+    const run = runRes.rows[0]
+    if (!run) return []
+
+    const wfRes = await query('SELECT nodes FROM workflows WHERE id = $1', [run.workflow_id]).catch(() => ({ rows: [] }))
+    let nodes = wfRes.rows[0]?.nodes
+    if (typeof nodes === 'string') {
+      try { nodes = JSON.parse(nodes) } catch { nodes = null }
+    }
+
+    const company = run.test_company || 'Quotation Customer'
+    const val = Number(run.test_value || 0).toLocaleString('en-IN')
+    const runTime = run.created_at ? new Date(run.created_at).toISOString() : new Date().toISOString()
+    const isDeclinedRun = Boolean(run.test_company && String(run.test_company).toLowerCase().includes('declined'))
+
+    const syntheticLogs = isDeclinedRun
+      ? synthesizeDeclinedLogs(run, nodes, company, val, runTime)
+      : synthesizeAcceptedLogs(run, nodes, company, val, runTime)
+
+    if (syntheticLogs.length > 0) {
+      await redis.rpush(logKey, ...syntheticLogs.map((item) => JSON.stringify(item))).catch(() => { })
+    }
+    await redis.expire(logKey, 86400).catch(() => { })
+
+    return syntheticLogs
+  }
+
+  function deduplicateWorkflowLogs(logs) {
+    const deduplicatedLogs = []
+    const seenLogKeys = new Set()
+
+    for (const logItem of logs) {
+      const stepNum = Number(logItem?.step || 0)
+      let cleanText = String(logItem?.text || '')
+      if (cleanText.includes('id: <')) {
+        cleanText = cleanText.replace(/id:\s*<[^>]+>\s*/g, '')
+      }
+
+      const textPrefix = cleanText.substring(0, 40)
+      const key = `${stepNum}:${textPrefix}`
+
+      if (!seenLogKeys.has(key)) {
+        seenLogKeys.add(key)
+        deduplicatedLogs.push({
+          ...logItem,
+          text: cleanText
+        })
+      }
+    }
+
+    return deduplicatedLogs
+  }
+
+  /* GET /api/workflows/:id/runs/:runId/logs */
+  router.get('/:id/runs/:runId/logs', async (req, res) => {
+    res.set('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate')
+    res.set('Pragma', 'no-cache')
+    res.set('Expires', '0')
+    try {
+      await healStalledRuns()
+      const logKey = `run:${req.params.runId}:logs`
+      const rawLogs = await redis.lrange(logKey, 0, -1).catch(() => [])
+      let logs = (Array.isArray(rawLogs) ? rawLogs : []).map(parseWorkflowLogEntry)
+
+      if (logs.length === 0) {
+        logs = await synthesizeWorkflowLogs(req.params.runId, logKey)
+      }
+
+      return res.json(deduplicateWorkflowLogs(logs))
+    } catch (err) {
+      return res.status(500).json({ error: err.message })
+    }
   })
 
-  const totalSteps = acceptedSteps.length + 1
-  syntheticLogs.push({
-    time: new Date(Date.parse(runTime) + (acceptedSteps.length + 1) * 1000).toISOString(),
-    step: totalSteps + 1,
-    text: `Workflow completed: All ${totalSteps} steps finished successfully in ${run.duration || '3s'}.`
-  })
-
-  return syntheticLogs
-}
-
-async function synthesizeWorkflowLogs(runId, logKey) {
-  const runRes = await query('SELECT * FROM workflow_runs WHERE id = $1', [runId]).catch(() => ({ rows: [] }))
-  const run = runRes.rows[0]
-  if (!run) return []
-
-  const wfRes = await query('SELECT nodes FROM workflows WHERE id = $1', [run.workflow_id]).catch(() => ({ rows: [] }))
-  let nodes = wfRes.rows[0]?.nodes
-  if (typeof nodes === 'string') {
-    try { nodes = JSON.parse(nodes) } catch { nodes = null }
-  }
-
-  const company = run.test_company || 'Quotation Customer'
-  const val = Number(run.test_value || 0).toLocaleString('en-IN')
-  const runTime = run.created_at ? new Date(run.created_at).toISOString() : new Date().toISOString()
-  const isDeclinedRun = Boolean(run.test_company && String(run.test_company).toLowerCase().includes('declined'))
-
-  const syntheticLogs = isDeclinedRun
-    ? synthesizeDeclinedLogs(run, nodes, company, val, runTime)
-    : synthesizeAcceptedLogs(run, nodes, company, val, runTime)
-
-  if (syntheticLogs.length > 0) {
-    await redis.rpush(logKey, ...syntheticLogs.map((item) => JSON.stringify(item))).catch(() => {})
-  }
-  await redis.expire(logKey, 86400).catch(() => {})
-
-  return syntheticLogs
-}
-
-function deduplicateWorkflowLogs(logs) {
-  const deduplicatedLogs = []
-  const seenLogKeys = new Set()
-
-  for (const logItem of logs) {
-    const stepNum = Number(logItem?.step || 0)
-    let cleanText = String(logItem?.text || '')
-    if (cleanText.includes('id: <')) {
-      cleanText = cleanText.replace(/id:\s*<[^>]+>\s*/g, '')
-    }
-
-    const textPrefix = cleanText.substring(0, 40)
-    const key = `${stepNum}:${textPrefix}`
-
-    if (!seenLogKeys.has(key)) {
-      seenLogKeys.add(key)
-      deduplicatedLogs.push({
-        ...logItem,
-        text: cleanText
-      })
-    }
-  }
-
-  return deduplicatedLogs
-}
-
-/* GET /api/workflows/:id/runs/:runId/logs */
-router.get('/:id/runs/:runId/logs', async (req, res) => {
-  res.set('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate')
-  res.set('Pragma', 'no-cache')
-  res.set('Expires', '0')
-  try {
-    await healStalledRuns()
-    const logKey = `run:${req.params.runId}:logs`
-    const rawLogs = await redis.lrange(logKey, 0, -1).catch(() => [])
-    let logs = (Array.isArray(rawLogs) ? rawLogs : []).map(parseWorkflowLogEntry)
-
-    if (logs.length === 0) {
-      logs = await synthesizeWorkflowLogs(req.params.runId, logKey)
-    }
-
-    return res.json(deduplicateWorkflowLogs(logs))
-  } catch (err) {
-    return res.status(500).json({ error: err.message })
-  }
-})
-
-/* POST /api/workflows/:id/runs */
-router.post('/:id/runs', async (req, res) => {
-  const { test_company, test_value } = req.body
-  try {
-    const { rows } = await query(
-      `INSERT INTO workflow_runs (workflow_id, user_id, status, duration, test_company, test_value, current_step, created_at)
+  /* POST /api/workflows/:id/runs */
+  router.post('/:id/runs', async (req, res) => {
+    const { test_company, test_value } = req.body
+    try {
+      const { rows } = await query(
+        `INSERT INTO workflow_runs (workflow_id, user_id, status, duration, test_company, test_value, current_step, created_at)
        VALUES ($1, $2, 'Executing', NULL, $3, $4, 0, NOW()) RETURNING *`,
-      [req.params.id, req.workspaceId, test_company || 'Automotive Shop Client', test_value || 0]
-    )
-    const run = rows[0]
-    const logKey = `run:${run.id}:logs`
-    
-    // Initial Log to Redis
-    const initialLog = {
-      time: new Date().toISOString(),
-      step: 0,
-      text: `Deal Closed Won: Onboarding run triggered for customer '${run.test_company}' with value ₹${Number(run.test_value).toLocaleString()}`
+        [req.params.id, req.workspaceId, test_company || 'Automotive Shop Client', test_value || 0]
+      )
+      const run = rows[0]
+      const logKey = `run:${run.id}:logs`
+
+      // Initial Log to Redis
+      const initialLog = {
+        time: new Date().toISOString(),
+        step: 0,
+        text: `Deal Closed Won: Onboarding run triggered for customer '${run.test_company}' with value ₹${Number(run.test_value).toLocaleString()}`
+      }
+      await redis.rpush(logKey, JSON.stringify(initialLog)).catch(err => console.error('[REDIS ERROR] rpush:', err))
+      await redis.expire(logKey, 3600).catch(() => { })
+
+      // Execute pipeline directly in-process
+      await executeWorkflowPipeline({
+        runId: run.id,
+        workflowId: req.params.id,
+        startStep: 1,
+        branch: 'accepted'
+      }).catch(e => console.error('[Pipeline Execution Error]', e.message))
+
+      const updatedRunRes = await query('SELECT * FROM workflow_runs WHERE id = $1', [run.id]).catch(() => ({ rows: [run] }))
+      res.status(201).json(updatedRunRes.rows[0] || run)
+    } catch (err) {
+      res.status(500).json({ error: err.message })
     }
-    await redis.rpush(logKey, JSON.stringify(initialLog)).catch(err => console.error('[REDIS ERROR] rpush:', err))
-    await redis.expire(logKey, 3600).catch(() => {})
+  })
 
-    // Execute pipeline directly in-process
-    await executeWorkflowPipeline({
-      runId: run.id,
-      workflowId: req.params.id,
-      startStep: 1,
-      branch: 'accepted'
-    }).catch(e => console.error('[Pipeline Execution Error]', e.message))
-
-    const updatedRunRes = await query('SELECT * FROM workflow_runs WHERE id = $1', [run.id]).catch(() => ({ rows: [run] }))
-    res.status(201).json(updatedRunRes.rows[0] || run)
-  } catch (err) {
-    res.status(500).json({ error: err.message })
-  }
-})
-
-/* PUT /api/workflows/:id/runs/:runId */
-router.put('/:id/runs/:runId', async (req, res) => {
-  const { status, duration, current_step } = req.body
-  try {
-    const { rows } = await query(
-      `UPDATE workflow_runs 
+  /* PUT /api/workflows/:id/runs/:runId */
+  router.put('/:id/runs/:runId', async (req, res) => {
+    const { status, duration, current_step } = req.body
+    try {
+      const { rows } = await query(
+        `UPDATE workflow_runs 
        SET status = COALESCE($1, status), 
            duration = COALESCE($2, duration), 
            current_step = COALESCE($3, current_step)
        WHERE id = $4 AND user_id = $5 AND workflow_id = $6 RETURNING *`,
-      [status, duration, current_step, req.params.runId, req.workspaceId, req.params.id]
-    )
+        [status, duration, current_step, req.params.runId, req.workspaceId, req.params.id]
+      )
 
-    if (!rows.length) {
-      return res.status(404).json({ error: 'Workflow run not found or unauthorized' })
-    }
-
-    const run = rows[0]
-    const logKey = `run:${run.id}:logs`
-
-    // Log step progress to Redis
-    if (current_step !== undefined) {
-      let logText = ''
-      if (current_step === 0) {
-        logText = `Deal Closed Won: Onboarding run triggered for customer '${run.test_company}' with value ₹${Number(run.test_value).toLocaleString()}`
-      } else if (current_step === 1) {
-        logText = `Check Deal Value: Checked if Deal Value (₹${Number(run.test_value).toLocaleString()}) is > ₹50,000. Result: Passed.`
-      } else if (current_step === 2) {
-        logText = `Enrich Company Info: AI Agent searched and found funding stage 'Series A', size 50-100 for '${run.test_company}'`
-      } else if (current_step === 3) {
-        logText = `Send Onboarding Email: Generated welcome guidelines and barcode, sent to contact at ${run.test_company}`
-      } else if (current_step === 4) {
-        logText = `Deal Completed: Onboarding workflow run #${run.id} complete. Billing sync successful.`
+      if (!rows.length) {
+        return res.status(404).json({ error: 'Workflow run not found or unauthorized' })
       }
 
-      if (logText) {
+      const run = rows[0]
+      const logKey = `run:${run.id}:logs`
+
+      // Log step progress to Redis
+      if (current_step !== undefined) {
+        let logText = ''
+        if (current_step === 0) {
+          logText = `Deal Closed Won: Onboarding run triggered for customer '${run.test_company}' with value ₹${Number(run.test_value).toLocaleString()}`
+        } else if (current_step === 1) {
+          logText = `Check Deal Value: Checked if Deal Value (₹${Number(run.test_value).toLocaleString()}) is > ₹50,000. Result: Passed.`
+        } else if (current_step === 2) {
+          logText = `Enrich Company Info: AI Agent searched and found funding stage 'Series A', size 50-100 for '${run.test_company}'`
+        } else if (current_step === 3) {
+          logText = `Send Onboarding Email: Generated welcome guidelines and barcode, sent to contact at ${run.test_company}`
+        } else if (current_step === 4) {
+          logText = `Deal Completed: Onboarding workflow run #${run.id} complete. Billing sync successful.`
+        }
+
+        if (logText) {
+          await redis.rpush(logKey, JSON.stringify({
+            time: new Date().toISOString(),
+            step: current_step,
+            text: logText
+          })).catch(() => { })
+        }
+      }
+
+      if (status === 'Completed') {
         await redis.rpush(logKey, JSON.stringify({
           time: new Date().toISOString(),
-          step: current_step,
-          text: logText
-        })).catch(() => {})
+          step: 5,
+          text: `Workflow run completed successfully. duration: ${duration || '6s'}`
+        })).catch(() => { })
       }
+
+      res.json(run)
+    } catch (err) {
+      res.status(500).json({ error: err.message })
     }
+  })
 
-    if (status === 'Completed') {
-      await redis.rpush(logKey, JSON.stringify({
-        time: new Date().toISOString(),
-        step: 5,
-        text: `Workflow run completed successfully. duration: ${duration || '6s'}`
-      })).catch(() => {})
-    }
-
-    res.json(run)
-  } catch (err) {
-    res.status(500).json({ error: err.message })
-  }
-})
-
-/* POST /api/workflows/:id/runs/:runId/cancel */
-router.post('/:id/runs/:runId/cancel', async (req, res) => {
-  try {
-    const { rows } = await query(
-      `UPDATE workflow_runs 
+  /* POST /api/workflows/:id/runs/:runId/cancel */
+  router.post('/:id/runs/:runId/cancel', async (req, res) => {
+    try {
+      const { rows } = await query(
+        `UPDATE workflow_runs 
        SET status = 'Cancelled'
        WHERE id = $1 AND user_id = $2 AND workflow_id = $3 RETURNING *`,
-      [req.params.runId, req.workspaceId, req.params.id]
-    )
+        [req.params.runId, req.workspaceId, req.params.id]
+      )
 
-    if (!rows.length) {
-      return res.status(404).json({ error: 'Workflow run not found or unauthorized' })
+      if (!rows.length) {
+        return res.status(404).json({ error: 'Workflow run not found or unauthorized' })
+      }
+
+      const run = rows[0]
+      const logKey = `run:${run.id}:logs`
+
+      // Log cancellation to Redis
+      await redis.rpush(logKey, JSON.stringify({
+        time: new Date().toISOString(),
+        step: -1,
+        text: `Workflow run #${run.id} was cancelled by user.`
+      })).catch(() => { })
+
+      res.json(rows[0])
+    } catch (err) {
+      res.status(500).json({ error: err.message })
     }
+  })
 
-    const run = rows[0]
-    const logKey = `run:${run.id}:logs`
-    
-    // Log cancellation to Redis
-    await redis.rpush(logKey, JSON.stringify({
-      time: new Date().toISOString(),
-      step: -1,
-      text: `Workflow run #${run.id} was cancelled by user.`
-    })).catch(() => {})
-
-    res.json(rows[0])
-  } catch (err) {
-    res.status(500).json({ error: err.message })
-  }
-})
-
-export default router
+  export default router

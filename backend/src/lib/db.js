@@ -16,7 +16,7 @@ if (isDevelopment) {
   try {
     const defaultDns = (process.env.CUSTOM_DNS_SERVERS || '8.8.8.8,8.8.4.4').split(',')
     dns.setServers(defaultDns)
-  } catch {}
+  } catch { }
 
   const originalLookup = dns.lookup
   dns.lookup = function (hostname, options, callback) {
@@ -112,7 +112,7 @@ try {
         clearInterval(heartbeatTimer)
         return
       }
-      pool.query('SELECT 1').catch(() => {})
+      pool.query('SELECT 1').catch(() => { })
     }, 25000)
     heartbeatTimer.unref()
   }
@@ -260,16 +260,19 @@ export const querySerial = async (queries) => {
         client.bypassRls = targetBypass
       }
 
-      for (const { text, params: p } of queries) {
-        const start = Date.now()
-        const result = await client.query(text, p)
-        const duration = Date.now() - start
-        if (isDevelopment) {
-          const displayQuery = text.replace(/\s+/g, ' ').trim()
-          console.log(`[DB Serial] (${duration}ms) ${displayQuery.substring(0, 120)}${displayQuery.length > 120 ? '...' : ''}`)
-        }
-        results.push(result)
-      }
+      await queries.reduce(
+        (chain, { text, params: p }) => chain.then(async () => {
+          const start = Date.now()
+          const result = await client.query(text, p)
+          const duration = Date.now() - start
+          if (isDevelopment) {
+            const displayQuery = text.replace(/\s+/g, ' ').trim()
+            console.log(`[DB Serial] (${duration}ms) ${displayQuery.substring(0, 120)}${displayQuery.length > 120 ? '...' : ''}`)
+          }
+          results.push(result)
+        }),
+        Promise.resolve()
+      )
       return results
     } catch (err) {
       hasError = true

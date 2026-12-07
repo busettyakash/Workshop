@@ -61,25 +61,25 @@ export default function ReportsPage() {
       <div className={`ws-dash-content ${sidebarOpen ? 'sidebar-open' : 'sidebar-closed'}`}>
         <Topbar />
 
-        <main className="ws-reports-main" onClick={() => setShowFilterMenu(false)}>
-          <ReportsDashboardView
-            activeTab={activeTab}
-            onTabChange={setActiveTab}
-            dayFilter={dayFilter}
-            onDayFilterChange={setDayFilter}
-            customStart={customStart}
-            customEnd={customEnd}
-            onCustomStartChange={setCustomStart}
-            onCustomEndChange={setCustomEnd}
-            overview={overview}
-            loading={loading}
-            error={error}
-            onRefresh={() => setRefreshTick(t => t + 1)}
-            onNavigateRoute={navigate}
-            showFilterMenu={showFilterMenu}
-            setShowFilterMenu={setShowFilterMenu}
-          />
-        </main>
+          <main className="ws-reports-main">
+            <ReportsDashboardView
+              activeTab={activeTab}
+              onTabChange={setActiveTab}
+              dayFilter={dayFilter}
+              onDayFilterChange={setDayFilter}
+              customStart={customStart}
+              customEnd={customEnd}
+              onCustomStartChange={setCustomStart}
+              onCustomEndChange={setCustomEnd}
+              overview={overview}
+              loading={loading}
+              error={error}
+              onRefresh={() => setRefreshTick(t => t + 1)}
+              onNavigateRoute={navigate}
+              showFilterMenu={showFilterMenu}
+              setShowFilterMenu={setShowFilterMenu}
+            />
+          </main>
       </div>
     </div>
   )

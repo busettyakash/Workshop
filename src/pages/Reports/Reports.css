@@ -256,7 +256,7 @@
   height: 24px;
   border-radius: 6px;
   background: #f1f5f9;
-  color: #64748b;
+  color: #475569;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -736,17 +736,17 @@
 
 .ws-rep-status-pill.red {
   background: #fee2e2;
-  color: #dc2626;
+  color: #991b1b;
 }
 
 .ws-rep-status-pill.amber {
   background: #fef3c7;
-  color: #b45309;
+  color: #92400e;
 }
 
 .ws-rep-status-pill.green {
   background: #dcfce7;
-  color: #15803d;
+  color: #166534;
 }
 
 .ws-rep-pagination {
@@ -792,14 +792,20 @@
 }
 
 @keyframes wsRepSpin {
-  from { transform: rotate(0deg); }
-  to { transform: rotate(360deg); }
+  from {
+    transform: rotate(0deg);
+  }
+
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 @media (max-width: 1180px) {
   .ws-rep-kpi-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+
   .ws-rep-charts-grid {
     grid-template-columns: 1fr;
   }
@@ -809,17 +815,20 @@
   .ws-reports-main {
     padding: 14px 14px 24px;
   }
+
   .ws-rep-kpi-grid {
     grid-template-columns: 1fr;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
+
   .ws-rep-mode-tab,
   .ws-rep-icon-btn,
   .ws-rep-bar-col {
     transition: none;
   }
+
   .ws-rep-spin {
     animation: none;
   }

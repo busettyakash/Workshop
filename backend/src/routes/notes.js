@@ -3,22 +3,14 @@ import { query } from '../lib/db.js'
 import { requireAuth } from '../middleware/auth.js'
 import redis from '../lib/redis.js'
 import { apiLimiter } from '../middleware/rateLimit.js'
-import { deleteMemoryCache } from '../lib/fastCache.js'
+import { getCached, setCached, deleteCachedPattern } from '../lib/fastCache.js'
 
 const router = Router()
 router.use(apiLimiter)
 router.use(requireAuth)
 
 const clearNotesCache = async (userId) => {
-  try {
-    deleteMemoryCache(`notes:${userId}:`)
-    const keys = await redis.keys(`notes:${userId}:*`).catch(() => [])
-    for (const key of keys) {
-      await redis.del(key).catch(() => {})
-    }
-  } catch (err) {
-    console.error('[Notes Cache Invalidation Error]', err.message)
-  }
+  await deleteCachedPattern(redis, `notes:${userId}:*`).catch(() => {})
 }
 
 /* Ensure table exists */
@@ -55,7 +47,8 @@ router.use((_req, _res, next) => {
 router.get('/', async (req, res) => {
   res.set('Cache-Control', 'no-store')
   const userId = req.workspaceId
-  const { search } = req.query
+  const { search, _t } = req.query
+  const cacheKey = (!search && !_t) ? `notes:${userId}:list` : null
   const params = [userId]
   let where = 'WHERE user_id = $1'
 
@@ -65,11 +58,16 @@ router.get('/', async (req, res) => {
   }
 
   try {
+    if (cacheKey) {
+      const cached = await getCached(redis, cacheKey, 200)
+      if (cached) return res.json(cached)
+    }
     const { rows } = await query(
       `SELECT * FROM notes ${where} ORDER BY updated_at DESC`,
       params
     )
     const resultPayload = { data: rows, total: rows.length }
+    if (cacheKey) setCached(redis, cacheKey, resultPayload, 60)
     res.json(resultPayload)
   } catch (err) {
     res.status(500).json({ error: err.message })
@@ -80,12 +78,17 @@ router.get('/', async (req, res) => {
 router.get('/:id', async (req, res) => {
   res.set('Cache-Control', 'no-store')
   const userId = req.workspaceId
+  const cacheKey = `notes:${userId}:item:${req.params.id}`
   try {
+    const cached = await getCached(redis, cacheKey, 200)
+    if (cached) return res.json(cached)
+
     const { rows } = await query(
       'SELECT * FROM notes WHERE id = $1 AND user_id = $2',
       [req.params.id, userId]
     )
     if (!rows.length) return res.status(404).json({ error: 'Note not found' })
+    setCached(redis, cacheKey, rows[0], 60)
     res.json(rows[0])
   } catch (err) {
     res.status(500).json({ error: err.message })

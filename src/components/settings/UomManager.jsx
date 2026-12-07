@@ -1,7 +1,6 @@
 import React, { useState, useEffect } from 'react'
 import { 
-  Scale, Plus, Trash2, Edit2, Search, Sparkles, Check, 
-  RotateCcw, Package, Layers, X, Tag, Box, Info, CheckCircle2, Loader2 
+  Scale, Plus, Trash2, Edit2, Search, Check, X, Loader2 
 } from 'lucide-react'
 import api from '../../api/client'
 import { useAppDispatch } from '../../redux/hooks'
@@ -82,19 +81,31 @@ export default function UomManager() {
       return
     }
 
+    const prevUoms = uomList
+    const draftForm = { ...form }
+    const targetEditing = editingUom
+    const tempId = `temp-${Date.now()}`
+
+    if (targetEditing) {
+      setUomList(prev => prev.map(u => u.id === targetEditing.id ? { ...u, ...draftForm } : u))
+      dispatch(addToast({ message: `UOM "${draftForm.name}" updated successfully`, type: 'success' }))
+    } else {
+      setUomList(prev => [...prev, { id: tempId, ...draftForm, status: draftForm.status || 'Active' }])
+      dispatch(addToast({ message: `UOM "${draftForm.name}" created successfully`, type: 'success' }))
+    }
+    setIsModalOpen(false)
+
     setSubmitting(true)
     try {
-      if (editingUom) {
-        await api.put(`/uoms/${editingUom.id}`, form)
-        dispatch(addToast({ message: `UOM "${form.name}" updated successfully`, type: 'success' }))
+      if (targetEditing) {
+        await api.put(`/uoms/${targetEditing.id}`, draftForm)
       } else {
-        await api.post('/uoms', form)
-        dispatch(addToast({ message: `UOM "${form.name}" created successfully`, type: 'success' }))
+        await api.post('/uoms', draftForm)
       }
-      setIsModalOpen(false)
       fetchUoms()
     } catch (err) {
-      dispatch(addToast({ message: err.response?.data?.error || 'Failed to save UOM', type: 'error' }))
+      setUomList(prevUoms)
+      dispatch(addToast({ message: err.response?.data?.error || 'Failed to save UOM. Reverted.', type: 'error' }))
     } finally {
       setSubmitting(false)
     }

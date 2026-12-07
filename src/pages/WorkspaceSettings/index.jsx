@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router'
 import { useAppDispatch } from '../../redux/hooks'
 import { addToast, setActiveNav } from '../../redux/slices/uiSlice'
 import { useAuth } from '../../hooks/useAuth'
-import { 
+import {
   ArrowLeft, Search, User,
   Building2, Users, DollarSign, Scale, HelpCircle
 } from 'lucide-react'
@@ -43,24 +43,41 @@ export default function WorkspaceSettings() {
           }))
         }
       })
-      .catch(() => {})
+      .catch(() => { })
   }, [dispatch])
 
   const handleSaveWorkspace = async (e) => {
     e.preventDefault()
     const trimmedName = workspaceForm.shopName?.trim() || 'My Workspace'
     const updated = { ...workspaceForm, shopName: trimmedName }
+    const prevForm = workspaceForm
+    const prevShopName = shopName
+    const prevSessionName = sessionStorage.getItem('ws_active_workspace_name')
+    const prevLocalName = localStorage.getItem('ws_workspace_name')
+    const prevLocalSettings = localStorage.getItem('ws_workspace_settings')
+
+    setWorkspaceForm(updated)
+    sessionStorage.setItem('ws_active_workspace_name', trimmedName)
+    localStorage.setItem('ws_workspace_name', trimmedName)
+    localStorage.setItem('ws_workspace_settings', JSON.stringify(updated))
+    dispatch(updateUser({ shopName: trimmedName }))
+    window.dispatchEvent(new CustomEvent('workspace_updated', { detail: { shopName: trimmedName } }))
+    dispatch(addToast({ message: 'Workspace details saved successfully!', type: 'success' }))
+
     setSaving(true)
     try {
       await api.put('/auth/workspace', updated)
-      sessionStorage.setItem('ws_active_workspace_name', trimmedName)
-      localStorage.setItem('ws_workspace_name', trimmedName)
-      localStorage.setItem('ws_workspace_settings', JSON.stringify(updated))
-      dispatch(updateUser({ shopName: trimmedName }))
-      window.dispatchEvent(new CustomEvent('workspace_updated', { detail: { shopName: trimmedName } }))
-      dispatch(addToast({ message: 'Workspace details saved successfully!', type: 'success' }))
     } catch (err) {
-      dispatch(addToast({ message: err.response?.data?.error || 'Failed to save workspace details', type: 'error' }))
+      setWorkspaceForm(prevForm)
+      if (prevSessionName !== null) sessionStorage.setItem('ws_active_workspace_name', prevSessionName)
+      else sessionStorage.removeItem('ws_active_workspace_name')
+      if (prevLocalName !== null) localStorage.setItem('ws_workspace_name', prevLocalName)
+      else localStorage.removeItem('ws_workspace_name')
+      if (prevLocalSettings !== null) localStorage.setItem('ws_workspace_settings', prevLocalSettings)
+      else localStorage.removeItem('ws_workspace_settings')
+      dispatch(updateUser({ shopName: prevShopName }))
+      window.dispatchEvent(new CustomEvent('workspace_updated', { detail: { shopName: prevShopName } }))
+      dispatch(addToast({ message: err.response?.data?.error || 'Failed to save workspace details. Reverted.', type: 'error' }))
     } finally {
       setSaving(false)
     }
@@ -68,7 +85,7 @@ export default function WorkspaceSettings() {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', width: '100vw', height: '100vh', overflow: 'hidden', background: '#ffffff', fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif' }}>
-      
+
       {/* Settings Top Header Bar */}
       <div style={{
         height: 44,
@@ -116,7 +133,7 @@ export default function WorkspaceSettings() {
 
       {/* Settings Inner Body (Left Settings Sidebar + Main Content) */}
       <div style={{ flex: 1, display: 'flex', overflow: 'hidden', background: '#ffffff' }}>
-        
+
         {/* Left Settings Sidebar (Matching Main Sidebar font size, weight & styling) */}
         <div style={{
           width: 235,
@@ -305,85 +322,85 @@ export default function WorkspaceSettings() {
           </div>
         </div>
 
-          {/* Main Content Area */}
-          <div style={{ flex: 1, overflowY: 'auto', padding: (activeSection === 'uom' || activeSection === 'members') ? '20px 24px' : '32px 48px' }}>
-            {activeSection === 'general' && (
-              <div style={{ maxWidth: 640 }}>
-                <h1 style={{ fontSize: '1.55rem', fontWeight: 700, color: '#0f172a', marginBottom: 6 }}>General Workspace Settings</h1>
-                <p style={{ fontSize: '0.85rem', color: '#64748b', marginBottom: 28 }}>Manage workspace details, contact info, and tax registration</p>
+        {/* Main Content Area */}
+        <div style={{ flex: 1, overflowY: 'auto', padding: (activeSection === 'uom' || activeSection === 'members') ? '20px 24px' : '32px 48px' }}>
+          {activeSection === 'general' && (
+            <div style={{ maxWidth: 640 }}>
+              <h1 style={{ fontSize: '1.55rem', fontWeight: 700, color: '#0f172a', marginBottom: 6 }}>General Workspace Settings</h1>
+              <p style={{ fontSize: '0.85rem', color: '#64748b', marginBottom: 28 }}>Manage workspace details, contact info, and tax registration</p>
 
-                <form onSubmit={handleSaveWorkspace} style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+              <form onSubmit={handleSaveWorkspace} style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+                <div>
+                  <label style={{ display: 'block', fontSize: '0.78rem', fontWeight: 500, color: '#64748b', marginBottom: 6 }}>Workspace / Shop Name *</label>
+                  <input
+                    type="text"
+                    required
+                    value={workspaceForm.shopName}
+                    onChange={e => setWorkspaceForm({ ...workspaceForm, shopName: e.target.value })}
+                    style={{ width: '100%', height: 40, padding: '0 14px', border: '1px solid #e2e8f0', borderRadius: 8, fontSize: '0.875rem' }}
+                  />
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 }}>
                   <div>
-                    <label style={{ display: 'block', fontSize: '0.78rem', fontWeight: 500, color: '#64748b', marginBottom: 6 }}>Workspace / Shop Name *</label>
+                    <label style={{ display: 'block', fontSize: '0.78rem', fontWeight: 500, color: '#64748b', marginBottom: 6 }}>Phone Number</label>
                     <input
                       type="text"
-                      required
-                      value={workspaceForm.shopName}
-                      onChange={e => setWorkspaceForm({ ...workspaceForm, shopName: e.target.value })}
+                      value={workspaceForm.phone}
+                      onChange={e => setWorkspaceForm({ ...workspaceForm, phone: e.target.value })}
                       style={{ width: '100%', height: 40, padding: '0 14px', border: '1px solid #e2e8f0', borderRadius: 8, fontSize: '0.875rem' }}
                     />
                   </div>
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 }}>
-                    <div>
-                      <label style={{ display: 'block', fontSize: '0.78rem', fontWeight: 500, color: '#64748b', marginBottom: 6 }}>Phone Number</label>
-                      <input
-                        type="text"
-                        value={workspaceForm.phone}
-                        onChange={e => setWorkspaceForm({ ...workspaceForm, phone: e.target.value })}
-                        style={{ width: '100%', height: 40, padding: '0 14px', border: '1px solid #e2e8f0', borderRadius: 8, fontSize: '0.875rem' }}
-                      />
-                    </div>
-                    <div>
-                      <label style={{ display: 'block', fontSize: '0.78rem', fontWeight: 500, color: '#64748b', marginBottom: 6 }}>GSTIN Number</label>
-                      <input
-                        type="text"
-                        value={workspaceForm.gstin}
-                        onChange={e => setWorkspaceForm({ ...workspaceForm, gstin: e.target.value })}
-                        style={{ width: '100%', height: 40, padding: '0 14px', border: '1px solid #e2e8f0', borderRadius: 8, fontSize: '0.875rem' }}
-                      />
-                    </div>
-                  </div>
                   <div>
-                    <label style={{ display: 'block', fontSize: '0.78rem', fontWeight: 500, color: '#64748b', marginBottom: 6 }}>Workspace Address</label>
-                    <textarea
-                      rows={3}
-                      value={workspaceForm.address}
-                      onChange={e => setWorkspaceForm({ ...workspaceForm, address: e.target.value })}
-                      style={{ width: '100%', padding: '10px 14px', border: '1px solid #e2e8f0', borderRadius: 8, fontSize: '0.875rem', resize: 'vertical' }}
+                    <label style={{ display: 'block', fontSize: '0.78rem', fontWeight: 500, color: '#64748b', marginBottom: 6 }}>GSTIN Number</label>
+                    <input
+                      type="text"
+                      value={workspaceForm.gstin}
+                      onChange={e => setWorkspaceForm({ ...workspaceForm, gstin: e.target.value })}
+                      style={{ width: '100%', height: 40, padding: '0 14px', border: '1px solid #e2e8f0', borderRadius: 8, fontSize: '0.875rem' }}
                     />
                   </div>
-                  <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 12 }}>
-                    <button
-                      type="submit"
-                      disabled={saving}
-                      style={{
-                        background: '#2563eb',
-                        color: '#ffffff',
-                        border: 'none',
-                        borderRadius: 8,
-                        padding: '8px 20px',
-                        fontSize: '0.85rem',
-                        fontWeight: 500,
-                        cursor: saving ? 'not-allowed' : 'pointer',
-                        opacity: saving ? 0.7 : 1
-                      }}
-                    >
-                      {saving ? 'Saving...' : 'Save Workspace Details'}
-                    </button>
-                  </div>
-                </form>
-              </div>
-            )}
+                </div>
+                <div>
+                  <label style={{ display: 'block', fontSize: '0.78rem', fontWeight: 500, color: '#64748b', marginBottom: 6 }}>Workspace Address</label>
+                  <textarea
+                    rows={3}
+                    value={workspaceForm.address}
+                    onChange={e => setWorkspaceForm({ ...workspaceForm, address: e.target.value })}
+                    style={{ width: '100%', padding: '10px 14px', border: '1px solid #e2e8f0', borderRadius: 8, fontSize: '0.875rem', resize: 'vertical' }}
+                  />
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 12 }}>
+                  <button
+                    type="submit"
+                    disabled={saving}
+                    style={{
+                      background: '#2563eb',
+                      color: '#ffffff',
+                      border: 'none',
+                      borderRadius: 8,
+                      padding: '8px 20px',
+                      fontSize: '0.85rem',
+                      fontWeight: 500,
+                      cursor: saving ? 'not-allowed' : 'pointer',
+                      opacity: saving ? 0.7 : 1
+                    }}
+                  >
+                    {saving ? 'Saving...' : 'Save Workspace Details'}
+                  </button>
+                </div>
+              </form>
+            </div>
+          )}
 
-            {activeSection === 'uom' && (
-              <UomManager />
-            )}
+          {activeSection === 'uom' && (
+            <UomManager />
+          )}
 
-            {activeSection === 'members' && (
-              <MembersManager />
-            )}
-          </div>
+          {activeSection === 'members' && (
+            <MembersManager />
+          )}
         </div>
       </div>
+    </div>
   )
 }

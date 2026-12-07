@@ -4,7 +4,7 @@ import { requireAuth } from '../middleware/auth.js'
 import { apiLimiter } from '../middleware/rateLimit.js'
 import { parsePaginationParams, encodeCursor } from '../utils/pagination.js'
 import redis from '../lib/redis.js'
-import { deleteCachedPattern, clearMemoryCachePrefix } from '../lib/fastCache.js'
+import { getCached, setCached, deleteCachedPattern, clearMemoryCachePrefix } from '../lib/fastCache.js'
 
 const router = Router()
 router.use(apiLimiter)
@@ -64,8 +64,8 @@ function ordersUnion(whereClause = '') {
         q.user_id,
         COALESCE(
           NULLIF(TRIM(q.created_by_name), 'Admin'),
-          (SELECT NULLIF(TRIM(CONCAT(first_name, ' ', last_name)), '') FROM shop_profiles WHERE user_id::text = q.user_id::text LIMIT 1),
-          (SELECT shop_name FROM shop_profiles WHERE user_id::text = q.user_id::text LIMIT 1),
+          NULLIF(TRIM(CONCAT(sp.first_name, ' ', sp.last_name)), ''),
+          sp.shop_name,
           'Admin'
         ) AS created_by_name,
         COALESCE(q.created_by_email, '') AS created_by_email,
@@ -73,6 +73,7 @@ function ordersUnion(whereClause = '') {
         q.created_at,
         q.updated_at
       FROM quotes q
+      LEFT JOIN shop_profiles sp ON q.user_id::text = sp.user_id::text
       WHERE (q.user_id::text = $1::text OR q.user_id = 'default-user' OR $1 = 'default-user')
         AND q.status ILIKE 'Accepted'
     ) orders
@@ -105,7 +106,8 @@ router.get('/', async (req, res) => {
   res.set('Cache-Control', 'no-store')
   const userId = req.workspaceId
   const { page, limit, offset, cursor } = parsePaginationParams(req.query, 20)
-  const { search } = req.query
+  const { search, _t } = req.query
+  const cacheKey = (!search && !cursor && !_t) ? `orders:${userId}:list:${page}:${limit}` : null
 
   const params = [userId]
   const conditions = []
@@ -121,6 +123,11 @@ router.get('/', async (req, res) => {
   }
 
   try {
+    if (cacheKey) {
+      const cached = await getCached(redis, cacheKey, 200)
+      if (cached) return res.json(cached)
+    }
+
     if (cursor?.created_at && cursor?.id) {
       return await fetchOrdersWithCursor(res, { conditions, params, limit, cursor })
     }
@@ -143,6 +150,7 @@ router.get('/', async (req, res) => {
       : null
 
     const result = { data: rows, total, page, limit, totalPages, hasNextPage, nextCursor }
+    if (cacheKey) setCached(redis, cacheKey, result, 30)
     return res.json(result)
   } catch (err) {
     return res.status(500).json({ error: err.message })
@@ -153,8 +161,14 @@ router.get('/', async (req, res) => {
 router.get('/summary', async (req, res) => {
   res.set('Cache-Control', 'no-store')
   const userId = req.workspaceId
+  const cacheKey = req.query._t ? null : `orders:${userId}:summary`
 
   try {
+    if (cacheKey) {
+      const cached = await getCached(redis, cacheKey, 200)
+      if (cached) return res.json(cached)
+    }
+
     const { rows } = await query(
       `SELECT status, COUNT(*) AS count, COALESCE(SUM(total_amount), 0) AS total
        FROM (${ordersUnion()}) order_summary
@@ -162,6 +176,7 @@ router.get('/summary', async (req, res) => {
       [userId]
     )
 
+    if (cacheKey) setCached(redis, cacheKey, rows, 30)
     res.json(rows)
   } catch (err) {
     console.error('[Orders Summary Error]', err)
@@ -173,13 +188,18 @@ router.get('/summary', async (req, res) => {
 router.get('/:id', async (req, res) => {
   res.set('Cache-Control', 'no-store')
   const userId = req.workspaceId
+  const cacheKey = `orders:${userId}:item:${req.params.id}`
   try {
+    const cached = await getCached(redis, cacheKey, 200)
+    if (cached) return res.json(cached)
+
     const params = [userId, req.params.id]
     const conditions = ['id::text = $2::text']
 
     const { rows } = await query(ordersUnion(`WHERE ${conditions.join(' AND ')}`), params)
     if (!rows.length) return res.status(404).json({ error: 'Order not found' })
 
+    setCached(redis, cacheKey, rows[0], 60)
     res.json(rows[0])
   } catch (err) {
     console.error('[Order GET Error]', err)

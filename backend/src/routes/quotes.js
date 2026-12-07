@@ -5,13 +5,15 @@ import { sendEmail } from '../lib/smtp.js'
 import { apiLimiter, emailLimiter } from '../middleware/rateLimit.js'
 import { getInvoiceEmailTemplate, getQuoteEmailTemplate } from '../utils/emailTemplates.js'
 import { getProductHsnMap, enrichItemsWithCache } from '../lib/productCache.js'
-import { logStockHistory } from './products.js'
+import { clearProductsCache } from './products.js'
+import { deductStockForItemsBatch, insertBillItemsBatch } from '../lib/batchHelpers.js'
 import redis from '../lib/redis.js'
-import { deleteCachedPattern } from '../lib/fastCache.js'
+import { getCached, setCached, deleteCachedPattern, clearMemoryCachePrefix } from '../lib/fastCache.js'
 import { generateInvoicePdfBuffer } from '../utils/generateInvoicePdf.js'
 import { executeWorkflowPipeline } from './workflows.js'
 import { clearBillingCache } from './billing.js'
 import { clearOrdersCache } from './orders.js'
+import { clearPeopleCache } from './people.js'
 
 const router = express.Router()
 
@@ -152,121 +154,23 @@ const triggerWorkflowForQuote = async (userId, quote, actionName = 'Record creat
   }
 }
 
-async function findProductForQuoteDeduction(prodId, itemName, itemCode, userId) {
-  const prodRes = await pool.query(
-    `SELECT id, name, sku, hsn_code, stock, loose_kg, bag_weight, unit FROM products 
-     WHERE (
-       ( $1::text <> '' AND id::text = $1::text )
-       OR ( $2::text <> '' AND name ILIKE $2 )
-       OR ( $3::text <> '' AND (hsn_code = $3 OR sku = $3) )
-     )
-     AND (user_id::text = $4::text OR user_id = 'default-user' OR $4 = 'default-user') 
-     LIMIT 1`,
-    [prodId ? String(prodId) : '', itemName.trim(), itemCode.trim(), userId || 'default-user']
-  ).catch(e => { console.error('[Quote Stock Lookup Error]', e.message); return null })
-
-  return prodRes?.rows?.[0] || null
-}
-
-function isQuoteItemBaseUnit(itemUnitStr, prodUnitStr) {
-  const containerKeywords = ['bag', 'bags', 'drum', 'drums', 'can', 'cans', 'roll', 'rolls', 'box', 'boxes', 'carton', 'cartons', 'dozen', 'doz', 'pack', 'packs', 'bundle', 'bundles']
-  if (itemUnitStr) {
-    return !containerKeywords.some(c => itemUnitStr.includes(c))
-  }
-  if (prodUnitStr) {
-    return !containerKeywords.some(c => prodUnitStr.includes(c))
-  }
-  return true
-}
-
-function calculateQuoteStockDeduction(currentStock, currentLoose, bw, qty, isBaseUnit) {
-  const totalBaseBefore = (bw > 1) ? ((currentStock * bw) + currentLoose) : currentStock
-  const qtyDeductedBase = (isBaseUnit || bw <= 1) ? qty : (qty * bw)
-  const totalBaseAfter = Math.max(0, totalBaseBefore - qtyDeductedBase)
-
-  if (bw > 1) {
-    return {
-      newStock: Math.floor(totalBaseAfter / bw),
-      newLooseKg: +(totalBaseAfter % bw).toFixed(2)
-    }
-  }
-  return {
-    newStock: totalBaseAfter,
-    newLooseKg: 0
-  }
-}
-
-function buildQuoteStockDeductionNote(qty, rawUnit, isBaseUnit, bw, prodUnit) {
-  if (isBaseUnit || bw <= 1) {
-    return `Deducted ${qty} ${rawUnit} for quote acceptance`
-  }
-  const uomLower = (prodUnit || '').toLowerCase()
-  let containerLabel = 'Bag'
-  if (uomLower.includes('liter')) containerLabel = 'Drum'
-  else if (uomLower.includes('meter')) containerLabel = 'Roll'
-  else if (uomLower.includes('box') || uomLower.includes('pc')) containerLabel = 'Box'
-
-  let baseShort = 'kg'
-  if (uomLower.includes('liter')) baseShort = 'ltr'
-  else if (uomLower.includes('meter')) baseShort = 'mtr'
-  else if (uomLower.includes('box') || uomLower.includes('pc')) baseShort = 'pc'
-
-  const totalBase = (qty * bw).toFixed(0)
-  return `Deducted ${qty} ${containerLabel} (${bw}${baseShort}) (${totalBase} ${baseShort}) for quote acceptance`
-}
-
-async function deductSingleItemForQuote(item, userId, quoteRef) {
-  const qty = Number.parseFloat(item.quantity || item.qty || 0)
-  const prodId = item.product_id || item.id || item.productId
-  const itemName = item.name || item.product_name || item.productName || ''
-  const itemCode = item.hsn_code || item.hsn || item.sku || ''
-  if (qty <= 0) return
-
-  const prod = await findProductForQuoteDeduction(prodId, itemName, itemCode, userId)
-  if (!prod) return
-
-  const bw = Number.parseFloat(prod.bag_weight || 1)
-  const itemUnitStr = String(item.unit || item.unitLabel || '').trim().toLowerCase()
-  const prodUnitStr = String(prod.unit || 'pcs').trim().toLowerCase()
-  const isBaseUnit = isQuoteItemBaseUnit(itemUnitStr, prodUnitStr)
-  const rawUnit = item.unit || item.unitLabel || (isBaseUnit ? 'kgs' : prod.unit) || 'pcs'
-
-  const currentStock = Number.parseFloat(prod.stock || 0)
-  const currentLoose = Number.parseFloat(prod.loose_kg || 0)
-  const { newStock, newLooseKg } = calculateQuoteStockDeduction(currentStock, currentLoose, bw, qty, isBaseUnit)
-
-  await pool.query(
-    `UPDATE products SET stock = $1, loose_kg = $2, updated_at = NOW() WHERE id = $3`,
-    [newStock, newLooseKg, prod.id]
-  ).catch(e => console.error('[Quote Products Stock Decrease Error]', e.message))
-
-  if (userId) {
-    const keys1 = await redis.keys(`*${userId}*`).catch(() => [])
-    const keys2 = await redis.keys(`*default-user*`).catch(() => [])
-    for (const k of [...keys1, ...keys2]) { await redis.del(k).catch(() => {}) }
-  }
-
-  const noteDetail = buildQuoteStockDeductionNote(qty, rawUnit, isBaseUnit, bw, prod.unit)
-
-  await logStockHistory({
-    productId: prod.id,
-    userId: userId || 'default-user',
-    changeType: 'deducted',
-    qtyChange: -qty,
-    stockBefore: currentStock,
-    stockAfter: newStock,
-    source: 'Quote',
-    sourceRef: quoteRef ? String(quoteRef) : null,
-    notes: noteDetail,
-    looseKgAfter: newLooseKg
-  }).catch(e => console.error('[Quote Stock History Log Error]', e.message))
-}
-
 const decreaseProductStockForQuote = async (items, userId, quoteRef) => {
-  if (!Array.isArray(items)) return
-  for (const item of items) {
-    if (!item) continue
-    await deductSingleItemForQuote(item, userId, quoteRef)
+  if (!Array.isArray(items) || items.length === 0) return
+  await deductStockForItemsBatch({
+    items,
+    userId,
+    source: 'Quote',
+    sourceRef: quoteRef,
+    actionLabel: 'quote acceptance',
+    dbQuery: (text, params) => pool.query(text, params)
+  })
+  if (userId) {
+    await Promise.all([
+      clearProductsCache(userId),
+      deleteCachedPattern(redis, `import_stock:${userId}*`),
+      deleteCachedPattern(redis, `import_stock_note:${userId}*`),
+      deleteCachedPattern(redis, `profit_margin:${userId}*`),
+    ]).catch(() => {})
   }
 }
 
@@ -430,35 +334,44 @@ router.get('/', apiLimiter, async (req, res) => {
     const offset = (page - 1) * limit
     const search = req.query.search || ''
     const status = req.query.status || ''
+    const _t = req.query._t
+    const cacheKey = (!search && !_t) ? `quotes:${userId}:list:${status || 'all'}:${page}:${limit}` : null
+
+    if (cacheKey) {
+      const cached = await getCached(redis, cacheKey, 200)
+      if (cached) return res.json(cached)
+    }
 
     let countQuery = "SELECT COUNT(*) FROM quotes WHERE (user_id::text = $1::text OR user_id = 'default-user' OR $1 = 'default-user')"
     let dataQuery = `SELECT quotes.*, 
       COALESCE(
         NULLIF(TRIM(quotes.created_by_name), 'Admin'),
-        (SELECT NULLIF(TRIM(CONCAT(first_name, ' ', last_name)), '') FROM shop_profiles WHERE user_id::text = quotes.user_id::text LIMIT 1),
-        (SELECT shop_name FROM shop_profiles WHERE user_id::text = quotes.user_id::text LIMIT 1),
+        NULLIF(TRIM(CONCAT(sp.first_name, ' ', sp.last_name)), ''),
+        sp.shop_name,
         'Admin'
       ) AS created_by_name, 
       CASE WHEN quotes.created_by_role ILIKE 'member' THEN 'Member' ELSE 'Admin' END AS created_by_role 
-    FROM quotes WHERE (user_id::text = $1::text OR user_id = 'default-user' OR $1 = 'default-user')`
+    FROM quotes
+    LEFT JOIN shop_profiles sp ON quotes.user_id::text = sp.user_id::text
+    WHERE (quotes.user_id::text = $1::text OR quotes.user_id = 'default-user' OR $1 = 'default-user')`
     const params = [userId]
     let paramIdx = 2
 
     if (search?.trim()) {
       countQuery += ` AND (COALESCE(quote_number, '') ILIKE $${paramIdx} OR COALESCE(order_number, '') ILIKE $${paramIdx} OR COALESCE(customer_name, '') ILIKE $${paramIdx} OR COALESCE(customer_email, '') ILIKE $${paramIdx})`
-      dataQuery += ` AND (COALESCE(quote_number, '') ILIKE $${paramIdx} OR COALESCE(order_number, '') ILIKE $${paramIdx} OR COALESCE(customer_name, '') ILIKE $${paramIdx} OR COALESCE(customer_email, '') ILIKE $${paramIdx})`
+      dataQuery += ` AND (COALESCE(quotes.quote_number, '') ILIKE $${paramIdx} OR COALESCE(quotes.order_number, '') ILIKE $${paramIdx} OR COALESCE(quotes.customer_name, '') ILIKE $${paramIdx} OR COALESCE(quotes.customer_email, '') ILIKE $${paramIdx})`
       params.push(`%${search.trim()}%`)
       paramIdx++
     }
 
     if (status && status !== 'all') {
       countQuery += ` AND status ILIKE $${paramIdx}`
-      dataQuery += ` AND status ILIKE $${paramIdx}`
+      dataQuery += ` AND quotes.status ILIKE $${paramIdx}`
       params.push(status)
       paramIdx++
     }
 
-    dataQuery += ` ORDER BY created_at DESC LIMIT $${paramIdx} OFFSET $${paramIdx + 1}`
+    dataQuery += ` ORDER BY quotes.created_at DESC LIMIT $${paramIdx} OFFSET $${paramIdx + 1}`
     const dataParams = [...params, limit, offset]
 
     const [countRes, dataRes] = await Promise.all([
@@ -476,6 +389,7 @@ router.get('/', apiLimiter, async (req, res) => {
       totalPages: Math.ceil(total / limit) || 1
     }
 
+    if (cacheKey) setCached(redis, cacheKey, payload, 30)
     res.json(payload)
   } catch (err) {
     console.error('[Quotes GET Error]', err)
@@ -733,7 +647,11 @@ async function resolveCustomerForQuote(quote, userId) {
     console.error('[Person Insert Error]', e.message)
     return { rows: [] }
   })
-  return newPerson.rows[0]?.id || null
+  const createdId = newPerson.rows[0]?.id || null
+  if (createdId && userId) {
+    clearPeopleCache(userId).catch(() => {})
+  }
+  return createdId
 }
 
 function parseQuoteLineItems(lineItems) {
@@ -747,45 +665,15 @@ function parseQuoteLineItems(lineItems) {
 }
 
 async function insertBillItemsForConvertedQuote(billId, items) {
-  const createdItems = []
-  for (const item of items) {
-    if (item && (item.name || item.product_id)) {
-      try {
-        const itemRes = await pool.query(
-          `INSERT INTO bill_items (bill_id, product_id, product_name, quantity, price, line_total)
-           VALUES ($1, $2, $3, $4, $5, $6) RETURNING *`,
-          [
-            billId,
-            item.product_id || null,
-            item.name || 'Custom Item',
-            Number.parseFloat(item.quantity || 1),
-            Number.parseFloat(item.rate || item.price || 0),
-            Number.parseFloat(item.amount || item.line_total || 0)
-          ]
-        ).catch(async () => {
-          return pool.query(
-            `INSERT INTO bill_items (bill_id, product_id, quantity, price)
-             VALUES ($1, $2, $3, $4) RETURNING *`,
-            [
-              billId,
-              item.product_id || null,
-              Number.parseFloat(item.quantity || 1),
-              Number.parseFloat(item.rate || item.price || 0)
-            ]
-          ).catch(() => null)
-        })
-        if (itemRes?.rows?.[0]) createdItems.push(itemRes.rows[0])
-      } catch (_itemErr) {
-        // Intentionally ignored: individual item insertion failure should not abort full bill generation
-      }
-    }
-  }
-  try {
-    const rKeys = await redis.keys('*reports*').catch(() => [])
-    for (const k of rKeys) { await redis.del(k).catch(() => {}) }
-  } catch {
-    // Intentionally ignored: reports cache invalidation fallback
-  }
+  const validItems = (Array.isArray(items) ? items : []).filter(item => item && (item.name || item.product_id))
+  const createdItems = await insertBillItemsBatch({
+    billId,
+    items: validItems,
+    dbQuery: (text, params) => pool.query(text, params),
+    returnRows: true
+  })
+  clearMemoryCachePrefix('reports:')
+  await deleteCachedPattern(redis, 'reports:*').catch(() => {})
   return createdItems
 }
 
@@ -1316,6 +1204,10 @@ router.get('/:id', apiLimiter, async (req, res, next) => {
   try {
     const userId = getUserId(req)
     const { id } = req.params
+    const cacheKey = `quotes:${userId}:item:${id}`
+    const cached = await getCached(redis, cacheKey, 200)
+    if (cached) return res.json(cached)
+
     const { rows } = await pool.query(
       `SELECT * FROM quotes 
        WHERE (id::text = $1 OR quote_number = $1)
@@ -1324,6 +1216,7 @@ router.get('/:id', apiLimiter, async (req, res, next) => {
       [id, userId]
     )
     if (!rows.length) return res.status(404).json({ error: 'Quote not found' })
+    setCached(redis, cacheKey, rows[0], 60)
     res.json(rows[0])
   } catch (err) {
     console.error('[Quote GET :id Error]', err)

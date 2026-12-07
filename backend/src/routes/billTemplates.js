@@ -2,6 +2,12 @@ import { Router } from 'express'
 import { query } from '../lib/db.js'
 import { requireAuth } from '../middleware/auth.js'
 import { apiLimiter } from '../middleware/rateLimit.js'
+import redis from '../lib/redis.js'
+import { getCached, setCached, deleteCachedPattern } from '../lib/fastCache.js'
+
+async function clearBillTemplatesCache(userId) {
+  await deleteCachedPattern(redis, `bill_templates:${userId}:*`).catch(() => {})
+}
 
 const router = Router()
 router.use(apiLimiter)
@@ -39,27 +45,18 @@ router.use(async (_req, _res, next) => {
 /* GET /api/bill-templates */
 router.get('/', async (req, res) => {
   const userId = req.workspaceId
+  const cacheKey = `bill_templates:${userId}:list`
   try {
+    const cached = await getCached(redis, cacheKey, 200)
+    if (cached) return res.json(cached)
+
     const { rows } = await query(
       `SELECT id, name, is_default, created_at FROM bill_templates WHERE user_id = $1 ORDER BY created_at DESC`,
       [userId]
     )
-    res.json({ data: rows })
-  } catch (err) {
-    res.status(500).json({ error: err.message })
-  }
-})
-
-/* GET /api/bill-templates/:id */
-router.get('/:id', async (req, res) => {
-  const userId = req.workspaceId
-  try {
-    const { rows } = await query(
-      `SELECT * FROM bill_templates WHERE id = $1 AND user_id = $2`,
-      [req.params.id, userId]
-    )
-    if (!rows.length) return res.status(404).json({ error: 'Template not found' })
-    res.json(rows[0])
+    const payload = { data: rows }
+    setCached(redis, cacheKey, payload, 300)
+    res.json(payload)
   } catch (err) {
     res.status(500).json({ error: err.message })
   }
@@ -68,12 +65,38 @@ router.get('/:id', async (req, res) => {
 /* GET /api/bill-templates/default/active */
 router.get('/default/active', async (req, res) => {
   const userId = req.workspaceId
+  const cacheKey = `bill_templates:${userId}:default`
   try {
+    const cached = await getCached(redis, cacheKey, 200)
+    if (cached !== null) return res.json(cached)
+
     const { rows } = await query(
       `SELECT * FROM bill_templates WHERE user_id = $1 AND is_default = true LIMIT 1`,
       [userId]
     )
-    res.json(rows[0] || null)
+    const payload = rows[0] || null
+    setCached(redis, cacheKey, payload, 300)
+    res.json(payload)
+  } catch (err) {
+    res.status(500).json({ error: err.message })
+  }
+})
+
+/* GET /api/bill-templates/:id */
+router.get('/:id', async (req, res) => {
+  const userId = req.workspaceId
+  const cacheKey = `bill_templates:${userId}:item:${req.params.id}`
+  try {
+    const cached = await getCached(redis, cacheKey, 200)
+    if (cached) return res.json(cached)
+
+    const { rows } = await query(
+      `SELECT * FROM bill_templates WHERE id = $1 AND user_id = $2`,
+      [req.params.id, userId]
+    )
+    if (!rows.length) return res.status(404).json({ error: 'Template not found' })
+    setCached(redis, cacheKey, rows[0], 300)
+    res.json(rows[0])
   } catch (err) {
     res.status(500).json({ error: err.message })
   }
@@ -95,6 +118,7 @@ router.post('/', async (req, res) => {
        VALUES ($1, $2, $3, $4, NOW(), NOW()) RETURNING *`,
       [userId, name, html, is_default || false]
     )
+    await clearBillTemplatesCache(userId)
     res.status(201).json(rows[0])
   } catch (err) {
     res.status(500).json({ error: err.message })
@@ -111,6 +135,7 @@ router.patch('/:id/set-default', async (req, res) => {
       [req.params.id, userId]
     )
     if (!rows.length) return res.status(404).json({ error: 'Template not found' })
+    await clearBillTemplatesCache(userId)
     res.json(rows[0])
   } catch (err) {
     res.status(500).json({ error: err.message })
@@ -122,6 +147,7 @@ router.delete('/:id', async (req, res) => {
   const userId = req.workspaceId
   try {
     await query(`DELETE FROM bill_templates WHERE id = $1 AND user_id = $2`, [req.params.id, userId])
+    await clearBillTemplatesCache(userId)
     res.json({ message: 'Template deleted' })
   } catch (err) {
     res.status(500).json({ error: err.message })

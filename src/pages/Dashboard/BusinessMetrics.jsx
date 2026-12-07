@@ -127,7 +127,6 @@ export default function BusinessMetrics({
   const [donutSegments, setDonutSegments] = useState([])
   const [tooltipData, setTooltipData] = useState([])
   const [loading, setLoading] = useState(true)
-  const [_error, setError] = useState(null)
   const [refreshTrigger, setRefreshTrigger] = useState(0)
 
   // 1. Fetch Main Overview Metrics
@@ -149,13 +148,9 @@ export default function BusinessMetrics({
           setBarData(res.data.barData || [])
           setDonutSegments(res.data.donutData || [])
           setTooltipData(res.data.tooltipData || [])
-          setError(null)
         }
       } catch (err) {
         console.error('Error loading business metrics:', err)
-        if (active) {
-          setError(err.message)
-        }
       } finally {
         if (active) setLoading(false)
       }
@@ -284,7 +279,7 @@ export default function BusinessMetrics({
 
   const donutPaths = buildDonutPaths(finalDonutSegments, 90, 90, 75)
   const donutInner = buildDonutPaths(finalDonutSegments, 90, 90, 50)
-  const hasDonutData = displayDonutSegments.length > 0 && displayDonutSegments.some(s => (s.count || 0) > 0 || (s.pct || 0) > 0 || (s.revenue || 0) > 0)
+  const hasDonutData = displayDonutSegments.some(s => (s.count || 0) > 0 || (s.pct || 0) > 0 || (s.revenue || 0) > 0)
 
   const closeDrops = () => { setShowDayDrop(false); setShowStatusDrop(false); setShowCustDrop(false); setShowProdDrop(false); setPinnedBar(null) }
 

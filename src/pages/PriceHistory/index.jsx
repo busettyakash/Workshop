@@ -4,7 +4,7 @@ import Sidebar from '../../components/layout/Sidebar'
 import Topbar from '../../components/layout/Topbar'
 import { useAppDispatch, useAppSelector } from '../../redux/hooks'
 import { setActiveNav, selectSidebarOpen, addToast } from '../../redux/slices/uiSlice'
-import { Filter, ArrowUpDown, X, Loader2, Search, ArrowLeft, TrendingUp, TrendingDown } from 'lucide-react'
+import { Filter, ArrowUpDown, X, Loader2, Search, ArrowLeft } from 'lucide-react'
 import { getAvatarColor, getSingleLetter, getCategoryTagStyle } from '../../utils/tableHelpers'
 import { getBulkUnitDetails, formatStockDisplay } from '../../utils/unitHelpers'
 import api from '../../api/client'
@@ -494,7 +494,7 @@ function ProductPriceHistoryDetail({ product, onBack }) {
                       let oldRaw = row.old_price !== null && row.old_price !== undefined ? row.old_price : null
                       if ((oldRaw === null || oldRaw === row.new_price) && idx < history.length - 1) {
                         const nextOldItem = history[idx + 1]
-                        if (nextOldItem && nextOldItem.new_price) {
+                        if (nextOldItem?.new_price) {
                           oldRaw = nextOldItem.new_price
                         }
                       }
@@ -664,7 +664,7 @@ function ProductPriceHistoryDetail({ product, onBack }) {
 
                               if (notes) {
                                 const matchUnit = notes.match(/(?:Deducted|Added|Adjusted|Imported)\s+\d+(?:\.\d+)?\s+([a-z]+)/i)
-                                if (matchUnit && matchUnit[1]) {
+                                if (matchUnit?.[1]) {
                                   const u = matchUnit[1].trim()
                                   if (['bag', 'bags', 'kg', 'kgs', 'ltr', 'ltrs', 'box', 'boxes', 'pc', 'pcs', 'roll', 'rolls', 'drum', 'drums'].includes(u.toLowerCase())) {
                                     unitLabel = u

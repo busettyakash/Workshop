@@ -16,7 +16,7 @@ export default function Signup() {
   const dispatch = useAppDispatch()
   const [searchParams] = useSearchParams()
   const fileInputRef = useRef(null)
-  
+
   const getParam = (key) => searchParams.get(key) || (typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get(key) : '') || ''
 
   const inviteEmail = getParam('invite_email') || getParam('email') || getParam('to') || ''
@@ -47,7 +47,7 @@ export default function Signup() {
   const clearNotif = () => setNotification(null)
 
   const normalizeEmail = (value) => value.trim().toLowerCase()
-  const normalizeOtp   = (value) => value.replace(/\D/g, '').slice(0, 6)
+  const normalizeOtp = (value) => value.replace(/\D/g, '').slice(0, 6)
 
   const handleLogoChange = (e) => {
     const file = e.target.files?.[0]
@@ -109,8 +109,8 @@ export default function Signup() {
     const { name, value } = e.target
     const next =
       name === 'email' ? normalizeEmail(value)
-      : name === 'otp' ? normalizeOtp(value)
-      : value
+        : name === 'otp' ? normalizeOtp(value)
+          : value
     setForm(prev => ({ ...prev, [name]: next }))
     if (errors[name]) setErrors(prev => ({ ...prev, [name]: '' }))
   }
@@ -121,10 +121,10 @@ export default function Signup() {
 
   // Password strength evaluation
   const passRules = {
-    length:     form.password.length >= 8,
-    hasUpper:   /[A-Z]/.test(form.password),
-    hasLower:   /[a-z]/.test(form.password),
-    hasNumber:  /[0-9]/.test(form.password),
+    length: form.password.length >= 8,
+    hasUpper: /[A-Z]/.test(form.password),
+    hasLower: /[a-z]/.test(form.password),
+    hasNumber: /\d/.test(form.password),
     hasSpecial: /[^A-Za-z0-9]/.test(form.password)
   }
   const score = Object.values(passRules).filter(Boolean).length
@@ -142,9 +142,9 @@ export default function Signup() {
     clearNotif()
     const newErrors = {}
     if (!form.email || !/^[^\s@]+@[^\s@.]+\.[^\s@.]+$/.test(form.email)) newErrors.email = 'Valid email is required.'
-    if (!form.password || form.password.length < 8)       newErrors.password = 'Password must be at least 8 characters.'
-    if (score < 3)                                         newErrors.password = 'Password is too weak. Please meet more criteria below.'
-    if (form.password !== form.confirmPassword)           newErrors.confirmPassword = 'Passwords do not match.'
+    if (!form.password || form.password.length < 8) newErrors.password = 'Password must be at least 8 characters.'
+    if (score < 3) newErrors.password = 'Password is too weak. Please meet more criteria below.'
+    if (form.password !== form.confirmPassword) newErrors.confirmPassword = 'Passwords do not match.'
     if (Object.keys(newErrors).length) { setErrors(newErrors); return }
 
     setIsLoading(true)
@@ -185,9 +185,9 @@ export default function Signup() {
     clearNotif()
     const newErrors = {}
     if (!form.email || !/^[^\s@]+@[^\s@.]+\.[^\s@.]+$/.test(form.email)) newErrors.email = 'Valid email is required.'
-    if (!form.password || form.password.length < 8)       newErrors.password = 'Password must be at least 8 characters.'
-    if (score < 3)                                         newErrors.password = 'Password is too weak. Please meet more criteria below.'
-    if (form.password !== form.confirmPassword)           newErrors.confirmPassword = 'Passwords do not match.'
+    if (!form.password || form.password.length < 8) newErrors.password = 'Password must be at least 8 characters.'
+    if (score < 3) newErrors.password = 'Password is too weak. Please meet more criteria below.'
+    if (form.password !== form.confirmPassword) newErrors.confirmPassword = 'Passwords do not match.'
     if (Object.keys(newErrors).length) { setErrors(newErrors); return }
 
     setIsLoading(true)
@@ -293,23 +293,23 @@ export default function Signup() {
       const derivedShopName = (form.companyName || form.workspaceHandle || (form.firstName ? `${form.firstName}'s Workshop` : '') || (form.email ? form.email.split('@')[0] : '') || 'My Workshop').trim()
 
       const payload = {
-        email:           form.email,
-        password:        form.password,
-        firstName:       form.firstName,
-        lastName:        form.lastName,
-        first_name:      form.firstName,
-        last_name:       form.lastName,
-        shopName:        derivedShopName,
-        companyName:     derivedShopName,
-        companyLogo:     logoUrl,
-        logoUrl:         logoUrl,
-        phone:           form.phone,
-        gstin:           form.gstin,
-        billingCountry:  form.billingCountry,
-        referralSource:  form.referralSource,
-        usageType:       form.usageType,
+        email: form.email,
+        password: form.password,
+        firstName: form.firstName,
+        lastName: form.lastName,
+        first_name: form.firstName,
+        last_name: form.lastName,
+        shopName: derivedShopName,
+        companyName: derivedShopName,
+        companyLogo: logoUrl,
+        logoUrl: logoUrl,
+        phone: form.phone,
+        gstin: form.gstin,
+        billingCountry: form.billingCountry,
+        referralSource: form.referralSource,
+        usageType: form.usageType,
         workspaceHandle: form.workspaceHandle || derivedShopName.toLowerCase().replace(/[^a-z0-9]/g, '-'),
-        inviteEmail:     form.inviteEmail,
+        inviteEmail: form.inviteEmail,
       }
       const resultAction = await dispatch(registerThunk(payload))
       if (registerThunk.fulfilled.match(resultAction)) {
@@ -342,7 +342,7 @@ export default function Signup() {
               <div className="ws-preview-item ws-active">
                 <div className="ws-preview-avatar" style={{ overflow: 'hidden' }}>
                   {logoUrl ? (
-                    <img src={logoUrl} alt="Logo" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                    <img src={logoUrl} alt="Logo" width={20} height={20} decoding="async" style={{ width: 20, height: 20, objectFit: 'cover', display: 'block' }} />
                   ) : (
                     <WorkshopLogo size={18} />
                   )}
@@ -491,9 +491,9 @@ export default function Signup() {
                 <div style={{ margin: '2px 0 8px', background: '#f8fafc', padding: '8px 10px', borderRadius: 6, border: '1px solid #e2e8f0' }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
                     <span style={{ fontSize: '0.72rem', fontWeight: 600, color: '#475467' }}>Password Strength:</span>
-                    <span style={{ 
-                      fontSize: '0.72rem', fontWeight: 700, 
-                      color: passStrength.textColor 
+                    <span style={{
+                      fontSize: '0.72rem', fontWeight: 700,
+                      color: passStrength.textColor
                     }}>
                       {passStrength.label}
                     </span>
@@ -501,9 +501,9 @@ export default function Signup() {
 
                   {/* Progress Bar */}
                   <div style={{ width: '100%', height: 4, background: '#e2e8f0', borderRadius: 2, overflow: 'hidden', marginBottom: 6 }}>
-                    <div style={{ 
-                      width: passStrength.percent, height: '100%', 
-                      background: passStrength.color, transition: 'all 0.3s ease' 
+                    <div style={{
+                      width: passStrength.percent, height: '100%',
+                      background: passStrength.color, transition: 'all 0.3s ease'
                     }} />
                   </div>
 
@@ -577,9 +577,9 @@ export default function Signup() {
                     <div style={{ margin: '2px 0 8px', background: '#f8fafc', padding: '8px 10px', borderRadius: 6, border: '1px solid #e2e8f0' }}>
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
                         <span style={{ fontSize: '0.72rem', fontWeight: 600, color: '#475467' }}>Password Strength:</span>
-                        <span style={{ 
-                          fontSize: '0.72rem', fontWeight: 700, 
-                          color: passStrength.textColor 
+                        <span style={{
+                          fontSize: '0.72rem', fontWeight: 700,
+                          color: passStrength.textColor
                         }}>
                           {passStrength.label}
                         </span>
@@ -587,9 +587,9 @@ export default function Signup() {
 
                       {/* Progress Bar */}
                       <div style={{ width: '100%', height: 4, background: '#e2e8f0', borderRadius: 2, overflow: 'hidden', marginBottom: 6 }}>
-                        <div style={{ 
-                          width: passStrength.percent, height: '100%', 
-                          background: passStrength.color, transition: 'all 0.3s ease' 
+                        <div style={{
+                          width: passStrength.percent, height: '100%',
+                          background: passStrength.color, transition: 'all 0.3s ease'
                         }} />
                       </div>
 
@@ -703,7 +703,10 @@ export default function Signup() {
                   <img
                     src={logoUrl}
                     alt="Company logo preview"
-                    style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                    width={64}
+                    height={64}
+                    decoding="async"
+                    style={{ width: 64, height: 64, objectFit: 'cover', display: 'block' }}
                   />
                 ) : (
                   <WorkshopLogo size={28} />

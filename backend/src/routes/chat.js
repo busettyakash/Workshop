@@ -7,6 +7,7 @@ import insforge from '../lib/insforge.js'
 import { sendEmail } from '../lib/smtp.js'
 import { deleteCachedPattern, clearMemoryCachePrefix, deleteCached } from '../lib/fastCache.js'
 import { clearProductsCache } from './products.js'
+import { clearProductHsnCache } from '../lib/productCache.js'
 
 const router = Router()
 router.use(requireAuth)
@@ -277,18 +278,20 @@ const DATASET_HANDLERS = {
           (i.stock::numeric * COALESCE(NULLIF(i.bag_weight::numeric, 0), 1) * (COALESCE(i.buying_price::numeric, 0) / COALESCE(NULLIF(i.price_covers::numeric, 0), 1))),
           2
         ) AS total_supplier_cost,
-        COALESCE(
-          (SELECT SUM(isp.amount) FROM import_stock_payments isp WHERE isp.import_stock_id = i.id),
-          0
-        ) AS total_paid_to_supplier,
+        COALESCE(isp_tot.paid_amount, 0) AS total_paid_to_supplier,
         ROUND(
           (i.stock::numeric * COALESCE(NULLIF(i.bag_weight::numeric, 0), 1) * (COALESCE(i.buying_price::numeric, 0) / COALESCE(NULLIF(i.price_covers::numeric, 0), 1))) - 
-          COALESCE((SELECT SUM(isp.amount) FROM import_stock_payments isp WHERE isp.import_stock_id = i.id), 0),
+          COALESCE(isp_tot.paid_amount, 0),
           2
         ) AS remaining_balance_due,
         i.status,
         i.created_at
       FROM import_stock i
+      LEFT JOIN (
+        SELECT isp.import_stock_id, SUM(isp.amount) AS paid_amount
+        FROM import_stock_payments isp
+        GROUP BY isp.import_stock_id
+      ) isp_tot ON isp_tot.import_stock_id = i.id
       WHERE (i.user_id::text = $1::text OR i.user_id = 'default-user' OR $1 = 'default-user')
     `
     const params = [userId]
@@ -582,6 +585,7 @@ async function handleUpdateImportStock(args, userId, reqUser) {
     [finalName, finalCategory, finalSellingPrice, finalStock, finalUnit, finalBagWeight, userId, finalSku || 'N/A', finalName]
   ).catch(() => {})
 
+  clearProductHsnCache()
   await invalidateStockAndProductCaches(userId)
 
   return {
@@ -696,6 +700,7 @@ async function handleAddImportStock(args, userId, reqUser) {
     ]
   )
 
+  clearProductHsnCache()
   await invalidateStockAndProductCaches(userId)
   return { success: true, action: 'created', product: rows[0] }
 }
@@ -727,6 +732,7 @@ async function handleDeleteImportStock(args, userId) {
     params
   )
 
+  clearProductHsnCache()
   await invalidateStockAndProductCaches(userId)
   return { success: true, deletedCount: rows.length, deletedItems: rows }
 }
@@ -758,12 +764,14 @@ async function handleCreatePerson(args, userId) {
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NOW(), NOW()) RETURNING *`,
     [name.trim(), email.trim(), phone.trim(), compVal, compVal, matchedPersona, notes, userId]
   )
-  try {
-    const pKeys = await redis.keys(`people:${userId}:*`).catch(() => [])
-    for (const key of pKeys) { await redis.del(key).catch(() => {}) }
-  } catch {
-    // Intentionally ignored: cache invalidation fallback
-  }
+  clearMemoryCachePrefix(`people:${userId}:`)
+  clearMemoryCachePrefix(`reports:dashboard:${userId}`)
+  clearMemoryCachePrefix(`reports:top-customers:${userId}`)
+  await Promise.all([
+    deleteCachedPattern(redis, `people:${userId}:*`),
+    deleteCachedPattern(redis, `reports:dashboard:${userId}*`),
+    deleteCachedPattern(redis, `reports:top-customers:${userId}*`),
+  ]).catch(() => {})
   return { success: true, person: rows[0] }
 }
 

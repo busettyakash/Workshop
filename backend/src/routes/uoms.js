@@ -2,6 +2,8 @@ import { Router } from 'express'
 import { query } from '../lib/db.js'
 import { requireAuth } from '../middleware/auth.js'
 import { apiLimiter } from '../middleware/rateLimit.js'
+import redis from '../lib/redis.js'
+import { getCached, setCached, deleteCached } from '../lib/fastCache.js'
 
 const router = Router()
 router.use(apiLimiter)
@@ -38,12 +40,17 @@ async function ensureUomsTable() {
 /* GET /api/uoms - List UOMs created for the workspace */
 router.get('/', async (req, res) => {
   const workspaceId = req.workspaceId || req.user?.id
+  const cacheKey = `uoms:list:${workspaceId}`
   try {
+    const cached = await getCached(redis, cacheKey, 200)
+    if (cached) return res.json(cached)
+
     await ensureUomsTable()
     const { rows } = await query(
       'SELECT * FROM uoms WHERE user_id::text = $1 ORDER BY id ASC',
       [String(workspaceId)]
     )
+    setCached(redis, cacheKey, rows, 300)
     res.json(rows)
   } catch (err) {
     console.error('[GET /api/uoms Error]', err)
@@ -60,6 +67,7 @@ router.delete('/all', async (req, res) => {
       'DELETE FROM uoms WHERE user_id::text = $1',
       [String(workspaceId)]
     )
+    await deleteCached(redis, `uoms:list:${workspaceId}`)
     res.json({ message: 'All UOMs cleared' })
   } catch (err) {
     res.status(500).json({ error: err.message })
@@ -80,6 +88,7 @@ router.post('/', async (req, res) => {
        RETURNING *`,
       [String(userId), code.toLowerCase().trim(), name.trim(), category || 'Count', Boolean(is_bulk), presets || '1', status || 'Active']
     )
+    await deleteCached(redis, `uoms:list:${userId}`)
     res.status(201).json(rows[0])
   } catch (err) {
     console.error('[POST /api/uoms Error]', err)
@@ -101,6 +110,7 @@ router.put('/:id', async (req, res) => {
       [code.toLowerCase().trim(), name.trim(), category, Boolean(is_bulk), presets, status, req.params.id, String(workspaceId)]
     )
     if (!rows.length) return res.status(404).json({ error: 'UOM not found' })
+    await deleteCached(redis, `uoms:list:${workspaceId}`)
     res.json(rows[0])
   } catch (err) {
     res.status(500).json({ error: err.message })
@@ -117,6 +127,7 @@ router.delete('/:id', async (req, res) => {
       [req.params.id, String(workspaceId)]
     )
     if (!rowCount) return res.status(404).json({ error: 'UOM not found' })
+    await deleteCached(redis, `uoms:list:${workspaceId}`)
     res.json({ message: 'UOM deleted' })
   } catch (err) {
     res.status(500).json({ error: err.message })

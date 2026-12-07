@@ -4,6 +4,7 @@ import { requireAuth } from '../middleware/auth.js'
 import redis from '../lib/redis.js'
 import { getCached, setCached, deleteCached, deleteCachedPattern, clearMemoryCachePrefix } from '../lib/fastCache.js'
 import { clearProductsCache } from './products.js'
+import { clearProductHsnCache } from '../lib/productCache.js'
 
 const router = Router()
 router.use(requireAuth)
@@ -20,6 +21,7 @@ async function clearImportStockCache(userId) {
     clearMemoryCachePrefix(`import_stock:${userId}`)
     clearMemoryCachePrefix(`import_stock_note:${userId}`)
     deleteCached(redis, `profit_margin:${userId}`)
+    clearProductHsnCache()
     await Promise.all([
       deleteCachedPattern(redis, `import_stock:${userId}*`),
       deleteCachedPattern(redis, `import_stock_note:${userId}*`),
@@ -161,8 +163,8 @@ const IMPORT_STOCK_SELECT_FIELDS = `
   i.*,
   COALESCE(
     NULLIF(TRIM(i.created_by_name), 'Admin'),
-    (SELECT NULLIF(TRIM(CONCAT(first_name, ' ', last_name)), '') FROM shop_profiles WHERE user_id::text = i.user_id::text LIMIT 1),
-    (SELECT shop_name FROM shop_profiles WHERE user_id::text = i.user_id::text LIMIT 1),
+    NULLIF(TRIM(CONCAT(sp.first_name, ' ', sp.last_name)), ''),
+    sp.shop_name,
     'Admin'
   ) AS created_by_name,
   CASE WHEN i.created_by_role ILIKE 'member' THEN 'Member' ELSE 'Admin' END AS created_by_role,
@@ -212,6 +214,7 @@ async function fetchImportStockCursor(res, { conditions, params, limit, orderCol
   const { rows } = await query(
     `SELECT ${IMPORT_STOCK_SELECT_FIELDS}
      FROM import_stock i
+     LEFT JOIN shop_profiles sp ON i.user_id::text = sp.user_id::text
      ${IMPORT_STOCK_LATERAL_JOIN}
      ${where}
      ORDER BY ${orderCol}
@@ -236,6 +239,7 @@ async function fetchImportStockOffset(res, { conditions, params, limit, offset, 
   const { rows: rawRows } = await query(
     `SELECT ${IMPORT_STOCK_SELECT_FIELDS}, COUNT(*) OVER() AS _total_count
      FROM import_stock i
+     LEFT JOIN shop_profiles sp ON i.user_id::text = sp.user_id::text
      ${IMPORT_STOCK_LATERAL_JOIN}
      ${where}
      ORDER BY ${orderCol}
@@ -650,116 +654,240 @@ function getImportUnitLabel(item, importedQty) {
   return item.unit || 'pcs'
 }
 
-async function updateExistingProductFromImport(existingProduct, item, userId, dateStr, looseKg, priceCovers) {
-  const targetId = existingProduct.id
-  const prevP = existingProduct.updated_price || existingProduct.price
-  const newP = item.updated_price || item.price
-  const currentStock = Number.parseFloat(existingProduct.stock || 0)
-  const importedQty = Number.parseFloat(item.stock || 0)
-  const newStock = currentStock + importedQty
-  const unitLabel = getImportUnitLabel(item, importedQty)
+async function bulkSyncOrInsertProductsFromImport(importRows, userId) {
+  if (!importRows.length) return []
 
-  await query(
-    `UPDATE products SET stock = stock + $1, loose_kg = COALESCE(loose_kg, 0) + $2, price = $3, price_covers = $4, updated_price = $5, updated_price_date = $6, bag_weight = $7, status = 'active', updated_at = NOW() WHERE id = $8`,
-    [item.stock, looseKg, item.price, priceCovers, item.updated_price || null, dateStr, item.bag_weight || 1, targetId]
+  const skus = [...new Set(importRows.map(it => it.sku || 'N/A'))]
+  const names = [...new Set(importRows.map(it => it.name).filter(Boolean))]
+
+  const existingRes = await query(
+    `SELECT id, name, sku, price, updated_price, stock, loose_kg
+     FROM products
+     WHERE user_id = $1 AND (sku = ANY($2::text[]) OR name = ANY($3::text[]))`,
+    [userId, skus, names]
   )
+  const existingProducts = existingRes.rows || []
 
-  const historyPromises = [
-    query(
-      `INSERT INTO product_price_history (product_id, user_id, old_price, new_price, effective_date, notes, created_at)
-       VALUES ($1, $2, $3, $4, $5, $6, NOW())`,
-      [targetId, userId, prevP, newP, dateStr, 'Import Stock Restock']
-    ).catch(() => {})
-  ]
+  const toUpdate = []
+  const toInsert = []
+  const priceHistory = []
+  const stockHistory = []
 
-  if (importedQty > 0) {
-    const supplierSuffix = item.buyer_name ? ` (Supplier: ${item.buyer_name})` : ''
-    historyPromises.push(
-      query(
-        `INSERT INTO product_stock_history (product_id, user_id, change_type, qty_change, stock_before, stock_after, source, notes, created_at)
-         VALUES ($1, $2, 'added', $3, $4, $5, 'Stock Import', $6, NOW())`,
-        [
-          targetId, userId, importedQty, currentStock, newStock,
-          `Restocked +${importedQty} ${unitLabel} via Stock Import${supplierSuffix}`
-        ]
-      ).catch(() => {})
+  for (const item of importRows) {
+    const dateStr = item.updated_price_date || new Date().toISOString().split('T')[0]
+    const looseKg = Number.parseFloat(item.loose_kg || 0)
+    const priceCovers = item.price_covers ? Number.parseFloat(item.price_covers) : null
+    const existing = existingProducts.find(p => (item.sku && p.sku === item.sku) || p.name === item.name)
+
+    if (existing) {
+      const targetId = existing.id
+      const prevP = existing.updated_price || existing.price
+      const newP = item.updated_price || item.price
+      const currentStock = Number.parseFloat(existing.stock || 0)
+      const importedQty = Number.parseFloat(item.stock || 0)
+      const newStock = currentStock + importedQty
+      const newLoose = Number.parseFloat(existing.loose_kg || 0) + looseKg
+      const unitLabel = getImportUnitLabel(item, importedQty)
+
+      existing.stock = newStock
+      existing.loose_kg = newLoose
+      existing.price = item.price
+      existing.updated_price = item.updated_price || null
+
+      toUpdate.push({
+        id: targetId,
+        addStock: importedQty,
+        addLoose: looseKg,
+        price: item.price,
+        priceCovers,
+        updatedPrice: item.updated_price || null,
+        dateStr,
+        bagWeight: item.bag_weight || 1
+      })
+
+      priceHistory.push({
+        productId: targetId,
+        oldPrice: prevP,
+        newPrice: newP,
+        dateStr,
+        notes: 'Import Stock Restock'
+      })
+
+      if (importedQty > 0) {
+        const supplierSuffix = item.buyer_name ? ` (Supplier: ${item.buyer_name})` : ''
+        stockHistory.push({
+          productId: targetId,
+          qtyChange: importedQty,
+          stockBefore: currentStock,
+          stockAfter: newStock,
+          notes: `Restocked +${importedQty} ${unitLabel} via Stock Import${supplierSuffix}`
+        })
+      }
+    } else {
+      toInsert.push({ item, dateStr, looseKg, priceCovers })
+    }
+  }
+
+  const targetIds = toUpdate.map(u => u.id)
+
+  if (toUpdate.length > 0) {
+    await query(
+      `UPDATE products AS p
+       SET stock = p.stock + v.add_stock,
+           loose_kg = COALESCE(p.loose_kg, 0) + v.add_loose,
+           price = v.price,
+           price_covers = v.price_covers,
+           updated_price = v.updated_price,
+           updated_price_date = v.date_str::date,
+           bag_weight = v.bag_weight,
+           status = 'active',
+           updated_at = NOW()
+       FROM (
+         SELECT
+           UNNEST($1::int[]) AS id,
+           UNNEST($2::numeric[]) AS add_stock,
+           UNNEST($3::numeric[]) AS add_loose,
+           UNNEST($4::numeric[]) AS price,
+           UNNEST($5::numeric[]) AS price_covers,
+           UNNEST($6::numeric[]) AS updated_price,
+           UNNEST($7::text[]) AS date_str,
+           UNNEST($8::numeric[]) AS bag_weight
+       ) AS v
+       WHERE p.id = v.id`,
+      [
+        toUpdate.map(u => u.id),
+        toUpdate.map(u => u.addStock),
+        toUpdate.map(u => u.addLoose),
+        toUpdate.map(u => u.price),
+        toUpdate.map(u => u.priceCovers),
+        toUpdate.map(u => u.updatedPrice),
+        toUpdate.map(u => u.dateStr),
+        toUpdate.map(u => u.bagWeight)
+      ]
     )
   }
 
-  Promise.all(historyPromises).catch(() => {})
-  return targetId
-}
+  if (toInsert.length > 0) {
+    const insertedRes = await query(
+      `INSERT INTO products
+         (name, sku, category, price, price_covers, updated_price, updated_price_date, stock, loose_kg, unit, status, description, user_id, bag_weight, created_by_name, created_by_email, created_by_role, created_at, updated_at)
+       SELECT
+         UNNEST($1::text[]),
+         UNNEST($2::text[]),
+         UNNEST($3::text[]),
+         UNNEST($4::numeric[]),
+         UNNEST($5::numeric[]),
+         UNNEST($6::numeric[]),
+         UNNEST($7::date[]),
+         UNNEST($8::numeric[]),
+         UNNEST($9::numeric[]),
+         UNNEST($10::text[]),
+         'active',
+         UNNEST($11::text[]),
+         $12,
+         UNNEST($13::numeric[]),
+         UNNEST($14::text[]),
+         UNNEST($15::text[]),
+         UNNEST($16::text[]),
+         NOW(),
+         NOW()
+       RETURNING id`,
+      [
+        toInsert.map(x => x.item.name),
+        toInsert.map(x => x.item.sku || null),
+        toInsert.map(x => x.item.category || null),
+        toInsert.map(x => x.item.price),
+        toInsert.map(x => x.priceCovers),
+        toInsert.map(x => x.item.updated_price || null),
+        toInsert.map(x => x.dateStr),
+        toInsert.map(x => x.item.stock),
+        toInsert.map(x => x.looseKg),
+        toInsert.map(x => x.item.unit || 'pcs'),
+        toInsert.map(x => x.item.description || null),
+        userId,
+        toInsert.map(x => x.item.bag_weight || 1),
+        toInsert.map(x => x.item.created_by_name || 'Admin'),
+        toInsert.map(x => x.item.created_by_email || ''),
+        toInsert.map(x => (x.item.created_by_role?.toLowerCase() === 'member' ? 'Member' : 'Admin'))
+      ]
+    )
 
-async function insertNewProductFromImport(item, userId, dateStr, looseKg, priceCovers) {
-  const creatorName = item.created_by_name || 'Admin'
-  const creatorEmail = item.created_by_email || ''
-  const creatorRole = item.created_by_role?.toLowerCase() === 'member' ? 'Member' : 'Admin'
+    insertedRes.rows.forEach((row, idx) => {
+      const { item, dateStr } = toInsert[idx]
+      const targetId = row.id
+      targetIds.push(targetId)
+      const importedQty = Number.parseFloat(item.stock || 0)
+      const unitLabel = getImportUnitLabel(item, importedQty)
 
-  const newProd = await query(
-    `INSERT INTO products (name, sku, category, price, price_covers, updated_price, updated_price_date, stock, loose_kg, unit, status, description, user_id, bag_weight, created_by_name, created_by_email, created_by_role, created_at, updated_at)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'active', $11, $12, $13, $14, $15, $16, NOW(), NOW()) RETURNING id`,
-    [
-      item.name, item.sku, item.category, item.price, priceCovers,
-      item.updated_price || null, dateStr, item.stock, looseKg,
-      item.unit || 'pcs', item.description, userId, item.bag_weight || 1,
-      creatorName, creatorEmail, creatorRole
-    ]
-  )
-  const targetId = newProd.rows[0].id
-  const importedQty = Number.parseFloat(item.stock || 0)
-  const unitLabel = getImportUnitLabel(item, importedQty)
+      priceHistory.push({
+        productId: targetId,
+        oldPrice: null,
+        newPrice: item.price,
+        dateStr: new Date().toISOString().split('T')[0],
+        notes: 'Initial Base Price'
+      })
+      if (item.updated_price) {
+        priceHistory.push({
+          productId: targetId,
+          oldPrice: item.price,
+          newPrice: item.updated_price,
+          dateStr,
+          notes: 'Updated Price'
+        })
+      }
+      if (importedQty > 0) {
+        const supplierSuffix = item.buyer_name ? ` (Supplier: ${item.buyer_name})` : ''
+        stockHistory.push({
+          productId: targetId,
+          qtyChange: importedQty,
+          stockBefore: 0,
+          stockAfter: importedQty,
+          notes: `Initial imported stock of ${importedQty} ${unitLabel} from Stock Import${supplierSuffix}`
+        })
+      }
+    })
+  }
 
-  const historyPromises = [
-    query(
-      `INSERT INTO product_price_history (product_id, user_id, old_price, new_price, effective_date, notes, created_at)
-       VALUES ($1, $2, NULL, $3, NOW(), 'Initial Base Price', NOW())`,
-      [targetId, userId, item.price]
-    ).catch(() => {})
-  ]
-
-  if (item.updated_price) {
-    historyPromises.push(
+  const historyBatches = []
+  if (priceHistory.length > 0) {
+    historyBatches.push(
       query(
         `INSERT INTO product_price_history (product_id, user_id, old_price, new_price, effective_date, notes, created_at)
-         VALUES ($1, $2, $3, $4, $5, 'Updated Price', NOW())`,
-        [targetId, userId, item.price, item.updated_price, dateStr]
-      ).catch(() => {})
-    )
-  }
-
-  if (importedQty > 0) {
-    const supplierSuffix = item.buyer_name ? ` (Supplier: ${item.buyer_name})` : ''
-    historyPromises.push(
-      query(
-        `INSERT INTO product_stock_history (product_id, user_id, change_type, qty_change, stock_before, stock_after, source, notes, created_at)
-         VALUES ($1, $2, 'added', $3, 0, $4, 'Stock Import', $5, NOW())`,
+         SELECT UNNEST($1::int[]), $2, UNNEST($3::numeric[]), UNNEST($4::numeric[]), UNNEST($5::date[]), UNNEST($6::text[]), NOW()`,
         [
-          targetId, userId, importedQty, importedQty,
-          `Initial imported stock of ${importedQty} ${unitLabel} from Stock Import${supplierSuffix}`
+          priceHistory.map(h => h.productId),
+          userId,
+          priceHistory.map(h => h.oldPrice ?? null),
+          priceHistory.map(h => h.newPrice),
+          priceHistory.map(h => h.dateStr),
+          priceHistory.map(h => h.notes)
         ]
       ).catch(() => {})
     )
   }
-
-  Promise.all(historyPromises).catch(() => {})
-  return targetId
+  if (stockHistory.length > 0) {
+    historyBatches.push(
+      query(
+        `INSERT INTO product_stock_history (product_id, user_id, change_type, qty_change, stock_before, stock_after, source, notes, created_at)
+         SELECT UNNEST($1::int[]), $2, 'added', UNNEST($3::numeric[]), UNNEST($4::numeric[]), UNNEST($5::numeric[]), 'Stock Import', UNNEST($6::text[]), NOW()`,
+        [
+          stockHistory.map(h => h.productId),
+          userId,
+          stockHistory.map(h => h.qtyChange),
+          stockHistory.map(h => h.stockBefore),
+          stockHistory.map(h => h.stockAfter),
+          stockHistory.map(h => h.notes)
+        ]
+      ).catch(() => {})
+    )
+  }
+  Promise.all(historyBatches).catch(() => {})
+  return targetIds
 }
 
 async function syncOrInsertProductFromImportItem(item, userId) {
-  const existing = await query(
-    `SELECT id, price, updated_price, stock FROM products WHERE user_id = $1 AND (sku = $2 OR name = $3) LIMIT 1`,
-    [userId, item.sku || 'N/A', item.name]
-  )
-
-  const dateStr = item.updated_price_date || new Date().toISOString().split('T')[0]
-  const looseKg = Number.parseFloat(item.loose_kg || 0)
-  const priceCovers = item.price_covers ? Number.parseFloat(item.price_covers) : null
-
-  if (existing.rows.length > 0) {
-    return updateExistingProductFromImport(existing.rows[0], item, userId, dateStr, looseKg, priceCovers)
-  }
-
-  return insertNewProductFromImport(item, userId, dateStr, looseKg, priceCovers)
+  const [targetId] = await bulkSyncOrInsertProductsFromImport([item], userId)
+  return targetId
 }
 
 /* POST /api/import-stock/bulk-add-to-products */
@@ -782,7 +910,7 @@ router.post('/bulk-add-to-products', async (req, res) => {
     }
 
     console.log(`${LOG_PREFIX} POST /bulk-add-to-products — Adding ${importRows.length} items to products`)
-    await Promise.all(importRows.map(item => syncOrInsertProductFromImportItem(item, userId)))
+    await bulkSyncOrInsertProductsFromImport(importRows, userId)
 
     const { rows } = await query(
       "UPDATE import_stock SET status = 'added', updated_at = NOW() WHERE id = ANY($1::int[]) AND user_id = $2 RETURNING *",

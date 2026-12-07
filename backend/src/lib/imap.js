@@ -100,32 +100,69 @@ function isEmailWorkshopRelated({ fromAddress, subjectClean, bodyClean, workshop
   )
 }
 
-async function saveInboxEmailIfNew(parsed, ownerUserId) {
-  const fromAddress = (parsed.from?.value?.[0]?.address || '').toLowerCase().trim()
-  const subject     = parsed.subject || '(No subject)'
-  const bodyText    = parsed.text || parsed.html || ''
-  const fromName    = parsed.from?.value?.[0]?.name || fromAddress
-  const preview     = String(bodyText).slice(0, 150)
-  const date        = parsed.date || new Date()
+async function saveInboxEmailsBatch(parsedEmails, ownerUserId) {
+  if (!parsedEmails.length) return 0
 
-  const existing = await query(
-    `SELECT id FROM emails
+  const candidates = parsedEmails.map(parsed => {
+    const fromAddress = (parsed.from?.value?.[0]?.address || '').toLowerCase().trim()
+    const subject = parsed.subject || '(No subject)'
+    const bodyText = parsed.text || parsed.html || ''
+    const fromName = parsed.from?.value?.[0]?.name || fromAddress
+    const preview = String(bodyText).slice(0, 150)
+    const dateIso = (parsed.date || new Date()).toISOString()
+    return { fromName, fromAddress, subject, bodyText, preview, dateIso }
+  })
+
+  const uniqueFroms = [...new Set(candidates.map(c => c.fromAddress))]
+  const uniqueSubjects = [...new Set(candidates.map(c => c.subject))]
+  const existingRes = await query(
+    `SELECT from_email, subject, created_at
+     FROM emails
      WHERE user_id = $1
        AND direction = 'inbox'
-       AND from_email = $2
-       AND subject = $3
-       AND ABS(EXTRACT(EPOCH FROM (created_at - $4::timestamptz))) < 300`,
-    [ownerUserId, fromAddress, subject, date.toISOString()]
-  )
-  if (existing.rows.length > 0) return false
+       AND from_email = ANY($2::text[])
+       AND subject = ANY($3::text[])`,
+    [ownerUserId, uniqueFroms, uniqueSubjects]
+  ).catch(() => ({ rows: [] }))
+
+  const existingRows = existingRes.rows || []
+  const toInsert = candidates.filter(c => {
+    const cTime = new Date(c.dateIso).getTime()
+    return !existingRows.some(e =>
+      e.from_email === c.fromAddress
+      && e.subject === c.subject
+      && Math.abs(new Date(e.created_at).getTime() - cTime) < 300000
+    )
+  })
+
+  if (!toInsert.length) return 0
 
   await query(
     `INSERT INTO emails
        (from_name, from_email, subject, body, preview, direction, is_read, user_id, created_at, updated_at)
-     VALUES ($1, $2, $3, $4, $5, 'inbox', false, $6, $7, NOW())`,
-    [fromName, fromAddress, subject, bodyText, preview, ownerUserId, date.toISOString()]
+     SELECT
+       UNNEST($1::text[]),
+       UNNEST($2::text[]),
+       UNNEST($3::text[]),
+       UNNEST($4::text[]),
+       UNNEST($5::text[]),
+       'inbox',
+       false,
+       $6,
+       UNNEST($7::timestamptz[]),
+       NOW()`,
+    [
+      toInsert.map(e => e.fromName),
+      toInsert.map(e => e.fromAddress),
+      toInsert.map(e => e.subject),
+      toInsert.map(e => e.bodyText),
+      toInsert.map(e => e.preview),
+      ownerUserId,
+      toInsert.map(e => e.dateIso)
+    ]
   )
-  return true
+
+  return toInsert.length
 }
 
 /**
@@ -185,6 +222,7 @@ export async function syncGmailInbox(ownerUserId, opts = {}) {
       const total = status.messages || 0
       const startSeq = Math.max(1, total - limit + 1)
 
+      const relatedEmails = []
       for await (const msg of client.fetch(`${startSeq}:*`, {
         envelope: true,
         source: true,
@@ -200,12 +238,12 @@ export async function syncGmailInbox(ownerUserId, opts = {}) {
             continue
           }
 
-          const saved = await saveInboxEmailIfNew(parsed, ownerUserId)
-          if (saved) synced++
+          relatedEmails.push(parsed)
         } catch (msgErr) {
           console.error('[IMAP] Error parsing message:', msgErr.message)
         }
       }
+      synced = await saveInboxEmailsBatch(relatedEmails, ownerUserId)
     } finally {
       lock.release()
     }

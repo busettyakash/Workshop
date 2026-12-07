@@ -4,7 +4,7 @@ import Sidebar from '../../components/layout/Sidebar'
 import Topbar from '../../components/layout/Topbar'
 import { useAppDispatch, useAppSelector } from '../../redux/hooks'
 import { setActiveNav, selectSidebarOpen, addToast } from '../../redux/slices/uiSlice'
-import { ArrowLeft, Loader2, Edit3, Trash2, Copy, Check, FileText, X, Wallet, CheckCircle2, AlertTriangle } from 'lucide-react'
+import { ArrowLeft, Loader2, Trash2, Check, CheckCircle2, AlertTriangle } from 'lucide-react'
 import api from '../../api/client'
 import { getBulkUnitDetails } from '../../utils/unitHelpers'
 import '../Dashboard/Dashboard.css'
@@ -31,8 +31,8 @@ export default function ImportStockNote() {
   const formatNumberWithCommas = (val) => {
     if (val === null || val === undefined || val === '') return ''
     const parts = val.toString().split('.')
-    let integerPart = parts[0].replace(/[^0-9]/g, '')
-    const decimalPart = parts.length > 1 ? '.' + parts[1].replace(/[^0-9]/g, '').slice(0, 2) : ''
+    let integerPart = parts[0].replace(/\D/g, '')
+    const decimalPart = parts.length > 1 ? '.' + parts[1].replace(/\D/g, '').slice(0, 2) : ''
     
     if (integerPart) {
       const num = Number.parseInt(integerPart, 10)

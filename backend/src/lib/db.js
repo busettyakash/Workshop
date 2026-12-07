@@ -45,7 +45,18 @@ types.setTypeParser(1082, (val) => val)
 // Return PostgreSQL TIMESTAMP columns (OID 1114) as UTC ISO strings so JS Date and JSON serialization preserve true UTC
 types.setTypeParser(1114, (val) => (val ? val.replace(' ', 'T') + 'Z' : val))
 
-const dbUrl = process.env.DATABASE_URL
+const rawDbUrl = process.env.DATABASE_URL
+const normalizeConnectionString = (urlStr) => {
+  if (!urlStr) return urlStr
+  try {
+    const parsed = new URL(urlStr)
+    parsed.searchParams.delete('sslmode')
+    return parsed.toString()
+  } catch {
+    return urlStr
+  }
+}
+const dbUrl = normalizeConnectionString(rawDbUrl)
 const isDevelopment = process.env.NODE_ENV !== 'production' && !process.env.VERCEL
 
 const getPoolMax = () => {

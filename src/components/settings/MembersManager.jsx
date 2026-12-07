@@ -2,12 +2,8 @@ import React, { useState, useEffect } from 'react'
 import {
   Users,
   Search,
-  Shield,
-  UserCheck,
-  Check,
   X,
   Trash2,
-  Lock,
   Layers,
   FileText,
   CreditCard,
@@ -19,16 +15,9 @@ import {
   StickyNote,
   LayoutDashboard,
   Loader2,
-  UserPlus,
   Plus,
-  Edit2,
   ArrowLeft,
   CheckCircle2,
-  Save,
-  Sliders,
-  ChevronRight,
-  ChevronDown,
-  Info,
   MessageSquare,
   BarChart3,
   Receipt,
@@ -448,29 +437,35 @@ export default function MembersManager() {
 
   const handleSavePermissions = async () => {
     if (!selectedMember) return
+    const prevMembers = members
+    const targetMember = selectedMember
+    const nextRole = activeRole
+    const nextPerms = activePermissions
+
+    // Optimistic UI update
+    setMembers(prev => prev.map(m => m.id === targetMember.id ? { ...m, role: nextRole, permissions: nextPerms } : m))
+    setSelectedMember(null)
+    setIsInvitingNewMember(false)
+    dispatch(addToast({ message: `Permissions saved for ${targetMember.member_email}`, type: 'success' }))
+
     setSaving(true)
     try {
-      await authApi.updateMemberPermissions(selectedMember.id, {
-        role: activeRole,
-        permissions: activePermissions
+      await authApi.updateMemberPermissions(targetMember.id, {
+        role: nextRole,
+        permissions: nextPerms
       })
-      dispatch(addToast({ message: `Permissions saved for ${selectedMember.member_email}`, type: 'success' }))
-      
+
       // Broadcast live sync signal across all open tabs and locally
       try {
         localStorage.setItem('ws_permissions_sync_signal', Date.now().toString())
         window.dispatchEvent(new CustomEvent('ws_permissions_updated', {
-          detail: { role: activeRole, perms: activePermissions, memberEmail: selectedMember.member_email }
+          detail: { role: nextRole, perms: nextPerms, memberEmail: targetMember.member_email }
         }))
       } catch {}
-      
-      // Update local members list
-      setMembers(prev => prev.map(m => m.id === selectedMember.id ? { ...m, role: activeRole, permissions: activePermissions } : m))
-      setSelectedMember(null)
-      setIsInvitingNewMember(false)
     } catch (err) {
       console.error('[SAVE PERMISSIONS ERROR]', err)
-      dispatch(addToast({ message: 'Failed to update member permissions', type: 'error' }))
+      setMembers(prevMembers)
+      dispatch(addToast({ message: 'Failed to update member permissions. Reverted.', type: 'error' }))
     } finally {
       setSaving(false)
     }

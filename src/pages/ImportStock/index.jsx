@@ -401,26 +401,35 @@ export default function ImportStock() {
   }
 
   const handleAddToProducts = async (id, name) => {
+    const prevProducts = products
+    const prevSelected = selectedIds
+    setProducts(prev => prev.map(p => p.id === id ? { ...p, status: 'added' } : p))
+    setSelectedIds(prev => prev.filter(item => item !== id))
     try {
       await api.post(`/import-stock/${id}/add-to-products`)
-      setProducts(prev => prev.map(p => p.id === id ? { ...p, status: 'added' } : p))
-      setSelectedIds(prev => prev.filter(item => item !== id))
       dispatch(addToast({ message: `${name} successfully added to Products!`, type: 'success' }))
     } catch (err) {
       console.error(err)
+      setProducts(prevProducts)
+      setSelectedIds(prevSelected)
       dispatch(addToast({ message: 'Failed to add to products', type: 'error' }))
     }
   }
 
   const handleBulkAddToProducts = async () => {
     if (selectedIds.length === 0) return
+    const prevProducts = products
+    const prevSelected = selectedIds
+    const idsToAdd = [...selectedIds]
+    setProducts(prev => prev.map(p => idsToAdd.includes(p.id) ? { ...p, status: 'added' } : p))
+    setSelectedIds([])
     try {
-      await api.post('/import-stock/bulk-add-to-products', { ids: selectedIds })
-      setProducts(prev => prev.map(p => selectedIds.includes(p.id) ? { ...p, status: 'added' } : p))
-      dispatch(addToast({ message: `${selectedIds.length} items successfully added to Products!`, type: 'success' }))
-      setSelectedIds([])
+      await api.post('/import-stock/bulk-add-to-products', { ids: idsToAdd })
+      dispatch(addToast({ message: `${idsToAdd.length} items successfully added to Products!`, type: 'success' }))
     } catch (err) {
       console.error(err)
+      setProducts(prevProducts)
+      setSelectedIds(prevSelected)
       dispatch(addToast({ message: 'Failed to add items to products', type: 'error' }))
     }
   }
@@ -583,34 +592,42 @@ export default function ImportStock() {
                     </tr>
                   </thead>
                   <tbody>
-                    {products.map(row => (
-                      <tr key={row.id}>
+                    {products.map(row => {
+                      let checkboxElement = (
+                        <input 
+                          type="checkbox" 
+                          className="attio-chk" 
+                          checked={selectedIds.includes(row.id)}
+                          onChange={() => handleToggleSelect(row.id)}
+                        />
+                      )
+                      if (row.status === 'added') {
+                        checkboxElement = (
+                          <input 
+                            type="checkbox" 
+                            className="attio-chk" 
+                            disabled 
+                            checked={false} 
+                            style={{ opacity: 0.4, cursor: 'not-allowed' }}
+                          />
+                        )
+                      } else if (row.status !== 'active') {
+                        checkboxElement = (
+                          <input 
+                            type="checkbox" 
+                            className="attio-chk" 
+                            disabled 
+                            checked={false} 
+                            style={{ opacity: 0.4, cursor: 'not-allowed' }}
+                            title="Only active status items can be added to products"
+                          />
+                        )
+                      }
+
+                      return (
+                        <tr key={row.id}>
                           <td style={{ textAlign: 'left', paddingLeft: 4 }}>
-                            {row.status === 'added' ? (
-                              <input 
-                                type="checkbox" 
-                                className="attio-chk" 
-                                disabled 
-                                checked={false} 
-                                style={{ opacity: 0.4, cursor: 'not-allowed' }}
-                              />
-                            ) : row.status !== 'active' ? (
-                              <input 
-                                type="checkbox" 
-                                className="attio-chk" 
-                                disabled 
-                                checked={false} 
-                                style={{ opacity: 0.4, cursor: 'not-allowed' }}
-                                title="Only active status items can be added to products"
-                              />
-                            ) : (
-                              <input 
-                                type="checkbox" 
-                                className="attio-chk" 
-                                checked={selectedIds.includes(row.id)}
-                                onChange={() => handleToggleSelect(row.id)}
-                              />
-                            )}
+                            {checkboxElement}
                           </td>
                           <td>
                             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -916,7 +933,8 @@ export default function ImportStock() {
                             </div>
                           </td>
                         </tr>
-                      ))}
+                      )
+                    })}
                   </tbody>
                 </table>
               )}

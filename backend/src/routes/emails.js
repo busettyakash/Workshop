@@ -5,7 +5,7 @@ import { sendEmail } from '../lib/smtp.js'
 import { syncGmailInbox } from '../lib/imap.js'
 import redis from '../lib/redis.js'
 import { apiLimiter } from '../middleware/rateLimit.js'
-import { deleteMemoryCache } from '../lib/fastCache.js'
+import { getCached, setCached, deleteCachedPattern } from '../lib/fastCache.js'
 
 const router = Router()
 router.use(apiLimiter)
@@ -21,16 +21,7 @@ const escapeHtml = (unsafe) => {
 }
 
 const clearEmailsCache = async (userId) => {
-  try {
-    deleteMemoryCache(`emails:${userId}:inbox:`)
-    deleteMemoryCache(`emails:${userId}:sent:`)
-    const keys = await redis.keys(`emails:${userId}:*`).catch(() => [])
-    for (const key of keys) {
-      await redis.del(key).catch(() => {})
-    }
-  } catch (err) {
-    console.error('[Emails Cache Invalidation Error]', err.message)
-  }
+  await deleteCachedPattern(redis, `emails:${userId}:*`).catch(() => {})
 }
 
 /* Ensure table exists */
@@ -162,7 +153,8 @@ const cleanupInbox = async (userId) => {
 router.get('/', async (req, res) => {
   res.set('Cache-Control', 'no-store')
   const userId = req.workspaceId
-  const { search, direction = 'inbox' } = req.query
+  const { search, direction = 'inbox', _t } = req.query
+  const cacheKey = (!search && !_t) ? `emails:${userId}:${direction}:list` : null
 
   // Perform inbox cleanup in background without blocking response (throttled to once every 5m)
   if (direction === 'inbox') {
@@ -184,11 +176,16 @@ router.get('/', async (req, res) => {
   }
 
   try {
+    if (cacheKey) {
+      const cached = await getCached(redis, cacheKey, 200)
+      if (cached) return res.json(cached)
+    }
     const { rows } = await query(
       `SELECT * FROM emails ${where} ORDER BY created_at DESC`,
       params
     )
     const resultPayload = { data: rows, total: rows.length }
+    if (cacheKey) setCached(redis, cacheKey, resultPayload, 30)
     res.json(resultPayload)
   } catch (err) {
     res.status(500).json({ error: err.message })
@@ -234,12 +231,17 @@ router.post('/sync', async (req, res) => {
 /* GET /api/emails/:id */
 router.get('/:id', async (req, res) => {
   const userId = req.workspaceId
+  const cacheKey = `emails:${userId}:item:${req.params.id}`
   try {
+    const cached = await getCached(redis, cacheKey, 200)
+    if (cached) return res.json(cached)
+
     const { rows } = await query(
       'SELECT * FROM emails WHERE id = $1 AND user_id = $2',
       [req.params.id, userId]
     )
     if (!rows.length) return res.status(404).json({ error: 'Email not found' })
+    setCached(redis, cacheKey, rows[0], 60)
     res.json(rows[0])
   } catch (err) {
     res.status(500).json({ error: err.message })

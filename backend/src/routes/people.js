@@ -47,7 +47,13 @@ router.use((_req, _res, next) => {
 export async function clearPeopleCache(userId) {
   try {
     clearMemoryCachePrefix(`people:${userId}:`)
-    await deleteCachedPattern(redis, `people:${userId}:*`).catch(() => {})
+    clearMemoryCachePrefix(`reports:dashboard:${userId}`)
+    clearMemoryCachePrefix(`reports:top-customers:${userId}`)
+    await Promise.all([
+      deleteCachedPattern(redis, `people:${userId}:*`),
+      deleteCachedPattern(redis, `reports:dashboard:${userId}*`),
+      deleteCachedPattern(redis, `reports:top-customers:${userId}*`),
+    ]).catch(() => {})
   } catch (_e) {
     // Intentionally ignored: cache invalidation failure should not block operations
   }
@@ -62,23 +68,23 @@ router.get('/', async (req, res) => {
   const { search = '', status = '', persona = '', sort = '', _t } = req.query
 
   const params = [userId]
-  const conditions = ['user_id = $1']
+  const conditions = ['people.user_id = $1']
   if (search) {
     params.push(`%${search}%`)
-    conditions.push(`(name ILIKE $${params.length} OR email ILIKE $${params.length} OR company ILIKE $${params.length} OR company_name ILIKE $${params.length})`)
+    conditions.push(`(people.name ILIKE $${params.length} OR people.email ILIKE $${params.length} OR people.company ILIKE $${params.length} OR people.company_name ILIKE $${params.length})`)
   }
   if (status && status !== 'all') {
     params.push(status)
-    conditions.push(`status = $${params.length}`)
+    conditions.push(`people.status = $${params.length}`)
   }
   if (persona && persona !== 'all') {
     params.push(persona)
-    conditions.push(`persona = $${params.length}`)
+    conditions.push(`people.persona = $${params.length}`)
   }
 
-  let orderCol = 'created_at DESC, id DESC'
-  if (sort === 'name_asc') orderCol = 'name ASC, id DESC'
-  else if (sort === 'name_desc') orderCol = 'name DESC, id DESC'
+  let orderCol = 'people.created_at DESC, people.id DESC'
+  if (sort === 'name_asc') orderCol = 'people.name ASC, people.id DESC'
+  else if (sort === 'name_desc') orderCol = 'people.name DESC, people.id DESC'
 
   // Skip cache when _t (cache-bust) param is present — always serve fresh DB data
   const cacheKey = _t ? null : `people:${userId}:${JSON.stringify({ page, limit, offset, cursor, search, status, persona, sort })}`
@@ -95,7 +101,7 @@ router.get('/', async (req, res) => {
     if (cursor) {
       if (cursor.created_at && cursor.id) {
         params.push(cursor.created_at, cursor.id)
-        conditions.push(`(created_at, id) < ($${params.length - 1}, $${params.length})`)
+        conditions.push(`(people.created_at, people.id) < ($${params.length - 1}, $${params.length})`)
       }
       const where = `WHERE ${conditions.join(' AND ')}`
       params.push(limit + 1)
@@ -103,12 +109,14 @@ router.get('/', async (req, res) => {
         `SELECT people.*, 
            COALESCE(
              NULLIF(TRIM(people.created_by_name), 'Admin'),
-             (SELECT NULLIF(TRIM(CONCAT(first_name, ' ', last_name)), '') FROM shop_profiles WHERE user_id::text = people.user_id::text LIMIT 1),
-             (SELECT shop_name FROM shop_profiles WHERE user_id::text = people.user_id::text LIMIT 1),
+             NULLIF(TRIM(CONCAT(sp.first_name, ' ', sp.last_name)), ''),
+             sp.shop_name,
              'Admin'
            ) AS created_by_name, 
             CASE WHEN people.created_by_role ILIKE 'member' THEN 'Member' ELSE 'Admin' END AS created_by_role 
-         FROM people ${where} ORDER BY ${orderCol} LIMIT $${params.length}`,
+         FROM people
+         LEFT JOIN shop_profiles sp ON people.user_id::text = sp.user_id::text
+         ${where} ORDER BY ${orderCol} LIMIT $${params.length}`,
         params
       )
       const hasNextPage = rows.length > limit
@@ -129,13 +137,15 @@ router.get('/', async (req, res) => {
       `SELECT people.*, 
          COALESCE(
            NULLIF(TRIM(people.created_by_name), 'Admin'),
-           (SELECT NULLIF(TRIM(CONCAT(first_name, ' ', last_name)), '') FROM shop_profiles WHERE user_id::text = people.user_id::text LIMIT 1),
-           (SELECT shop_name FROM shop_profiles WHERE user_id::text = people.user_id::text LIMIT 1),
+           NULLIF(TRIM(CONCAT(sp.first_name, ' ', sp.last_name)), ''),
+           sp.shop_name,
            'Admin'
          ) AS created_by_name, 
           CASE WHEN people.created_by_role ILIKE 'member' THEN 'Member' ELSE 'Admin' END AS created_by_role, 
          COUNT(*) OVER() AS _total_count 
-       FROM people ${where} ORDER BY ${orderCol} LIMIT $${queryParams.length - 1} OFFSET $${queryParams.length}`,
+       FROM people
+       LEFT JOIN shop_profiles sp ON people.user_id::text = sp.user_id::text
+       ${where} ORDER BY ${orderCol} LIMIT $${queryParams.length - 1} OFFSET $${queryParams.length}`,
       queryParams
     )
 

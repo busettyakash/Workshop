@@ -3,10 +3,7 @@ import { Link } from 'react-router'
 import './Landing.css'
 import {
   FileText,
-  Receipt,
-  Sparkles,
-  CheckCircle2,
-  Send
+  CheckCircle2
 } from 'lucide-react'
 
 /**

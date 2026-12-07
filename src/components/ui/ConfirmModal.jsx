@@ -38,9 +38,7 @@ export default function ConfirmModal({
         {/* Header */}
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '16px 20px', borderBottom: '1px solid #f3f4f6' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            {icon ? (
-              icon
-            ) : (
+            {icon || (
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: 28, height: 28, borderRadius: '50%', background: '#fee2e2', color: '#ef4444' }}>
                 <AlertTriangle size={15} />
               </div>

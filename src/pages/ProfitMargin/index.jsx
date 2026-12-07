@@ -84,11 +84,11 @@ export default function ProfitMargin() {
     if (search.trim()) {
       const q = search.toLowerCase().trim()
       list = list.filter(p => 
-        (p.name && p.name.toLowerCase().includes(q)) ||
-        (p.hsn_code && p.hsn_code.toLowerCase().includes(q)) ||
-        (p.sku && p.sku.toLowerCase().includes(q)) ||
-        (p.category && p.category.toLowerCase().includes(q)) ||
-        (p.buyer_name && p.buyer_name.toLowerCase().includes(q))
+        p.name?.toLowerCase().includes(q) ||
+        p.hsn_code?.toLowerCase().includes(q) ||
+        p.sku?.toLowerCase().includes(q) ||
+        p.category?.toLowerCase().includes(q) ||
+        p.buyer_name?.toLowerCase().includes(q)
       )
     }
 

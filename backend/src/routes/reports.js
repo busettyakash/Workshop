@@ -10,9 +10,10 @@ const router = Router()
 router.use(requireAuth)
 router.get('/sales', async (req, res) => {
   const userId = req.workspaceId
-  const { from, to, status } = req.query
+  const { from, to, status, _t } = req.query
   const start = from || new Date(Date.now() - 30 * 86400000).toISOString()
-  const end   = to   || new Date().toISOString()
+  const end = to || new Date().toISOString()
+  const cacheKey = !_t ? `reports:sales:${userId}:${start}:${end}:${status || 'all'}` : null
   const params = [userId, start, end]
   let statusCondition = ''
   if (status && status !== 'all') {
@@ -20,6 +21,10 @@ router.get('/sales', async (req, res) => {
     statusCondition = `AND status = $${params.length}`
   }
   try {
+    if (cacheKey) {
+      const cached = await getCached(redis, cacheKey, 100)
+      if (cached) return res.json(cached)
+    }
     const { rows } = await query(
       `SELECT (created_at AT TIME ZONE ${TZ})::date AS date,
               COUNT(*) AS order_count,
@@ -29,6 +34,7 @@ router.get('/sales', async (req, res) => {
        GROUP BY (created_at AT TIME ZONE ${TZ})::date ORDER BY date ASC`,
       params
     )
+    if (cacheKey) setCached(redis, cacheKey, rows, 60)
     res.json(rows)
   } catch (err) {
     res.status(500).json({ error: err.message })
@@ -50,12 +56,12 @@ router.get('/dashboard', async (req, res) => {
       query(`SELECT COUNT(*) AS count, COALESCE(SUM(amount),0) AS amount FROM bills WHERE status='unpaid' AND user_id = $1`, [userId]),
     ])
     const payload = {
-      today_sales:    Number.parseFloat(sales.rows[0].today),
+      today_sales: Number.parseFloat(sales.rows[0].today),
       total_products: Number.parseInt(products.rows[0].total),
-      low_stock:      Number.parseInt(products.rows[0].low_stock),
-      total_customers:Number.parseInt(customers.rows[0].total),
-      unpaid_count:   Number.parseInt(unpaid.rows[0].count),
-      unpaid_amount:  Number.parseFloat(unpaid.rows[0].amount),
+      low_stock: Number.parseInt(products.rows[0].low_stock),
+      total_customers: Number.parseInt(customers.rows[0].total),
+      unpaid_count: Number.parseInt(unpaid.rows[0].count),
+      unpaid_amount: Number.parseFloat(unpaid.rows[0].amount),
     }
     setCached(redis, cacheKey, payload, 60)
     res.json(payload)
@@ -292,14 +298,22 @@ async function queryBarData({ timeConfig, series, customerCondition, statusCondi
   const { buckets, groupBy } = timeConfig
   const activeDateCondition = dateCondition || timeConfig.dateCondition || ''
 
+  const subtotalJoin = `LEFT JOIN (
+    SELECT bi2.bill_id, NULLIF(SUM(bi2.quantity * bi2.price), 0) AS subtotal
+    FROM bill_items bi2
+    JOIN bills b2 ON b2.id = bi2.bill_id
+    WHERE (b2.user_id::text = $1::text OR b2.user_id = 'default-user' OR $1 = 'default-user')
+    GROUP BY bi2.bill_id
+  ) bt ON bt.bill_id = b.id`
+
   const joins = hasCustomerFilter
     ? `JOIN bill_items bi ON bi.bill_id = b.id
        LEFT JOIN products p ON bi.product_id = p.id
        LEFT JOIN people c ON b.customer_id = c.id
-       LEFT JOIN (SELECT bill_id, NULLIF(SUM(quantity * price), 0) as subtotal FROM bill_items GROUP BY bill_id) bt ON bt.bill_id = b.id`
+       ${subtotalJoin}`
     : `JOIN bill_items bi ON bi.bill_id = b.id
        LEFT JOIN products p ON bi.product_id = p.id
-       LEFT JOIN (SELECT bill_id, NULLIF(SUM(quantity * price), 0) as subtotal FROM bill_items GROUP BY bill_id) bt ON bt.bill_id = b.id`
+       ${subtotalJoin}`
 
   let barQuery = ''
   if (groupBy === 'day') {
@@ -336,7 +350,7 @@ async function queryBarData({ timeConfig, series, customerCondition, statusCondi
   const barDataMap = {}
   buckets.forEach(b => {
     const entry = { label: b.label, total_without_gst: 0, total_with_gst: 0 }
-    series.forEach(s => { 
+    series.forEach(s => {
       entry[s.key] = 0
       entry[`${s.key}_with_gst`] = 0
     })
@@ -383,14 +397,22 @@ async function queryBarData({ timeConfig, series, customerCondition, statusCondi
 }
 
 async function queryDonutData({ dateCondition, customerCondition, statusCondition = '', params, categoryColors, hasCustomerFilter }) {
+  const subtotalJoin = `LEFT JOIN (
+    SELECT bi2.bill_id, NULLIF(SUM(bi2.quantity * bi2.price), 0) AS subtotal
+    FROM bill_items bi2
+    JOIN bills b2 ON b2.id = bi2.bill_id
+    WHERE (b2.user_id::text = $1::text OR b2.user_id = 'default-user' OR $1 = 'default-user')
+    GROUP BY bi2.bill_id
+  ) bt ON bt.bill_id = b.id`
+
   const joins = hasCustomerFilter
     ? `JOIN bill_items bi ON bi.bill_id = b.id
        LEFT JOIN products p ON bi.product_id = p.id
        LEFT JOIN people c ON b.customer_id = c.id
-       LEFT JOIN (SELECT bill_id, NULLIF(SUM(quantity * price), 0) as subtotal FROM bill_items GROUP BY bill_id) bt ON bt.bill_id = b.id`
+       ${subtotalJoin}`
     : `JOIN bill_items bi ON bi.bill_id = b.id
        LEFT JOIN products p ON bi.product_id = p.id
-       LEFT JOIN (SELECT bill_id, NULLIF(SUM(quantity * price), 0) as subtotal FROM bill_items GROUP BY bill_id) bt ON bt.bill_id = b.id`
+       ${subtotalJoin}`
 
   const donutQuery = `
     SELECT 
@@ -499,10 +521,10 @@ router.get('/business-metrics', async (req, res) => {
     const hasCustomerFilter = Boolean(customerFilter && customerFilter !== 'All Customers')
     if (hasCustomerFilter) {
       if (customerFilter.toLowerCase().includes('walk') || customerFilter.toLowerCase().includes('general')) {
-        customerCondition = `AND (b.customer_id IS NULL OR c.name ILIKE '%walk%' OR cust.name ILIKE '%walk%' OR c.name IS NULL)`
+        customerCondition = `AND (b.customer_id IS NULL OR c.name ILIKE '%walk%' OR c.name IS NULL)`
       } else {
         params.push(customerFilter)
-        customerCondition = `AND (c.name = $${params.length} OR c.name ILIKE $${params.length} OR cust.name = $${params.length} OR cust.name ILIKE $${params.length})`
+        customerCondition = `AND (c.name = $${params.length} OR c.name ILIKE $${params.length})`
       }
     }
 
@@ -585,7 +607,13 @@ function getCategoryBarQuery(groupBy, dateCondition, customerCondition, prodFilt
       JOIN bill_items bi ON bi.bill_id = b.id
       JOIN products p ON bi.product_id = p.id
       LEFT JOIN people c ON b.customer_id = c.id
-      LEFT JOIN (SELECT bill_id, NULLIF(SUM(quantity * price), 0) as subtotal FROM bill_items GROUP BY bill_id) bt ON bt.bill_id = b.id
+      LEFT JOIN (
+        SELECT bi2.bill_id, NULLIF(SUM(bi2.quantity * bi2.price), 0) AS subtotal
+        FROM bill_items bi2
+        JOIN bills b2 ON b2.id = bi2.bill_id
+        WHERE (b2.user_id::text = $1::text OR b2.user_id = 'default-user' OR $1 = 'default-user')
+        GROUP BY bi2.bill_id
+      ) bt ON bt.bill_id = b.id
       WHERE (b.user_id::text = $1::text OR b.user_id = 'default-user' OR $1 = 'default-user')
         AND COALESCE(NULLIF(TRIM(p.category), ''), 'Others') ILIKE $2
         ${dateCondition} ${customerCondition} ${prodFilterCondition} ${statusCondition}
@@ -605,7 +633,13 @@ function getCategoryBarQuery(groupBy, dateCondition, customerCondition, prodFilt
     JOIN bill_items bi ON bi.bill_id = b.id
     JOIN products p ON bi.product_id = p.id
     LEFT JOIN people c ON b.customer_id = c.id
-    LEFT JOIN (SELECT bill_id, NULLIF(SUM(quantity * price), 0) as subtotal FROM bill_items GROUP BY bill_id) bt ON bt.bill_id = b.id
+    LEFT JOIN (
+      SELECT bi2.bill_id, NULLIF(SUM(bi2.quantity * bi2.price), 0) AS subtotal
+      FROM bill_items bi2
+      JOIN bills b2 ON b2.id = bi2.bill_id
+      WHERE (b2.user_id::text = $1::text OR b2.user_id = 'default-user' OR $1 = 'default-user')
+      GROUP BY bi2.bill_id
+    ) bt ON bt.bill_id = b.id
     WHERE (b.user_id::text = $1::text OR b.user_id = 'default-user' OR $1 = 'default-user')
       AND COALESCE(NULLIF(TRIM(p.category), ''), 'Others') ILIKE $2
       ${dateCondition} ${customerCondition} ${prodFilterCondition} ${statusCondition}
@@ -617,7 +651,7 @@ function aggregateCategoryBarRows(rows, buckets, groupBy, series) {
   const barDataMap = {}
   buckets.forEach(b => {
     const entry = { label: b.label, total_without_gst: 0, total_with_gst: 0 }
-    series.forEach(s => { 
+    series.forEach(s => {
       entry[s.key] = 0
       entry[`${s.key}_with_gst`] = 0
     })
@@ -686,7 +720,13 @@ async function queryCategoryDonutData({ params, dateCondition, customerCondition
     JOIN bill_items bi ON bi.bill_id = b.id
     JOIN products p ON bi.product_id = p.id
     LEFT JOIN people c ON b.customer_id = c.id
-    LEFT JOIN (SELECT bill_id, NULLIF(SUM(quantity * price), 0) as subtotal FROM bill_items GROUP BY bill_id) bt ON bt.bill_id = b.id
+    LEFT JOIN (
+      SELECT bi2.bill_id, NULLIF(SUM(bi2.quantity * bi2.price), 0) AS subtotal
+      FROM bill_items bi2
+      JOIN bills b2 ON b2.id = bi2.bill_id
+      WHERE (b2.user_id::text = $1::text OR b2.user_id = 'default-user' OR $1 = 'default-user')
+      GROUP BY bi2.bill_id
+    ) bt ON bt.bill_id = b.id
     WHERE (b.user_id::text = $1::text OR b.user_id = 'default-user' OR $1 = 'default-user')
       AND COALESCE(NULLIF(TRIM(p.category), ''), 'Others') ILIKE $2
       ${dateCondition} ${customerCondition} ${prodFilterCondition} ${statusCondition}

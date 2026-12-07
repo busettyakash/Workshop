@@ -16,11 +16,21 @@ export async function clearProductsCache(userId) {
     clearMemoryCachePrefix(`products:${userId}`)
     clearMemoryCachePrefix('products:list:default-user')
     clearMemoryCachePrefix('products:default-user')
+    clearMemoryCachePrefix(`import_stock:${userId}`)
+    clearMemoryCachePrefix(`import_stock_note:${userId}`)
+    clearMemoryCachePrefix(`profit_margin:${userId}`)
+    clearMemoryCachePrefix(`reports:dashboard:${userId}`)
+    clearMemoryCachePrefix(`reports:categories:${userId}`)
     await Promise.all([
       deleteCachedPattern(redis, `products:list:${userId}*`),
       deleteCachedPattern(redis, `products:${userId}*`),
       deleteCachedPattern(redis, 'products:list:default-user*'),
       deleteCachedPattern(redis, 'products:default-user*'),
+      deleteCachedPattern(redis, `import_stock:${userId}*`),
+      deleteCachedPattern(redis, `import_stock_note:${userId}*`),
+      deleteCachedPattern(redis, `profit_margin:${userId}*`),
+      deleteCachedPattern(redis, `reports:dashboard:${userId}*`),
+      deleteCachedPattern(redis, `reports:categories:${userId}*`),
     ]).catch(() => {})
   } catch (_e) {
     // Intentionally ignored: cache invalidation failure should not interrupt response
@@ -65,6 +75,7 @@ async function ensureProductsSchema() {
       notes TEXT,
       created_at TIMESTAMP DEFAULT NOW()
     )`).catch(() => {}),
+    query(`ALTER TABLE product_stock_history ADD COLUMN IF NOT EXISTS loose_kg_after NUMERIC(10, 2)`).catch(() => {}),
     query(`ALTER TABLE product_price_history ENABLE ROW LEVEL SECURITY; ALTER TABLE product_price_history FORCE ROW LEVEL SECURITY;`).catch(() => {}),
     query(`ALTER TABLE product_stock_history ENABLE ROW LEVEL SECURITY; ALTER TABLE product_stock_history FORCE ROW LEVEL SECURITY;`).catch(() => {}),
     query(`CREATE INDEX IF NOT EXISTS idx_products_user_sku ON products (user_id, sku)`).catch(() => {})
@@ -117,7 +128,6 @@ export async function logStockHistory(paramsOrProductId, ...rest) {
   const { productId, userId, changeType, qtyChange, stockBefore, stockAfter, source, sourceRef, notes, looseKgAfter } = opts
 
   try {
-    await query(`ALTER TABLE product_stock_history ADD COLUMN IF NOT EXISTS loose_kg_after NUMERIC(10, 2)`).catch(() => {})
     await query(
       `INSERT INTO product_stock_history (product_id, user_id, change_type, qty_change, stock_before, stock_after, loose_kg_after, source, source_ref, notes, created_at)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, NOW())`,
@@ -130,18 +140,18 @@ export async function logStockHistory(paramsOrProductId, ...rest) {
 
 function getProductOrderColumn(sort) {
   switch (sort) {
-    case 'price_asc': return 'price ASC, id DESC'
-    case 'price_desc': return 'price DESC, id DESC'
-    case 'stock_asc': return 'stock ASC, id DESC'
-    case 'stock_desc': return 'stock DESC, id DESC'
-    default: return 'created_at DESC, id DESC'
+    case 'price_asc': return 'products.price ASC, products.id DESC'
+    case 'price_desc': return 'products.price DESC, products.id DESC'
+    case 'stock_asc': return 'products.stock ASC, products.id DESC'
+    case 'stock_desc': return 'products.stock DESC, products.id DESC'
+    default: return 'products.created_at DESC, products.id DESC'
   }
 }
 
 async function fetchProductsWithCursor(res, { conditions, params, limit, orderCol, cursor }) {
   if (cursor.created_at && cursor.id) {
     params.push(cursor.created_at, cursor.id)
-    conditions.push(`(created_at, id) < ($${params.length - 1}, $${params.length})`)
+    conditions.push(`(products.created_at, products.id) < ($${params.length - 1}, $${params.length})`)
   }
   const where = `WHERE ${conditions.join(' AND ')}`
   params.push(limit + 1)
@@ -149,12 +159,14 @@ async function fetchProductsWithCursor(res, { conditions, params, limit, orderCo
     `SELECT products.*, 
        COALESCE(
          NULLIF(TRIM(products.created_by_name), 'Admin'),
-         (SELECT NULLIF(TRIM(CONCAT(first_name, ' ', last_name)), '') FROM shop_profiles WHERE user_id::text = products.user_id::text LIMIT 1),
-         (SELECT shop_name FROM shop_profiles WHERE user_id::text = products.user_id::text LIMIT 1),
+         NULLIF(TRIM(CONCAT(sp.first_name, ' ', sp.last_name)), ''),
+         sp.shop_name,
          'Admin'
        ) AS created_by_name, 
         CASE WHEN products.created_by_role ILIKE 'member' THEN 'Member' ELSE 'Admin' END AS created_by_role 
-     FROM products ${where} ORDER BY ${orderCol} LIMIT $${params.length}`,
+     FROM products
+     LEFT JOIN shop_profiles sp ON products.user_id::text = sp.user_id::text
+     ${where} ORDER BY ${orderCol} LIMIT $${params.length}`,
     params
   )
   const hasNextPage = rows.length > limit
@@ -173,13 +185,15 @@ async function fetchProductsWithOffset({ conditions, params, page, limit, offset
     `SELECT products.*, 
        COALESCE(
          NULLIF(TRIM(products.created_by_name), 'Admin'),
-         (SELECT NULLIF(TRIM(CONCAT(first_name, ' ', last_name)), '') FROM shop_profiles WHERE user_id::text = products.user_id::text LIMIT 1),
-         (SELECT shop_name FROM shop_profiles WHERE user_id::text = products.user_id::text LIMIT 1),
+         NULLIF(TRIM(CONCAT(sp.first_name, ' ', sp.last_name)), ''),
+         sp.shop_name,
          'Admin'
        ) AS created_by_name, 
         CASE WHEN products.created_by_role ILIKE 'member' THEN 'Member' ELSE 'Admin' END AS created_by_role, 
        COUNT(*) OVER() AS _total_count 
-     FROM products ${where} ORDER BY ${orderCol} LIMIT $${queryParams.length - 1} OFFSET $${queryParams.length}`,
+     FROM products
+     LEFT JOIN shop_profiles sp ON products.user_id::text = sp.user_id::text
+     ${where} ORDER BY ${orderCol} LIMIT $${queryParams.length - 1} OFFSET $${queryParams.length}`,
     queryParams
   )
 
@@ -202,18 +216,18 @@ router.get('/', async (req, res) => {
   const { search, category, status, sort, _t } = req.query
 
   const params = [userId]
-  const conditions = ['(user_id::text = $1::text OR user_id = \'default-user\' OR $1 = \'default-user\')']
+  const conditions = ['(products.user_id::text = $1::text OR products.user_id = \'default-user\' OR $1 = \'default-user\')']
 
   if (search?.trim()) { 
     params.push(`%${search.trim()}%`)
-    conditions.push(`(COALESCE(name, '') ILIKE $${params.length} OR COALESCE(sku, '') ILIKE $${params.length} OR COALESCE(hsn_code, '') ILIKE $${params.length})`) 
+    conditions.push(`(COALESCE(products.name, '') ILIKE $${params.length} OR COALESCE(products.sku, '') ILIKE $${params.length} OR COALESCE(products.hsn_code, '') ILIKE $${params.length})`) 
   }
-  if (category) { params.push(category); conditions.push(`category = $${params.length}`) }
+  if (category) { params.push(category); conditions.push(`products.category = $${params.length}`) }
   
   const finalStatus = status === 'all' ? null : (status || 'active')
   if (finalStatus) {
     params.push(finalStatus)
-    conditions.push(`status = $${params.length}`)
+    conditions.push(`products.status = $${params.length}`)
   }
 
   const orderCol = getProductOrderColumn(sort)

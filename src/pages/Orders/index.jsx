@@ -401,7 +401,7 @@ export default function Orders() {
     for (let i = 1; i <= totalPages; i += 1) {
       if (i === 1 || i === totalPages || Math.abs(i - page) <= 1) {
         pages.push(i)
-      } else if (pages[pages.length - 1] !== '...') {
+      } else if (pages.at(-1) !== '...') {
         pages.push('...')
       }
     }

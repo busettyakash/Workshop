@@ -231,16 +231,24 @@ export default function Settings() {
         dispatch(addToast({ message: 'Invalid file type. Please upload a PNG, JPEG, GIF, or WEBP image.', type: 'error' }))
         return
       }
+      const prevAvatar = profileAvatarUrl
+      const prevStoredAvatar = localStorage.getItem('ws_user_avatar')
       const reader = new FileReader()
       reader.onloadend = () => {
         if (reader.result) {
           setProfileAvatarUrl(reader.result)
           localStorage.setItem('ws_user_avatar', reader.result)
-          api.put('/auth/profile', { firstName, lastName, email, avatarUrl: reader.result }).catch(() => {})
+          dispatch(addToast({ message: 'Profile picture updated successfully!', type: 'success' }))
+          api.put('/auth/profile', { firstName, lastName, email, avatarUrl: reader.result })
+            .catch((err) => {
+              setProfileAvatarUrl(prevAvatar)
+              if (prevStoredAvatar !== null) localStorage.setItem('ws_user_avatar', prevStoredAvatar)
+              else localStorage.removeItem('ws_user_avatar')
+              dispatch(addToast({ message: err.response?.data?.error || 'Failed to save profile picture. Reverted.', type: 'error' }))
+            })
         }
       }
       reader.readAsDataURL(file)
-      dispatch(addToast({ message: 'Profile picture updated successfully!', type: 'success' }))
     }
   }
 
@@ -252,18 +260,30 @@ export default function Settings() {
         dispatch(addToast({ message: 'Invalid file type. Please upload a PNG, JPEG, GIF, or WEBP image.', type: 'error' }))
         return
       }
+      const prevLogo = workspaceLogoUrl
+      const prevSessionLogo = sessionStorage.getItem('ws_active_workspace_logo')
+      const prevLocalLogo = localStorage.getItem('ws_workspace_logo')
       const reader = new FileReader()
       reader.onloadend = () => {
         if (reader.result) {
           setWorkspaceLogoUrl(reader.result)
           sessionStorage.setItem('ws_active_workspace_logo', reader.result)
           localStorage.setItem('ws_workspace_logo', reader.result)
-          api.put('/auth/workspace', { ...workspaceForm, logoUrl: reader.result }).catch(() => {})
           window.dispatchEvent(new CustomEvent('workspace_updated', { detail: { logoUrl: reader.result } }))
+          dispatch(addToast({ message: 'Workspace logo updated successfully!', type: 'success' }))
+          api.put('/auth/workspace', { ...workspaceForm, logoUrl: reader.result })
+            .catch((err) => {
+              setWorkspaceLogoUrl(prevLogo)
+              if (prevSessionLogo !== null) sessionStorage.setItem('ws_active_workspace_logo', prevSessionLogo)
+              else sessionStorage.removeItem('ws_active_workspace_logo')
+              if (prevLocalLogo !== null) localStorage.setItem('ws_workspace_logo', prevLocalLogo)
+              else localStorage.removeItem('ws_workspace_logo')
+              window.dispatchEvent(new CustomEvent('workspace_updated', { detail: { logoUrl: prevLogo } }))
+              dispatch(addToast({ message: err.response?.data?.error || 'Failed to save workspace logo. Reverted.', type: 'error' }))
+            })
         }
       }
       reader.readAsDataURL(file)
-      dispatch(addToast({ message: 'Workspace logo updated successfully!', type: 'success' }))
     }
   }
 
@@ -276,21 +296,34 @@ export default function Settings() {
   const handleWorkspaceNameSave = () => {
     const trimmed = workspaceForm.shopName?.trim() || 'My Workspace'
     const updated = { ...workspaceForm, shopName: trimmed }
+    const prevForm = workspaceForm
+    const prevShopName = shopName
+    const prevSessionName = sessionStorage.getItem('ws_active_workspace_name')
+    const prevLocalName = localStorage.getItem('ws_workspace_name')
+    const prevLocalSettings = localStorage.getItem('ws_workspace_settings')
+
     setWorkspaceForm(updated)
-    setWsSaveStatus('saving')
+    setWsSaveStatus('idle')
+    sessionStorage.setItem('ws_active_workspace_name', trimmed)
+    localStorage.setItem('ws_workspace_name', trimmed)
+    localStorage.setItem('ws_workspace_settings', JSON.stringify(updated))
+    dispatch(updateUser({ shopName: trimmed }))
+    window.dispatchEvent(new CustomEvent('workspace_updated', { detail: { shopName: trimmed } }))
+    dispatch(addToast({ message: 'Workspace name updated successfully!', type: 'success' }))
+
     api.put('/auth/workspace', updated)
-      .then(() => {
-        setWsSaveStatus('idle')
-        sessionStorage.setItem('ws_active_workspace_name', trimmed)
-        localStorage.setItem('ws_workspace_name', trimmed)
-        localStorage.setItem('ws_workspace_settings', JSON.stringify(updated))
-        dispatch(updateUser({ shopName: trimmed }))
-        window.dispatchEvent(new CustomEvent('workspace_updated', { detail: { shopName: trimmed } }))
-        dispatch(addToast({ message: 'Workspace name updated successfully!', type: 'success' }))
-      })
       .catch((err) => {
+        setWorkspaceForm(prevForm)
         setWsSaveStatus('error')
-        dispatch(addToast({ message: err.response?.data?.error || 'Failed to update workspace name', type: 'error' }))
+        if (prevSessionName !== null) sessionStorage.setItem('ws_active_workspace_name', prevSessionName)
+        else sessionStorage.removeItem('ws_active_workspace_name')
+        if (prevLocalName !== null) localStorage.setItem('ws_workspace_name', prevLocalName)
+        else localStorage.removeItem('ws_workspace_name')
+        if (prevLocalSettings !== null) localStorage.setItem('ws_workspace_settings', prevLocalSettings)
+        else localStorage.removeItem('ws_workspace_settings')
+        dispatch(updateUser({ shopName: prevShopName }))
+        window.dispatchEvent(new CustomEvent('workspace_updated', { detail: { shopName: prevShopName } }))
+        dispatch(addToast({ message: err.response?.data?.error || 'Failed to update workspace name. Reverted.', type: 'error' }))
       })
   }
 
@@ -348,15 +381,28 @@ export default function Settings() {
       setConfirmPassword('')
     }
 
+    const prevStoredProfile = localStorage.getItem('ws_profile_settings')
+    const prevUserFields = {
+      firstName: user?.firstName || user?.first_name || '',
+      lastName: user?.lastName || user?.last_name || '',
+      email: user?.email || ''
+    }
     const updated = { firstName, lastName, email }
     localStorage.setItem('ws_profile_settings', JSON.stringify(updated))
     dispatch(updateUser({ firstName, lastName, email }))
+    dispatch(addToast({ message: 'Profile details saved successfully!', type: 'success' }))
 
     try {
       await api.put('/auth/profile', updated)
-    } catch { }
-
-    dispatch(addToast({ message: 'Profile details saved successfully!', type: 'success' }))
+    } catch (err) {
+      if (prevStoredProfile !== null) localStorage.setItem('ws_profile_settings', prevStoredProfile)
+      else localStorage.removeItem('ws_profile_settings')
+      setFirstName(prevUserFields.firstName)
+      setLastName(prevUserFields.lastName)
+      setEmail(prevUserFields.email)
+      dispatch(updateUser(prevUserFields))
+      dispatch(addToast({ message: err.response?.data?.error || 'Failed to save profile details. Reverted.', type: 'error' }))
+    }
   }
 
   return (
@@ -649,7 +695,7 @@ export default function Settings() {
               {/* Profile Picture Section */}
               <div style={{ display: 'flex', alignItems: 'center', gap: 16, marginBottom: 16 }}>
                 {getSanitizedImageUrl(profileAvatarUrl) ? (
-                  <img src={getSanitizedImageUrl(profileAvatarUrl)} alt="Profile" style={{ width: 52, height: 52, borderRadius: '50%', objectFit: 'cover' }} />
+                  <img src={getSanitizedImageUrl(profileAvatarUrl)} alt="Profile" width={52} height={52} decoding="async" style={{ width: 52, height: 52, borderRadius: '50%', objectFit: 'cover', flexShrink: 0 }} />
                 ) : (
                   <div style={{
                     width: 52,
@@ -901,7 +947,7 @@ export default function Settings() {
               {/* Workspace Logo Section */}
               <div style={{ display: 'flex', alignItems: 'center', gap: 16, marginBottom: 24 }}>
                 {getSanitizedImageUrl(workspaceLogoUrl) ? (
-                  <img src={getSanitizedImageUrl(workspaceLogoUrl)} alt="Workspace Logo" style={{ width: 52, height: 52, borderRadius: 12, objectFit: 'cover' }} />
+                  <img src={getSanitizedImageUrl(workspaceLogoUrl)} alt="Workspace Logo" width={52} height={52} loading="lazy" decoding="async" style={{ width: 52, height: 52, borderRadius: 12, objectFit: 'cover', flexShrink: 0 }} />
                 ) : (
                   <div style={{
                     width: 52,

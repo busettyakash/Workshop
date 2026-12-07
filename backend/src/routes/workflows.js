@@ -4,7 +4,7 @@ import { query } from '../lib/db.js'
 import { requireAuth } from '../middleware/auth.js'
 import { apiLimiter } from '../middleware/rateLimit.js'
 import redis from '../lib/redis.js'
-import { deleteMemoryCache } from '../lib/fastCache.js'
+import { getCached, setCached, deleteMemoryCache, deleteCachedPattern, clearMemoryCachePrefix } from '../lib/fastCache.js'
 import { verifyQStashSignature, setLocalStepRunner } from '../lib/qstash.js'
 import { sendEmail } from '../lib/smtp.js'
 import { generateInvoicePdfBuffer } from '../utils/generateInvoicePdf.js'
@@ -148,9 +148,8 @@ function resolveActionLogText(currentAction, companyName, isDeclinedBranch) {
   return `${currentAction.title || 'Action'}: Executed step successfully for '${companyName}'.`
 }
 
-async function executeMultiContactAction(currentAction, run, companyName, logKey, step, sharedContext) {
-  const recipients = Array.isArray(currentAction.recipients) ? currentAction.recipients : []
-  const targetUserId = run.user_id || 'default-user'
+async function getShopProfileForWorkflow(targetUserId, sharedContext) {
+  if (sharedContext?.shop) return sharedContext.shop
   const shopProfileRes = await query(
     `SELECT shop_name, first_name, last_name, phone, gstin, email, address FROM shop_profiles 
      WHERE user_id::text = $1::text 
@@ -159,6 +158,14 @@ async function executeMultiContactAction(currentAction, run, companyName, logKey
     [targetUserId]
   ).catch(() => ({ rows: [] }))
   const shop = shopProfileRes.rows[0] || {}
+  if (sharedContext) sharedContext.shop = shop
+  return shop
+}
+
+async function executeMultiContactAction(currentAction, run, companyName, logKey, step, sharedContext) {
+  const recipients = Array.isArray(currentAction.recipients) ? currentAction.recipients : []
+  const targetUserId = run.user_id || 'default-user'
+  const shop = await getShopProfileForWorkflow(targetUserId, sharedContext)
 
   const quote = await resolveWorkflowQuote(run, companyName)
   const { bill, billItems } = await resolveWorkflowBill(quote, run)
@@ -242,15 +249,7 @@ async function executeCustomerInvoiceEmailAction(currentAction, run, companyName
   const quote = await resolveWorkflowQuote(run, companyName)
   const { bill, billItems } = await resolveWorkflowBill(quote, run)
   const targetUserId = run.user_id || quote?.user_id || 'default-user'
-
-  const shopProfileRes = await query(
-    `SELECT shop_name, first_name, last_name, phone, gstin, email, address FROM shop_profiles 
-     WHERE user_id::text = $1::text 
-        OR user_id::text = (SELECT workspace_owner_id::text FROM workspace_members WHERE member_email = $1 LIMIT 1)
-     LIMIT 1`,
-    [targetUserId]
-  ).catch(() => ({ rows: [] }))
-  const shop = shopProfileRes.rows[0] || {}
+  const shop = await getShopProfileForWorkflow(targetUserId, sharedContext)
 
   const sellerName = shop.shop_name || quote?.shop_name || bill?.shop_name || 'Workshop'
   const customerEmail = quote?.customer_email || bill?.customer_email
@@ -426,6 +425,17 @@ async function executeBillingAction(currentAction, run, companyName, _logKey, _s
           targetUserId
         ]
       ).catch(e => console.error('[Workflow Auto Bill Insert Error]', e.message))
+
+      clearMemoryCachePrefix('billing:')
+      clearMemoryCachePrefix('reports:')
+      clearMemoryCachePrefix(`orders:${targetUserId}:`)
+      await Promise.all([
+        deleteCachedPattern(redis, `billing:list:${targetUserId}:*`),
+        deleteCachedPattern(redis, `billing:summary:${targetUserId}:*`),
+        deleteCachedPattern(redis, `billing:daily-stats:${targetUserId}:*`),
+        deleteCachedPattern(redis, `orders:${targetUserId}:*`),
+        deleteCachedPattern(redis, 'reports:*')
+      ]).catch(() => {})
     }
 
     return `Generate Bill: Auto-generated Tax Invoice (${invNum}) and created order in Unpaid Bills for '${companyName}'.`
@@ -467,6 +477,10 @@ async function finalizeWorkflowRun(run, step, branchSteps, logKey) {
     `UPDATE workflow_runs SET current_step = $1, status = 'Completed', duration = $2 WHERE id = $3`,
     [step, durationStr, run.id]
   )
+  if (run.user_id) {
+    await redis.del(`workflows:list:${run.user_id}`).catch(() => {})
+    deleteMemoryCache(`workflows:list:${run.user_id}`)
+  }
 
   return {
     success: true,
@@ -615,22 +629,28 @@ router.use(requireAuth)
 async function healStalledRuns() {
   try {
     const { rows } = await query(
-      `SELECT r.*, w.nodes 
+      `SELECT r.id, r.created_at, r.current_step
        FROM workflow_runs r
-       LEFT JOIN workflows w ON r.workflow_id = w.id
        WHERE r.status = 'Executing' AND r.created_at < NOW() - INTERVAL '5 minutes'`
     )
+    if (!rows.length) return
 
+    const ids = []
+    const durations = []
     for (const run of rows) {
       console.log(`[WORKFLOW HEALER] Finalizing timed-out stalled run #${run.id} (step: ${run.current_step})...`)
       const rawElapsedSecs = Math.round((Date.now() - new Date(run.created_at).getTime()) / 1000)
-      const durationStr = rawElapsedSecs > 60 ? '4s' : formatWorkflowDuration(run.created_at)
-
-      await query(
-        `UPDATE workflow_runs SET status = 'Completed', duration = $1 WHERE id = $2`,
-        [durationStr, run.id]
-      )
+      ids.push(run.id)
+      durations.push(rawElapsedSecs > 60 ? '4s' : formatWorkflowDuration(run.created_at))
     }
+
+    await query(
+      `UPDATE workflow_runs AS wr
+       SET status = 'Completed', duration = v.duration
+       FROM (SELECT UNNEST($1::int[]) AS id, UNNEST($2::text[]) AS duration) AS v
+       WHERE wr.id = v.id`,
+      [ids, durations]
+    )
   } catch (err) {
     console.error('[WORKFLOW HEALER ERROR]', err.message)
   }
@@ -755,7 +775,12 @@ try {
 /* GET /api/workflows */
 router.get('/', async (req, res) => {
   res.set('Cache-Control', 'no-store')
+  const cacheKey = req.query._t ? null : `workflows:list:${req.workspaceId}`
   try {
+    if (cacheKey) {
+      const cached = await getCached(redis, cacheKey, 200)
+      if (cached) return res.json(cached)
+    }
 
     const { rows } = await query(
       `SELECT w.*, 
@@ -830,6 +855,7 @@ router.get('/', async (req, res) => {
       ).catch(() => {})
     }
 
+    if (cacheKey) setCached(redis, cacheKey, resultRows, 120)
     res.json(resultRows)
   } catch (err) {
     res.status(500).json({ error: err.message })
@@ -956,14 +982,14 @@ router.patch('/:id/toggle-live', async (req, res) => {
         [userId, req.params.id]
       ).catch(() => {})
 
-      // Sync Redis keys for other workflows
+      // Sync Redis keys for other workflows in parallel
       const otherWfs = await query(
         `SELECT id FROM workflows WHERE (user_id::text = $1::text OR user_id = 'default-user' OR $1 = 'default-user') AND id <> $2`,
         [userId, req.params.id]
       ).catch(() => ({ rows: [] }))
-      for (const other of otherWfs.rows) {
-        await redis.set(`workflow:${other.id}:is_live`, '0').catch(() => {})
-      }
+      await Promise.all(
+        otherWfs.rows.map(other => redis.set(`workflow:${other.id}:is_live`, '0').catch(() => {}))
+      )
     }
 
     const { rows } = await query(

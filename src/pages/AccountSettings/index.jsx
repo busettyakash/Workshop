@@ -4,8 +4,8 @@ import { useAppDispatch } from '../../redux/hooks'
 import { addToast, setActiveNav } from '../../redux/slices/uiSlice'
 import { useAuth } from '../../hooks/useAuth'
 import { 
-  ArrowLeft, Search, User, Palette, Mail, PhoneCall, HardDrive, Share2, Bell, MessageSquare, Plug,
-  Building2, Users, Radio, CreditCard, DollarSign, Code, Headphones, ArrowRightLeft, Grid, Info, Camera, HelpCircle, Save, Lock
+  ArrowLeft, Search, User, Palette, Bell,
+  Building2, Info, Camera, HelpCircle
 } from 'lucide-react'
 import '../Dashboard/Dashboard.css'
 
@@ -345,7 +345,7 @@ export default function AccountSettings() {
                 {/* Profile Picture Section */}
                 <div style={{ display: 'flex', alignItems: 'center', gap: 20, marginBottom: 28 }}>
                   {getSanitizedImageUrl(avatarUrl) ? (
-                    <img src={getSanitizedImageUrl(avatarUrl)} alt="Profile" style={{ width: 64, height: 64, borderRadius: '50%', objectFit: 'cover' }} />
+                    <img src={getSanitizedImageUrl(avatarUrl)} alt="Profile" width={64} height={64} decoding="async" style={{ width: 64, height: 64, borderRadius: '50%', objectFit: 'cover', flexShrink: 0 }} />
                   ) : (
                     <div style={{
                       width: 64,

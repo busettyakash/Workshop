@@ -3,17 +3,20 @@ import crypto from 'node:crypto'
 import { query } from '../lib/db.js'
 import { requireAuth } from '../middleware/auth.js'
 import redis from '../lib/redis.js'
-import { deleteCachedPattern, clearMemoryCachePrefix } from '../lib/fastCache.js'
+import { getCached, setCached, deleteCachedPattern, clearMemoryCachePrefix } from '../lib/fastCache.js'
 import { getProductHsnMap, enrichItemsWithCache } from '../lib/productCache.js'
-import { logStockHistory, clearProductsCache } from './products.js'
+import { clearProductsCache } from './products.js'
+import { deductStockForItemsBatch, insertBillItemsBatch } from '../lib/batchHelpers.js'
 
 export async function clearBillingCache(userId) {
   try {
     // Clear memory caches immediately (sync, instant)
     clearMemoryCachePrefix('billing:')
     clearMemoryCachePrefix('reports:')
+    clearMemoryCachePrefix(`profit_margin:${userId || ''}`)
+    clearMemoryCachePrefix(`orders:${userId || ''}:`)
 
-    // Clear Redis in parallel (fire-and-forget, don't block the response)
+    // Clear Redis in parallel
     const tasks = [
       deleteCachedPattern(redis, 'reports:*'),
     ]
@@ -23,9 +26,15 @@ export async function clearBillingCache(userId) {
         deleteCachedPattern(redis, `billing:summary:${userId}:*`),
         deleteCachedPattern(redis, `billing:daily-stats:${userId}:*`),
         deleteCachedPattern(redis, `billing:item:${userId}:*`),
+        deleteCachedPattern(redis, `profit_margin:${userId}*`),
+        deleteCachedPattern(redis, `orders:${userId}:*`),
       )
     } else {
-      tasks.push(deleteCachedPattern(redis, 'billing:*'))
+      tasks.push(
+        deleteCachedPattern(redis, 'billing:*'),
+        deleteCachedPattern(redis, 'profit_margin:*'),
+        deleteCachedPattern(redis, 'orders:*'),
+      )
     }
     await Promise.all(tasks)
   } catch (err) {
@@ -85,7 +94,6 @@ function buildBillingWhere(queryObj, userId, includeStatus = true) {
     params.push(`%${search.trim()}%`)
     conditions.push(`(
       COALESCE(p.name, '') ILIKE $${params.length} 
-      OR COALESCE(cust.name, '') ILIKE $${params.length} 
       OR COALESCE(b.bill_number, '') ILIKE $${params.length} 
       OR COALESCE(b.order_number, '') ILIKE $${params.length} 
       OR CAST(b.id AS TEXT) ILIKE $${params.length}
@@ -218,18 +226,27 @@ router.get('/', async (req, res) => {
   res.set('Cache-Control', 'no-store')
   const userId = req.workspaceId
   const { page, limit, offset, cursor } = parsePaginationParams(req.query, 20)
-  const { sort } = req.query
+  const { sort, status, search, date, month, year, startDate, endDate, _t } = req.query
+  const cacheKey = (!search && !cursor && !_t)
+    ? `billing:list:${userId}:${status || 'all'}:${sort || 'default'}:${date || ''}:${month || ''}:${year || ''}:${startDate || ''}:${endDate || ''}:${page}:${limit}`
+    : null
 
   const { where, params } = buildBillingWhere(req.query, userId, true)
   const orderCol = resolveBillingSort(sort)
 
   try {
+    if (cacheKey) {
+      const cached = await getCached(redis, cacheKey, 200)
+      if (cached) return res.json(cached)
+    }
+
     if (cursor) {
       const cursorResult = await fetchBillsWithCursor({ where, params, cursor, limit, orderCol })
       return res.json(cursorResult)
     }
 
     const offsetResult = await fetchBillsWithOffset({ where, params, page, limit, offset, orderCol })
+    if (cacheKey) setCached(redis, cacheKey, offsetResult, 30)
 
     res.json(offsetResult)
   } catch (err) {
@@ -241,13 +258,24 @@ router.get('/', async (req, res) => {
 router.get('/summary', async (req, res) => {
   res.set('Cache-Control', 'no-store')
   const userId = req.workspaceId
+  const { search, date, month, year, startDate, endDate, _t } = req.query
+  const cacheKey = (!search && !_t)
+    ? `billing:summary:${userId}:${date || ''}:${month || ''}:${year || ''}:${startDate || ''}:${endDate || ''}`
+    : null
   try {
+    if (cacheKey) {
+      const cached = await getCached(redis, cacheKey, 200)
+      if (cached) return res.json(cached)
+    }
     const { where, params } = buildBillingWhere(req.query, userId, false)
     const { rows } = await query(
       `SELECT b.status, COUNT(*) AS count, COALESCE(SUM(b.amount),0) AS total
-       FROM bills b ${where} GROUP BY b.status`,
+       FROM bills b
+       LEFT JOIN people p ON b.customer_id = p.id
+       ${where} GROUP BY b.status`,
       params
     )
+    if (cacheKey) setCached(redis, cacheKey, rows, 30)
     res.json(rows)
   } catch (err) {
     res.status(500).json({ error: err.message })
@@ -258,7 +286,10 @@ router.get('/summary', async (req, res) => {
 router.get('/daily-stats', async (req, res) => {
   res.set('Cache-Control', 'no-store')
   const userId = req.workspaceId
-  const { month, year, startDate, endDate } = req.query
+  const { month, year, startDate, endDate, _t } = req.query
+  const cacheKey = !_t
+    ? `billing:daily-stats:${userId}:${month || ''}:${year || ''}:${startDate || ''}:${endDate || ''}`
+    : null
 
   const params = [userId]
   const conditions = ["(b.user_id::text = $1::text OR b.user_id = 'default-user' OR $1 = 'default-user')"]
@@ -288,6 +319,10 @@ router.get('/daily-stats', async (req, res) => {
   const where = `WHERE ${conditions.join(' AND ')}`
 
   try {
+    if (cacheKey) {
+      const cached = await getCached(redis, cacheKey, 200)
+      if (cached) return res.json(cached)
+    }
     const { rows } = await query(
       `SELECT
          (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date AS day,
@@ -303,6 +338,7 @@ router.get('/daily-stats', async (req, res) => {
        ORDER BY (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date DESC`,
       params
     )
+    if (cacheKey) setCached(redis, cacheKey, rows, 60)
     res.json(rows)
   } catch (err) {
     res.status(500).json({ error: err.message })
@@ -313,7 +349,10 @@ router.get('/daily-stats', async (req, res) => {
 router.get('/:id', async (req, res) => {
   res.set('Cache-Control', 'no-store')
   const userId = req.workspaceId
+  const cacheKey = `billing:item:${userId}:${req.params.id}`
   try {
+    const cached = await getCached(redis, cacheKey, 200)
+    if (cached) return res.json(cached)
     const { rows } = await query(
       `SELECT b.*,
          COALESCE(p.name, 'General Customer') AS customer_name,
@@ -328,6 +367,7 @@ router.get('/:id', async (req, res) => {
       [req.params.id, userId]
     )
     if (!rows.length) return res.status(404).json({ error: 'Bill not found' })
+    setCached(redis, cacheKey, rows[0], 60)
     return res.json(rows[0])
   } catch (err) {
     return res.status(500).json({ error: err.message })
@@ -413,97 +453,15 @@ async function insertBillRecord({
   }
 }
 
-function buildStockDeductionNote(isBaseUnit, bw, qty, rawUnit, prodUnit) {
-  if (isBaseUnit || bw <= 1) {
-    return `Deducted ${qty} ${rawUnit} for bill creation`
-  }
-  const uomLower = (prodUnit || '').toLowerCase()
-  let containerLabel = 'Bag'
-  if (uomLower.includes('liter')) containerLabel = 'Drum'
-  else if (uomLower.includes('meter')) containerLabel = 'Roll'
-  else if (uomLower.includes('box') || uomLower.includes('pc')) containerLabel = 'Box'
-
-  let baseShort = 'kg'
-  if (uomLower.includes('liter')) baseShort = 'ltr'
-  else if (uomLower.includes('meter')) baseShort = 'mtr'
-  else if (uomLower.includes('box') || uomLower.includes('pc')) baseShort = 'pc'
-
-  const totalBase = (qty * bw).toFixed(0)
-  return `Deducted ${qty} ${containerLabel} (${bw}${baseShort}) (${totalBase} ${baseShort}) for bill creation`
-}
-
-async function deductStockForItem(item, userId, billId) {
-  if (!item) return
-  const qty = Number.parseFloat(item.qty || item.quantity || 0)
-  if (qty <= 0) return
-
-  const prodId = item.product_id || item.id || item.productId
-  const itemName = item.name || item.product_name || item.productName || ''
-  const itemCode = item.hsn_code || item.hsn || item.sku || ''
-
-  const prodRes = await query(
-    `SELECT id, name, sku, hsn_code, stock, loose_kg, bag_weight, unit FROM products 
-     WHERE (
-       ( $1::text <> '' AND id::text = $1::text )
-       OR ( $2::text <> '' AND name ILIKE $2 )
-       OR ( $3::text <> '' AND (hsn_code = $3 OR sku = $3) )
-     )
-     AND (user_id::text = $4::text OR user_id = 'default-user' OR $4 = 'default-user') 
-     LIMIT 1`,
-    [prodId ? String(prodId) : '', itemName.trim(), itemCode.trim(), userId || 'default-user']
-  ).catch(e => { console.error('[Product Lookup Error]', e.message); return null })
-
-  const prod = prodRes?.rows?.[0]
-  if (!prod) return
-
-  const bw = Number.parseFloat(prod.bag_weight || 1)
-  const itemUnitStr = String(item.unit || item.unitLabel || '').trim().toLowerCase()
-  const prodUnitStr = String(prod.unit || 'pcs').trim().toLowerCase()
-  const containerKeywords = ['bag', 'bags', 'drum', 'drums', 'can', 'cans', 'roll', 'rolls', 'box', 'boxes', 'carton', 'cartons', 'dozen', 'doz', 'pack', 'packs', 'bundle', 'bundles']
-
-  let isBaseUnit = true
-  if (itemUnitStr) {
-    isBaseUnit = !containerKeywords.some(c => itemUnitStr.includes(c))
-  } else if (prodUnitStr) {
-    isBaseUnit = !containerKeywords.some(c => prodUnitStr.includes(c))
-  }
-
-  const rawUnit = item.unit || item.unitLabel || (isBaseUnit ? 'kgs' : prod.unit) || 'pcs'
-  const currentStock = Number.parseFloat(prod.stock || 0)
-  const currentLoose = Number.parseFloat(prod.loose_kg || 0)
-
-  const totalBaseBefore = (bw > 1) ? ((currentStock * bw) + currentLoose) : currentStock
-  const qtyDeductedBase = (isBaseUnit || bw <= 1) ? qty : (qty * bw)
-  const totalBaseAfter = Math.max(0, totalBaseBefore - qtyDeductedBase)
-
-  const newStock = (bw > 1) ? Math.floor(totalBaseAfter / bw) : totalBaseAfter
-  const newLooseKg = (bw > 1) ? +(totalBaseAfter % bw).toFixed(2) : 0
-
-  await query(
-    `UPDATE products SET stock = $1, loose_kg = $2, updated_at = NOW() WHERE id = $3`,
-    [newStock, newLooseKg, prod.id]
-  ).catch(e => console.error('[Products Stock Update Error]', e.message))
-
-  const noteDetail = buildStockDeductionNote(isBaseUnit, bw, qty, rawUnit, prod.unit)
-
-  await logStockHistory({
-    productId: prod.id,
-    userId: userId || 'default-user',
-    changeType: 'deducted',
-    qtyChange: -qty,
-    stockBefore: currentStock,
-    stockAfter: newStock,
-    source: 'Bill',
-    sourceRef: billId || null,
-    notes: noteDetail,
-    looseKgAfter: newLooseKg
-  }).catch(e => console.warn('[Stock History Log Error]', e.message))
-}
-
 async function deductStockForBillItems(items, userId, billId) {
-  for (const item of (items || [])) {
-    await deductStockForItem(item, userId, billId)
-  }
+  await deductStockForItemsBatch({
+    items,
+    userId,
+    source: 'Bill',
+    sourceRef: billId,
+    actionLabel: 'bill creation',
+    dbQuery: query
+  })
   if (userId) {
     await Promise.all([
       deleteCachedPattern(redis, `import_stock:${userId}*`),
@@ -514,19 +472,7 @@ async function deductStockForBillItems(items, userId, billId) {
 }
 
 async function insertBillItems(billId, items) {
-  for (const item of (items || [])) {
-    const prodId = Number.parseInt(item.product_id || item.productId || item.id, 10) || null
-    const prodName = item.product_name || item.productName || item.name || 'Unknown Product'
-    const qty = Number.parseFloat(item.quantity || item.qty || 1)
-    const price = Number.parseFloat(item.price || item.rate || 0)
-    const lineTotal = Number.parseFloat(item.line_total || item.amount || (qty * price))
-
-    await query(
-      `INSERT INTO bill_items (bill_id, product_id, product_name, quantity, price, line_total, created_at)
-       VALUES ($1, $2, $3, $4, $5, $6, NOW())`,
-      [billId, prodId, prodName, qty, price, lineTotal]
-    ).catch(e => console.error('[Bill Items Insert Error]', e.message))
-  }
+  await insertBillItemsBatch({ billId, items, dbQuery: query, returnRows: false })
 }
 
 /* POST /api/billing */

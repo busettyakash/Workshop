@@ -4,7 +4,7 @@ import Sidebar from '../../components/layout/Sidebar'
 import Topbar from '../../components/layout/Topbar'
 import { useAppDispatch, useAppSelector } from '../../redux/hooks'
 import { setActiveNav, selectSidebarOpen, addToast } from '../../redux/slices/uiSlice'
-import { Plus, Filter, ArrowUpDown, Package, X, Edit2, Trash2, Loader2, Search, Eye, ArrowLeftRight } from 'lucide-react'
+import { Filter, ArrowUpDown, X, Trash2, Loader2, Search, Eye, ArrowLeftRight } from 'lucide-react'
 import { drawBarcode } from '../../utils/barcode'
 import { getAvatarColor, getSingleLetter, getCategoryTagStyle } from '../../utils/tableHelpers'
 import { getBulkUnitDetails, formatStockDisplay } from '../../utils/unitHelpers'
@@ -166,6 +166,68 @@ function PricingModal({ product, onClose }) {
 
   if (!product) return null
 
+  let historyContent
+  if (loadingHistory) {
+    historyContent = (
+      <div style={{ padding: '20px', textAlign: 'center', color: '#64748b', fontSize: '0.8125rem' }}>Loading price history...</div>
+    )
+  } else if (history.length === 0) {
+    historyContent = (
+      <div style={{ padding: '20px', textAlign: 'center', color: '#9ca3af', fontSize: '0.8125rem' }}>No historical price records found</div>
+    )
+  } else {
+    historyContent = (
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 8, maxHeight: 220, overflowY: 'auto', paddingRight: 4 }}>
+        {history.map((item, idx) => {
+          const newRaw = Number.parseFloat(item.new_price || 0)
+          const oldRaw = item.old_price !== null && item.old_price !== undefined ? Number.parseFloat(item.old_price) : null
+
+          const newBagP = calcBagPrice(newRaw)
+          const oldBagP = oldRaw !== null ? calcBagPrice(oldRaw) : null
+
+          const diff = oldBagP !== null ? (newBagP - oldBagP) : 0
+          const isUp = diff > 0
+          const itemUnitPrice = bulkUnit ? (newBagP / bagWeight).toFixed(2) : null
+
+          return (
+            <div key={item.id || idx} style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: 8, padding: '10px 12px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 2 }}>
+                  <span style={{ fontWeight: 700, color: '#0f172a', fontSize: '0.875rem' }}>₹{newBagP.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+                  {bagWeight > 1 && (
+                    <span style={{ fontSize: '0.72rem', color: '#64748b', fontWeight: 500 }}>
+                      ({bagWeight} {bulkUnit?.short || product?.unit || 'kgs'} price)
+                    </span>
+                  )}
+                  {diff !== 0 && (
+                    <span style={{ fontSize: '0.7rem', fontWeight: 600, color: isUp ? '#16a34a' : '#dc2626', background: isUp ? '#dcfce7' : '#fee2e2', padding: '1px 6px', borderRadius: 4 }}>
+                      {isUp ? `+₹${diff.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : `-₹${Math.abs(diff).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
+                    </span>
+                  )}
+                </div>
+                <div style={{ fontSize: '0.72rem', color: '#64748b' }}>
+                  {item.notes || 'Price change'} • <span style={{ color: '#475467' }}>{item.effective_date ? String(item.effective_date).split('T')[0] : 'N/A'}</span>
+                </div>
+              </div>
+              <div style={{ textAlign: 'right' }}>
+                {itemUnitPrice && (
+                  <div style={{ fontSize: '0.78rem', fontWeight: 600, color: '#2563eb' }}>
+                    ₹{Number.parseFloat(itemUnitPrice || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} / {bulkUnit.short}
+                  </div>
+                )}
+                {oldBagP !== null && (
+                  <div style={{ fontSize: '0.7rem', color: '#94a3b8' }}>
+                    Prev: ₹{oldBagP.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                  </div>
+                )}
+              </div>
+            </div>
+          )
+        })}
+      </div>
+    )
+  }
+
   return (
     <div
       className="ws-modal-backdrop"
@@ -223,60 +285,7 @@ function PricingModal({ product, onClose }) {
               <span style={{ fontSize: '0.72rem', color: '#64748b' }}>{history.length} record{history.length === 1 ? '' : 's'}</span>
             </div>
 
-            {loadingHistory ? (
-              <div style={{ padding: '20px', textAlign: 'center', color: '#64748b', fontSize: '0.8125rem' }}>Loading price history...</div>
-            ) : history.length === 0 ? (
-              <div style={{ padding: '20px', textAlign: 'center', color: '#9ca3af', fontSize: '0.8125rem' }}>No historical price records found</div>
-            ) : (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 8, maxHeight: 220, overflowY: 'auto', paddingRight: 4 }}>
-                {history.map((item, idx) => {
-                  const newRaw = Number.parseFloat(item.new_price || 0)
-                  const oldRaw = item.old_price !== null && item.old_price !== undefined ? Number.parseFloat(item.old_price) : null
-
-                  const newBagP = calcBagPrice(newRaw)
-                  const oldBagP = oldRaw !== null ? calcBagPrice(oldRaw) : null
-
-                  const diff = oldBagP !== null ? (newBagP - oldBagP) : 0
-                  const isUp = diff > 0
-                  const itemUnitPrice = bulkUnit ? (newBagP / bagWeight).toFixed(2) : null
-
-                  return (
-                    <div key={item.id || idx} style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: 8, padding: '10px 12px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                      <div>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 2 }}>
-                          <span style={{ fontWeight: 700, color: '#0f172a', fontSize: '0.875rem' }}>₹{newBagP.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
-                          {bagWeight > 1 && (
-                            <span style={{ fontSize: '0.72rem', color: '#64748b', fontWeight: 500 }}>
-                              ({bagWeight} {bulkUnit?.short || product?.unit || 'kgs'} price)
-                            </span>
-                          )}
-                          {diff !== 0 && (
-                            <span style={{ fontSize: '0.7rem', fontWeight: 600, color: isUp ? '#16a34a' : '#dc2626', background: isUp ? '#dcfce7' : '#fee2e2', padding: '1px 6px', borderRadius: 4 }}>
-                              {isUp ? `+₹${diff.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : `-₹${Math.abs(diff).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
-                            </span>
-                          )}
-                        </div>
-                        <div style={{ fontSize: '0.72rem', color: '#64748b' }}>
-                          {item.notes || 'Price change'} • <span style={{ color: '#475467' }}>{item.effective_date ? String(item.effective_date).split('T')[0] : 'N/A'}</span>
-                        </div>
-                      </div>
-                      <div style={{ textAlign: 'right' }}>
-                        {itemUnitPrice && (
-                          <div style={{ fontSize: '0.78rem', fontWeight: 600, color: '#2563eb' }}>
-                            ₹{Number.parseFloat(itemUnitPrice || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} / {bulkUnit.short}
-                          </div>
-                        )}
-                        {oldBagP !== null && (
-                          <div style={{ fontSize: '0.7rem', color: '#94a3b8' }}>
-                            Prev: ₹{oldBagP.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  )
-                })}
-              </div>
-            )}
+            {historyContent}
           </div>
         </div>
 
@@ -728,13 +737,15 @@ export default function Products() {
   }
 
   const handleUpdateRestock = async (product, value) => {
+    const prevProducts = products
+    setProducts(prev => prev.map(p => p.id === product.id ? { ...p, next_restock_time: value } : p))
     try {
       const payload = { ...product, next_restock_time: value }
       await api.put(`/products/${product.id}`, payload)
-      setProducts(prev => prev.map(p => p.id === product.id ? { ...p, next_restock_time: value } : p))
       dispatch(addToast({ message: 'Restock time updated', type: 'success' }))
     } catch (err) {
       console.error(err)
+      setProducts(prevProducts)
       dispatch(addToast({ message: 'Failed to update restock time', type: 'error' }))
     }
   }
@@ -1051,7 +1062,7 @@ export default function Products() {
                             <td>
                               {(() => {
                                 const bwVal = Number.parseFloat(row.bag_weight || 1)
-                                const bwMultiplier = bwVal > 1 ? bwVal : 1
+                                const bwMultiplier = Math.max(bwVal, 1)
                                 const computedStock = (Number.parseFloat(row.stock || 0) * bwMultiplier) + Number.parseFloat(row.loose_kg || 0)
                                 if (computedStock <= 0) {
                                   return (

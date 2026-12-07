@@ -201,17 +201,22 @@ export default function Workflows() {
     setConfirmToggleLive({ isOpen: false, targetState: false, activeOtherWfName: '', targetWf: null })
     if (!target) return
 
+    const prevPublished = isPublished
+    const prevCurrentWf = currentWf
+    const prevWorkflows = workflows
+
+    if (currentWf && currentWf.id === target.id) {
+      setIsPublished(nextLive)
+      setCurrentWf(prev => prev ? { ...prev, is_live: nextLive } : null)
+    }
+    setWorkflows(prev => prev.map(w => {
+      if (w.id === target.id) return { ...w, is_live: nextLive }
+      if (nextLive) return { ...w, is_live: false }
+      return w
+    }))
+
     try {
       await api.patch(`/workflows/${target.id}/toggle-live`, { is_live: nextLive })
-      if (currentWf && currentWf.id === target.id) {
-        setIsPublished(nextLive)
-        setCurrentWf(prev => prev ? { ...prev, is_live: nextLive } : null)
-      }
-      setWorkflows(prev => prev.map(w => {
-        if (w.id === target.id) return { ...w, is_live: nextLive }
-        if (nextLive) return { ...w, is_live: false }
-        return w
-      }))
       dispatch(addToast({
         message: nextLive
           ? `Workflow "${target.name || 'Quotation Workflow'}" is now Live! Quotations will trigger automated runs.`
@@ -219,6 +224,9 @@ export default function Workflows() {
         type: nextLive ? 'success' : 'info'
       }))
     } catch {
+      setIsPublished(prevPublished)
+      setCurrentWf(prevCurrentWf)
+      setWorkflows(prevWorkflows)
       dispatch(addToast({ message: 'Could not update workflow live status', type: 'error' }))
     }
   }
@@ -226,10 +234,19 @@ export default function Workflows() {
   /* ── Save name ── */
   const saveName = async (name) => {
     if (!currentWf || !name.trim()) return
+    const prevWorkflows = workflows
+    const prevCurrentWf = currentWf
+    const prevName = wfName
+    setWorkflows(prev => prev.map(w => w.id === currentWf.id ? { ...w, name } : w))
+    setCurrentWf(prev => prev ? { ...prev, name } : null)
     try {
       await api.put(`/workflows/${currentWf.id}`, { name })
-      setWorkflows(prev => prev.map(w => w.id === currentWf.id ? { ...w, name } : w))
-    } catch { /* silent */ }
+    } catch {
+      setWorkflows(prevWorkflows)
+      setCurrentWf(prevCurrentWf)
+      setWfName(prevName)
+      dispatch(addToast({ message: 'Failed to rename workflow', type: 'error' }))
+    }
   }
 
   /* ── Helpers ── */
@@ -1270,15 +1287,16 @@ function WorkflowRunsView({ workflowId, currentWf, initialSelectedRun = null, wo
                     stepColor = '#38bdf8'
                   }
 
+                  let stepIcon = <div style={{ width: 13, height: 13, borderRadius: '50%', border: '1.5px solid #475569', flexShrink: 0 }} />
+                  if (isPassed) {
+                    stepIcon = <CheckCircle2 size={13} style={{ color: '#22c55e', flexShrink: 0 }} />
+                  } else if (isCurrent) {
+                    stepIcon = <Loader2 size={13} style={{ color: '#38bdf8', animation: 'spin 1s linear infinite', flexShrink: 0 }} />
+                  }
+
                   return (
                     <div key={st.step} style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.73rem' }}>
-                      {isPassed ? (
-                        <CheckCircle2 size={13} style={{ color: '#22c55e', flexShrink: 0 }} />
-                      ) : isCurrent ? (
-                        <Loader2 size={13} style={{ color: '#38bdf8', animation: 'spin 1s linear infinite', flexShrink: 0 }} />
-                      ) : (
-                        <div style={{ width: 13, height: 13, borderRadius: '50%', border: '1.5px solid #475569', flexShrink: 0 }} />
-                      )}
+                      {stepIcon}
                       <span style={{ color: stepColor, fontWeight: isPassed || isCurrent ? 600 : 400 }}>
                         {st.name}
                       </span>
@@ -1303,7 +1321,14 @@ function WorkflowRunsView({ workflowId, currentWf, initialSelectedRun = null, wo
               {logs.length > 0 && (
                 logs.map((l, i) => {
                   const logTime = l?.time ? new Date(l.time).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: true }) : '00:00:00'
-                  const logContent = typeof l === 'string' ? l : (typeof l?.text === 'string' ? l.text : JSON.stringify(l?.text || l || ''))
+                  let logContent = ''
+                  if (typeof l === 'string') {
+                    logContent = l
+                  } else if (typeof l?.text === 'string') {
+                    logContent = l.text
+                  } else {
+                    logContent = JSON.stringify(l?.text || l || '')
+                  }
                   const isErr = logContent.includes('Error') || logContent.includes('Failed')
                   const isDone = logContent.includes('completed') || logContent.includes('Completed') || logContent.includes('Complete') || logContent.includes('Passed')
                   let logTextColor = '#e2e8f0'
@@ -2350,7 +2375,7 @@ function WorkflowEditor({
 
   const nameRef = useRef(null)
 
-  const persistSteps = async (nextAccepted, nextDeclined) => {
+  const persistSteps = async (nextAccepted, nextDeclined, prevAccepted, prevDeclined) => {
     if (!currentWf?.id) return
     try {
       await api.put(`/workflows/${currentWf.id}`, {
@@ -2361,6 +2386,9 @@ function WorkflowEditor({
       })
     } catch (err) {
       console.warn('Could not save steps to workflow', err)
+      if (prevAccepted) setAcceptedSteps(prevAccepted)
+      if (prevDeclined) setDeclinedSteps(prevDeclined)
+      dispatch(addToast({ message: 'Failed to save workflow changes. Reverted.', type: 'error' }))
     }
   }
 
@@ -2392,6 +2420,8 @@ function WorkflowEditor({
       tagColor: action.tagColor
     }
 
+    const prevAcc = acceptedSteps
+    const prevDec = declinedSteps
     let nextAcc = acceptedSteps
     let nextDec = declinedSteps
 
@@ -2403,7 +2433,7 @@ function WorkflowEditor({
       setDeclinedSteps(nextDec)
     }
 
-    persistSteps(nextAcc, nextDec)
+    persistSteps(nextAcc, nextDec, prevAcc, prevDec)
 
     setSelectedNodeId(newStep.id)
     setShowInspector(true)
@@ -2425,11 +2455,13 @@ function WorkflowEditor({
       return
     }
 
+    const prevAcc = acceptedSteps
+    const prevDec = declinedSteps
     const nextAcc = acceptedSteps.filter(s => s.id !== stepId)
     const nextDec = declinedSteps.filter(s => s.id !== stepId)
     setAcceptedSteps(nextAcc)
     setDeclinedSteps(nextDec)
-    persistSteps(nextAcc, nextDec)
+    persistSteps(nextAcc, nextDec, prevAcc, prevDec)
 
     if (selectedNodeId === stepId) {
       setSelectedNodeId('switch')
@@ -2542,7 +2574,7 @@ function WorkflowEditor({
             <input
               type="checkbox"
               checked={isPublished}
-              onChange={(e) => onToggleLive && onToggleLive(e.target.checked)}
+              onChange={(e) => onToggleLive?.(e.target.checked)}
             />
             <span className="ws-wfe-toggle-track">
               <span className="ws-wfe-toggle-thumb" />
@@ -2563,7 +2595,7 @@ function WorkflowEditor({
                 <AlertCircle size={13} />
                 <span>This workflow is currently in Draft (OFF) mode. Quotations will not trigger automation.</span>
               </div>
-              <button className="ws-wfe-publish-btn" onClick={() => onToggleLive && onToggleLive(true)}>
+              <button className="ws-wfe-publish-btn" onClick={() => onToggleLive?.(true)}>
                 Publish workflow (Go Live)
               </button>
             </div>
@@ -2738,16 +2770,18 @@ function WorkflowEditor({
                       </div>
 
                       {/* Multi-recipient configurator */}
-                      {(selectedStep.id === 'act-multi-recipient' || selectedStep.tag === 'Multi-Contact' || (selectedStep.title && selectedStep.title.toLowerCase().includes('multiple'))) && (
+                      {(selectedStep.id === 'act-multi-recipient' || selectedStep.tag === 'Multi-Contact' || selectedStep.title?.toLowerCase().includes('multiple')) && (
                         <MultiRecipientConfig
                           step={selectedStep}
                           onUpdateRecipients={(stepId, updatedRecipients) => {
+                            const prevAcc = acceptedSteps
+                            const prevDec = declinedSteps
                             const updateList = (steps) => steps.map(s => s.id === stepId ? { ...s, recipients: updatedRecipients } : s)
                             const nextAcc = updateList(acceptedSteps)
                             const nextDec = updateList(declinedSteps)
                             setAcceptedSteps(nextAcc)
                             setDeclinedSteps(nextDec)
-                            persistSteps(nextAcc, nextDec)
+                            persistSteps(nextAcc, nextDec, prevAcc, prevDec)
                             dispatch(addToast({ message: 'Updated recipient contacts for step', type: 'success' }))
                           }}
                         />

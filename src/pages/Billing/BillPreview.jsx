@@ -150,7 +150,7 @@ export default function BillPreview({ bill, quote, type, shopName, shopGstin, sh
     const fetchData = async () => {
       try {
         const resProds = await api.get('/products?limit=100').catch(() => null)
-        if (resProds && resProds.data) {
+        if (resProds?.data) {
           const prods = Array.isArray(resProds.data) ? resProds.data : (resProds.data.data || [])
           const pMap = {}
           prods.forEach(p => {
@@ -241,7 +241,7 @@ export default function BillPreview({ bill, quote, type, shopName, shopGstin, sh
   }
   if (!quoteNumFound && (doc.notes || quote?.notes || bill?.notes)) {
     const notesStr = String(doc.notes || quote?.notes || bill?.notes || '')
-    const match = notesStr.match(/QT-[A-Z0-9]+/i)
+    const match = /QT-[A-Z0-9]+/i.exec(notesStr)
     if (match) quoteNumFound = match[0].toUpperCase()
   }
   if (!quoteNumFound && isQuote) {
@@ -290,7 +290,8 @@ export default function BillPreview({ bill, quote, type, shopName, shopGstin, sh
   const handlePrint = () => {
     const content = printRef.current.innerHTML
     const win = window.open('', '_blank', 'width=850,height=950')
-    win.document.write(`<!DOCTYPE html><html><head><meta charset="UTF-8"/><title>${docId}</title>
+    if (!win) return
+    win.document.documentElement.innerHTML = `<head><meta charset="UTF-8"/><title>${docId}</title>
     <style>
       @page { margin: 0; }
       *{margin:0;padding:0;box-sizing:border-box;-webkit-print-color-adjust:exact!important;print-color-adjust:exact!important;color-adjust:exact!important}
@@ -335,8 +336,7 @@ export default function BillPreview({ bill, quote, type, shopName, shopGstin, sh
         .bill-banner{background:#1e3a8a!important;background:linear-gradient(135deg,#1e3a8a 0%,#2563eb 60%,#3d68f5 100%)!important;color:#ffffff!important;-webkit-print-color-adjust:exact!important;print-color-adjust:exact!important}
         .totals-summary-grid .summary-cell:last-child{background:#0f172a!important;color:#ffffff!important;-webkit-print-color-adjust:exact!important}
       }
-    </style></head><body><div className="bill-preview-page">${content}</div></body></html>`)
-    win.document.close()
+    </style></head><body><div class="bill-preview-page">${content}</div></body>`
     setTimeout(() => { win.focus(); win.print() }, 300)
   }
 
@@ -481,7 +481,7 @@ export default function BillPreview({ bill, quote, type, shopName, shopGstin, sh
 
                     if (Number.isNaN(bagWeight) || bagWeight <= 0) {
                       const nameMatch = prodName.match(/\b(\d{1,6})\s*(kgs?|ltrs?|liters?|mtrs?)\b/i)
-                      if (nameMatch && nameMatch[1]) {
+                      if (nameMatch?.[1]) {
                         bagWeight = Number.parseFloat(nameMatch[1])
                       } else {
                         bagWeight = 1

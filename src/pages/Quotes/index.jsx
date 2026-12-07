@@ -241,7 +241,7 @@ function SearchableProductSelect({ products = [], value, onSelect, subtext }) {
 }
 
 const calcMaxStock = (prod, itemUnit) => {
-  if (!prod || prod.stock === undefined || prod.stock === null) return null
+  if (prod?.stock === undefined || prod?.stock === null) return null
   const stockBags = Number.parseFloat(prod.stock) || 0
   const looseKg = Number.parseFloat(prod.loose_kg) || 0
   const bw = Number.parseFloat(prod.bag_weight) || 1
@@ -317,7 +317,14 @@ function FullPageQuoteStepper({ quote, onBack, onSaved }) {
         if (typeof raw === 'string') {
           try { raw = JSON.parse(raw.startsWith('local:') ? raw.slice(6) : raw) } catch {}
         }
-        const prods = Array.isArray(raw) ? raw : (Array.isArray(raw?.data) ? raw.data : (Array.isArray(raw?.products) ? raw.products : []))
+        let prods = []
+        if (Array.isArray(raw)) {
+          prods = raw
+        } else if (Array.isArray(raw?.data)) {
+          prods = raw.data
+        } else if (Array.isArray(raw?.products)) {
+          prods = raw.products
+        }
         setProducts(prods)
       })
       .catch(() => { })
@@ -1586,6 +1593,8 @@ export default function Quotes() {
   }, [dispatch, page, search, filterStatus, canRead])
 
   const handleUpdateStatus = async (quoteId, newStatus) => {
+    const prevQuotes = quotes
+    const prevViewingQuote = viewingQuote
     // Optimistic UI state update
     setQuotes(prev => prev.map(q => q.id === quoteId ? { ...q, status: newStatus } : q))
     if (viewingQuote && viewingQuote.id === quoteId) {
@@ -1597,6 +1606,8 @@ export default function Quotes() {
       fetchQuotes(page, true)
     } catch (err) {
       console.error(err)
+      setQuotes(prevQuotes)
+      setViewingQuote(prevViewingQuote)
       dispatch(addToast({ message: 'Failed to update quote status', type: 'error' }))
       fetchQuotes(page)
     }

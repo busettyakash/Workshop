@@ -8,8 +8,7 @@ import { addToast, setActiveNav, selectSidebarOpen } from '../../redux/slices/ui
 import { useLocation, useNavigate, Link } from 'react-router'
 import {
   ChevronDown, ArrowUp, Plus, Bot, Loader2, Star, Clock, Trash2,
-  Home, HelpCircle, ChevronLeft, ChevronRight, MoreHorizontal, MoreVertical, Compass, Paperclip,
-  FileText, Mail, StickyNote, Inbox, Sparkles, TrendingUp, Package, UserPlus, GraduationCap, Mic
+  MoreVertical, GraduationCap
 } from 'lucide-react'
 import { getRandomString } from '../../utils/cryptoUtils'
 import { hasModulePermission, getFirstAccessibleRoute } from '../../utils/permissionUtils'

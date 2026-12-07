@@ -6,7 +6,7 @@ import {
   Users, UserCheck, GitBranch, Building2,
   Search, ChevronDown, ChevronRight, LogOut, X, Plus,
   Briefcase, User, CheckSquare, FileText, Mail, Phone, Send, Folder, LayoutGrid, Play, Star,
-  MessageSquare, UserRound, DollarSign, History, ShoppingBag, PanelLeftClose, PanelLeftOpen, MoreHorizontal,
+  MessageSquare, UserRound, MoreHorizontal,
   Trash2
 } from 'lucide-react'
 import { useAppDispatch, useAppSelector } from '../../redux/hooks'
@@ -197,7 +197,7 @@ function matchesSearchItem(item, searchQuery) {
   return (
     item.label.toLowerCase().includes(q) ||
     item.category.toLowerCase().includes(q) ||
-    Boolean(item.keywords && item.keywords.toLowerCase().includes(q))
+    Boolean(item.keywords?.toLowerCase().includes(q))
   )
 }
 
@@ -277,7 +277,7 @@ function SidebarWorkspaceDropdown({
                   overflow: 'hidden'
                 }}>
                   {w.logoUrl ? (
-                    <img src={w.logoUrl} alt={w.shopName} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                    <img src={w.logoUrl} alt={w.shopName} width={20} height={20} loading="lazy" decoding="async" style={{ width: 20, height: 20, objectFit: 'cover', display: 'block' }} />
                   ) : (
                     (w.shopName || 'W')[0].toUpperCase()
                   )}
@@ -1394,7 +1394,7 @@ export default function Sidebar() {
           >
             <div className="ws-sb-ws-icon" style={{ textTransform: 'uppercase', color: '#fff', fontWeight: '800', fontSize: '11px', fontFamily: 'sans-serif', overflow: 'hidden' }}>
               {activeWorkspaceLogo ? (
-                <img src={activeWorkspaceLogo} alt={displayWorkspaceName} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                <img src={activeWorkspaceLogo} alt={displayWorkspaceName} width={24} height={24} decoding="async" style={{ width: 24, height: 24, objectFit: 'cover', display: 'block' }} />
               ) : (
                 logoLetter
               )}

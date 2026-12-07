@@ -7,7 +7,6 @@ import {
   Users,
   TrendingUp,
   Mail,
-  Receipt,
   Boxes
 } from 'lucide-react'
 import WorkshopLogo from '../../components/WorkshopLogo'

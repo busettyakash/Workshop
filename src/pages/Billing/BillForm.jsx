@@ -4,9 +4,9 @@ import Sidebar from '../../components/layout/Sidebar'
 import Topbar from '../../components/layout/Topbar'
 import { useAppDispatch, useAppSelector } from '../../redux/hooks'
 import { setActiveNav, selectSidebarOpen, addToast } from '../../redux/slices/uiSlice'
-import { ArrowLeft, Loader2, Plus, Minus, Trash2, Search, UserPlus, AlertCircle, X, ChevronDown, PackagePlus, ArrowRight, Check, User, ShoppingBag } from 'lucide-react'
+import { ArrowLeft, Loader2, Plus, Minus, Trash2, Search, UserPlus, X, ChevronDown, ArrowRight, User } from 'lucide-react'
 import api from '../../api/client'
-import { getBulkUnitDetails, ALL_UOM_OPTIONS, formatStockDisplayFromBase } from '../../utils/unitHelpers'
+import { getBulkUnitDetails, formatStockDisplayFromBase } from '../../utils/unitHelpers'
 import { getRandomInt } from '../../utils/cryptoUtils'
 import '../Dashboard/Dashboard.css'
 
@@ -478,7 +478,7 @@ export default function BillForm() {
   }
 
 const calcMaxStock = (prod, itemUnit) => {
-  if (!prod || prod.stock === undefined || prod.stock === null) return null
+  if (prod?.stock === undefined || prod?.stock === null) return null
   const stockBags = Number.parseFloat(prod.stock) || 0
   const bw = Number.parseFloat(prod.bag_weight) || 1
   const bulkUnit = getBulkUnitDetails(prod.unit)
@@ -647,7 +647,7 @@ const calcMaxStock = (prod, itemUnit) => {
 
   const filteredProducts = products.filter(p =>
     p.name.toLowerCase().includes(productSearch.toLowerCase()) ||
-    (p.sku && p.sku.toLowerCase().includes(productSearch.toLowerCase()))
+    Boolean(p.sku?.toLowerCase().includes(productSearch.toLowerCase()))
   )
 
   return (

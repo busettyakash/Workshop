@@ -6,7 +6,7 @@ import { setActiveNav, selectSidebarOpen, addToast } from '../../redux/slices/ui
 import {
   Plus, Receipt, TrendingUp, Clock, CheckCircle,
   Trash2, Loader2, Check, Eye, Download, Upload,
-  FileText, Star, X, ChevronDown, ChevronLeft, ChevronRight, Calendar, Search, Filter, ArrowUpDown, BarChart2
+  FileText, Star, X, ChevronLeft, ChevronRight, Search, Filter, ArrowUpDown, BarChart2
 } from 'lucide-react'
 import { getAvatarColor, getSingleLetter, getPillStyle } from '../../utils/tableHelpers'
 import api from '../../api/client'
@@ -114,11 +114,14 @@ function TemplateManagerModal({ onClose }) {
   }
 
   const handleSetDefault = async (id) => {
+    const prevTemplates = templates
+    setTemplates(prev => prev.map(t => ({ ...t, is_default: t.id === id })))
     try {
       await api.patch(`/bill-templates/${id}/set-default`)
       dispatch(addToast({ message: 'Default template updated!', type: 'success' }))
       fetchTemplates()
     } catch {
+      setTemplates(prevTemplates)
       dispatch(addToast({ message: 'Failed to set default', type: 'error' }))
     }
   }
@@ -436,11 +439,31 @@ export default function Billing() {
   }
 
   const handleMarkPaid = async (id) => {
+    const prevBills = bills
+    const prevSummary = summary
+    const targetBill = bills.find(b => b.id === id)
+    setBills(prev => (
+      activeTab === 'unpaid'
+        ? prev.filter(b => b.id !== id)
+        : prev.map(b => b.id === id ? { ...b, status: 'paid' } : b)
+    ))
+    if (targetBill && targetBill.status !== 'paid') {
+      const amt = Number.parseFloat(targetBill.amount || 0)
+      setSummary(prev => ({
+        ...prev,
+        paidCount: (prev.paidCount || 0) + 1,
+        paidTotal: (prev.paidTotal || 0) + amt,
+        unpaidCount: Math.max(0, (prev.unpaidCount || 0) - 1),
+        unpaidTotal: Math.max(0, (prev.unpaidTotal || 0) - amt)
+      }))
+    }
     try {
       await api.patch(`/billing/${id}/pay`)
       dispatch(addToast({ message: 'Bill marked as Paid', type: 'success' }))
       fetchData()
     } catch {
+      setBills(prevBills)
+      setSummary(prevSummary)
       dispatch(addToast({ message: 'Failed to update bill', type: 'error' }))
     }
   }
@@ -924,8 +947,8 @@ export default function Billing() {
                         const isRowSelected = selectedIds.includes(bill.id)
                         const invNum = bill.bill_number || (bill.id ? `INV-${String(bill.id).padStart(5, '0')}` : '—')
 
-                        const orderMatch = bill.order_number || (bill.notes && (bill.notes.match(/ORD-\w+/i)?.[0]))
-                        const quoteMatch = bill.notes && (bill.notes.match(/QT-\w+/i)?.[0])
+                        const orderMatch = bill.order_number || bill.notes?.match(/ORD-\w+/i)?.[0]
+                        const quoteMatch = bill.notes?.match(/QT-\w+/i)?.[0]
 
                         return (
                           <tr key={bill.id} style={{ background: isRowSelected ? '#f0f5ff' : undefined }}>

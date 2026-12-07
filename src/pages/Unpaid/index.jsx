@@ -90,12 +90,15 @@ export default function UnpaidBills() {
   }, [dispatch, page, search, sort, canRead])
 
   const handleMarkPaid = async (id) => {
+    const prevBills = bills
+    setBills(prev => prev.filter(b => b.id !== id))
     try {
       await api.patch(`/billing/${id}/pay`)
       dispatch(addToast({ message: 'Bill marked as Paid successfully', type: 'success' }))
       fetchUnpaidBills(page, limit)
     } catch (err) {
       console.error(err)
+      setBills(prevBills)
       dispatch(addToast({ message: 'Failed to update bill', type: 'error' }))
     }
   }

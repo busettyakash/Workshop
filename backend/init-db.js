@@ -3,34 +3,45 @@ import fs from 'node:fs';
 import dotenv from 'dotenv';
 
 dotenv.config();
-if (fs.existsSync('.env.local')) {
-  dotenv.config({ path: '.env.local', override: true });
-}
+  if (process.env.SKIP_ENV_LOCAL !== '1' && fs.existsSync('.env.local')) {
+    dotenv.config({ path: '.env.local', override: true });
+  }
 
-import pg from 'pg';
+  import pg from 'pg';
 
-const { Pool } = pg;
+  const { Pool } = pg;
 
-const dbUrl = process.env.DATABASE_URL;
+  const normalizeConnectionString = (urlStr) => {
+    if (!urlStr) return urlStr;
+    try {
+      const parsed = new URL(urlStr);
+      parsed.searchParams.delete('sslmode');
+      return parsed.toString();
+    } catch {
+      return urlStr;
+    }
+  };
 
-const pool = new Pool({
-  connectionString: dbUrl,
-  ssl: { rejectUnauthorized: false },
-});
+  const dbUrl = normalizeConnectionString(process.env.DATABASE_URL);
 
-async function createTables() {
-  console.log('Connecting to InsForge Database to initialize tables...');
+  const pool = new Pool({
+    connectionString: dbUrl,
+    ssl: { rejectUnauthorized: false },
+  });
 
-  try {
-    // Drop deprecated tables if they still exist
-    await pool.query(`
+  async function createTables() {
+    console.log('Connecting to InsForge Database to initialize tables...');
+
+    try {
+      // Drop deprecated tables if they still exist
+      await pool.query(`
       DROP TABLE IF EXISTS deal_logs CASCADE;
       DROP TABLE IF EXISTS deals CASCADE;
       DROP TABLE IF EXISTS companies CASCADE;
       DROP TABLE IF EXISTS customers CASCADE;
-    `).catch(() => {});
+    `).catch(() => { });
 
-    await pool.query(`
+      await pool.query(`
       CREATE TABLE IF NOT EXISTS shop_profiles (
         user_id UUID PRIMARY KEY,
         shop_name VARCHAR(255),
@@ -49,6 +60,8 @@ async function createTables() {
       ALTER TABLE shop_profiles ADD COLUMN IF NOT EXISTS billing_country VARCHAR(100);
       ALTER TABLE shop_profiles ADD COLUMN IF NOT EXISTS referral_source VARCHAR(100);
       ALTER TABLE shop_profiles ADD COLUMN IF NOT EXISTS usage_type VARCHAR(100);
+      ALTER TABLE shop_profiles ADD COLUMN IF NOT EXISTS logo_url TEXT;
+      ALTER TABLE shop_profiles ADD COLUMN IF NOT EXISTS avatar_url TEXT;
 
       CREATE TABLE IF NOT EXISTS products (
         id SERIAL PRIMARY KEY,
@@ -171,6 +184,7 @@ async function createTables() {
       ALTER TABLE bills ADD COLUMN IF NOT EXISTS user_id TEXT;
       ALTER TABLE bills ADD COLUMN IF NOT EXISTS bill_number VARCHAR(50);
       ALTER TABLE bills ADD COLUMN IF NOT EXISTS order_number VARCHAR(50);
+      ALTER TABLE bills ADD COLUMN IF NOT EXISTS created_by_email VARCHAR(255);
 
       CREATE TABLE IF NOT EXISTS notifications (
         id SERIAL PRIMARY KEY,
@@ -342,64 +356,82 @@ async function createTables() {
 
       ALTER TABLE workspace_members ADD COLUMN IF NOT EXISTS permissions JSONB DEFAULT '{}'::jsonb;
     `);
-    console.log('All database tables created successfully!');
+      console.log('All database tables created successfully!');
 
-    // ── Enforce RLS on all tables with user isolation ──
-    const allTables = [
-      'bill_items', 'shop_profiles', 'bill_templates', 'workspace_members',
-      'products', 'product_price_history', 'product_stock_history', 'import_stock', 'people', 'bills', 'notifications',
-      'workflows', 'workflow_runs', 'chat_sessions', 'notes', 'emails', 'uoms', 'quotes'
-    ];
+      // ── Enforce RLS on all tables with user isolation ──
+      const allTables = [
+        'bill_items', 'shop_profiles', 'bill_templates', 'workspace_members',
+        'products', 'product_price_history', 'product_stock_history', 'import_stock', 'import_stock_payments',
+        'people', 'bills', 'notifications',
+        'workflows', 'workflow_runs', 'chat_sessions', 'notes', 'emails', 'uoms', 'quotes'
+      ];
 
-    console.log('Enforcing Row Level Security (RLS) and policies on all tables...');
-    for (const table of allTables) {
-      try {
-        await pool.query(`ALTER TABLE ${table} ENABLE ROW LEVEL SECURITY`);
-        await pool.query(`ALTER TABLE ${table} FORCE ROW LEVEL SECURITY`);
-        await pool.query(`DROP POLICY IF EXISTS user_isolation_policy ON ${table}`);
+      console.log('Enforcing Row Level Security (RLS) and policies on all tables...');
+      const authUidRes = await pool.query(`
+      SELECT EXISTS (
+        SELECT 1 FROM pg_proc p
+        JOIN pg_namespace n ON p.pronamespace = n.oid
+        WHERE n.nspname = 'auth' AND p.proname = 'uid'
+      ) AS has_auth_uid
+    `).catch(() => ({ rows: [{ has_auth_uid: false }] }));
+      const hasAuthUid = Boolean(authUidRes.rows[0]?.has_auth_uid);
 
-        const colsRes = await pool.query(`
+      for (const table of allTables) {
+        try {
+          await pool.query(`ALTER TABLE ${table} ENABLE ROW LEVEL SECURITY`);
+          await pool.query(`ALTER TABLE ${table} FORCE ROW LEVEL SECURITY`);
+          await pool.query(`DROP POLICY IF EXISTS user_isolation_policy ON ${table}`);
+
+          const colsRes = await pool.query(`
           SELECT column_name
           FROM information_schema.columns
           WHERE table_name = $1 AND column_name IN ('user_id', 'workspace_owner_id', 'bill_id')
         `, [table]);
 
-        const cols = colsRes.rows.map(r => r.column_name);
-        let usingExpr;
-        if (cols.includes('user_id')) {
-          usingExpr = `(select auth.uid())::text = user_id::text OR user_id::text = current_setting('app.current_user_id', true) OR current_setting('app.bypass_rls', true) = 'on'`;
-        } else if (cols.includes('workspace_owner_id')) {
-          usingExpr = `(select auth.uid())::text = workspace_owner_id::text OR workspace_owner_id::text = current_setting('app.current_user_id', true) OR current_setting('app.bypass_rls', true) = 'on'`;
-        } else if (cols.includes('bill_id')) {
-          usingExpr = `EXISTS (SELECT 1 FROM bills WHERE bills.id = ${table}.bill_id AND (bills.user_id::text = (select auth.uid())::text OR bills.user_id::text = current_setting('app.current_user_id', true))) OR current_setting('app.bypass_rls', true) = 'on'`;
-        } else {
-          usingExpr = `(select auth.uid()) IS NOT NULL OR current_setting('app.current_user_id', true) IS NOT NULL OR current_setting('app.bypass_rls', true) = 'on'`;
-        }
+          const cols = colsRes.rows.map(r => r.column_name);
+          let usingExpr;
+          if (cols.includes('user_id')) {
+            usingExpr = hasAuthUid
+              ? `(select auth.uid())::text = user_id::text OR user_id::text = current_setting('app.current_user_id', true) OR current_setting('app.bypass_rls', true) = 'on'`
+              : `user_id::text = current_setting('app.current_user_id', true) OR current_setting('app.bypass_rls', true) = 'on'`;
+          } else if (cols.includes('workspace_owner_id')) {
+            usingExpr = hasAuthUid
+              ? `(select auth.uid())::text = workspace_owner_id::text OR workspace_owner_id::text = current_setting('app.current_user_id', true) OR current_setting('app.bypass_rls', true) = 'on'`
+              : `workspace_owner_id::text = current_setting('app.current_user_id', true) OR current_setting('app.bypass_rls', true) = 'on'`;
+          } else if (cols.includes('bill_id')) {
+            usingExpr = hasAuthUid
+              ? `EXISTS (SELECT 1 FROM bills WHERE bills.id = ${table}.bill_id AND (bills.user_id::text = (select auth.uid())::text OR bills.user_id::text = current_setting('app.current_user_id', true))) OR current_setting('app.bypass_rls', true) = 'on'`
+              : `EXISTS (SELECT 1 FROM bills WHERE bills.id = ${table}.bill_id AND bills.user_id::text = current_setting('app.current_user_id', true)) OR current_setting('app.bypass_rls', true) = 'on'`;
+          } else {
+            usingExpr = hasAuthUid
+              ? `(select auth.uid()) IS NOT NULL OR current_setting('app.current_user_id', true) IS NOT NULL OR current_setting('app.bypass_rls', true) = 'on'`
+              : `current_setting('app.current_user_id', true) IS NOT NULL OR current_setting('app.bypass_rls', true) = 'on'`;
+          }
 
-        await pool.query(`
+          await pool.query(`
           CREATE POLICY user_isolation_policy ON ${table}
             FOR ALL
             USING (${usingExpr})
         `);
-        console.log(`✅ RLS enabled & policy set on: ${table}`);
-      } catch (err) {
-        console.warn(`⚠️ Could not apply RLS policy on ${table}:`, err.message);
+          console.log(`✅ RLS enabled & policy set on: ${table}`);
+        } catch (err) {
+          console.warn(`⚠️ Could not apply RLS policy on ${table}:`, err.message);
+        }
       }
-    }
 
-    // Config performance timeout
-    try {
-      await pool.query("ALTER SYSTEM SET idle_in_transaction_session_timeout = '30s'");
-      await pool.query("ALTER SYSTEM SET idle_session_timeout = '10min'");
-      await pool.query("SELECT pg_reload_conf()");
-      console.log('✅ Set idle_in_transaction_session_timeout = 30s');
-    } catch (tErr) {
-      console.log('ℹ️ Session timeout notice:', tErr.message);
-    }
+      // Config performance timeout
+      try {
+        await pool.query("ALTER SYSTEM SET idle_in_transaction_session_timeout = '30s'");
+        await pool.query("ALTER SYSTEM SET idle_session_timeout = '10min'");
+        await pool.query("SELECT pg_reload_conf()");
+        console.log('✅ Set idle_in_transaction_session_timeout = 30s');
+      } catch (tErr) {
+        console.log('ℹ️ Session timeout notice:', tErr.message);
+      }
 
-    // Secure public.rls_auto_enable() if present so anon/authenticated cannot execute it via REST API
-    try {
-      await pool.query(`
+      // Secure public.rls_auto_enable() if present so anon/authenticated cannot execute it via REST API
+      try {
+        await pool.query(`
         DO $$
         BEGIN
           IF EXISTS (
@@ -417,44 +449,135 @@ async function createTables() {
           END IF;
         END $$;
       `);
-      console.log('✅ Verified rls_auto_enable security permissions');
-    } catch (secErr) {
-      console.log('ℹ️ Security hardening notice:', secErr.message);
-    }
-
-    // ── Create missing foreign-key and search indexes for performance optimization ──
-    const indexQueries = [
-      "CREATE INDEX IF NOT EXISTS idx_bill_items_bill_id ON bill_items(bill_id)",
-      "CREATE INDEX IF NOT EXISTS idx_bill_items_product_id ON bill_items(product_id)",
-      "CREATE INDEX IF NOT EXISTS idx_bills_customer_id ON bills(customer_id)",
-      "CREATE INDEX IF NOT EXISTS idx_workflow_runs_workflow_id ON workflow_runs(workflow_id)",
-      "CREATE INDEX IF NOT EXISTS idx_shop_profiles_email ON shop_profiles(LOWER(email))",
-      "CREATE INDEX IF NOT EXISTS idx_shop_profiles_user_id ON shop_profiles(user_id)",
-      "CREATE INDEX IF NOT EXISTS idx_workspace_members_member_email ON workspace_members(LOWER(member_email))",
-      "CREATE INDEX IF NOT EXISTS idx_workspace_members_owner_id ON workspace_members(workspace_owner_id)",
-      "CREATE INDEX IF NOT EXISTS idx_products_user_id ON products(user_id)",
-      "CREATE INDEX IF NOT EXISTS idx_products_created_at ON products(created_at DESC)",
-      "CREATE INDEX IF NOT EXISTS idx_bills_user_id ON bills(user_id)",
-      "CREATE INDEX IF NOT EXISTS idx_bills_status ON bills(status)",
-      "CREATE INDEX IF NOT EXISTS idx_quotes_user_id ON quotes(user_id)",
-      "CREATE INDEX IF NOT EXISTS idx_quotes_status ON quotes(status)",
-      "CREATE INDEX IF NOT EXISTS idx_people_user_id ON people(user_id)",
-      "CREATE INDEX IF NOT EXISTS idx_import_stock_user_id ON import_stock(user_id)"
-    ];
-
-    console.log('Creating missing foreign-key indexes...');
-    for (const q of indexQueries) {
-      try {
-        await pool.query(q);
-        console.log(`✅ Index verified/created: ${q}`);
-      } catch (err) {
-        console.warn(`⚠️ Could not create index (${q}):`, err.message);
+        console.log('✅ Verified rls_auto_enable security permissions');
+      } catch (secErr) {
+        console.log('ℹ️ Security hardening notice:', secErr.message);
       }
-    }
 
-    // ── Backfill initial & imported stock history for any existing products missing added event ──
-    try {
-      const backfillRes = await pool.query(`
+      // ── Enable pg_trgm for fast ILIKE '%...%' search indexes ──
+      await pool.query(`CREATE EXTENSION IF NOT EXISTS pg_trgm`).catch((extErr) => {
+        console.warn('ℹ️ pg_trgm extension notice:', extErr.message);
+      });
+
+      // ── Create missing foreign-key, filter, sort, and search indexes for performance optimization ──
+      const indexQueries = [
+        // Core existing FK / lookup indexes
+        "CREATE INDEX IF NOT EXISTS idx_bill_items_bill_id ON bill_items(bill_id)",
+        "CREATE INDEX IF NOT EXISTS idx_bill_items_product_id ON bill_items(product_id)",
+        "CREATE INDEX IF NOT EXISTS idx_bills_customer_id ON bills(customer_id)",
+        "CREATE INDEX IF NOT EXISTS idx_workflow_runs_workflow_id ON workflow_runs(workflow_id)",
+        "CREATE INDEX IF NOT EXISTS idx_shop_profiles_email ON shop_profiles(LOWER(email))",
+        "CREATE INDEX IF NOT EXISTS idx_shop_profiles_user_id ON shop_profiles(user_id)",
+        "CREATE INDEX IF NOT EXISTS idx_workspace_members_member_email ON workspace_members(LOWER(member_email))",
+        "CREATE INDEX IF NOT EXISTS idx_workspace_members_owner_id ON workspace_members(workspace_owner_id)",
+        "CREATE INDEX IF NOT EXISTS idx_products_user_id ON products(user_id)",
+        "CREATE INDEX IF NOT EXISTS idx_products_created_at ON products(created_at DESC)",
+        "CREATE INDEX IF NOT EXISTS idx_bills_user_id ON bills(user_id)",
+        "CREATE INDEX IF NOT EXISTS idx_bills_status ON bills(status)",
+        "CREATE INDEX IF NOT EXISTS idx_quotes_user_id ON quotes(user_id)",
+        "CREATE INDEX IF NOT EXISTS idx_quotes_status ON quotes(status)",
+        "CREATE INDEX IF NOT EXISTS idx_people_user_id ON people(user_id)",
+        "CREATE INDEX IF NOT EXISTS idx_import_stock_user_id ON import_stock(user_id)",
+
+        // shop_profiles & workspace_members
+        "CREATE INDEX IF NOT EXISTS idx_shop_profiles_user_id_text ON shop_profiles((user_id::text))",
+        "CREATE INDEX IF NOT EXISTS idx_shop_profiles_email_trim ON shop_profiles(LOWER(TRIM(email)))",
+        "CREATE INDEX IF NOT EXISTS idx_workspace_members_owner_lower ON workspace_members(LOWER(workspace_owner_id))",
+        "CREATE INDEX IF NOT EXISTS idx_workspace_members_email_created ON workspace_members(LOWER(member_email), created_at ASC)",
+
+        // products
+        "CREATE INDEX IF NOT EXISTS idx_products_user_status_created ON products(user_id, status, created_at DESC, id DESC)",
+        "CREATE INDEX IF NOT EXISTS idx_products_user_category ON products(user_id, category)",
+        "CREATE INDEX IF NOT EXISTS idx_products_user_status_price ON products(user_id, status, price)",
+        "CREATE INDEX IF NOT EXISTS idx_products_user_status_stock ON products(user_id, status, stock)",
+        "CREATE INDEX IF NOT EXISTS idx_products_user_hsn ON products(user_id, hsn_code)",
+        "CREATE INDEX IF NOT EXISTS idx_products_user_name_lower ON products(user_id, LOWER(TRIM(name)))",
+        "CREATE INDEX IF NOT EXISTS idx_products_user_updated_created ON products(user_id, updated_at DESC, created_at DESC)",
+        "CREATE INDEX IF NOT EXISTS idx_products_name_trgm ON products USING gin (name gin_trgm_ops)",
+        "CREATE INDEX IF NOT EXISTS idx_products_sku_trgm ON products USING gin (sku gin_trgm_ops)",
+        "CREATE INDEX IF NOT EXISTS idx_products_hsn_trgm ON products USING gin (hsn_code gin_trgm_ops)",
+
+        // product_price_history & product_stock_history
+        "CREATE INDEX IF NOT EXISTS idx_product_price_history_prod_user_created ON product_price_history(product_id, user_id, created_at DESC)",
+        "CREATE INDEX IF NOT EXISTS idx_product_stock_history_prod_user_created ON product_stock_history(product_id, user_id, created_at DESC)",
+        "CREATE INDEX IF NOT EXISTS idx_product_stock_history_prod_type ON product_stock_history(product_id, change_type)",
+
+        // import_stock & import_stock_payments
+        "CREATE INDEX IF NOT EXISTS idx_import_stock_user_created ON import_stock(user_id, created_at DESC, id DESC)",
+        "CREATE INDEX IF NOT EXISTS idx_import_stock_user_status_created ON import_stock(user_id, status, created_at DESC, id DESC)",
+        "CREATE INDEX IF NOT EXISTS idx_import_stock_user_name ON import_stock(user_id, name)",
+        "CREATE INDEX IF NOT EXISTS idx_import_stock_user_sku ON import_stock(user_id, sku)",
+        "CREATE INDEX IF NOT EXISTS idx_import_stock_user_name_lower ON import_stock(user_id, LOWER(TRIM(name)))",
+        "CREATE INDEX IF NOT EXISTS idx_import_stock_name_trgm ON import_stock USING gin (name gin_trgm_ops)",
+        "CREATE INDEX IF NOT EXISTS idx_import_stock_sku_trgm ON import_stock USING gin (sku gin_trgm_ops)",
+        "CREATE INDEX IF NOT EXISTS idx_import_stock_hsn_trgm ON import_stock USING gin (hsn_code gin_trgm_ops)",
+        "CREATE INDEX IF NOT EXISTS idx_import_stock_buyer_trgm ON import_stock USING gin (buyer_name gin_trgm_ops)",
+        "CREATE INDEX IF NOT EXISTS idx_import_stock_payments_stock_user_created ON import_stock_payments(import_stock_id, user_id, created_at DESC)",
+
+        // people
+        "CREATE INDEX IF NOT EXISTS idx_people_user_created ON people(user_id, created_at DESC, id DESC)",
+        "CREATE INDEX IF NOT EXISTS idx_people_user_status_persona ON people(user_id, status, persona)",
+        "CREATE INDEX IF NOT EXISTS idx_people_user_name ON people(user_id, name)",
+        "CREATE INDEX IF NOT EXISTS idx_people_name_trgm ON people USING gin (name gin_trgm_ops)",
+        "CREATE INDEX IF NOT EXISTS idx_people_email_trgm ON people USING gin (email gin_trgm_ops)",
+        "CREATE INDEX IF NOT EXISTS idx_people_company_trgm ON people USING gin (company gin_trgm_ops)",
+        "CREATE INDEX IF NOT EXISTS idx_people_company_name_trgm ON people USING gin (company_name gin_trgm_ops)",
+
+        // bills
+        "CREATE INDEX IF NOT EXISTS idx_bills_user_created_id ON bills(user_id, created_at DESC, id DESC)",
+        "CREATE INDEX IF NOT EXISTS idx_bills_user_amount ON bills(user_id, amount, id DESC)",
+        "CREATE INDEX IF NOT EXISTS idx_bills_bill_number ON bills(bill_number)",
+        "CREATE INDEX IF NOT EXISTS idx_bills_user_bill_number ON bills(user_id, bill_number)",
+        "CREATE INDEX IF NOT EXISTS idx_bills_order_number ON bills(order_number)",
+        "CREATE INDEX IF NOT EXISTS idx_bills_user_order_number ON bills(user_id, order_number)",
+        "CREATE INDEX IF NOT EXISTS idx_bills_created_by_email_lower ON bills(LOWER(created_by_email))",
+        "CREATE INDEX IF NOT EXISTS idx_bills_ist_date ON bills(((created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date))",
+        "CREATE INDEX IF NOT EXISTS idx_bills_notes_trgm ON bills USING gin (notes gin_trgm_ops)",
+
+        // quotes
+        "CREATE INDEX IF NOT EXISTS idx_quotes_user_status_lower_created ON quotes(user_id, LOWER(status), created_at DESC, id DESC)",
+        "CREATE INDEX IF NOT EXISTS idx_quotes_order_number ON quotes(order_number)",
+        "CREATE INDEX IF NOT EXISTS idx_quotes_customer_name_lower ON quotes(LOWER(customer_name))",
+        "CREATE INDEX IF NOT EXISTS idx_quotes_number_trgm ON quotes USING gin (quote_number gin_trgm_ops)",
+        "CREATE INDEX IF NOT EXISTS idx_quotes_order_number_trgm ON quotes USING gin (order_number gin_trgm_ops)",
+        "CREATE INDEX IF NOT EXISTS idx_quotes_customer_name_trgm ON quotes USING gin (customer_name gin_trgm_ops)",
+        "CREATE INDEX IF NOT EXISTS idx_quotes_customer_email_trgm ON quotes USING gin (customer_email gin_trgm_ops)",
+
+        // workflows & workflow_runs
+        "CREATE INDEX IF NOT EXISTS idx_workflows_user_starred_created ON workflows(user_id, is_starred DESC, created_at DESC)",
+        "CREATE INDEX IF NOT EXISTS idx_workflows_user_live_updated ON workflows(user_id, is_live, updated_at DESC)",
+        "CREATE INDEX IF NOT EXISTS idx_workflow_runs_user_text_created ON workflow_runs((user_id::text), created_at DESC)",
+        "CREATE INDEX IF NOT EXISTS idx_workflow_runs_wf_created ON workflow_runs(workflow_id, created_at DESC)",
+        "CREATE INDEX IF NOT EXISTS idx_workflow_runs_executing_created ON workflow_runs(created_at) WHERE status = 'Executing'",
+
+        // bill_templates, uoms, notifications, chat_sessions, notes, emails
+        "CREATE INDEX IF NOT EXISTS idx_bill_templates_user_created ON bill_templates(user_id, created_at DESC)",
+        "CREATE INDEX IF NOT EXISTS idx_bill_templates_user_default ON bill_templates(user_id, is_default)",
+        "CREATE INDEX IF NOT EXISTS idx_uoms_user_text_id ON uoms((user_id::text), id ASC)",
+        "CREATE INDEX IF NOT EXISTS idx_notifications_user_id ON notifications(user_id)",
+        "CREATE INDEX IF NOT EXISTS idx_chat_sessions_user_updated ON chat_sessions(user_id, updated_at DESC)",
+        "CREATE INDEX IF NOT EXISTS idx_notes_user_updated ON notes(user_id, updated_at DESC)",
+        "CREATE INDEX IF NOT EXISTS idx_notes_title_trgm ON notes USING gin (title gin_trgm_ops)",
+        "CREATE INDEX IF NOT EXISTS idx_notes_body_trgm ON notes USING gin (body gin_trgm_ops)",
+        "CREATE INDEX IF NOT EXISTS idx_emails_from_name_trgm ON emails USING gin (from_name gin_trgm_ops)",
+        "CREATE INDEX IF NOT EXISTS idx_emails_from_email_trgm ON emails USING gin (from_email gin_trgm_ops)",
+        "CREATE INDEX IF NOT EXISTS idx_emails_subject_trgm ON emails USING gin (subject gin_trgm_ops)",
+        "CREATE INDEX IF NOT EXISTS idx_emails_body_trgm ON emails USING gin (body gin_trgm_ops)"
+      ];
+
+      console.log('Creating missing foreign-key indexes...');
+      for (const q of indexQueries) {
+        try {
+          await pool.query(q);
+          console.log(`✅ Index verified/created: ${q}`);
+        } catch (err) {
+          console.warn(`⚠️ Could not create index (${q}):`, err.message);
+        }
+      }
+
+      // ── Backfill initial & imported stock history for any existing products missing added event ──
+      try {
+        const backfillRes = await pool.query(`
         INSERT INTO product_stock_history (product_id, user_id, change_type, qty_change, stock_before, stock_after, loose_kg_after, source, notes, created_at)
         SELECT 
           p.id AS product_id,
@@ -493,18 +616,18 @@ async function createTables() {
           )
         RETURNING id;
       `);
-      if (backfillRes.rows.length > 0) {
-        console.log(`✅ Backfilled initial/imported stock history for ${backfillRes.rows.length} existing products.`);
+        if (backfillRes.rows.length > 0) {
+          console.log(`✅ Backfilled initial/imported stock history for ${backfillRes.rows.length} existing products.`);
+        }
+      } catch (bfErr) {
+        console.warn('ℹ️ Stock history backfill notice:', bfErr.message);
       }
-    } catch (bfErr) {
-      console.warn('ℹ️ Stock history backfill notice:', bfErr.message);
+
+    } catch (error) {
+      console.error('Error creating tables:', error);
+    } finally {
+      pool.end();
     }
-
-  } catch (error) {
-    console.error('Error creating tables:', error);
-  } finally {
-    pool.end();
   }
-}
 
-createTables();
+  createTables();

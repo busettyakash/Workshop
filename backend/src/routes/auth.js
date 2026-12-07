@@ -2,7 +2,7 @@ import { Router }     from 'express'
 import insforge       from '../lib/insforge.js'
 import { query }      from '../lib/db.js'
 import redis          from '../lib/redis.js'
-import { deleteCached, getCached, setCached, getMemoryCache, setMemoryCache, deleteMemoryCache } from '../lib/fastCache.js'
+import { deleteCached, deleteCachedPattern, getCached, setCached, getMemoryCache, setMemoryCache, deleteMemoryCache } from '../lib/fastCache.js'
 import resend         from '../lib/resend.js'
 import { sendEmail }  from '../lib/smtp.js'
 import {
@@ -718,6 +718,10 @@ router.post('/reset-password', async (req, res) => {
     const hashedPassword = hashPassword(newPassword)
     await query('UPDATE shop_profiles SET password = $1 WHERE LOWER(TRIM(email)) = LOWER($2)', [hashedPassword, email])
 
+    const normalizedReset = normalizeEmail(email)
+    deleteMemoryCache(`user_auth_prof:${normalizedReset}`)
+    await deleteCached(redis, `user_auth_prof:${normalizedReset}`).catch(() => {})
+
     console.log('[RESET PASSWORD] Password updated successfully')
     res.json({ message: 'Password reset successfully. You can now log in with your new password.' })
   } catch (err) {
@@ -1198,9 +1202,15 @@ router.post('/invite', apiLimiter, requireAuth, async (req, res) => {
     )
 
     // Invalidate membership cache and clear any revocation flags
-    await redis.del(`workspace_member:${req.workspaceId}:${email}`).catch(() => {})
-    await redis.del(`revoked_user:${email.toLowerCase()}`).catch(() => {})
-    deleteCached(redis, `user_exists:${email.toLowerCase()}`)
+    await Promise.allSettled([
+      deleteCached(redis, `ws_membership:${req.workspaceId}:${email}`),
+      deleteCached(redis, `workspace_member:${req.workspaceId}:${email}`),
+      deleteCached(redis, `workspaces:${email}`),
+      deleteCached(redis, `auth:members:${req.workspaceId}`),
+      deleteCached(redis, `auth:profile:${req.workspaceId}:${email}`),
+      redis.del(`revoked_user:${email.toLowerCase()}`),
+      deleteCached(redis, `user_exists:${email.toLowerCase()}`)
+    ])
 
     // In-app notification
     await notifyInvitedUser({
@@ -1359,7 +1369,10 @@ router.get('/workspaces', apiLimiter, requireAuth, async (req, res) => {
 
 /* GET /api/auth/members — Fetch all members of the current workspace */
 router.get('/members', apiLimiter, requireAuth, async (req, res) => {
+  const cacheKey = `auth:members:${req.workspaceId}`
   try {
+    const cached = await getCached(redis, cacheKey, 200)
+    if (cached) return res.json(cached)
     // Fetch workspace owner details
     const ownerRes = await query(
       `SELECT user_id, email, shop_name, created_at
@@ -1417,6 +1430,7 @@ router.get('/members', apiLimiter, requireAuth, async (req, res) => {
       })
 
     membersList = membersList.concat(invitedMembers)
+    setCached(redis, cacheKey, membersList, 120)
     res.json(membersList)
   } catch (err) {
     res.status(500).json({ error: err.message })
@@ -1474,11 +1488,10 @@ router.put('/members/:id/permissions', apiLimiter, requireAuth, async (req, res)
       const memberEmail = finalMember.member_email.toLowerCase()
 
       // 1. Clear all caches for this member
-      deleteMemoryCache(`workspaces:${memberEmail}`)
-      deleteCached(redis, `ws_membership:${req.workspaceId}:${memberEmail}`)
-      await Promise.all([
-        redis.del(`ws_membership:${req.workspaceId}:${memberEmail}`).catch(() => {}),
-        redis.del(`workspaces:${memberEmail}`).catch(() => {})
+      await Promise.allSettled([
+        deleteCached(redis, `workspaces:${memberEmail}`),
+        deleteCached(redis, `ws_membership:${req.workspaceId}:${memberEmail}`),
+        deleteCached(redis, `auth:profile:${req.workspaceId}:${memberEmail}`)
       ])
 
       // 2. Push new role+permissions to the member's live browser session via realtime
@@ -1506,6 +1519,8 @@ router.put('/members/:id/permissions', apiLimiter, requireAuth, async (req, res)
         // Realtime push is best-effort — the member will get correct permissions on next login
       }
     }
+
+    await deleteCached(redis, `auth:members:${req.workspaceId}`).catch(() => {})
 
     res.json({ message: 'Permissions updated successfully', member: finalMember })
   } catch (err) {
@@ -1570,17 +1585,17 @@ router.delete('/members/:id', apiLimiter, requireAuth, async (req, res) => {
         await query(
           'DELETE FROM auth.user_providers WHERE user_id IN (SELECT id FROM auth.users WHERE LOWER(email) = LOWER($1))',
           [targetEmail]
-        )
-        await query('DELETE FROM auth.email_otps WHERE LOWER(email) = LOWER($1)', [targetEmail])
+        ).catch(() => {})
+        await query('DELETE FROM auth.email_otps WHERE LOWER(email) = LOWER($1)', [targetEmail]).catch(() => {})
         await query(
           'DELETE FROM notifications WHERE user_id IN (SELECT id FROM auth.users WHERE LOWER(email) = LOWER($1))',
           [targetEmail]
-        )
+        ).catch(() => {})
         await query('DELETE FROM shop_profiles WHERE LOWER(email) = LOWER($1)', [targetEmail])
         const { rowCount: authCount } = await query(
           'DELETE FROM auth.users WHERE LOWER(email) = LOWER($1)',
           [targetEmail]
-        )
+        ).catch(() => ({ rowCount: 0 }))
         console.log(`[AUTH CLEANUP] Deleted user from auth.users (${authCount} rows)`)
       } catch (err) {
         console.error('[AUTH CLEANUP ERROR]', err.message)
@@ -1599,11 +1614,17 @@ router.delete('/members/:id', apiLimiter, requireAuth, async (req, res) => {
       deleteMemoryCache(`revoked_user:${targetEmail}`) // clear negative-cache in case it was set false
       setMemoryCache(`revoked_user:${targetEmail}`, true, 604800) // re-set as true
 
-      // 4d. Clear workspace membership caches
-      await redis.del(`ws_membership:${req.workspaceId}:${targetEmail}`).catch(() => {})
-      await redis.del(`workspace_member:${req.workspaceId}:${targetEmail}`).catch(() => {})
-      if (req.user?.id)    await redis.del(`workspace_member:${req.user.id}:${targetEmail}`).catch(() => {})
-      if (req.user?.email) await redis.del(`workspace_member:${req.user.email.toLowerCase()}:${targetEmail}`).catch(() => {})
+      // 4d. Clear workspace membership, profile & auth caches
+      await Promise.allSettled([
+        deleteCached(redis, `ws_membership:${req.workspaceId}:${targetEmail}`),
+        deleteCached(redis, `workspace_member:${req.workspaceId}:${targetEmail}`),
+        req.user?.id ? deleteCached(redis, `workspace_member:${req.user.id}:${targetEmail}`) : Promise.resolve(),
+        req.user?.email ? deleteCached(redis, `workspace_member:${req.user.email.toLowerCase()}:${targetEmail}`) : Promise.resolve(),
+        deleteCached(redis, `workspaces:${targetEmail}`),
+        deleteCached(redis, `user_auth_prof:${targetEmail}`),
+        deleteCached(redis, `auth:members:${req.workspaceId}`),
+        deleteCached(redis, `auth:profile:${req.workspaceId}:${targetEmail}`)
+      ])
 
       // 4e. Clear user ID mapping cache
       await redis.del(`user_id_map:${targetEmail}`).catch(() => {})
@@ -1658,8 +1679,12 @@ router.post('/update-password', apiLimiter, requireAuth, async (req, res) => {
       [hashedNewPassword, email]
     )
 
-    // Clear any stale Redis caches
-    await redis.del(`pw_cache:${email.toLowerCase()}`).catch(() => {})
+    // Clear stale auth profile & password caches
+    const normalizedUpdatePw = normalizeEmail(email)
+    await Promise.allSettled([
+      deleteCached(redis, `user_auth_prof:${normalizedUpdatePw}`),
+      redis.del(`pw_cache:${normalizedUpdatePw}`)
+    ])
 
     // Sync to InsForge auth if available
     await insforge.auth.updateUser({ password: newPassword }).catch(() => {})
@@ -1725,6 +1750,10 @@ router.get('/profile', apiLimiter, requireAuth, async (req, res) => {
     const email = req.user?.email
     if (!email) return res.status(401).json({ error: 'Unauthorized' })
 
+    const cacheKey = `auth:profile:${req.workspaceId || 'default'}:${email.toLowerCase()}`
+    const cached = await getCached(redis, cacheKey, 200)
+    if (cached) return res.json(cached)
+
     const { rows } = await query(
       'SELECT user_id, shop_name, email, first_name, last_name, phone, gstin, address, avatar_url, logo_url FROM shop_profiles WHERE LOWER(email) = LOWER($1)',
       [email]
@@ -1756,7 +1785,7 @@ router.get('/profile', apiLimiter, requireAuth, async (req, res) => {
     }
 
     const row = rows[0]
-    res.json({
+    const profilePayload = {
       userId:     row.user_id,
       email:      row.email,
       firstName:  row.first_name || req.user?.firstName || req.user?.name?.split(' ')[0]              || '',
@@ -1768,7 +1797,9 @@ router.get('/profile', apiLimiter, requireAuth, async (req, res) => {
       avatarUrl:  row.avatar_url || '',
       logoUrl:    row.logo_url   || '',
       role, permissions,
-    })
+    }
+    setCached(redis, cacheKey, profilePayload, 120)
+    res.json(profilePayload)
   } catch (err) {
     res.status(500).json({ error: err.message })
   }
@@ -1807,6 +1838,18 @@ router.put('/profile', apiLimiter, requireAuth, async (req, res) => {
         [newName, userEmail]
       ).catch(() => {}) // non-fatal: bills table may not have the column yet
     }
+
+    const normalizedProf = normalizeEmail(userEmail)
+    const normalizedNewEmail = email ? normalizeEmail(email) : null
+    await Promise.allSettled([
+      deleteCached(redis, `user_auth_prof:${normalizedProf}`),
+      deleteCached(redis, `workspaces:${normalizedProf}`),
+      deleteCached(redis, `auth:profile:${req.workspaceId || 'default'}:${normalizedProf}`),
+      normalizedNewEmail ? deleteCached(redis, `auth:profile:${req.workspaceId || 'default'}:${normalizedNewEmail}`) : Promise.resolve(),
+      deleteCached(redis, `auth:members:${req.workspaceId}`),
+      newName ? deleteCachedPattern(redis, `billing:list:${req.workspaceId}:*`) : Promise.resolve(),
+      newName ? deleteCachedPattern(redis, `billing:item:${req.workspaceId}:*`) : Promise.resolve(),
+    ])
 
     res.json({ message: 'Profile details saved successfully!' })
   } catch (err) {
@@ -1852,7 +1895,11 @@ router.put('/workspace', apiLimiter, requireAuth, async (req, res) => {
     await Promise.allSettled([
       deleteCached(redis, `workspaces:${normalized}`),
       deleteCached(redis, `user_auth_prof:${normalized}`),
-      deleteCached(redis, `user_id_map:${normalized}`)
+      deleteCached(redis, `user_id_map:${normalized}`),
+      deleteCached(redis, `auth:members:${workspaceId}`),
+      deleteCachedPattern(redis, `auth:profile:${workspaceId || 'default'}:*`),
+      deleteCachedPattern(redis, `billing:list:${workspaceId}:*`),
+      deleteCachedPattern(redis, `billing:item:${workspaceId}:*`)
     ])
 
     res.json({ message: 'Workspace details saved successfully!' })
@@ -1896,45 +1943,53 @@ router.delete('/workspace', apiLimiter, requireAuth, async (req, res) => {
         .map(r => r.member_email?.trim()?.toLowerCase())
         .filter(email => email && email !== userEmail.toLowerCase())
 
-      for (const mEmail of memberEmails) {
-        try {
-          // Check if this member has other workspace memberships
-          const { rows: otherMemberships } = await query(
-            `SELECT id FROM workspace_members
-             WHERE LOWER(member_email) = LOWER($1)
-               AND workspace_owner_id != $2
-               AND workspace_owner_id != $3
-               AND LOWER(workspace_owner_id) != LOWER($4)`,
-            [mEmail, wsId, profileUserId, userEmail]
-          ).catch(() => ({ rows: [] }))
+      if (memberEmails.length > 0) {
+        const { rows: otherRows } = await query(
+          `SELECT DISTINCT LOWER(member_email) AS member_email
+           FROM workspace_members
+           WHERE LOWER(member_email) = ANY($1::text[])
+             AND workspace_owner_id != $2
+             AND workspace_owner_id != $3
+             AND LOWER(workspace_owner_id) != LOWER($4)`,
+          [memberEmails, wsId, profileUserId, userEmail]
+        ).catch(() => ({ rows: [] }))
 
-          // If member belongs only to this workspace, permanently delete their profile and credentials
-          if (otherMemberships.length === 0) {
-            await query(
-              'DELETE FROM auth.user_providers WHERE user_id IN (SELECT id FROM auth.users WHERE LOWER(email) = LOWER($1))',
-              [mEmail]
-            ).catch(() => {})
-            await query('DELETE FROM auth.email_otps WHERE LOWER(email) = LOWER($1)', [mEmail]).catch(() => {})
-            await query(
-              'DELETE FROM notifications WHERE user_id IN (SELECT id FROM auth.users WHERE LOWER(email) = LOWER($1))',
-              [mEmail]
-            ).catch(() => {})
-            await query('DELETE FROM shop_profiles WHERE LOWER(email) = LOWER($1)', [mEmail]).catch(() => {})
-            await query('DELETE FROM auth.users WHERE LOWER(email) = LOWER($1)', [mEmail]).catch(() => {})
+        const membersWithOtherWs = new Set(otherRows.map(r => r.member_email?.toLowerCase()))
+        const orphanEmails = memberEmails.filter(m => !membersWithOtherWs.has(m))
 
-            // Blacklist and invalidate in Redis
-            await redis.set(`revoked_user:${mEmail}`, 'true', { ex: 604800 }).catch(() => {})
-            await redis.del(`user_id_map:${mEmail}`).catch(() => {})
-            deleteCached(redis, `user_exists:${mEmail}`)
-          }
+        if (orphanEmails.length > 0) {
+          await Promise.allSettled([
+            query(
+              'DELETE FROM auth.user_providers WHERE user_id IN (SELECT id FROM auth.users WHERE LOWER(email) = ANY($1::text[]))',
+              [orphanEmails]
+            ),
+            query('DELETE FROM auth.email_otps WHERE LOWER(email) = ANY($1::text[])', [orphanEmails]),
+            query(
+              'DELETE FROM notifications WHERE user_id IN (SELECT id FROM auth.users WHERE LOWER(email) = ANY($1::text[]))',
+              [orphanEmails]
+            ),
+            query('DELETE FROM shop_profiles WHERE LOWER(email) = ANY($1::text[])', [orphanEmails]),
+            query('DELETE FROM auth.users WHERE LOWER(email) = ANY($1::text[])', [orphanEmails])
+          ])
 
-          // Invalidate workspace member caches
-          await redis.del(`workspace_member:${wsId}:${mEmail}`).catch(() => {})
-          await redis.del(`workspace_member:${profileUserId}:${mEmail}`).catch(() => {})
-          await redis.del(`workspace_member:${userEmail.toLowerCase()}:${mEmail}`).catch(() => {})
-        } catch (memberErr) {
-          console.error(`[DELETE WORKSPACE] Error deleting member ${mEmail}:`, memberErr.message)
+          await Promise.allSettled(
+            orphanEmails.flatMap(mEmail => [
+              redis.set(`revoked_user:${mEmail}`, 'true', { ex: 604800 }).catch(() => {}),
+              redis.del(`user_id_map:${mEmail}`).catch(() => {}),
+              deleteCached(redis, `user_exists:${mEmail}`),
+              deleteCached(redis, `user_auth_prof:${mEmail}`)
+            ])
+          )
         }
+
+        await Promise.allSettled(
+          memberEmails.flatMap(mEmail => [
+            deleteCached(redis, `ws_membership:${wsId}:${mEmail}`),
+            deleteCached(redis, `ws_membership:${profileUserId}:${mEmail}`),
+            deleteCached(redis, `ws_membership:${userEmail.toLowerCase()}:${mEmail}`),
+            deleteCached(redis, `workspaces:${mEmail}`)
+          ])
+        )
       }
 
       // 2. Delete ALL membership records for this workspace

@@ -126,7 +126,22 @@ export default function Notes() {
   }
 
   const handleSaveEdit = async () => {
-    if (!editTitle.trim()) return
+    if (!editTitle.trim() || !selected) return
+    const prevNotes = notes
+    const prevSelected = selected
+    const optimisticNote = {
+      ...selected,
+      title: editTitle.trim(),
+      body: editBody,
+      attachment_name: editAttachName,
+      attachment_data: editAttachData,
+      updated_at: new Date().toISOString()
+    }
+    setNotes(prev => prev.map(n => n.id === optimisticNote.id ? optimisticNote : n))
+    setSelected(optimisticNote)
+    setEditing(false)
+    dispatch(addToast({ message: 'Note updated', type: 'success' }))
+
     setSaving(true)
     try {
       const res = await api.put(`/notes/${selected.id}`, {
@@ -138,10 +153,11 @@ export default function Notes() {
       const updated = res.data
       setNotes(prev => prev.map(n => n.id === updated.id ? updated : n))
       setSelected(updated)
-      setEditing(false)
-      dispatch(addToast({ message: 'Note updated', type: 'success' }))
     } catch {
-      dispatch(addToast({ message: 'Failed to update note', type: 'error' }))
+      setNotes(prevNotes)
+      setSelected(prevSelected)
+      setEditing(true)
+      dispatch(addToast({ message: 'Failed to update note. Reverted.', type: 'error' }))
     } finally {
       setSaving(false)
     }
@@ -162,25 +178,52 @@ export default function Notes() {
 
   const handleAddNote = async () => {
     if (!newTitle.trim()) return
+    const prevNotes = notes
+    const prevSelected = selected
+    const draftTitle = newTitle
+    const draftBody = newBody
+    const draftAttachName = newAttachName
+    const draftAttachData = newAttachData
+    const tempId = `temp-${Date.now()}`
+    const optimisticNote = {
+      id: tempId,
+      title: draftTitle.trim(),
+      body: draftBody,
+      attachment_name: draftAttachName,
+      attachment_data: draftAttachData,
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString()
+    }
+
+    setNotes(prev => [optimisticNote, ...prev])
+    setSelected(optimisticNote)
+    setNewTitle('')
+    setNewBody('')
+    setNewAttachName(null)
+    setNewAttachData(null)
+    setShowNew(false)
+    dispatch(addToast({ message: 'Note created', type: 'success' }))
+
     setCreating(true)
     try {
       const res = await api.post('/notes', {
-        title: newTitle,
-        body: newBody,
-        attachment_name: newAttachName,
-        attachment_data: newAttachData
+        title: draftTitle,
+        body: draftBody,
+        attachment_name: draftAttachName,
+        attachment_data: draftAttachData
       })
       const note = res.data
-      setNotes(prev => [note, ...prev])
-      setSelected(note)
-      setNewTitle('')
-      setNewBody('')
-      setNewAttachName(null)
-      setNewAttachData(null)
-      setShowNew(false)
-      dispatch(addToast({ message: 'Note created', type: 'success' }))
+      setNotes(prev => prev.map(n => n.id === tempId ? note : n))
+      setSelected(curr => (curr?.id === tempId ? note : curr))
     } catch {
-      dispatch(addToast({ message: 'Failed to create note', type: 'error' }))
+      setNotes(prevNotes)
+      setSelected(prevSelected)
+      setNewTitle(draftTitle)
+      setNewBody(draftBody)
+      setNewAttachName(draftAttachName)
+      setNewAttachData(draftAttachData)
+      setShowNew(true)
+      dispatch(addToast({ message: 'Failed to create note. Reverted.', type: 'error' }))
     } finally {
       setCreating(false)
     }

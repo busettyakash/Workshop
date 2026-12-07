@@ -146,12 +146,16 @@ export default function Emails() {
     setSelected(email)
     setComposing(false)
     setReplyText('')
-    // Mark as read if unread
+    // Optimistically mark as read if unread
     if (!email.is_read) {
+      const prevEmails = emails
+      setEmails(prev => prev.map(e => e.id === email.id ? { ...e, is_read: true } : e))
       try {
         await api.patch(`/emails/${email.id}/read`)
-        setEmails(prev => prev.map(e => e.id === email.id ? { ...e, is_read: true } : e))
-      } catch { /* silent */ }
+      } catch {
+        setEmails(prevEmails)
+        dispatch(addToast({ message: 'Failed to mark email as read', type: 'error' }))
+      }
     }
   }
 

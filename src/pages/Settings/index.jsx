@@ -1039,7 +1039,7 @@ export default function Settings() {
                         type="button"
                         onClick={() => {
                           const slug = (workspaceForm.shopName || 'workspace').toLowerCase().replace(/\s+/g, '-').replace(/[^a-z0-9-]/g, '')
-                          navigator.clipboard.writeText(slug)
+                          navigator.clipboard.writeText(slug).catch(() => {})
                           dispatch(addToast({ message: 'Slug copied to clipboard!', type: 'success' }))
                         }}
                         style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#94a3b8', padding: 2 }}

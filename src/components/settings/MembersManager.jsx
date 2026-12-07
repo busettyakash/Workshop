@@ -319,7 +319,7 @@ export default function MembersManager() {
   }
 
   useEffect(() => {
-    loadMembers()
+    void loadMembers()
     const handleEvent = () => handleOpenInviteFullPage()
     window.addEventListener('ws-open-invite', handleEvent)
     const params = new URLSearchParams(window.location.search)
@@ -488,7 +488,7 @@ export default function MembersManager() {
       dispatch(addToast({ message: `Invitation sent to ${email}`, type: 'success' }))
       setIsInvitingNewMember(false)
       setInviteEmailInput('')
-      loadMembers()
+      void loadMembers()
     } catch (err) {
       console.error('[INVITE ERROR]', err)
       dispatch(addToast({ message: err.response?.data?.message || 'Failed to send invite', type: 'error' }))
@@ -505,7 +505,7 @@ export default function MembersManager() {
       await authApi.deleteMember(target)
       dispatch(addToast({ message: `Member ${email || ''} removed from workspace`, type: 'success' }))
       setMembers(prev => prev.filter(m => m.id !== id && m.member_email !== email))
-      loadMembers()
+      void loadMembers()
     } catch (err) {
       console.error('[DELETE MEMBER ERROR]', err)
       dispatch(addToast({ message: 'Failed to remove member', type: 'error' }))

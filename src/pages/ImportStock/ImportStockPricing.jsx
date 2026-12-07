@@ -88,7 +88,7 @@ export default function ImportStockPricing() {
 
   useEffect(() => {
     dispatch(setActiveNav('Import Stock'))
-    fetchItem()
+    void fetchItem()
   }, [id, dispatch])
 
   const fetchItem = async () => {
@@ -98,7 +98,7 @@ export default function ImportStockPricing() {
       const stockItem = res.data?.data
       if (stockItem) {
         setItem(stockItem)
-        fetchHistory(stockItem)
+        void fetchHistory(stockItem)
       } else {
         dispatch(addToast({ message: 'Stock product not found', type: 'error' }))
         navigate('/import-stock')

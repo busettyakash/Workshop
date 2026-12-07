@@ -167,7 +167,7 @@ export default function BillPreview({ bill, quote, type, shopName, shopGstin, sh
       } catch { }
     }
 
-    fetchData()
+    void fetchData()
   }, [])
 
   if (!bill && !quote) return null

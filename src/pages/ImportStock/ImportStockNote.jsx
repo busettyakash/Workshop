@@ -51,7 +51,7 @@ export default function ImportStockNote() {
       return
     }
     dispatch(setActiveNav('Import Stock'))
-    fetchItem()
+    void fetchItem()
   }, [id, dispatch, canRead])
 
   const fetchItem = async () => {

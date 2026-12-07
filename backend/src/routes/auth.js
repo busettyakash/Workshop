@@ -2026,15 +2026,15 @@ router.delete('/workspace', apiLimiter, requireAuth, async (req, res) => {
       ])
 
       // 4. Invalidate Redis caches for this workspace
-      for (const target of targets) {
-        try {
+      await Promise.allSettled(
+        targets.map(async (target) => {
           const keys = await redis.keys(`emails:${target}:*`).catch(() => [])
-          for (const k of keys) {
-            await redis.del(k).catch(() => {})
-          }
-          await redis.del(`workflows:list:${target}`).catch(() => {})
-        } catch {}
-      }
+          await Promise.all([
+            keys.length > 0 ? redis.del(...keys).catch(() => {}) : Promise.resolve(),
+            redis.del(`workflows:list:${target}`).catch(() => {})
+          ])
+        })
+      )
       try {
         void deleteCached(redis, `user_id_map:${userEmail}`)
         deleteMemoryCache(`workspaces:${normalizeEmail(userEmail)}`)

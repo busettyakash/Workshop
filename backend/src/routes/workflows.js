@@ -1206,8 +1206,8 @@ async function synthesizeWorkflowLogs(runId, logKey) {
     ? synthesizeDeclinedLogs(run, nodes, company, val, runTime)
     : synthesizeAcceptedLogs(run, nodes, company, val, runTime)
 
-  for (const item of syntheticLogs) {
-    await redis.rpush(logKey, JSON.stringify(item)).catch(() => {})
+  if (syntheticLogs.length > 0) {
+    await redis.rpush(logKey, ...syntheticLogs.map((item) => JSON.stringify(item))).catch(() => {})
   }
   await redis.expire(logKey, 86400).catch(() => {})
 

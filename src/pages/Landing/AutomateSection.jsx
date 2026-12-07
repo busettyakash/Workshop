@@ -88,6 +88,7 @@ export default function AutomateSection() {
 
           {/* ── SVG Curved Cable Overlay for Switch Branching ── */}
           <svg
+            aria-hidden="true"
             style={{
               position: 'absolute',
               top: 0,

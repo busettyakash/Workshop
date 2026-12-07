@@ -184,7 +184,7 @@ export default function BusinessMetrics({
         if (active) setLoading(false)
       }
     }
-    fetchCatBreakdown()
+    void fetchCatBreakdown()
     return () => { active = false }
   }, [selectedCategory, dayFilter, customerFilter, productFilter, statusFilter, customStartDate, customEndDate, refreshTrigger])
 
@@ -233,7 +233,7 @@ export default function BusinessMetrics({
     }
 
     if (showProdDrop) {
-      fetchProducts()
+      void fetchProducts()
     } else if (allProducts.length === 0) {
       // Background preload after initial chart render
       timer = setTimeout(fetchProducts, 2000)

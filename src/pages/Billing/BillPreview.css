@@ -49,7 +49,7 @@
   padding: 8px 16px;
   background: linear-gradient(135deg, #1d4ed8, #2563eb);
   color: #ffffff; border: none; border-radius: 8px;
-  font-size: 0.8125rem; font-weight: 600; cursor: pointer; transition: all 0.15s;
+  font-size: 0.8125rem; font-weight: 600; cursor: pointer; transition: background 0.15s, transform 0.15s;
   box-shadow: 0 2px 8px rgba(29, 78, 216, 0.35);
 }
 .bp-btn:hover { background: linear-gradient(135deg, #1d4ed8, #1e40af); transform: translateY(-1px); }
@@ -57,7 +57,7 @@
 .bp-close {
   display: flex; align-items: center; justify-content: center;
   width: 34px; height: 34px; border-radius: 8px; border: none;
-  background: #f1f5f9; color: #475569; cursor: pointer; transition: all 0.15s;
+  background: #f1f5f9; color: #475569; cursor: pointer; transition: background-color 0.15s, color 0.15s;
 }
 .bp-close:hover { background: #fee2e2; color: #b91c1c; }
 
@@ -190,3 +190,19 @@ table.bill-items-table td, table.goods-table td {
 .barcode-wrapper { text-align: center; margin: 20px 0 10px; }
 
 .bill-footer { border-top: 1px solid #e2e8f0; margin-top: 20px; padding-top: 14px; text-align: center; font-size: 11px; color: #94a3b8; line-height: 1.6; }
+
+@media (prefers-reduced-motion: reduce) {
+  .bp-overlay,
+  .bp-modal {
+    animation: none;
+  }
+
+  .bp-btn,
+  .bp-close {
+    transition: none;
+  }
+
+  .bp-btn:hover {
+    transform: none;
+  }
+}

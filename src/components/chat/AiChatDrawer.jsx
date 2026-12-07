@@ -89,7 +89,7 @@ export default function AiChatDrawer() {
   const handleKeyDown = (e) => {
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault()
-      handleSend()
+      void handleSend()
     } else if (e.key === 'Escape') {
       dispatch(setChatOpen(false))
     }

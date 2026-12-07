@@ -1156,7 +1156,7 @@ export default function Sidebar() {
   const handleInviteKeyDown = (e) => {
     if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
       e.preventDefault()
-      handleInviteSubmit(e)
+      void handleInviteSubmit(e)
     }
   }
 

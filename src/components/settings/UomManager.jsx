@@ -45,7 +45,7 @@ export default function UomManager() {
   }
 
   useEffect(() => {
-    fetchUoms()
+    void fetchUoms()
   }, [])
 
   const handleOpenAdd = () => {
@@ -102,7 +102,7 @@ export default function UomManager() {
       } else {
         await api.post('/uoms', draftForm)
       }
-      fetchUoms()
+      void fetchUoms()
     } catch (err) {
       setUomList(prevUoms)
       dispatch(addToast({ message: err.response?.data?.error || 'Failed to save UOM. Reverted.', type: 'error' }))
@@ -116,7 +116,7 @@ export default function UomManager() {
       await api.delete(`/uoms/${id}`)
       dispatch(addToast({ message: 'Unit of Measure removed', type: 'success' }))
       setDeleteConfirmId(null)
-      fetchUoms()
+      void fetchUoms()
     } catch {
       dispatch(addToast({ message: 'Failed to delete UOM', type: 'error' }))
     }

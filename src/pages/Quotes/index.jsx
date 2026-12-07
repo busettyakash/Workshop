@@ -1565,22 +1565,22 @@ export default function Quotes() {
     }
     dispatch(setActiveNav('Quotes'))
     dispatch(setSidebarOpen(true))
-    fetchQuotes(page)
+    void fetchQuotes(page)
 
     // Poll for quote acceptance/rejection from customer emails (only when tab is visible)
     const pollTimer = setInterval(() => {
       if (!document.hidden) {
-        fetchQuotes(page, true)
+        void fetchQuotes(page, true)
       }
     }, 5000)
 
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'visible') {
-        fetchQuotes(page, true)
+        void fetchQuotes(page, true)
       }
     }
     const handleFocus = () => {
-      if (!document.hidden) fetchQuotes(page, true)
+      if (!document.hidden) void fetchQuotes(page, true)
     }
     window.addEventListener('focus', handleFocus)
     document.addEventListener('visibilitychange', handleVisibilityChange)
@@ -1603,20 +1603,20 @@ export default function Quotes() {
     try {
       await api.patch(`/quotes/${quoteId}/status`, { status: newStatus })
       dispatch(addToast({ message: `Quote #${quoteId} marked as ${newStatus}`, type: 'success' }))
-      fetchQuotes(page, true)
+      void fetchQuotes(page, true)
     } catch (err) {
       console.error(err)
       setQuotes(prevQuotes)
       setViewingQuote(prevViewingQuote)
       dispatch(addToast({ message: 'Failed to update quote status', type: 'error' }))
-      fetchQuotes(page)
+      void fetchQuotes(page)
     }
   }
 
   const handleSaveQuote = (_savedQuote) => {
     setIsFormOpen(false)
     setEditingQuote(null)
-    fetchQuotes(page)
+    void fetchQuotes(page)
   }
 
   const handleDelete = async () => {
@@ -1625,7 +1625,7 @@ export default function Quotes() {
     try {
       await api.delete(`/quotes/${id}`)
       dispatch(addToast({ message: `Quote ${number} deleted`, type: 'success' }))
-      fetchQuotes(page)
+      void fetchQuotes(page)
     } catch (err) {
       console.error(err)
       dispatch(addToast({ message: 'Failed to delete quote', type: 'error' }))

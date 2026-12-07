@@ -379,7 +379,7 @@ async function sendEmailTool(args, userId, reqUser) {
 
   try {
     const keys = await redis.keys(`emails:${userId}:*`).catch(() => [])
-    for (const key of keys) { await redis.del(key).catch(() => {}) }
+    await Promise.all(keys.map((key) => redis.del(key).catch(() => {})))
   } catch { }
 
   try {
@@ -403,7 +403,7 @@ async function sendEmailTool(args, userId, reqUser) {
       )
 
       const recipientKeys = await redis.keys(`emails:${recipientUserId}:*`).catch(() => [])
-      for (const key of recipientKeys) { await redis.del(key).catch(() => {}) }
+      await Promise.all(recipientKeys.map((key) => redis.del(key).catch(() => {})))
     }
   } catch (_inboxErr) {
     console.error('[Emails AI Recipient Inbox Error]:', _inboxErr.message)
@@ -747,7 +747,7 @@ async function handleAddNote(args, userId) {
   )
   try {
     const keys = await redis.keys(`notes:${userId}:*`).catch(() => [])
-    for (const key of keys) { await redis.del(key).catch(() => {}) }
+    await Promise.all(keys.map((key) => redis.del(key).catch(() => {})))
   } catch { }
   return { success: true, note: rows[0] }
 }

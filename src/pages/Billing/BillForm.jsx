@@ -317,7 +317,7 @@ export default function BillForm() {
 
   useEffect(() => {
     dispatch(setActiveNav('Billing'))
-    fetchData()
+    void fetchData()
   }, [dispatch])
 
   const fetchData = async () => {

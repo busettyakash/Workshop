@@ -75,7 +75,7 @@ function TemplateManagerModal({ onClose }) {
   const [templateName, setTemplateName] = useState('')
 
   useEffect(() => {
-    fetchTemplates()
+    void fetchTemplates()
   }, [])
 
   const fetchTemplates = async () => {
@@ -374,7 +374,7 @@ export default function Billing() {
   }, [dispatch, page, search, sort, filterStatus, filterMonth, filterYear, filterDate, canRead])
 
   useEffect(() => {
-    if (showDailyBreakdown) fetchDailyStats()
+    if (showDailyBreakdown) void fetchDailyStats()
   }, [showDailyBreakdown, dailyRangeMonth, dailyRangeYear])
 
   const fetchDailyStats = async () => {

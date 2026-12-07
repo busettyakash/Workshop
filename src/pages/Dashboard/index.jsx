@@ -392,7 +392,7 @@ export default function Dashboard() {
 
     const freshConvId = `conv_${Date.now()}_${getRandomString(6)}`
     navigate('/dashboard?chat=true')
-    sendMessage(text, { isNewChat: true, conversationId: freshConvId, messages: [] })
+    void sendMessage(text, { isNewChat: true, conversationId: freshConvId, messages: [] })
   }
 
   const handleKey = (e, target) => {

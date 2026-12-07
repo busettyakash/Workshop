@@ -854,14 +854,14 @@ function WorkflowRunsView({ workflowId, currentWf, initialSelectedRun = null, wo
   }
 
   useEffect(() => {
-    fetchRuns()
+    void fetchRuns()
   }, [workflowId])
 
   // Auto-refresh for a short window when the tab opens (catches new runs that completed quickly)
   useEffect(() => {
     let count = 0
     const startTimer = setInterval(() => {
-      fetchRuns(true)
+      void fetchRuns(true)
       count++
       if (count >= 6) clearInterval(startTimer) // poll 6 times = 30s window
     }, 5000)
@@ -874,7 +874,7 @@ function WorkflowRunsView({ workflowId, currentWf, initialSelectedRun = null, wo
     if (!isAnyExecuting) return
 
     const timer = setInterval(() => {
-      fetchRuns(true)
+      void fetchRuns(true)
     }, 3000)
     return () => clearInterval(timer)
   }, [runs, workflowId])
@@ -892,11 +892,11 @@ function WorkflowRunsView({ workflowId, currentWf, initialSelectedRun = null, wo
     }
 
     setLoadingLogs(true)
-    fetchLogs().finally(() => { if (isMounted) setLoadingLogs(false) })
+    void fetchLogs().finally(() => { if (isMounted) setLoadingLogs(false) })
 
     if (selectedRun?.status === 'Executing') {
       const logTimer = setInterval(() => {
-        fetchLogs()
+        void fetchLogs()
       }, 2000)
       return () => {
         isMounted = false
@@ -906,7 +906,7 @@ function WorkflowRunsView({ workflowId, currentWf, initialSelectedRun = null, wo
 
     // When status is Completed, trigger a quick follow-up fetch to capture any trailing logs
     const graceTimer = setTimeout(() => {
-      fetchLogs()
+      void fetchLogs()
     }, 1200)
 
     return () => {
@@ -1841,6 +1841,7 @@ function WorkflowVisualGraph({
     >
       {/* ── SVG Curved Cable Overlay for Switch Branching ── */}
       <svg
+        aria-hidden="true"
         style={{
           position: 'absolute',
           top: 0,
@@ -2433,7 +2434,7 @@ function WorkflowEditor({
       setDeclinedSteps(nextDec)
     }
 
-    persistSteps(nextAcc, nextDec, prevAcc, prevDec)
+    void persistSteps(nextAcc, nextDec, prevAcc, prevDec)
 
     setSelectedNodeId(newStep.id)
     setShowInspector(true)
@@ -2461,7 +2462,7 @@ function WorkflowEditor({
     const nextDec = declinedSteps.filter(s => s.id !== stepId)
     setAcceptedSteps(nextAcc)
     setDeclinedSteps(nextDec)
-    persistSteps(nextAcc, nextDec, prevAcc, prevDec)
+    void persistSteps(nextAcc, nextDec, prevAcc, prevDec)
 
     if (selectedNodeId === stepId) {
       setSelectedNodeId('switch')
@@ -2781,7 +2782,7 @@ function WorkflowEditor({
                             const nextDec = updateList(declinedSteps)
                             setAcceptedSteps(nextAcc)
                             setDeclinedSteps(nextDec)
-                            persistSteps(nextAcc, nextDec, prevAcc, prevDec)
+                            void persistSteps(nextAcc, nextDec, prevAcc, prevDec)
                             dispatch(addToast({ message: 'Updated recipient contacts for step', type: 'success' }))
                           }}
                         />

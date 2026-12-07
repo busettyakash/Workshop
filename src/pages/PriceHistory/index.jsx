@@ -198,7 +198,7 @@ const renderPriceTrendGraph = (baseDisplayPrice, updatedDisplayPrice, rowId) => 
         {renderTrendBadge(isUp, isDrop, absDiffFormatted, pct)}
       </div>
 
-      <svg width="84" height="26" viewBox="0 0 84 26" style={{ overflow: 'visible' }}>
+      <svg aria-hidden="true" width="84" height="26" viewBox="0 0 84 26" style={{ overflow: 'visible' }}>
         <defs>
           <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
             <stop offset="0%" stopColor={color} stopOpacity="0.28" />
@@ -771,7 +771,7 @@ export default function PriceHistory() {
 
   useEffect(() => {
     dispatch(setActiveNav('Product History'))
-    fetchProducts(page)
+    void fetchProducts(page)
   }, [dispatch, page, search, sort, filterCategory, filterStatus])
 
   const getStockBadgeClass = (stock, looseKg = 0, bagWeight = 1) => {

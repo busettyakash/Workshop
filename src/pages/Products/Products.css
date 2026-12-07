@@ -680,17 +680,18 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .bulk-floating-bar,
-  .product-compare-floating-bar {
-    animation: none;
-  }
 
-  .attio-input-search,
-  .attio-btn,
-  .attio-page-btn,
-  .crm-product-card,
-  .crm-stepper-btn,
-  .crm-view-btn {
-    transition: none;
-  }
-}
+    .bulk-floating-bar,
+    .product-compare-floating-bar {
+      animation: none;
+    }
+
+    .attio-input-search,
+    .attio-btn,
+    .attio-page-btn,
+    .crm-product-card,
+      .crm-stepper-btn,
+      .crm-view-btn {
+        transition: none;
+      }
+    }

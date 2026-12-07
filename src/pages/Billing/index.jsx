@@ -443,7 +443,7 @@ export default function Billing() {
     const prevSummary = summary
     const targetBill = bills.find(b => b.id === id)
     setBills(prev => (
-      activeTab === 'unpaid'
+      filterStatus === 'unpaid'
         ? prev.filter(b => b.id !== id)
         : prev.map(b => b.id === id ? { ...b, status: 'paid' } : b)
     ))

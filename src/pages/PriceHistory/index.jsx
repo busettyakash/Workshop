@@ -11,6 +11,7 @@ import api from '../../api/client'
 import '../Dashboard/Dashboard.css'
 import '../Products/Products.css'
 import TablePagination from '../../components/ui/TablePagination'
+import PriceHistoryLogTable from '../../components/ui/PriceHistoryLogTable'
 
 const formatINR = (val) => {
   if (val === null || val === undefined || val === '') return '—'
@@ -79,21 +80,6 @@ const getDisplayPrice = (rawP, bw, pc) => {
     return (p / bagW) * priceC
   }
   return p
-}
-
-
-const getItemPriceDetails = (rawP, bw, pc) => {
-  if (rawP === null || rawP === undefined || rawP === '') return null
-  const p = Number.parseFloat(rawP)
-  if (Number.isNaN(p) || p <= 0) return null
-  const bagW = Number.parseFloat(bw) || 1
-  const priceC = Number.parseFloat(pc) || 0
-
-  const packPrice = p
-  const price100 = (priceC > 0 && bagW > 0 && priceC !== bagW) ? (p / bagW) * priceC : p
-  const unitRate = bagW > 0 ? (packPrice / bagW) : packPrice
-
-  return { price100, unitRate, packPrice }
 }
 
 const getPriceSubtext = (pc, bw, uomShort) => {
@@ -472,116 +458,123 @@ function ProductPriceHistoryDetail({ product, onBack }) {
                   </div>
                 )}
                 {!loadingHistory && history.length > 0 && (
-                  <table className="attio-table">
+                  <PriceHistoryLogTable history={history} product={product} />
+                )}
+              </div>
+            </div>
+          </>
+        ) : (
+          /* Stock Movement Tab */
+          <div className="attio-table-card">
+            <div style={{ padding: '16px 20px', borderBottom: '1px solid #e2e8f0', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <div>
+                <h3 style={{ margin: 0, fontSize: '1rem', fontWeight: 700, color: '#0f172a' }}>Stock Movement & Deduction History</h3>
+                <p style={{ margin: '2px 0 0', fontSize: '0.78rem', color: '#64748b' }}>Tracks how stock was deducted from Quotes, Billing, or added from Stock Imports.</p>
+              </div>
+              <span className="ws-unified-header-badge">{stockHistory.length} events</span>
+            </div>
+
+            <div className="attio-table-wrap">
+              {loadingStock && (
+                <div style={{ display: 'flex', justifyContent: 'center', padding: 50 }}>
+                  <Loader2 size={24} style={{ color: '#2563eb', animation: 'spin 1s linear infinite' }} />
+                </div>
+              )}
+              {!loadingStock && stockHistory.length === 0 && (
+                <div style={{ padding: 50, textAlign: 'center', color: '#9ca3af' }}>
+                  No stock movement logs recorded yet for this product. Stock deductions will automatically appear here when quotes are accepted or billing is created.
+                </div>
+              )}
+              {!loadingStock && stockHistory.length > 0 && (
+                <table className="attio-table">
                   <thead>
                     <tr>
-                      <th>EFFECTIVE DATE</th>
-                      <th>REVISED SELLING PRICE</th>
-                      <th>PREVIOUS SELLING PRICE</th>
-                      <th>PRICE CHANGE</th>
-                      <th>UNIT RATE</th>
-                      <th>REASON & NOTES</th>
+                      <th>DATE & TIME</th>
+                      <th>TYPE</th>
+                      <th>QTY CHANGE</th>
+                      <th>STOCK AFTER</th>
+                      <th>SOURCE</th>
+                      <th>DETAILS / REASON</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {history.map((row, idx) => {
-                      const bw = Number.parseFloat(bagWeight || 1)
-                      const pc = Number.parseFloat(product.price_covers || 0)
-                      const uomShort = bulkUnit?.short || product.unit || 'unit'
-
-                      const currDetails = getItemPriceDetails(row.new_price, bw, pc)
-
-                      let oldRaw = row.old_price !== null && row.old_price !== undefined ? row.old_price : null
-                      if ((oldRaw === null || oldRaw === row.new_price) && idx < history.length - 1) {
-                        const nextOldItem = history[idx + 1]
-                        if (nextOldItem?.new_price) {
-                          oldRaw = nextOldItem.new_price
-                        }
-                      }
-                      const prevDetails = getItemPriceDetails(oldRaw, bw, pc)
-
-                      const diff100 = (currDetails && prevDetails) ? (currDetails.price100 - prevDetails.price100) : 0
-                      const diffPack = (currDetails && prevDetails) ? (currDetails.packPrice - prevDetails.packPrice) : 0
-                      const isUp = diff100 > 0
-                      const dateStr = formatIndianDateTime(row.created_at || row.effective_date)
+                    {stockHistory.map((s, idx) => {
+                      const isDeducted = s.change_type === 'deducted' || Number.parseFloat(s.qty_change) < 0
+                      const qtyVal = Math.abs(Number.parseFloat(s.qty_change || 0))
+                      const dateStr = formatIndianDateTime(s.created_at)
 
                       return (
-                        <tr key={row.id || idx}>
+                        <tr key={s.id || idx}>
                           <td>
                             <div style={{ color: '#334155', fontWeight: 600, fontSize: '0.8125rem' }}>
                               {dateStr}
                             </div>
                           </td>
                           <td>
-                            {currDetails ? (
-                              <div style={{ display: 'flex', flexDirection: 'column' }}>
-                                <span style={{ fontWeight: 700, color: '#0f172a', fontSize: '0.875rem' }}>
-                                  {formatINR(currDetails.price100)} <span style={{ fontSize: '0.72rem', color: '#64748b', fontWeight: 500 }}>/ {pc} {uomShort}</span>
-                                </span>
-                                {bw > 1 && (
-                                  <span style={{ fontSize: '0.72rem', color: '#64748b' }}>
-                                    {formatINR(currDetails.packPrice)} / {bw} {uomShort} pack
-                                  </span>
-                                )}
-                              </div>
-                            ) : (
-                              <span style={{ color: '#9ca3af' }}>—</span>
-                            )}
+                            <span style={{
+                              padding: '3px 8px',
+                              borderRadius: 6,
+                              fontSize: '0.75rem',
+                              fontWeight: 700,
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              background: isDeducted ? '#fee2e2' : '#dcfce7',
+                              color: isDeducted ? '#dc2626' : '#15803d',
+                              border: `1px solid ${isDeducted ? '#fecaca' : '#bbf7d0'}`
+                            }}>
+                              {isDeducted ? 'Stock Deducted' : 'Stock Added'}
+                            </span>
                           </td>
                           <td>
-                            {prevDetails ? (
-                              <div style={{ display: 'flex', flexDirection: 'column' }}>
-                                <span style={{ color: '#64748b', fontSize: '0.85rem', fontWeight: 600 }}>
-                                  {formatINR(prevDetails.price100)} / {pc} {uomShort}
-                                </span>
-                                {bw > 1 && (
-                                  <span style={{ fontSize: '0.72rem', color: '#94a3b8' }}>
-                                    {formatINR(prevDetails.packPrice)} / {bw} {uomShort}
-                                  </span>
-                                )}
-                              </div>
-                            ) : (
-                              <span style={{ color: '#9ca3af', fontSize: '0.85rem' }}>—</span>
-                            )}
+                            <span style={{ fontWeight: 700, color: isDeducted ? '#dc2626' : '#15803d' }}>
+                              {(() => {
+                                const sign = isDeducted ? '- ' : '+ '
+                                const notes = s.notes || ''
+                                let unitLabel = ''
+
+                                if (notes) {
+                                  const matchUnit = notes.match(/(?:Deducted|Added|Adjusted|Imported)\s+\d+(?:\.\d+)?\s+([a-z]+)/i)
+                                  if (matchUnit?.[1]) {
+                                    const u = matchUnit[1].trim()
+                                    if (['bag', 'bags', 'kg', 'kgs', 'ltr', 'ltrs', 'box', 'boxes', 'pc', 'pcs', 'roll', 'rolls', 'drum', 'drums'].includes(u.toLowerCase())) {
+                                      unitLabel = u
+                                    }
+                                  }
+                                }
+
+                                if (!unitLabel) {
+                                  const bw = Number.parseFloat(product?.bag_weight || 1)
+                                  if (bw > 1) {
+                                    unitLabel = qtyVal === 1 ? 'Bag' : 'Bags'
+                                  } else {
+                                    unitLabel = product?.unit || 'pcs'
+                                  }
+                                }
+
+                                return `${sign}${qtyVal} ${unitLabel}`
+                              })()}
+                            </span>
                           </td>
                           <td>
-                            {prevDetails && diff100 !== 0 ? (
-                              <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start' }}>
-                                <span style={{
-                                  fontSize: '0.75rem',
-                                  fontWeight: 700,
-                                  color: isUp ? '#15803d' : '#dc2626',
-                                  background: isUp ? '#dcfce7' : '#fee2e2',
-                                  border: `1px solid ${isUp ? '#bbf7d0' : '#fecaca'}`,
-                                  padding: '3px 8px',
-                                  borderRadius: 6,
-                                  display: 'inline-flex',
-                                  alignItems: 'center'
-                                }}>
-                                  {isUp ? `Price Up +${formatINR(diff100)} / ${pc} ${uomShort}` : `Price Drop -${formatINR(Math.abs(diff100))} / ${pc} ${uomShort}`}
-                                </span>
-                                {bw > 1 && (
-                                  <span style={{ fontSize: '0.7rem', color: isUp ? '#166534' : '#b91c1c', marginTop: 2, fontWeight: 500 }}>
-                                    {isUp ? `+${formatINR(diffPack)} (${bw}${uomShort} pack)` : `-${formatINR(Math.abs(diffPack))} (${bw}${uomShort} pack)`}
-                                  </span>
-                                )}
-                              </div>
-                            ) : (
-                              <span style={{ color: '#9ca3af', fontSize: '0.8125rem' }}>Initial Benchmark</span>
-                            )}
+                            <span style={{ fontWeight: 600, color: '#0f172a' }}>
+                              {formatStockDisplay(s.stock_after ?? product.stock, product.bag_weight, product.unit, s.loose_kg_after !== undefined && s.loose_kg_after !== null ? s.loose_kg_after : 0)}
+                            </span>
                           </td>
                           <td>
-                            {currDetails ? (
-                              <span style={{ fontWeight: 600, color: '#2563eb', fontSize: '0.85rem' }}>
-                                {formatINR(currDetails.unitRate)} / {uomShort}
-                              </span>
-                            ) : (
-                              <span style={{ color: '#9ca3af' }}>—</span>
-                            )}
+                            <span style={{
+                              background: '#f1f5f9',
+                              color: '#334155',
+                              padding: '2px 8px',
+                              borderRadius: 4,
+                              fontSize: '0.75rem',
+                              fontWeight: 600
+                            }}>
+                              {s.source || 'Quote / Order'}
+                            </span>
                           </td>
                           <td>
                             <span style={{ color: '#475467', fontSize: '0.8125rem' }}>
-                              {row.notes || 'Price adjustment'}
+                              {(s.notes || 'Automated stock deduction on quotation acceptance').replace(/\.00\b/g, '')}
                             </span>
                           </td>
                         </tr>
@@ -592,130 +585,7 @@ function ProductPriceHistoryDetail({ product, onBack }) {
               )}
             </div>
           </div>
-        </>
-      ) : (
-        /* Stock Movement Tab */
-        <div className="attio-table-card">
-          <div style={{ padding: '16px 20px', borderBottom: '1px solid #e2e8f0', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <div>
-              <h3 style={{ margin: 0, fontSize: '1rem', fontWeight: 700, color: '#0f172a' }}>Stock Movement & Deduction History</h3>
-              <p style={{ margin: '2px 0 0', fontSize: '0.78rem', color: '#64748b' }}>Tracks how stock was deducted from Quotes, Billing, or added from Stock Imports.</p>
-            </div>
-            <span className="ws-unified-header-badge">{stockHistory.length} events</span>
-          </div>
-
-          <div className="attio-table-wrap">
-            {loadingStock && (
-              <div style={{ display: 'flex', justifyContent: 'center', padding: 50 }}>
-                <Loader2 size={24} style={{ color: '#2563eb', animation: 'spin 1s linear infinite' }} />
-              </div>
-            )}
-            {!loadingStock && stockHistory.length === 0 && (
-              <div style={{ padding: 50, textAlign: 'center', color: '#9ca3af' }}>
-                No stock movement logs recorded yet for this product. Stock deductions will automatically appear here when quotes are accepted or billing is created.
-              </div>
-            )}
-            {!loadingStock && stockHistory.length > 0 && (
-              <table className="attio-table">
-                <thead>
-                  <tr>
-                    <th>DATE & TIME</th>
-                    <th>TYPE</th>
-                    <th>QTY CHANGE</th>
-                    <th>STOCK AFTER</th>
-                    <th>SOURCE</th>
-                    <th>DETAILS / REASON</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {stockHistory.map((s, idx) => {
-                    const isDeducted = s.change_type === 'deducted' || Number.parseFloat(s.qty_change) < 0
-                    const qtyVal = Math.abs(Number.parseFloat(s.qty_change || 0))
-                    const dateStr = formatIndianDateTime(s.created_at)
-
-                    return (
-                      <tr key={s.id || idx}>
-                        <td>
-                          <div style={{ color: '#334155', fontWeight: 600, fontSize: '0.8125rem' }}>
-                            {dateStr}
-                          </div>
-                        </td>
-                        <td>
-                          <span style={{
-                            padding: '3px 8px',
-                            borderRadius: 6,
-                            fontSize: '0.75rem',
-                            fontWeight: 700,
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            background: isDeducted ? '#fee2e2' : '#dcfce7',
-                            color: isDeducted ? '#dc2626' : '#15803d',
-                            border: `1px solid ${isDeducted ? '#fecaca' : '#bbf7d0'}`
-                          }}>
-                            {isDeducted ? 'Stock Deducted' : 'Stock Added'}
-                          </span>
-                        </td>
-                        <td>
-                          <span style={{ fontWeight: 700, color: isDeducted ? '#dc2626' : '#15803d' }}>
-                            {(() => {
-                              const sign = isDeducted ? '- ' : '+ '
-                              const notes = s.notes || ''
-                              let unitLabel = ''
-
-                              if (notes) {
-                                const matchUnit = notes.match(/(?:Deducted|Added|Adjusted|Imported)\s+\d+(?:\.\d+)?\s+([a-z]+)/i)
-                                if (matchUnit?.[1]) {
-                                  const u = matchUnit[1].trim()
-                                  if (['bag', 'bags', 'kg', 'kgs', 'ltr', 'ltrs', 'box', 'boxes', 'pc', 'pcs', 'roll', 'rolls', 'drum', 'drums'].includes(u.toLowerCase())) {
-                                    unitLabel = u
-                                  }
-                                }
-                              }
-
-                              if (!unitLabel) {
-                                const bw = Number.parseFloat(product?.bag_weight || 1)
-                                if (bw > 1) {
-                                  unitLabel = qtyVal === 1 ? 'Bag' : 'Bags'
-                                } else {
-                                  unitLabel = product?.unit || 'pcs'
-                                }
-                              }
-
-                              return `${sign}${qtyVal} ${unitLabel}`
-                            })()}
-                          </span>
-                        </td>
-                        <td>
-                          <span style={{ fontWeight: 600, color: '#0f172a' }}>
-                            {formatStockDisplay(s.stock_after ?? product.stock, product.bag_weight, product.unit, s.loose_kg_after !== undefined && s.loose_kg_after !== null ? s.loose_kg_after : 0)}
-                          </span>
-                        </td>
-                        <td>
-                          <span style={{
-                            background: '#f1f5f9',
-                            color: '#334155',
-                            padding: '2px 8px',
-                            borderRadius: 4,
-                            fontSize: '0.75rem',
-                            fontWeight: 600
-                          }}>
-                            {s.source || 'Quote / Order'}
-                          </span>
-                        </td>
-                        <td>
-                          <span style={{ color: '#475467', fontSize: '0.8125rem' }}>
-                            {(s.notes || 'Automated stock deduction on quotation acceptance').replace(/\.00\b/g, '')}
-                          </span>
-                        </td>
-                      </tr>
-                    )
-                  })}
-                </tbody>
-              </table>
-            )}
-          </div>
-        </div>
-      )
+        )
       })()}
     </div>
   )
@@ -921,11 +791,13 @@ export default function PriceHistory() {
                               <input type="checkbox" className="attio-chk" readOnly />
                             </th>
                             <th>PRODUCT NAME</th>
+                            <th>HSN CODE</th>
                             <th>CATEGORY</th>
                             <th>SELLING PRICE</th>
                             <th>UPDATED PRICE</th>
                             <th>PRICE TREND</th>
                             <th>STOCK</th>
+                            <th>CREATED BY</th>
                           </tr>
                         </thead>
                         <tbody>
@@ -960,6 +832,11 @@ export default function PriceHistory() {
                                       {row.name}
                                     </span>
                                   </button>
+                                </td>
+                                <td>
+                                  <span style={{ color: '#1e293b', fontWeight: 600, fontSize: '0.85rem' }}>
+                                    {row.hsn_code || row.sku || '—'}
+                                  </span>
                                 </td>
                                 <td>
                                   <span style={{
@@ -1034,6 +911,22 @@ export default function PriceHistory() {
                                   <span className={`attio-stock-badge ${getStockBadgeClass(row.stock, row.loose_kg, row.bag_weight)}`}>
                                     {formatStockDisplay(row.stock, row.bag_weight, row.unit, row.loose_kg)}
                                   </span>
+                                </td>
+                                <td>
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, whiteSpace: 'nowrap' }}>
+                                    <span style={{ fontWeight: 600, fontSize: '0.80rem', color: '#1e293b' }}>
+                                      {row.created_by_name || 'Admin'}
+                                    </span>
+                                    {(row.created_by_name || 'Admin').toLowerCase().trim() !== (row.created_by_role || 'Admin').toLowerCase().trim() && (
+                                      <span style={{
+                                        fontSize: '0.70rem',
+                                        fontWeight: 500,
+                                        color: (row.created_by_role || 'Admin').toLowerCase() === 'member' ? '#2563eb' : '#64748b'
+                                      }}>
+                                        ({(row.created_by_role || '').toLowerCase() === 'member' ? 'Member' : 'Admin'})
+                                      </span>
+                                    )}
+                                  </div>
                                 </td>
                               </tr>
                             )

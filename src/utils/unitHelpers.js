@@ -355,3 +355,30 @@ export const getStockQuantityLabel = (unit) => {
   }
   return 'Stock Quantity (Bags)';
 };
+
+const BASE_RATE_UNITS = new Set([
+  'kg', 'kgs', 'kilogram', 'kilograms', 'gm', 'g', 'gram', 'grams',
+  'ltr', 'ltrs', 'l', 'litre', 'litres', 'liter', 'liters', 'ml',
+  'mtr', 'mtrs', 'm', 'meter', 'meters', 'metre', 'metres',
+  'pc', 'pcs', 'piece', 'pieces', 'unit', 'units',
+]);
+
+/** Formats the unit label for a rate line without duplicating pack size onto base units. */
+export const formatRateUnitLabel = (rawUnit, bagWeight = 1, uomShort = 'kg', fallbackPackLabel = 'Bag') => {
+  const bw = Number.parseFloat(bagWeight || 1);
+  const rawStr = String(rawUnit || '').trim();
+  const singular = rawStr.replace(/s$/i, '');
+  const lower = singular.toLowerCase();
+  const shortLower = String(uomShort || '').toLowerCase().replace(/s$/, '');
+
+  if (lower && (lower === shortLower || BASE_RATE_UNITS.has(lower) || BASE_RATE_UNITS.has(rawStr.toLowerCase()))) {
+    return singular || shortLower || 'unit';
+  }
+
+  if (rawStr && (rawStr.includes('(') || (bw > 1 && rawStr.toLowerCase().includes(`${bw}`)))) {
+    return rawStr;
+  }
+
+  const label = singular || fallbackPackLabel;
+  return bw > 1 && uomShort ? `${bw}${uomShort} ${label}` : label;
+};

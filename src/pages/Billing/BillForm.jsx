@@ -5,6 +5,7 @@ import Topbar from '../../components/layout/Topbar'
 import { useAppDispatch, useAppSelector } from '../../redux/hooks'
 import { setActiveNav, selectSidebarOpen, addToast } from '../../redux/slices/uiSlice'
 import { ArrowLeft, Loader2, Plus, Minus, Trash2, Search, UserPlus, X, ChevronDown, ArrowRight, User } from 'lucide-react'
+import WorkflowJourneyHeader from '../../components/ui/WorkflowJourneyHeader'
 import api from '../../api/client'
 import { getBulkUnitDetails, formatStockDisplayFromBase } from '../../utils/unitHelpers'
 import { getRandomInt } from '../../utils/cryptoUtils'
@@ -477,35 +478,35 @@ export default function BillForm() {
     setLineItems(prev => prev.filter((_, i) => i !== index))
   }
 
-const calcMaxStock = (prod, itemUnit) => {
-  if (prod?.stock === undefined || prod?.stock === null) return null
-  const stockBags = Number.parseFloat(prod.stock) || 0
-  const bw = Number.parseFloat(prod.bag_weight) || 1
-  const bulkUnit = getBulkUnitDetails(prod.unit)
-  const unitStr = String(itemUnit || prod.unit || '').toLowerCase()
+  const calcMaxStock = (prod, itemUnit) => {
+    if (prod?.stock === undefined || prod?.stock === null) return null
+    const stockBags = Number.parseFloat(prod.stock) || 0
+    const bw = Number.parseFloat(prod.bag_weight) || 1
+    const bulkUnit = getBulkUnitDetails(prod.unit)
+    const unitStr = String(itemUnit || prod.unit || '').toLowerCase()
 
-  const isBaseUnit = bulkUnit && (
-    unitStr === bulkUnit.short?.toLowerCase() ||
-    unitStr === 'kgs' || unitStr === 'kg' || unitStr === 'ltr' || unitStr === 'mtr'
-  )
+    const isBaseUnit = bulkUnit && (
+      unitStr === bulkUnit.short?.toLowerCase() ||
+      unitStr === 'kgs' || unitStr === 'kg' || unitStr === 'ltr' || unitStr === 'mtr'
+    )
 
-  if (isBaseUnit && bw > 1) {
-    const maxBase = (stockBags * bw) + Number.parseFloat(prod.loose_kg || 0)
-    return {
-      maxStock: maxBase,
-      displayLabel: `${maxBase} ${bulkUnit.short || 'kg'} (${stockBags} ${bulkUnit.name || 'Bags'})`
-    }
-  } else {
-    const maxBags = stockBags + (bw > 1 ? (Number.parseFloat(prod.loose_kg || 0) / bw) : 0)
-    const label = (bulkUnit && bw > 1)
-      ? `${bulkUnit.name || 'Bag'} (${bw}${bulkUnit.short || 'kg'})`
-      : (bulkUnit?.short || prod.unit || 'pcs')
-    return {
-      maxStock: maxBags,
-      displayLabel: `${stockBags} ${label}`
+    if (isBaseUnit && bw > 1) {
+      const maxBase = (stockBags * bw) + Number.parseFloat(prod.loose_kg || 0)
+      return {
+        maxStock: maxBase,
+        displayLabel: `${maxBase} ${bulkUnit.short || 'kg'} (${stockBags} ${bulkUnit.name || 'Bags'})`
+      }
+    } else {
+      const maxBags = stockBags + (bw > 1 ? (Number.parseFloat(prod.loose_kg || 0) / bw) : 0)
+      const label = (bulkUnit && bw > 1)
+        ? `${bulkUnit.name || 'Bag'} (${bw}${bulkUnit.short || 'kg'})`
+        : (bulkUnit?.short || prod.unit || 'pcs')
+      return {
+        maxStock: maxBags,
+        displayLabel: `${stockBags} ${label}`
+      }
     }
   }
-}
 
   const updateLineItem = (index, field, value) => {
     if (field === 'qty') {
@@ -650,74 +651,51 @@ const calcMaxStock = (prod, itemUnit) => {
     Boolean(p.sku?.toLowerCase().includes(productSearch.toLowerCase()))
   )
 
+  const todayFormatted = new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
+  const billCustLabel = form.customer_id === null ? 'Walk-in Customer' : (selectedCustomer?.name || 'Select customer')
+
   return (
     <div className="ws-dash-layout">
       <Sidebar />
       <div className={`ws-dash-content ${sidebarOpen ? 'sidebar-open' : 'sidebar-closed'}`}>
         <Topbar />
         <main className="ws-dash-body">
-          {/* ── Top Bar Header (Quotes & Import Stock Style) ── */}
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 14 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-              <h2 style={{ fontSize: '1.05rem', fontWeight: 700, color: '#0f172a', margin: 0 }}>
-                Create New Billing Invoice
-              </h2>
-              <span className="attio-badge attio-badge-blue" style={{ fontSize: '0.72rem', padding: '2px 8px' }}>
-                Draft
-              </span>
-            </div>
-
-            <button 
-              type="button"
-              className="attio-btn attio-btn-primary" 
-              onClick={() => navigate('/billing')}
-              style={{ display: 'inline-flex', alignItems: 'center', gap: 5, height: 32, fontSize: '0.78rem', padding: '0 12px' }}
-            >
-              <ArrowLeft size={13} /> Back to Billing
-            </button>
-          </div>
-
-          {/* ── Stepper Navigation Bar (Increased box sizes by 2%) ── */}
-          <div className="attio-table-card" style={{ padding: '8px 14px', display: 'flex', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', width: '100%', maxWidth: 700, margin: '0 auto 16px', boxSizing: 'border-box', flexWrap: 'nowrap', gap: 12 }}>
-            <button 
-              type="button"
-              onClick={() => setStep(1)}
-              style={{ 
-                flex: 1, display: 'flex', flexDirection: 'row', alignItems: 'center', gap: 8, padding: '7px 12px', borderRadius: 6, cursor: 'pointer',
-                background: step === 1 ? '#eff6ff' : '#f8fafc', border: `1px solid ${step === 1 ? '#2563eb' : '#e2e8f0'}`,
-                fontFamily: 'inherit', textAlign: 'left'
-              }}
-            >
-              <div style={{ width: 20, height: 20, borderRadius: '50%', background: step === 1 ? '#2563eb' : '#94a3b8', color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, fontSize: '0.72rem', flexShrink: 0 }}>1</div>
-              <div style={{ fontSize: '0.78rem', fontWeight: 600, color: step === 1 ? '#1e40af' : '#475467', whiteSpace: 'nowrap' }}>
-                Step 1: Add Products & Customer
-              </div>
-            </button>
-
-            <ArrowRight size={13} style={{ color: '#cbd5e1', flexShrink: 0 }} />
-
-            <button 
-              type="button"
-              onClick={() => { if (lineItems.length > 0) setStep(2) }}
-              style={{ 
-                flex: 1, display: 'flex', flexDirection: 'row', alignItems: 'center', gap: 8, padding: '7px 12px', borderRadius: 6, cursor: 'pointer',
-                background: step === 2 ? '#eff6ff' : '#f8fafc', border: `1px solid ${step === 2 ? '#2563eb' : '#e2e8f0'}`,
-                fontFamily: 'inherit', textAlign: 'left'
-              }}
-            >
-              <div style={{ width: 20, height: 20, borderRadius: '50%', background: step === 2 ? '#2563eb' : '#94a3b8', color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, fontSize: '0.72rem', flexShrink: 0 }}>2</div>
-              <div style={{ fontSize: '0.78rem', fontWeight: 600, color: step === 2 ? '#1e40af' : '#475467', whiteSpace: 'nowrap' }}>
-                Step 2: Payment, Tax & Finalize
-              </div>
-            </button>
-          </div>
+          <WorkflowJourneyHeader
+            eyebrow="INVOICE · NEW BILL"
+            title={billCustLabel}
+            status="Draft"
+            chips={[
+              { badge: billCustLabel.charAt(0).toUpperCase(), label: billCustLabel },
+              { label: `${lineItems.length} item${lineItems.length === 1 ? '' : 's'}` },
+              { label: `Due ${form.due_date || 'in 7 days'}` },
+              { label: INR(total) }
+            ]}
+            journeyLabel={`Invoice journey · Due ${form.due_date || 'in 7 days'}`}
+            rightDateLabel={`Today · ${todayFormatted}`}
+            activeStep={step}
+            onStepSelect={(nextStep) => {
+              if (nextStep === 1) setStep(1)
+              else if (nextStep === 2 && lineItems.length > 0) setStep(2)
+            }}
+            milestones={[
+              { id: 'cart', stepNumber: 1, label: 'Products & Customer', done: step > 1, current: step === 1 },
+              { id: 'payment', stepNumber: 2, label: 'Payment & Tax', done: false, current: step === 2 },
+              { id: 'generated', label: 'Invoice Generated', done: false, current: false }
+            ]}
+            tabs={[
+              { stepNumber: 1, label: 'Add Products & Customer' },
+              { stepNumber: 2, label: 'Payment, Tax & Finalize' }
+            ]}
+            onBack={() => navigate('/billing')}
+            backLabel="Back to Billing"
+          />
 
           {step === 1 ? (
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 340px', gap: 16, alignItems: 'start' }}>
               {/* ── LEFT COLUMN (Cart) ── */}
               <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-                <div style={{ background: '#fff', border: '1px solid #e5e7eb', borderRadius: '10px', overflow: 'hidden', boxShadow: '0 1px 3px rgba(0,0,0,0.04)' }}>
-                  <div style={{ padding: '12px 16px', borderBottom: '1px solid #f3f4f6', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                <div style={{ background: '#fff', overflow: 'hidden' }}>
+                  <div style={{ padding: '6px 0 10px', borderBottom: '1px solid #f1f5f9', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                     <div>
                       <p style={{ fontWeight: 600, color: '#111827', fontSize: '0.9rem', margin: 0 }}>Current Cart</p>
                       <p style={{ fontSize: '0.73rem', color: '#9ca3af', margin: '1px 0 0' }}>Add items from the product catalog on the right</p>
@@ -733,7 +711,7 @@ const calcMaxStock = (prod, itemUnit) => {
                       No products added yet. Select items from the catalog.
                     </div>
                   ) : (
-                    <div style={{ padding: '0 16px' }}>
+                    <div style={{ padding: '0' }}>
                       <div style={{ display: 'grid', gridTemplateColumns: '1fr 100px 90px 75px 90px 28px', gap: 8, padding: '8px 0', borderBottom: '1px solid #f3f4f6', fontSize: '0.68rem', fontWeight: 600, color: '#6b7280', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
                         <span>Product</span>
                         <span>Qty / Unit</span>
@@ -823,10 +801,10 @@ const calcMaxStock = (prod, itemUnit) => {
               </div>
 
               {/* ── RIGHT COLUMN (Customer & Catalog) ── */}
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-                {/* Customer Selection Card */}
-                <div style={{ background: '#fff', border: '1px solid #e5e7eb', borderRadius: '10px', boxShadow: '0 1px 3px rgba(0,0,0,0.04)' }}>
-                  <div style={{ padding: '10px 14px', borderBottom: '1px solid #f3f4f6', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 14, borderLeft: '1px solid #f1f5f9', paddingLeft: 16 }}>
+                {/* Customer Selection */}
+                <div style={{ background: '#fff' }}>
+                  <div style={{ padding: '6px 0 10px', borderBottom: '1px solid #f1f5f9', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                     <p style={{ fontWeight: 600, color: '#111827', fontSize: '0.875rem', margin: 0 }}>Select Customer</p>
                     <button
                       type="button"
@@ -837,7 +815,7 @@ const calcMaxStock = (prod, itemUnit) => {
                     </button>
                   </div>
 
-                  <div style={{ padding: '12px 14px', display: 'flex', flexDirection: 'column', gap: 10 }}>
+                  <div style={{ padding: '12px 0', display: 'flex', flexDirection: 'column', gap: 10 }}>
                     {loadingCusts ? (
                       <div style={{ display: 'flex', alignItems: 'center', gap: 8, height: 36, color: '#9ca3af', fontSize: '0.8125rem' }}>
                         <Loader2 size={14} className="ws-chat-loader-spin" /> Loading customers...
@@ -1011,10 +989,9 @@ const calcMaxStock = (prod, itemUnit) => {
                 {/* Product Catalog */}
                 <div style={{
                   background: '#ffffff',
-                  border: '1px solid #e2e8f0',
-                  borderRadius: '12px',
+                  borderTop: '1px solid #f1f5f9',
+                  paddingTop: 10,
                   overflow: 'hidden',
-                  boxShadow: '0 2px 10px rgba(0,0,0,0.03)',
                   display: 'flex',
                   flexDirection: 'column',
                   height: 460,
@@ -1022,7 +999,7 @@ const calcMaxStock = (prod, itemUnit) => {
                 }}>
                   {/* Header */}
                   <div style={{
-                    padding: '12px 16px',
+                    padding: '6px 0 10px',
                     borderBottom: '1px solid #f1f5f9',
                     display: 'flex',
                     justifyContent: 'space-between',
@@ -1156,47 +1133,47 @@ const calcMaxStock = (prod, itemUnit) => {
                                 {p.name}
                               </div>
 
-                                <div style={{ fontSize: '0.72rem', color: '#64748b', marginTop: 2 }}>
-                                  {bulkUnit && p.bag_weight > 1 ? (
-                                    <span>
-                                      {bulkUnit.name}: {INR(prices.perPackPrice)} ({p.bag_weight}{bulkUnit.short}) • <span style={{ fontWeight: 600, color: '#334155' }}>{INR(prices.perUnitRate)}/{bulkUnit.short}</span>
-                                    </span>
-                                  ) : (
-                                    <span>
-                                      Price: <span style={{ fontWeight: 600, color: '#334155' }}>{INR(prices.perUnitRate)}/{p.unit || 'pcs'}</span>
-                                    </span>
-                                  )}
-                                </div>
-
-                                <div style={{ marginTop: 3 }}>
-                                  {hasNoStock || isStockDepleted ? (
-                                    <span style={{
-                                      color: '#b91c1c',
-                                      fontWeight: 600,
-                                      background: '#fee2e2',
-                                      padding: '1px 6px',
-                                      borderRadius: 4,
-                                      fontSize: '0.68rem',
-                                      display: 'inline-block'
-                                    }}>
-                                      Out of Stock
-                                    </span>
-                                  ) : (
-                                    <span style={{
-                                      color: '#047857',
-                                      background: '#ecfdf5',
-                                      padding: '1px 6px',
-                                      borderRadius: 4,
-                                      fontSize: '0.68rem',
-                                      fontWeight: 600,
-                                      display: 'inline-block',
-                                      border: '1px solid #d1fae5'
-                                    }}>
-                                      Stock: {formatStockDisplayFromBase(remainingBaseQty, p.bag_weight, p.unit)}
-                                    </span>
-                                  )}
-                                </div>
+                              <div style={{ fontSize: '0.72rem', color: '#64748b', marginTop: 2 }}>
+                                {bulkUnit && p.bag_weight > 1 ? (
+                                  <span>
+                                    {bulkUnit.name}: {INR(prices.perPackPrice)} ({p.bag_weight}{bulkUnit.short}) • <span style={{ fontWeight: 600, color: '#334155' }}>{INR(prices.perUnitRate)}/{bulkUnit.short}</span>
+                                  </span>
+                                ) : (
+                                  <span>
+                                    Price: <span style={{ fontWeight: 600, color: '#334155' }}>{INR(prices.perUnitRate)}/{p.unit || 'pcs'}</span>
+                                  </span>
+                                )}
                               </div>
+
+                              <div style={{ marginTop: 3 }}>
+                                {hasNoStock || isStockDepleted ? (
+                                  <span style={{
+                                    color: '#b91c1c',
+                                    fontWeight: 600,
+                                    background: '#fee2e2',
+                                    padding: '1px 6px',
+                                    borderRadius: 4,
+                                    fontSize: '0.68rem',
+                                    display: 'inline-block'
+                                  }}>
+                                    Out of Stock
+                                  </span>
+                                ) : (
+                                  <span style={{
+                                    color: '#047857',
+                                    background: '#ecfdf5',
+                                    padding: '1px 6px',
+                                    borderRadius: 4,
+                                    fontSize: '0.68rem',
+                                    fontWeight: 600,
+                                    display: 'inline-block',
+                                    border: '1px solid #d1fae5'
+                                  }}>
+                                    Stock: {formatStockDisplayFromBase(remainingBaseQty, p.bag_weight, p.unit)}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
 
                             {/* Action Button / Quantity Controls */}
                             <div style={{ flexShrink: 0 }}>
@@ -1316,14 +1293,14 @@ const calcMaxStock = (prod, itemUnit) => {
             <form onSubmit={handleSubmit} style={{ display: 'grid', gridTemplateColumns: '1fr 270px', gap: 16, alignItems: 'start' }}>
               {/* ── LEFT COLUMN (Checkout Details) ── */}
               <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-                <div style={{ background: '#fff', border: '1px solid #e5e7eb', borderRadius: '10px', overflow: 'hidden', boxShadow: '0 1px 3px rgba(0,0,0,0.04)' }}>
-                  <div style={{ padding: '10px 14px', borderBottom: '1px solid #f3f4f6', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <div style={{ background: '#fff', overflow: 'hidden' }}>
+                  <div style={{ padding: '6px 0 10px', borderBottom: '1px solid #f1f5f9', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                     <p style={{ fontWeight: 600, color: '#111827', fontSize: '0.875rem', margin: 0 }}>Payment & Tax Details</p>
                     <button type="button" onClick={() => setStep(1)} style={{ background: 'none', border: 'none', color: '#6b7280', fontSize: '0.78rem', fontWeight: 500, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 4 }}>
                       <ArrowLeft size={13} /> Back to Cart
                     </button>
                   </div>
-                  <div style={{ padding: '14px 16px', display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+                  <div style={{ padding: '14px 0', display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
 
                     {/* Status toggle */}
                     <div>
@@ -1390,13 +1367,13 @@ const calcMaxStock = (prod, itemUnit) => {
               </div>
 
               {/* ── RIGHT COLUMN (Cart Summary & Checkout) ── */}
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-                <div style={{ background: '#fff', border: '1px solid #e5e7eb', borderRadius: '10px', overflow: 'hidden', boxShadow: '0 1px 3px rgba(0,0,0,0.04)' }}>
-                  <div style={{ padding: '10px 14px', borderBottom: '1px solid #f3f4f6' }}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 14, borderLeft: '1px solid #f1f5f9', paddingLeft: 16 }}>
+                <div style={{ background: '#fff', overflow: 'hidden' }}>
+                  <div style={{ padding: '6px 0 10px', borderBottom: '1px solid #f1f5f9' }}>
                     <p style={{ fontWeight: 600, color: '#111827', fontSize: '0.875rem', margin: 0 }}>Invoice Summary</p>
                   </div>
 
-                  <div style={{ padding: '10px 14px', borderBottom: '1px solid #f3f4f6' }}>
+                  <div style={{ padding: '10px 0', borderBottom: '1px solid #f3f4f6' }}>
                     <p style={{ fontSize: '0.68rem', color: '#6b7280', textTransform: 'uppercase', letterSpacing: '0.04em', fontWeight: 600, margin: '0 0 4px' }}>Customer</p>
                     <p style={{ fontSize: '0.8125rem', fontWeight: 600, color: '#111827', margin: 0 }}>{selectedCustomer?.name}</p>
                     {selectedCustomer?.phone && <p style={{ fontSize: '0.72rem', color: '#4b5563', margin: '2px 0 0' }}>{selectedCustomer.phone}</p>}

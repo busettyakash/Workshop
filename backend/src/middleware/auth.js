@@ -1,3 +1,4 @@
+import crypto from 'node:crypto'
 import insforge from '../lib/insforge.js'
 import jwt from 'jsonwebtoken'
 import { query, dbLocalStorage } from '../lib/db.js'
@@ -46,17 +47,42 @@ function resolveLocalJwt(token) {
   return null
 }
 
+const inFlightTokenLookups = new Map()
+
 /**
- * Verify token against InsForge auth service.
+ * Verify token against InsForge auth service (cached briefly in memory by token digest).
  * Returns { user } on success or throws on failure.
  */
 async function resolveInsForgeToken(token) {
-  const { data, error } = await insforge.auth.getUser(token)
+  const tokenHash = crypto.createHash('sha256').update(token).digest('hex')
+  const cacheKey = `insforge_token:${tokenHash}`
+  const cachedUser = getMemoryCache(cacheKey)
+  if (cachedUser) {
+    return { ...cachedUser }
+  }
+
+  let pending = inFlightTokenLookups.get(tokenHash)
+  if (!pending) {
+    pending = insforge.auth.getUser(token).finally(() => {
+      inFlightTokenLookups.delete(tokenHash)
+    })
+    inFlightTokenLookups.set(tokenHash, pending)
+  }
+
+  const { data, error } = await pending
   if (error || !data?.user) {
     console.error('[Auth Middleware] Invalid token:', error)
     throw Object.assign(new Error('Unauthorized'), { statusCode: 401 })
   }
-  return data.user
+
+  let ttlSeconds = 60
+  const decodedPayload = jwt.decode(token)
+  if (decodedPayload?.exp) {
+    const remaining = Math.floor(decodedPayload.exp - Date.now() / 1000)
+    if (remaining > 0) ttlSeconds = Math.min(60, remaining)
+  }
+  setMemoryCache(cacheKey, data.user, ttlSeconds)
+  return { ...data.user }
 }
 
 /**
@@ -71,7 +97,7 @@ async function mapLocalUserId(user) {
 
   try {
     const cacheKey = `user_id_map:${user.email.toLowerCase()}`
-    let localUserId = await getCached(redis, cacheKey, 100)
+    let localUserId = getMemoryCache(cacheKey) || await getCached(redis, cacheKey, 100)
 
     if (!localUserId) {
       const profileRes = await query(
@@ -80,8 +106,11 @@ async function mapLocalUserId(user) {
       )
       if (profileRes.rows.length > 0 && profileRes.rows[0].user_id) {
         localUserId = profileRes.rows[0].user_id
+        setMemoryCache(cacheKey, localUserId, 300)
         void setCached(redis, cacheKey, localUserId, 3600)
       }
+    } else {
+      setMemoryCache(cacheKey, localUserId, 300)
     }
 
     if (localUserId) user.id = localUserId
@@ -158,9 +187,10 @@ async function resolveWorkspaceMembership(req, res, requestedWorkspaceId, user) 
   const cacheKey = `ws_membership:${requestedWorkspaceId}:${user.email.toLowerCase()}`
 
   try {
-    const cached = await getCached(redis, cacheKey, 100)
+    const cached = getMemoryCache(cacheKey) || await getCached(redis, cacheKey, 100)
     if (cached) {
       if (cached.granted) {
+        setMemoryCache(cacheKey, cached, 60)
         req.workspaceId       = cached.resolvedOwnerId
         req.memberRole        = cached.role || 'Member'
         req.memberPermissions = cached.permissions || {}
@@ -187,12 +217,14 @@ async function resolveWorkspaceMembership(req, res, requestedWorkspaceId, user) 
       req.workspaceId       = resolvedOwnerId
       req.memberRole        = rows[0].role || 'Member'
       req.memberPermissions = rows[0].permissions || {}
-      void setCached(redis, cacheKey, {
+      const membershipPayload = {
         granted: true,
         resolvedOwnerId,
         role: rows[0].role || 'Member',
         permissions: rows[0].permissions || {}
-      }, 120)
+      }
+      setMemoryCache(cacheKey, membershipPayload, 60)
+      void setCached(redis, cacheKey, membershipPayload, 120)
       return { granted: true, resolvedOwnerId }
     }
 

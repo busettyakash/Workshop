@@ -845,4 +845,691 @@ router.get('/category-breakdown', async (req, res) => {
   }
 })
 
+function getRateTone(val, highThreshold, midThreshold) {
+  if (val >= highThreshold) return 'green'
+  if (val >= midThreshold) return 'amber'
+  return 'red'
+}
+
+function applyTableDateFilter(timeConfig, params, colExpr) {
+  if (timeConfig.isCustom && timeConfig.startDateStr && timeConfig.endDateStr) {
+    params.push(timeConfig.startDateStr, timeConfig.endDateStr)
+    return `AND (${colExpr} AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date BETWEEN $${params.length - 1}::date AND $${params.length}::date`
+  }
+  const baseCond = timeConfig.dateCondition || ''
+  return baseCond.replaceAll('b.created_at', colExpr)
+}
+
+function formatPeriodBucketKey(row, groupBy, buckets) {
+  if (groupBy === 'day') {
+    const rowDate = row.date_str
+    const matched = buckets.find(b =>
+      (b.type === 'day' && b.dateStr === rowDate) ||
+      (b.type === 'range' && rowDate >= b.startDateStr && rowDate <= b.endDateStr)
+    )
+    return matched?.key || null
+  }
+  const m = Number.parseInt(row.month_num, 10)
+  const y = Number.parseInt(row.year_num, 10)
+  return `${y}-${m}`
+}
+
+async function buildBillingOverview(userId, timeConfig) {
+  const params = [userId]
+  const dateCond = applyTableDateFilter(timeConfig, params, 'b.created_at')
+  const { buckets, groupBy } = timeConfig
+  const periodSelect = groupBy === 'day'
+    ? `(b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date::text AS date_str`
+    : `EXTRACT(MONTH FROM (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')) AS month_num,
+       EXTRACT(YEAR FROM (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')) AS year_num`
+
+  const [billsRes, monthlyRes, spreadRes, quotesOpenRes] = await Promise.all([
+    query(
+      `SELECT b.id, b.bill_number, b.order_number, b.amount, COALESCE(b.discount, 0) AS discount,
+              COALESCE(b.status, 'unpaid') AS status, b.due_date, b.paid_at, b.created_at,
+              COALESCE(NULLIF(TRIM(c.name), ''), 'Walk-in Customer') AS customer_name,
+              COALESCE(c.company, c.company_name, '') AS customer_company,
+              COALESCE(bi_agg.subtotal, b.amount) AS net_amount,
+              COALESCE(bi_agg.primary_category, 'General') AS primary_category
+       FROM bills b
+       LEFT JOIN people c ON b.customer_id = c.id
+       LEFT JOIN (
+         SELECT bi.bill_id,
+                SUM(bi.quantity * bi.price) AS subtotal,
+                MAX(NULLIF(TRIM(p.category), '')) AS primary_category
+         FROM bill_items bi
+         LEFT JOIN products p ON bi.product_id = p.id
+         GROUP BY bi.bill_id
+       ) bi_agg ON bi_agg.bill_id = b.id
+       WHERE (b.user_id::text = $1::text OR b.user_id = 'default-user' OR $1 = 'default-user')
+         ${dateCond}
+       ORDER BY
+         CASE WHEN LOWER(COALESCE(b.status, 'unpaid')) <> 'paid' THEN 0 ELSE 1 END ASC,
+         b.created_at DESC
+       LIMIT 300`,
+      params
+    ),
+    query(
+      `SELECT ${periodSelect},
+              COALESCE(SUM(CASE WHEN LOWER(b.status) = 'paid' THEN b.amount ELSE 0 END), 0) AS paid_amount,
+              COALESCE(SUM(CASE WHEN LOWER(COALESCE(b.status, 'unpaid')) <> 'paid' THEN b.amount ELSE 0 END), 0) AS unpaid_amount
+       FROM bills b
+       WHERE (b.user_id::text = $1::text OR b.user_id = 'default-user' OR $1 = 'default-user')
+         ${dateCond}
+       GROUP BY 1${groupBy === 'day' ? '' : ', 2'}`,
+      params
+    ),
+    query(
+      `SELECT COALESCE(NULLIF(TRIM(c.name), ''), 'Walk-in Customer') AS account_name,
+              COALESCE(SUM(b.amount), 0) AS total_billed,
+              COALESCE(SUM(CASE WHEN LOWER(b.status) = 'paid' THEN b.amount ELSE 0 END), 0) AS paid_amount,
+              BOOL_OR(LOWER(COALESCE(b.status, 'unpaid')) <> 'paid') AS has_unpaid
+       FROM bills b
+       LEFT JOIN people c ON b.customer_id = c.id
+       WHERE (b.user_id::text = $1::text OR b.user_id = 'default-user' OR $1 = 'default-user')
+         ${dateCond}
+       GROUP BY 1`,
+      params
+    ),
+    query(
+      `SELECT COUNT(*) AS open_quotes
+       FROM quotes q
+       WHERE (q.user_id::text = $1::text OR q.user_id = 'default-user' OR $1 = 'default-user')
+         AND LOWER(COALESCE(q.status, 'draft')) NOT IN ('accepted', 'declined', 'rejected')`,
+      [userId]
+    ).catch(() => ({ rows: [{ open_quotes: 0 }] }))
+  ])
+
+  const bills = billsRes.rows || []
+  let grossRevenue = 0
+  let netRevenue = 0
+  let paidAmount = 0
+  let unpaidAmount = 0
+  let totalDiscount = 0
+  let paidCount = 0
+  let unpaidCount = 0
+  const customerSet = new Set()
+
+  const rows = bills.map(b => {
+    const amt = Number.parseFloat(b.amount) || 0
+    const netAmt = Number.parseFloat(b.net_amount) || amt
+    const disc = Number.parseFloat(b.discount) || 0
+    const isPaid = String(b.status || '').toLowerCase() === 'paid'
+    const dueStr = b.due_date ? new Date(b.due_date).toISOString().slice(0, 10) : null
+
+    grossRevenue += amt
+    netRevenue += netAmt
+    totalDiscount += disc
+    customerSet.add(b.customer_name)
+
+    let derivedStatus = 'Unpaid'
+    if (isPaid) {
+      derivedStatus = 'Paid'
+      paidAmount += amt
+      paidCount += 1
+    } else {
+      unpaidAmount += amt
+      unpaidCount += 1
+    }
+
+    return {
+      id: b.id,
+      ref: b.bill_number || `INV-${b.id}`,
+      secondary: b.primary_category || 'General',
+      account: b.customer_name,
+      primaryValue: Math.round(amt),
+      secondaryValue: isPaid ? 0 : Math.round(amt),
+      status: derivedStatus,
+      extraMetric: Math.round(disc),
+      dateLabel: dueStr || (b.created_at ? new Date(b.created_at).toISOString().slice(0, 10) : '—')
+    }
+  })
+
+  const bucketMap = {}
+  buckets.forEach(b => {
+    bucketMap[b.key] = { label: b.label, barA: 0, barB: 0, barC: 0, pct: 0 }
+  })
+  monthlyRes.rows.forEach(r => {
+    const key = formatPeriodBucketKey(r, groupBy, buckets)
+    if (key && bucketMap[key]) {
+      bucketMap[key].barA += Math.round(Number.parseFloat(r.paid_amount) || 0)
+      bucketMap[key].barB += Math.round(Number.parseFloat(r.unpaid_amount) || 0)
+    }
+  })
+  const monthlySeries = buckets.map(b => {
+    const entry = bucketMap[b.key]
+    const total = entry.barA + entry.barB
+    entry.pct = total > 0 ? Math.round((entry.barA / total) * 100) : 0
+    return entry
+  })
+
+  const spreadBuckets = [
+    { label: '< 50%', count: 0, tone: 'amber' },
+    { label: '50–80%', count: 0, tone: 'amber' },
+    { label: '80–99%', count: 0, tone: 'green' },
+    { label: '100% Paid', count: 0, tone: 'green' },
+    { label: 'Has Unpaid', count: 0, tone: 'red' }
+  ]
+  spreadRes.rows.forEach(r => {
+    const tot = Number.parseFloat(r.total_billed) || 0
+    const paid = Number.parseFloat(r.paid_amount) || 0
+    const pct = tot > 0 ? (paid / tot) * 100 : 100
+    if (r.has_unpaid) spreadBuckets[4].count += 1
+    else if (pct < 50) spreadBuckets[0].count += 1
+    else if (pct < 80) spreadBuckets[1].count += 1
+    else if (pct < 100) spreadBuckets[2].count += 1
+    else spreadBuckets[3].count += 1
+  })
+
+  const totalBills = bills.length
+  const gstAmount = Math.max(0, grossRevenue - netRevenue)
+  const collectionRate = grossRevenue > 0 ? Number(((paidAmount / grossRevenue) * 100).toFixed(1)) : 0
+  const periodDivisor = Math.max(buckets.length, 1)
+
+  return {
+    summary: {
+      card1: {
+        title: 'Billed value',
+        leftLabel: 'Gross (with GST)',
+        leftValue: Math.round(grossRevenue),
+        leftSub: `${totalBills} total bills`,
+        rightLabel: 'Net (without GST)',
+        rightValue: Math.round(netRevenue),
+        rightSub: 'Before tax & charges',
+        footerText: `${customerSet.size} active customer account${customerSet.size === 1 ? '' : 's'}`
+      },
+      card2: {
+        title: 'Collected revenue',
+        value: Math.round(paidAmount),
+        sub: `${paidCount} paid bills · ${customerSet.size} accounts`,
+        metrics: [
+          { label: 'Paid', value: Math.round(paidAmount), format: 'currency', tone: 'neutral' },
+          { label: 'Unpaid', value: Math.round(unpaidAmount), format: 'currency', tone: unpaidAmount > 0 ? 'red' : 'neutral' },
+          { label: 'Discounts', value: Math.round(totalDiscount), format: 'currency', tone: 'neutral' },
+          { label: 'GST Tax', value: Math.round(gstAmount), format: 'currency', tone: 'neutral' }
+        ]
+      },
+      card3: {
+        title: 'Billing health',
+        value: totalBills,
+        sub: 'Invoices by payment status',
+        metrics: [
+          { label: 'Paid', value: paidCount, format: 'number', tone: 'green' },
+          { label: 'Unpaid', value: unpaidCount, format: 'number', tone: unpaidCount > 0 ? 'red' : 'neutral' },
+          { label: 'Avg bill', value: totalBills > 0 ? Math.round(grossRevenue / totalBills) : 0, format: 'currency', tone: 'neutral' },
+          { label: 'Open quotes', value: Number.parseInt(quotesOpenRes.rows[0]?.open_quotes, 10) || 0, format: 'number', tone: 'neutral' }
+        ]
+      },
+      card4: {
+        title: 'Collection rate',
+        pct: collectionRate,
+        sub: 'Paid share of total billed amount',
+        tone: getRateTone(collectionRate, 80, 50),
+        leftLabel: 'Avg / period',
+        leftValue: Math.round(grossRevenue / periodDivisor),
+        rightLabel: 'Healthy range',
+        rightValue: '80–100%'
+      }
+    },
+    monthlyChart: {
+      title: 'Billed vs collected by period',
+      subtitle: 'Paid next to unpaid · collection % on top',
+      legend: [
+        { key: 'barA', label: 'Paid', color: '#8baac9' },
+        { key: 'barB', label: 'Unpaid', color: '#fc5c5c' }
+      ],
+      data: monthlySeries
+    },
+    spreadChart: {
+      title: 'Collection spread',
+      subtitle: 'Accounts per collection tier',
+      legend: [
+        { label: 'Under-collected (<80%)', color: '#f5b82e' },
+        { label: 'Healthy (80–100%)', color: '#89dd8d' },
+        { label: 'Has unpaid', color: '#fb5656' }
+      ],
+      data: spreadBuckets
+    },
+    table: {
+      title: 'Bills needing action',
+      subtitle: `Unpaid first, then paid · ${rows.length} invoices`,
+      tabs: [
+        { key: 'All', label: 'All', count: rows.length },
+        { key: 'Unpaid', label: 'Unpaid', count: unpaidCount },
+        { key: 'Paid', label: 'Paid', count: paidCount }
+      ],
+      columns: ['Bill', 'Category', 'Customer', 'Billed', 'Unpaid', 'Status', 'Discount', 'Date / Due'],
+      rows
+    }
+  }
+}
+
+async function buildInventoryOverview(userId) {
+  const { rows: prods } = await query(
+    `SELECT id, name, COALESCE(NULLIF(TRIM(sku), ''), NULLIF(TRIM(hsn_code), ''), '—') AS sku_ref,
+            COALESCE(NULLIF(TRIM(category), ''), 'Uncategorized') AS category,
+            COALESCE(price, 0) AS price, COALESCE(stock, 0) AS stock,
+            COALESCE(loose_kg, 0) AS loose_kg, COALESCE(NULLIF(TRIM(unit), ''), 'pcs') AS unit,
+            COALESCE(status, 'active') AS prod_status, updated_at
+     FROM products
+     WHERE (user_id::text = $1::text OR user_id = 'default-user' OR $1 = 'default-user')
+     ORDER BY stock ASC, updated_at DESC
+     LIMIT 400`,
+    [userId]
+  )
+
+  let totalValue = 0
+  let totalStock = 0
+  let healthyCount = 0
+  let lowCount = 0
+  let outCount = 0
+  const catMap = {}
+  const spreadBuckets = [
+    { label: 'Out (0)', count: 0, tone: 'red' },
+    { label: 'Critical (1–4)', count: 0, tone: 'red' },
+    { label: 'Low (5–15)', count: 0, tone: 'amber' },
+    { label: 'Healthy (16–50)', count: 0, tone: 'green' },
+    { label: 'High (50+)', count: 0, tone: 'green' }
+  ]
+
+  const rows = prods.map(p => {
+    const stock = Number.parseFloat(p.stock) || 0
+    const price = Number.parseFloat(p.price) || 0
+    const val = Math.round(stock * price)
+    totalValue += val
+    totalStock += stock
+
+    if (!catMap[p.category]) catMap[p.category] = { label: p.category, barA: 0, barB: 0, barC: 0, total: 0 }
+    catMap[p.category].total += 1
+
+    let statusLabel = 'Healthy'
+    if (stock <= 0) {
+      statusLabel = 'Out of Stock'
+      outCount += 1
+      spreadBuckets[0].count += 1
+      catMap[p.category].barC += val
+    } else if (stock < 5) {
+      statusLabel = 'Low Stock'
+      lowCount += 1
+      spreadBuckets[1].count += 1
+      catMap[p.category].barB += val
+    } else if (stock <= 15) {
+      statusLabel = 'Low Stock'
+      lowCount += 1
+      spreadBuckets[2].count += 1
+      catMap[p.category].barB += val
+    } else if (stock <= 50) {
+      healthyCount += 1
+      spreadBuckets[3].count += 1
+      catMap[p.category].barA += val
+    } else {
+      healthyCount += 1
+      spreadBuckets[4].count += 1
+      catMap[p.category].barA += val
+    }
+
+    return {
+      id: p.id,
+      ref: p.name,
+      secondary: p.category,
+      account: p.sku_ref,
+      primaryValue: val,
+      secondaryValue: Math.round(price),
+      status: statusLabel,
+      qtyLabel: `${stock} ${p.unit}`,
+      extraMetric: Number.parseFloat(p.loose_kg) || 0,
+      dateLabel: p.updated_at ? new Date(p.updated_at).toISOString().slice(0, 10) : '—'
+    }
+  })
+
+  const totalProducts = prods.length
+  const availablePct = totalProducts > 0 ? Number((((totalProducts - outCount) / totalProducts) * 100).toFixed(1)) : 0
+  const categorySeries = Object.values(catMap)
+    .sort((a, b) => (b.barA + b.barB + b.barC) - (a.barA + a.barB + a.barC))
+    .slice(0, 8)
+    .map(c => {
+      const sum = c.barA + c.barB + c.barC
+      return {
+        label: c.label,
+        barA: c.barA,
+        barB: c.barB,
+        barC: c.barC,
+        pct: sum > 0 ? Math.round((c.barA / sum) * 100) : 0
+      }
+    })
+
+  return {
+    summary: {
+      card1: {
+        title: 'Inventory valuation',
+        leftLabel: 'Total stock value',
+        leftValue: Math.round(totalValue),
+        leftSub: `${totalProducts} catalog SKUs`,
+        rightLabel: 'Avg SKU value',
+        rightValue: totalProducts > 0 ? Math.round(totalValue / totalProducts) : 0,
+        rightSub: 'Per product average',
+        footerText: `${Object.keys(catMap).length} product categories tracked`
+      },
+      card2: {
+        title: 'Stock units',
+        value: Math.round(totalStock),
+        sub: `${totalProducts - outCount} in-stock SKUs · ${Object.keys(catMap).length} categories`,
+        metrics: [
+          { label: 'In stock', value: totalProducts - outCount, format: 'number', tone: 'green' },
+          { label: 'Low stock', value: lowCount, format: 'number', tone: lowCount > 0 ? 'amber' : 'neutral' },
+          { label: 'Out of stock', value: outCount, format: 'number', tone: outCount > 0 ? 'red' : 'neutral' },
+          { label: 'Categories', value: Object.keys(catMap).length, format: 'number', tone: 'neutral' }
+        ]
+      },
+      card3: {
+        title: 'Catalog health',
+        value: totalProducts,
+        sub: 'Products by stock threshold',
+        metrics: [
+          { label: 'Healthy (16+)', value: healthyCount, format: 'number', tone: 'green' },
+          { label: 'Low (1–15)', value: lowCount, format: 'number', tone: 'amber' },
+          { label: 'Out (0)', value: outCount, format: 'number', tone: 'red' },
+          { label: 'Avg units', value: totalProducts > 0 ? Math.round(totalStock / totalProducts) : 0, format: 'number', tone: 'neutral' }
+        ]
+      },
+      card4: {
+        title: 'Availability rate',
+        pct: availablePct,
+        sub: 'In-stock share of active catalog',
+        tone: getRateTone(availablePct, 85, 60),
+        leftLabel: 'Avg value / cat',
+        leftValue: Object.keys(catMap).length > 0 ? Math.round(totalValue / Object.keys(catMap).length) : 0,
+        rightLabel: 'Healthy range',
+        rightValue: '85–100%'
+      }
+    },
+    monthlyChart: {
+      title: 'Stock value by category',
+      subtitle: 'Healthy stock value next to low & critical stock · healthy % on top',
+      legend: [
+        { key: 'barA', label: 'Healthy value', color: '#8baac9' },
+        { key: 'barB', label: 'Low stock value', color: '#9de3a0' },
+        { key: 'barC', label: 'Critical (<5) value', color: '#fc5c5c' }
+      ],
+      data: categorySeries
+    },
+    spreadChart: {
+      title: 'Stock level spread',
+      subtitle: 'Products per quantity range',
+      legend: [
+        { label: 'Low (5–15)', color: '#f5b82e' },
+        { label: 'Healthy (16+)', color: '#89dd8d' },
+        { label: 'Out / Critical (<5)', color: '#fb5656' }
+      ],
+      data: spreadBuckets
+    },
+    table: {
+      title: 'Products needing restock',
+      subtitle: `Out-of-stock first, then low stock · ${rows.length} items`,
+      tabs: [
+        { key: 'All', label: 'All', count: rows.length },
+        { key: 'Out of Stock', label: 'Out of Stock', count: outCount },
+        { key: 'Low Stock', label: 'Low Stock', count: lowCount },
+        { key: 'Healthy', label: 'Healthy', count: healthyCount }
+      ],
+      columns: ['Product', 'Category', 'SKU / HSN', 'Stock Value', 'Unit Price', 'Status', 'On Hand', 'Loose (kg)', 'Updated'],
+      rows
+    }
+  }
+}
+
+async function buildQuotesOverview(userId, timeConfig) {
+  const params = [userId]
+  const dateCond = applyTableDateFilter(timeConfig, params, 'q.created_at')
+  const { buckets, groupBy } = timeConfig
+  const periodSelect = groupBy === 'day'
+    ? `(q.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date::text AS date_str`
+    : `EXTRACT(MONTH FROM (q.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')) AS month_num,
+       EXTRACT(YEAR FROM (q.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')) AS year_num`
+
+  const [quotesRes, monthlyRes] = await Promise.all([
+    query(
+      `SELECT q.id, q.quote_number, q.order_number, q.customer_name, q.customer_company,
+              COALESCE(q.total_amount, 0) AS total_amount, COALESCE(q.tax_amount, 0) AS tax_amount,
+              COALESCE(q.status, 'Draft') AS status, q.issue_date, q.valid_until, q.line_items, q.created_at
+       FROM quotes q
+       WHERE (q.user_id::text = $1::text OR q.user_id = 'default-user' OR $1 = 'default-user')
+         ${dateCond}
+       ORDER BY
+         CASE
+           WHEN LOWER(COALESCE(q.status, 'draft')) IN ('sent', 'draft', 'pending') THEN 0
+           WHEN LOWER(COALESCE(q.status, '')) IN ('declined', 'rejected') THEN 1
+           ELSE 2
+         END ASC,
+         q.created_at DESC
+       LIMIT 300`,
+      params
+    ),
+    query(
+      `SELECT ${periodSelect},
+              COALESCE(SUM(CASE WHEN LOWER(q.status) = 'accepted' THEN q.total_amount ELSE 0 END), 0) AS accepted_amt,
+              COALESCE(SUM(CASE WHEN LOWER(COALESCE(q.status, 'draft')) NOT IN ('accepted', 'declined', 'rejected') THEN q.total_amount ELSE 0 END), 0) AS pending_amt,
+              COALESCE(SUM(CASE WHEN LOWER(COALESCE(q.status, '')) IN ('declined', 'rejected') THEN q.total_amount ELSE 0 END), 0) AS declined_amt
+       FROM quotes q
+       WHERE (q.user_id::text = $1::text OR q.user_id = 'default-user' OR $1 = 'default-user')
+         ${dateCond}
+       GROUP BY 1${groupBy === 'day' ? '' : ', 2'}`,
+      params
+    )
+  ])
+
+  const quotes = quotesRes.rows || []
+  let totalQuoted = 0
+  let acceptedAmt = 0
+  let pendingAmt = 0
+  let declinedAmt = 0
+  let totalTax = 0
+  let acceptedCount = 0
+  let pendingCount = 0
+  let declinedCount = 0
+  const custSet = new Set()
+  const spreadBuckets = [
+    { label: '< ₹5K', count: 0, tone: 'amber' },
+    { label: '₹5K–₹25K', count: 0, tone: 'amber' },
+    { label: '₹25K–₹1L', count: 0, tone: 'green' },
+    { label: '₹1L+', count: 0, tone: 'green' },
+    { label: 'Declined', count: 0, tone: 'red' }
+  ]
+
+  const rows = quotes.map(q => {
+    const amt = Number.parseFloat(q.total_amount) || 0
+    const tax = Number.parseFloat(q.tax_amount) || 0
+    const st = String(q.status || 'Draft').toLowerCase()
+    totalQuoted += amt
+    totalTax += tax
+    custSet.add(q.customer_name || 'Customer')
+
+    let normalizedStatus = 'Pending'
+    if (st === 'accepted') {
+      normalizedStatus = 'Accepted'
+      acceptedAmt += amt
+      acceptedCount += 1
+    } else if (st === 'declined' || st === 'rejected') {
+      normalizedStatus = 'Declined'
+      declinedAmt += amt
+      declinedCount += 1
+      spreadBuckets[4].count += 1
+    } else {
+      pendingAmt += amt
+      pendingCount += 1
+    }
+
+    if (normalizedStatus !== 'Declined') {
+      if (amt < 5000) spreadBuckets[0].count += 1
+      else if (amt < 25000) spreadBuckets[1].count += 1
+      else if (amt < 100000) spreadBuckets[2].count += 1
+      else spreadBuckets[3].count += 1
+    }
+
+    return {
+      id: q.id,
+      ref: q.quote_number || `QT-${q.id}`,
+      secondary: q.order_number || 'Quotation',
+      account: q.customer_company || q.customer_name || 'Customer',
+      primaryValue: Math.round(amt),
+      secondaryValue: Math.round(tax),
+      status: normalizedStatus,
+      extraMetric: Math.round(amt - tax),
+      dateLabel: q.valid_until ? new Date(q.valid_until).toISOString().slice(0, 10) : '—'
+    }
+  })
+
+  const bucketMap = {}
+  buckets.forEach(b => {
+    bucketMap[b.key] = { label: b.label, barA: 0, barB: 0, barC: 0, pct: 0 }
+  })
+  monthlyRes.rows.forEach(r => {
+    const key = formatPeriodBucketKey(r, groupBy, buckets)
+    if (key && bucketMap[key]) {
+      bucketMap[key].barA += Math.round(Number.parseFloat(r.accepted_amt) || 0)
+      bucketMap[key].barB += Math.round(Number.parseFloat(r.pending_amt) || 0)
+      bucketMap[key].barC += Math.round(Number.parseFloat(r.declined_amt) || 0)
+    }
+  })
+  const monthlySeries = buckets.map(b => {
+    const entry = bucketMap[b.key]
+    const tot = entry.barA + entry.barB + entry.barC
+    entry.pct = tot > 0 ? Math.round((entry.barA / tot) * 100) : 0
+    return entry
+  })
+
+  const totalQuotes = quotes.length
+  const winRate = totalQuotes > 0 ? Number(((acceptedCount / totalQuotes) * 100).toFixed(1)) : 0
+  const periodDivisor = Math.max(buckets.length, 1)
+
+  return {
+    summary: {
+      card1: {
+        title: 'Quote pipeline',
+        leftLabel: 'Total quoted',
+        leftValue: Math.round(totalQuoted),
+        leftSub: `${totalQuotes} quotes issued`,
+        rightLabel: 'Converted orders',
+        rightValue: Math.round(acceptedAmt),
+        rightSub: `${acceptedCount} accepted`,
+        footerText: `${custSet.size} customer account${custSet.size === 1 ? '' : 's'} quoted`
+      },
+      card2: {
+        title: 'Accepted value',
+        value: Math.round(acceptedAmt),
+        sub: `${acceptedCount} won quotes · ${custSet.size} accounts`,
+        metrics: [
+          { label: 'Accepted', value: Math.round(acceptedAmt), format: 'currency', tone: 'green' },
+          { label: 'Pending', value: Math.round(pendingAmt), format: 'currency', tone: 'amber' },
+          { label: 'Declined', value: Math.round(declinedAmt), format: 'currency', tone: declinedAmt > 0 ? 'red' : 'neutral' },
+          { label: 'GST Tax', value: Math.round(totalTax), format: 'currency', tone: 'neutral' }
+        ]
+      },
+      card3: {
+        title: 'Pipeline health',
+        value: totalQuotes,
+        sub: 'Quotes by response state',
+        metrics: [
+          { label: 'Accepted', value: acceptedCount, format: 'number', tone: 'green' },
+          { label: 'Pending', value: pendingCount, format: 'number', tone: 'amber' },
+          { label: 'Declined', value: declinedCount, format: 'number', tone: 'red' },
+          { label: 'Avg quote', value: totalQuotes > 0 ? Math.round(totalQuoted / totalQuotes) : 0, format: 'currency', tone: 'neutral' }
+        ]
+      },
+      card4: {
+        title: 'Win rate',
+        pct: winRate,
+        sub: 'Accepted share of total quotes',
+        tone: getRateTone(winRate, 40, 20),
+        leftLabel: 'Avg / period',
+        leftValue: Math.round(totalQuoted / periodDivisor),
+        rightLabel: 'Target range',
+        rightValue: '40–100%'
+      }
+    },
+    monthlyChart: {
+      title: 'Quoted vs accepted by period',
+      subtitle: 'Accepted next to pending · declined · win % on top',
+      legend: [
+        { key: 'barA', label: 'Accepted', color: '#8baac9' },
+        { key: 'barB', label: 'Pending', color: '#9de3a0' },
+        { key: 'barC', label: 'Declined', color: '#fc5c5c' }
+      ],
+      data: monthlySeries
+    },
+    spreadChart: {
+      title: 'Quote size spread',
+      subtitle: 'Quotes per ticket size',
+      legend: [
+        { label: 'Small (< ₹25K)', color: '#f5b82e' },
+        { label: 'High value (₹25K+)', color: '#89dd8d' },
+        { label: 'Declined', color: '#fb5656' }
+      ],
+      data: spreadBuckets
+    },
+    table: {
+      title: 'Quotes needing follow-up',
+      subtitle: `Pending first, then declined · ${rows.length} quotes`,
+      tabs: [
+        { key: 'All', label: 'All', count: rows.length },
+        { key: 'Pending', label: 'Pending', count: pendingCount },
+        { key: 'Accepted', label: 'Accepted', count: acceptedCount },
+        { key: 'Declined', label: 'Declined', count: declinedCount }
+      ],
+      columns: ['Quote', 'Order Ref', 'Customer', 'Total', 'Tax', 'Status', 'Subtotal', 'Valid Until'],
+      rows
+    }
+  }
+}
+
+/* GET /api/reports/overview — Unified CPQ-style executive reports payload */
+router.get('/overview', async (req, res) => {
+  const userId = req.workspaceId
+  const {
+    tab = 'billing',
+    dayFilter = 'Last 6 months',
+    startDate = '',
+    endDate = '',
+    _t = ''
+  } = req.query
+
+  const safeTab = ['billing', 'inventory', 'quotes'].includes(tab) ? tab : 'billing'
+  const cacheKey = !_t
+    ? `reports:overview:v3:${userId}:${safeTab}:${dayFilter}:${startDate}:${endDate}`
+    : null
+
+  try {
+    if (cacheKey) {
+      const cached = await getCached(redis, cacheKey, 150)
+      if (cached) return res.json(cached)
+    }
+
+    const timeConfig = buildTimeBuckets(dayFilter, new Date(), startDate, endDate)
+    let payload
+    if (safeTab === 'inventory') {
+      payload = await buildInventoryOverview(userId)
+    } else if (safeTab === 'quotes') {
+      payload = await buildQuotesOverview(userId, timeConfig)
+    } else {
+      payload = await buildBillingOverview(userId, timeConfig)
+    }
+
+    const result = {
+      tab: safeTab,
+      dayFilter,
+      periodLabels: {
+        start: timeConfig.buckets[0]?.label || '',
+        end: timeConfig.buckets[timeConfig.buckets.length - 1]?.label || ''
+      },
+      ...payload
+    }
+
+    if (cacheKey) void setCached(redis, cacheKey, result, 60)
+    res.json(result)
+  } catch (err) {
+    console.error('[REPORTS OVERVIEW ERROR]', err)
+    res.status(500).json({ error: err.message })
+  }
+})
+
 export default router

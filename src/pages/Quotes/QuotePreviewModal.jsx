@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from 'react'
 import { Edit2, X } from 'lucide-react'
 import api from '../../api/client'
-import { getBulkUnitDetails } from '../../utils/unitHelpers'
+import { getBulkUnitDetails, formatRateUnitLabel } from '../../utils/unitHelpers'
+import WorkflowJourneyHeader from '../../components/ui/WorkflowJourneyHeader'
 
 function parseItems(value) {
   if (Array.isArray(value)) return value
@@ -124,7 +125,36 @@ export default function QuotePreviewModal({ quote, products: initialProducts, on
           </button>
         </div>
 
-        <div className="ws-modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 16, maxHeight: '75vh', overflowY: 'auto' }}>
+        <div className="ws-modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 14, maxHeight: '78vh', overflowY: 'auto' }}>
+          {(() => {
+            const st = String(quote?.status || 'Draft').toLowerCase()
+            const isSent = st === 'sent'
+            const isAccepted = st === 'accepted'
+            const isDeclined = st === 'declined' || st === 'rejected'
+            return (
+              <WorkflowJourneyHeader
+                compact
+                eyebrow={quote?.order_number ? 'ORDER & QUOTATION · VIEW' : 'QUOTATION · VIEW'}
+                title={quote?.customer_company || quote?.customer_name || quote?.quote_number || `Quote #${quote?.id}`}
+                status={quote?.status || 'Draft'}
+                chips={[
+                  { badge: (quote?.customer_name || 'C').charAt(0).toUpperCase(), label: quote?.customer_name || 'Customer' },
+                  { label: quote?.quote_number || `QT-${quote?.id}` },
+                  ...(quote?.order_number ? [{ label: quote.order_number }] : []),
+                  { label: money(quote?.total_amount) }
+                ]}
+                journeyLabel={`Quote journey · ${dateText(quote?.issue_date || quote?.created_at)} – ${dateText(quote?.valid_until)}`}
+                rightDateLabel={`Created by ${quote?.created_by_name || 'Admin'}`}
+                milestones={[
+                  { id: 'draft', label: 'Draft Created', done: true, current: false },
+                  { id: 'sent', label: 'Sent to Customer', done: isSent || isAccepted || isDeclined, current: !isSent && !isAccepted && !isDeclined, stateLabel: (!isSent && !isAccepted && !isDeclined) ? 'Awaiting send' : undefined },
+                  { id: 'response', label: isDeclined ? 'Declined' : 'Customer Accepted', done: isAccepted || isDeclined, current: isSent, stateLabel: isSent ? 'Awaiting reply' : undefined },
+                  { id: 'billed', label: 'Order & Bill Ready', done: isAccepted, current: false }
+                ]}
+              />
+            )
+          })()}
+
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14 }}>
             <div style={{ border: '1px solid #e2e8f0', borderRadius: 8, padding: 14 }}>
               <div style={{ fontSize: '0.72rem', color: '#64748b', fontWeight: 700, marginBottom: 6 }}>CUSTOMER</div>
@@ -189,16 +219,16 @@ export default function QuotePreviewModal({ quote, products: initialProducts, on
 
           <div style={{ border: '1px solid #e2e8f0', borderRadius: 8, maxHeight: 300, overflowY: 'auto', overflowX: 'auto' }}>
             <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.79rem' }}>
-              <thead style={{ position: 'sticky', top: 0, background: '#f8fafc', zIndex: 2 }}>
-                <tr style={{ color: '#475569', textAlign: 'left' }}>
-                  <th style={{ padding: '9px 10px', whiteSpace: 'nowrap' }}>Item</th>
-                  <th style={{ padding: '9px 10px', textAlign: 'right', whiteSpace: 'nowrap' }}>Qty</th>
-                  <th style={{ padding: '9px 10px', textAlign: 'right', whiteSpace: 'nowrap' }}>Rate</th>
-                  <th style={{ padding: '9px 10px', textAlign: 'right', whiteSpace: 'nowrap' }}>Gross Amt</th>
-                  <th style={{ padding: '9px 10px', textAlign: 'right', whiteSpace: 'nowrap' }}>Discount</th>
-                  <th style={{ padding: '9px 10px', textAlign: 'right', whiteSpace: 'nowrap' }}>Taxable Amt</th>
-                  <th style={{ padding: '9px 10px', textAlign: 'right', whiteSpace: 'nowrap' }}>Tax</th>
-                  <th style={{ padding: '9px 10px', textAlign: 'right', whiteSpace: 'nowrap' }}>Total</th>
+              <thead style={{ position: 'sticky', top: 0, background: '#ffffff', borderBottom: '1px solid #f1f5f9', zIndex: 2 }}>
+                <tr style={{ color: '#64748b', textAlign: 'left', fontSize: '0.72rem' }}>
+                  <th style={{ padding: '9px 10px', whiteSpace: 'nowrap', fontWeight: 500 }}>Item</th>
+                  <th style={{ padding: '9px 10px', textAlign: 'right', whiteSpace: 'nowrap', fontWeight: 500 }}>Qty</th>
+                  <th style={{ padding: '9px 10px', textAlign: 'right', whiteSpace: 'nowrap', fontWeight: 500 }}>Rate</th>
+                  <th style={{ padding: '9px 10px', textAlign: 'right', whiteSpace: 'nowrap', fontWeight: 500 }}>Gross Amt</th>
+                  <th style={{ padding: '9px 10px', textAlign: 'right', whiteSpace: 'nowrap', fontWeight: 500 }}>Discount</th>
+                  <th style={{ padding: '9px 10px', textAlign: 'right', whiteSpace: 'nowrap', fontWeight: 500 }}>Taxable Amt</th>
+                  <th style={{ padding: '9px 10px', textAlign: 'right', whiteSpace: 'nowrap', fontWeight: 500 }}>Tax</th>
+                  <th style={{ padding: '9px 10px', textAlign: 'right', whiteSpace: 'nowrap', fontWeight: 500 }}>Total</th>
                 </tr>
               </thead>
               <tbody>
@@ -277,6 +307,11 @@ export default function QuotePreviewModal({ quote, products: initialProducts, on
                           <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 1 }}>
                             <span style={{ fontWeight: 700, color: '#0f172a' }}>
                               {hasBenchmark ? money(benchmarkRate) : money(r)}
+                              {!hasBenchmark && item.unit && (
+                                <span style={{ fontSize: '0.72rem', color: '#64748b', fontWeight: 500, marginLeft: 4 }}>
+                                  / {formatRateUnitLabel(item.unit, bw, uomShort, bulkUnit?.name || 'Bag')}
+                                </span>
+                              )}
                             </span>
                             {benchmarkLabel && (
                               <span style={{ fontSize: '0.69rem', color: '#64748b', fontWeight: 500 }}>
@@ -285,12 +320,7 @@ export default function QuotePreviewModal({ quote, products: initialProducts, on
                             )}
                             {hasBenchmark && (
                               <span style={{ fontSize: '0.67rem', color: '#0d9488', fontWeight: 600 }}>
-                                ({money(r)} / {bw > 1 ? `${bw}${uomShort} ` : ''}{item.unit || (bw > 1 ? (bulkUnit?.name || 'Bag') : 'unit')})
-                              </span>
-                            )}
-                            {!hasBenchmark && item.unit && (
-                              <span style={{ fontSize: '0.68rem', color: '#64748b' }}>
-                                / {bw > 1 ? `${bw}${uomShort} ` : ''}{item.unit}
+                                ({money(r)} / {formatRateUnitLabel(item.unit, bw, uomShort, bulkUnit?.name || 'Bag')})
                               </span>
                             )}
                           </div>

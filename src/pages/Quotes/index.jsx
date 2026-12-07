@@ -4,7 +4,8 @@ import Sidebar from '../../components/layout/Sidebar'
 import Topbar from '../../components/layout/Topbar'
 import { useAppDispatch, useAppSelector } from '../../redux/hooks'
 import { setActiveNav, selectSidebarOpen, addToast, setSidebarOpen } from '../../redux/slices/uiSlice'
-import { Plus, Filter, X, Trash2, Loader2, Search, Eye, Edit2, ArrowLeft, CheckCircle2, Send, ArrowRight, ArrowLeftRight } from 'lucide-react'
+import { Plus, Filter, X, Trash2, Loader2, Search, Eye, Edit2, CheckCircle2, Send, ArrowRight, ArrowLeftRight } from 'lucide-react'
+import WorkflowJourneyHeader from '../../components/ui/WorkflowJourneyHeader'
 import { getAvatarColor, getSingleLetter } from '../../utils/tableHelpers'
 import { getBulkUnitDetails, formatStockDisplay } from '../../utils/unitHelpers'
 import api from '../../api/client'
@@ -597,94 +598,81 @@ function FullPageQuoteStepper({ quote, onBack, onSaved }) {
     onBack()
   }
 
+  const isQuoteSentOrAccepted = formData.status === 'Sent' || formData.status === 'Accepted'
+  const quoteSaveLabel = submitting ? 'Saving…' : (isEdit ? 'Save Changes' : 'Save Draft')
+  const todayFormatted = new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
+
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-      {/* Top Header Bar */}
-      <div className="ws-unified-page-header" style={{ margin: '8px 0 0', padding: '6px 4px 8px' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', paddingLeft: 12 }}>
-          <h2 style={{ margin: 0, fontSize: '1.05rem', fontWeight: 700, color: '#0f172a' }}>
-            {isEdit ? `Edit Quote (${formData.quote_number})` : 'Create New Quote'}
-          </h2>
-          <span style={{ background: '#eff6ff', color: '#1e40af', border: '1px solid #bfdbfe', padding: '2px 8px', borderRadius: 6, fontSize: '0.7rem', fontWeight: 600 }}>
-            {formData.status}
-          </span>
-        </div>
-
-        <div className="ws-unified-header-actions">
-          {step === 3 && (
-            <button
-              type="button"
-              className="attio-btn attio-btn-secondary"
-              onClick={() => setStep(2)}
-              disabled={submitting || sendingEmail}
-              style={{ display: 'inline-flex', alignItems: 'center', gap: 5, height: 32, fontSize: '0.78rem', padding: '0 10px' }}
-            >
-              <ArrowLeft size={13} /> Back to Step 2
-            </button>
-          )}
-          <button
-            type="button"
-            className="attio-btn attio-btn-primary"
-            onClick={handleBackToQuotes}
-            style={{ display: 'inline-flex', alignItems: 'center', gap: 5, height: 32, fontSize: '0.78rem', padding: '0 12px' }}
-          >
-            <ArrowLeft size={13} /> Back to Quotes
-          </button>
-        </div>
-      </div>
-
-      {/* Stepper Navigation Bar (Increased box sizes by 2%) */}
-      <div className="attio-table-card" style={{ padding: '8px 14px', display: 'flex', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', width: '100%', maxWidth: 700, margin: '0 auto', boxSizing: 'border-box', flexWrap: 'nowrap', gap: 10 }}>
-        <button
-          type="button"
-          onClick={() => setStep(1)}
-          style={{
-            flex: 1, display: 'flex', flexDirection: 'row', alignItems: 'center', gap: 8, padding: '7px 12px', borderRadius: 6, cursor: 'pointer',
-            background: step === 1 ? '#eff6ff' : '#f8fafc', border: `1px solid ${step === 1 ? '#2563eb' : '#e2e8f0'}`, textAlign: 'left'
-          }}
-        >
-          <div style={{ width: 20, height: 20, borderRadius: '50%', background: step === 1 ? '#2563eb' : '#94a3b8', color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, fontSize: '0.72rem', flexShrink: 0 }}>1</div>
-          <div style={{ fontSize: '0.78rem', fontWeight: 600, color: step === 1 ? '#1e40af' : '#475467', whiteSpace: 'nowrap' }}>
-            Step 1: Customer Details
-          </div>
-        </button>
-
-        <ArrowRight size={13} style={{ color: '#cbd5e1', flexShrink: 0 }} />
-
-        <button
-          type="button"
-          onClick={() => setStep(2)}
-          style={{
-            flex: 1, display: 'flex', flexDirection: 'row', alignItems: 'center', gap: 8, padding: '7px 12px', borderRadius: 6, cursor: 'pointer',
-            background: step === 2 ? '#eff6ff' : '#f8fafc', border: `1px solid ${step === 2 ? '#2563eb' : '#e2e8f0'}`, textAlign: 'left'
-          }}
-        >
-          <div style={{ width: 20, height: 20, borderRadius: '50%', background: step === 2 ? '#2563eb' : '#94a3b8', color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, fontSize: '0.72rem', flexShrink: 0 }}>2</div>
-          <div style={{ fontSize: '0.78rem', fontWeight: 600, color: step === 2 ? '#1e40af' : '#475467', whiteSpace: 'nowrap' }}>
-            Step 2: Products & Line Items
-          </div>
-        </button>
-
-        <ArrowRight size={13} style={{ color: '#cbd5e1', flexShrink: 0 }} />
-
-        <button
-          type="button"
-          onClick={() => setStep(3)}
-          style={{
-            flex: 1, display: 'flex', flexDirection: 'row', alignItems: 'center', gap: 8, padding: '7px 12px', borderRadius: 6, cursor: 'pointer',
-            background: step === 3 ? '#eff6ff' : '#f8fafc', border: `1px solid ${step === 3 ? '#2563eb' : '#e2e8f0'}`, textAlign: 'left'
-          }}
-        >
-          <div style={{ width: 20, height: 20, borderRadius: '50%', background: step === 3 ? '#2563eb' : '#94a3b8', color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, fontSize: '0.72rem', flexShrink: 0 }}>3</div>
-          <div style={{ fontSize: '0.78rem', fontWeight: 600, color: step === 3 ? '#1e40af' : '#475467', whiteSpace: 'nowrap' }}>
-            Step 3: Review, Send & Bill
-          </div>
-        </button>
-      </div>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+      <WorkflowJourneyHeader
+        eyebrow={isEdit ? 'QUOTE · EDIT QUOTATION' : 'QUOTE · NEW QUOTATION'}
+        title={formData.customer_company?.trim() || formData.customer_name?.trim() || (isEdit ? formData.quote_number : 'New Quotation')}
+        status={formData.status || 'Draft'}
+        chips={[
+          {
+            badge: (formData.customer_company || formData.customer_name || 'C').charAt(0).toUpperCase(),
+            label: formData.customer_company || formData.customer_name || 'Select customer'
+          },
+          { label: formData.quote_number || 'QT-NEW' },
+          { label: `Valid until ${formData.valid_until || '30 days'}` },
+          { label: `₹${(Number.parseFloat(formData.total_amount) || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` }
+        ]}
+        journeyLabel={`Quote journey · ${formData.issue_date || todayFormatted} – ${formData.valid_until || '30 days'}`}
+        rightDateLabel={`Today · ${todayFormatted}`}
+        activeStep={step}
+        onStepSelect={setStep}
+        milestones={[
+          {
+            id: 'customer',
+            stepNumber: 1,
+            label: 'Customer Details',
+            done: step > 1 || isQuoteSentOrAccepted,
+            current: step === 1 && !isQuoteSentOrAccepted
+          },
+          {
+            id: 'items',
+            stepNumber: 2,
+            label: 'Products & Items',
+            done: step > 2 || isQuoteSentOrAccepted,
+            current: step === 2 && !isQuoteSentOrAccepted
+          },
+          {
+            id: 'review',
+            stepNumber: 3,
+            label: 'Review & Pricing',
+            done: isQuoteSentOrAccepted,
+            current: step === 3 && !isQuoteSentOrAccepted
+          },
+          {
+            id: 'sent',
+            label: 'Sent to Customer',
+            done: formData.status === 'Sent' || formData.status === 'Accepted',
+            current: formData.status === 'Sent'
+          },
+          {
+            id: 'accepted',
+            label: 'Accepted & Billed',
+            done: formData.status === 'Accepted',
+            current: false
+          }
+        ]}
+        tabs={[
+          { stepNumber: 1, label: 'Customer Details' },
+          { stepNumber: 2, label: 'Products & Line Items' },
+          { stepNumber: 3, label: 'Review & Pricing' }
+        ]}
+        primaryAction={{
+          label: quoteSaveLabel,
+          onClick: handleSaveDraft,
+          disabled: submitting || sendingEmail
+        }}
+        onBack={handleBackToQuotes}
+        backLabel="Back to Quotes"
+      />
 
       {/* STEP 1: Customer Details */}
       {step === 1 && (
-        <div className="attio-table-card" style={{ padding: 14, display: 'flex', flexDirection: 'column', gap: 12 }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 12, paddingTop: 4 }}>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 12 }}>
             <div>
               <label style={{ display: 'block', fontSize: '0.72rem', fontWeight: 600, color: '#475569', marginBottom: 3 }}>
@@ -829,7 +817,7 @@ function FullPageQuoteStepper({ quote, onBack, onSaved }) {
 
       {/* STEP 2: Products & Line Items */}
       {step === 2 && (
-        <div className="attio-table-card" style={{ padding: 14, display: 'flex', flexDirection: 'column', gap: 10 }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
           <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center' }}>
             <button
               type="button"
@@ -841,56 +829,56 @@ function FullPageQuoteStepper({ quote, onBack, onSaved }) {
             </button>
           </div>
 
-          <table className="attio-table" style={{ width: '100%', borderCollapse: 'collapse' }}>
-            <thead>
-              <tr style={{ color: '#64748b', fontSize: '0.65rem', letterSpacing: '0.5px', borderBottom: '1px solid #e2e8f0' }}>
-                <th style={{ textAlign: 'left', padding: '6px 8px', width: '40%', textTransform: 'uppercase', fontWeight: 700 }}>PRODUCT</th>
-                <th style={{ textAlign: 'center', padding: '6px 8px', width: '25%', textTransform: 'uppercase', fontWeight: 700 }}>QTY / UNIT</th>
-                <th style={{ textAlign: 'center', padding: '6px 8px', width: '20%', textTransform: 'uppercase', fontWeight: 700 }}>UNIT PRICE</th>
-                <th style={{ textAlign: 'right', padding: '6px 8px', width: '15%', textTransform: 'uppercase', fontWeight: 700 }}>TOTAL</th>
-              </tr>
-            </thead>
-            <tbody>
-              {lineItems.map((item, index) => {
-                const selectedProd = products.find(p => String(p.id) === String(item.product_id))
-                const bw = Number.parseFloat(selectedProd?.bag_weight || item.bag_weight || 1)
-                const rawUnit = item.unit || selectedProd?.unit || 'pcs'
-                const bulkUnit = getBulkUnitDetails(selectedProd?.unit || rawUnit)
-                const unitLabel = item.unit || (bw > 1
-                  ? `${bulkUnit?.name || 'Bag'} (${bw}${bulkUnit?.short || 'kg'})`
-                  : (selectedProd?.unit || rawUnit))
+          <div style={{ background: '#ffffff', overflow: 'visible' }}>
+            <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+              <thead>
+                <tr style={{ background: '#ffffff', color: '#64748b', fontSize: '0.72rem', letterSpacing: '0.02em', borderBottom: '1px solid #f1f5f9' }}>
+                  <th style={{ textAlign: 'left', padding: '10px 12px', width: '40%', fontWeight: 500 }}>Product</th>
+                  <th style={{ textAlign: 'center', padding: '10px 12px', width: '25%', fontWeight: 500 }}>Qty / Unit</th>
+                  <th style={{ textAlign: 'center', padding: '10px 12px', width: '20%', fontWeight: 500 }}>Unit Price</th>
+                  <th style={{ textAlign: 'right', padding: '10px 12px', width: '15%', fontWeight: 500 }}>Total</th>
+                </tr>
+              </thead>
+              <tbody>
+                {lineItems.map((item, index) => {
+                  const selectedProd = products.find(p => String(p.id) === String(item.product_id))
+                  const bw = Number.parseFloat(selectedProd?.bag_weight || item.bag_weight || 1)
+                  const rawUnit = item.unit || selectedProd?.unit || 'pcs'
+                  const bulkUnit = getBulkUnitDetails(selectedProd?.unit || rawUnit)
+                  const unitLabel = item.unit || (bw > 1
+                    ? `${bulkUnit?.name || 'Bag'} (${bw}${bulkUnit?.short || 'kg'})`
+                    : (selectedProd?.unit || rawUnit))
 
-                const maxStock = selectedProd?.stock != null ? Number.parseFloat(selectedProd.stock) : null
-                const isExceeded = maxStock !== null && maxStock >= 0 && (Number.parseFloat(item.quantity) || 0) > maxStock
+                  const maxStock = selectedProd?.stock != null ? Number.parseFloat(selectedProd.stock) : null
+                  const isExceeded = maxStock !== null && maxStock >= 0 && (Number.parseFloat(item.quantity) || 0) > maxStock
 
-                let baseSubtext = item.subtext || ''
-                if (!baseSubtext && selectedProd) {
-                  const prodPrice = Number.parseFloat(selectedProd.updated_price || selectedProd.price || 0)
-                  const formattedPrice = prodPrice.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
-                  if (bw > 1 && bulkUnit) {
-                    baseSubtext = `${bulkUnit.name || 'Bag'}: ₹${formattedPrice} (${bw}${bulkUnit.short})`
-                  } else {
-                    baseSubtext = `${selectedProd.unit || 'Unit'}: ₹${formattedPrice}`
+                  let baseSubtext = item.subtext || ''
+                  if (!baseSubtext && selectedProd) {
+                    const prodPrice = Number.parseFloat(selectedProd.updated_price || selectedProd.price || 0)
+                    const formattedPrice = prodPrice.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+                    if (bw > 1 && bulkUnit) {
+                      baseSubtext = `${bulkUnit.name || 'Bag'}: ₹${formattedPrice} (${bw}${bulkUnit.short})`
+                    } else {
+                      baseSubtext = `${selectedProd.unit || 'Unit'}: ₹${formattedPrice}`
+                    }
                   }
-                }
 
-                const stockSubtext = selectedProd ? `Available Stock: ${formatStockDisplay(selectedProd.stock, selectedProd.bag_weight, selectedProd.unit, selectedProd.loose_kg)}` : ''
-                const fullSubtext = [baseSubtext, stockSubtext].filter(Boolean).join(' • ')
+                  const stockSubtext = selectedProd ? `Available Stock: ${formatStockDisplay(selectedProd.stock, selectedProd.bag_weight, selectedProd.unit, selectedProd.loose_kg)}` : ''
+                  const fullSubtext = [baseSubtext, stockSubtext].filter(Boolean).join(' • ')
 
-                return (
-                  <tr key={item.id || index} style={{ borderBottom: '1px solid #f1f5f9' }}>
-                    <td style={{ padding: '8px', verticalAlign: 'middle' }}>
-                      <SearchableProductSelect
-                        products={products}
-                        value={item.product_id}
-                        onSelect={(prodId) => handleProductSelect(index, prodId)}
-                        subtext={fullSubtext}
-                      />
-                    </td>
+                  return (
+                    <tr key={item.id || index} style={{ borderBottom: index < lineItems.length - 1 ? '1px solid #f1f5f9' : 'none', transition: 'background-color 0.15s' }}>
+                      <td style={{ padding: '10px 12px', verticalAlign: 'middle' }}>
+                        <SearchableProductSelect
+                          products={products}
+                          value={item.product_id}
+                          onSelect={(prodId) => handleProductSelect(index, prodId)}
+                          subtext={fullSubtext}
+                        />
+                      </td>
 
-                    <td style={{ padding: '6px 8px', verticalAlign: 'middle' }}>
-                      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center' }}>
-                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 5 }}>
+                      <td style={{ padding: '10px 12px', verticalAlign: 'middle' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
                           <input
                             type="number"
                             min="1"
@@ -898,64 +886,70 @@ function FullPageQuoteStepper({ quote, onBack, onSaved }) {
                             value={item.quantity}
                             onChange={(e) => handleQtyChange(index, e.target.value)}
                             style={{
-                              width: 40, height: 26, padding: '0 3px', borderRadius: 4,
-                              border: `1px solid ${isExceeded ? '#dc2626' : '#cbd5e1'}`, fontSize: '0.75rem', textAlign: 'center',
+                              width: 56, height: 30, padding: '0 6px', borderRadius: 6,
+                              border: `1px solid ${isExceeded ? '#dc2626' : '#cbd5e1'}`, fontSize: '0.78rem', textAlign: 'center',
                               fontWeight: 600, fontFamily: 'inherit', color: isExceeded ? '#dc2626' : '#0f172a', background: isExceeded ? '#fef2f2' : '#fff'
                             }}
                           />
                           <span style={{
-                            fontSize: '0.7rem', color: '#475467', fontWeight: 600,
+                            fontSize: '0.72rem', color: '#475467', fontWeight: 600,
                             whiteSpace: 'nowrap', userSelect: 'none', background: '#f8fafc',
-                            padding: '2px 5px', borderRadius: 4, border: '1px solid #e2e8f0', height: 26, display: 'inline-flex', alignItems: 'center'
+                            padding: '0 8px', borderRadius: 6, border: '1px solid #e2e8f0', height: 30, display: 'inline-flex', alignItems: 'center'
                           }}>
                             {unitLabel}
                           </span>
                         </div>
-                      </div>
-                    </td>
+                      </td>
 
-                    <td style={{ padding: '6px 8px', verticalAlign: 'middle' }}>
-                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                        <input
-                          type="text"
-                          readOnly
-                          disabled
-                          value={item.rate ? `₹${(Number.parseFloat(item.rate) || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : '₹0.00'}
-                          style={{
-                            width: 85, height: 26, padding: '0 4px', borderRadius: 4,
-                            border: '1px solid #cbd5e1', fontSize: '0.75rem', fontWeight: 700,
-                            color: '#334155', textAlign: 'center', fontFamily: 'inherit', background: '#f8fafc',
-                            cursor: 'not-allowed'
-                          }}
-                          title="Price is fixed from catalog"
-                        />
-                      </div>
-                    </td>
+                      <td style={{ padding: '10px 12px', verticalAlign: 'middle' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                          <input
+                            type="text"
+                            readOnly
+                            disabled
+                            value={item.rate ? `₹${(Number.parseFloat(item.rate) || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : '₹0.00'}
+                            style={{
+                              width: 96, height: 30, padding: '0 8px', borderRadius: 6,
+                              border: '1px solid #e2e8f0', fontSize: '0.78rem', fontWeight: 600,
+                              color: '#334155', textAlign: 'center', fontFamily: 'inherit', background: '#f8fafc',
+                              cursor: 'not-allowed', fontVariantNumeric: 'tabular-nums'
+                            }}
+                            title="Price is fixed from catalog"
+                          />
+                        </div>
+                      </td>
 
-                    <td style={{ padding: '6px 8px', verticalAlign: 'middle', textAlign: 'right' }}>
-                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 4 }}>
-                        <span style={{ fontWeight: 700, color: '#0f172a', fontSize: '0.8125rem', whiteSpace: 'nowrap' }}>
-                          ₹{(Number.parseFloat(item.amount) || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => removeLineItem(index)}
-                          style={{ background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer', padding: 3, display: 'flex', alignItems: 'center' }}
-                          title="Remove item"
-                          onMouseEnter={(e) => e.currentTarget.style.color = '#dc2626'}
-                          onMouseLeave={(e) => e.currentTarget.style.color = '#94a3b8'}
-                        >
-                          <Trash2 size={15} />
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                )
-              })}
-            </tbody>
-          </table>
+                      <td style={{ padding: '10px 12px', verticalAlign: 'middle', textAlign: 'right' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 8 }}>
+                          <span style={{ fontWeight: 700, color: '#0f172a', fontSize: '0.84rem', whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>
+                            ₹{(Number.parseFloat(item.amount) || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => removeLineItem(index)}
+                            style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 6, color: '#64748b', cursor: 'pointer', padding: 5, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}
+                            title="Remove item"
+                            onMouseEnter={(e) => { e.currentTarget.style.color = '#dc2626'; e.currentTarget.style.borderColor = '#fecaca'; e.currentTarget.style.background = '#fef2f2' }}
+                            onMouseLeave={(e) => { e.currentTarget.style.color = '#64748b'; e.currentTarget.style.borderColor = '#e2e8f0'; e.currentTarget.style.background = '#f8fafc' }}
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
 
-          <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', marginTop: 10 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 12, paddingTop: 10, borderTop: '1px solid #f1f5f9', flexWrap: 'wrap', gap: 10 }}>
+            <div style={{ fontSize: '0.8rem', color: '#475569' }}>
+              Subtotal ({lineItems.length} line{lineItems.length === 1 ? '' : 's'}):{' '}
+              <strong style={{ color: '#0f172a', fontSize: '0.9rem', fontVariantNumeric: 'tabular-nums' }}>
+                ₹{lineItems.reduce((acc, it) => acc + (Number.parseFloat(it.amount) || 0), 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+              </strong>
+            </div>
             <button
               type="button"
               className="attio-btn attio-btn-primary"
@@ -982,10 +976,10 @@ function FullPageQuoteStepper({ quote, onBack, onSaved }) {
               }}
               style={{
                 display: 'inline-flex', alignItems: 'center', gap: 8,
-                padding: '8px 22px', fontSize: '0.8125rem', fontWeight: 600, borderRadius: 6, height: 36, cursor: 'pointer'
+                padding: '8px 20px', fontSize: '0.8rem', fontWeight: 600, borderRadius: 7, height: 34, cursor: 'pointer'
               }}
             >
-              Next: Review, Send & Bill <ArrowRight size={15} />
+              Next: Review & Pricing <ArrowRight size={15} />
             </button>
           </div>
         </div>
@@ -994,8 +988,8 @@ function FullPageQuoteStepper({ quote, onBack, onSaved }) {
       {/* STEP 3: Review, Send & Bill */}
       {step === 3 && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-          {/* Summary Card */}
-          <div className="attio-table-card" style={{ padding: 14, display: 'flex', flexDirection: 'column', gap: 12 }}>
+          {/* Summary */}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 12, paddingTop: 4 }}>
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, background: '#f8fafc', padding: '10px 12px', borderRadius: 6, border: '1px solid #e2e8f0' }}>
               <div>
                 <span style={{ fontSize: '0.7rem', color: '#64748b', fontWeight: 600 }}>Customer</span>
@@ -1097,7 +1091,7 @@ function FullPageQuoteStepper({ quote, onBack, onSaved }) {
           </div>
 
           {/* Workflow Action Panel */}
-          <div className="attio-table-card" style={{ padding: 14, background: '#faf5ff', border: '1px solid #e9d5ff' }}>
+          <div style={{ padding: 16, borderRadius: 10, background: '#faf5ff', border: '1px solid #e9d5ff' }}>
             <h4 style={{ margin: '0 0 6px', fontSize: '0.9rem', fontWeight: 700, color: '#6b21a8' }}>Quotation Workflow & Billing Automation</h4>
 
             {/* Status Banner — shown after email response */}
@@ -1543,7 +1537,7 @@ export default function Quotes() {
     fetchRequestRef.current = requestId
     if (!isBackground) setLoading(true)
     try {
-      const res = await api.get(`/quotes?page=${currentPage}&limit=${limit}&search=${encodeURIComponent(search)}&status=${filterStatus}&_t=${Date.now()}`)
+      const res = await api.get(`/quotes?page=${currentPage}&limit=${limit}&search=${encodeURIComponent(search)}&status=${filterStatus}${isBackground ? `&_t=${Date.now()}` : ''}`)
       if (requestId !== fetchRequestRef.current) return
       setQuotes(res.data?.data || [])
       setTotal(res.data?.total || 0)

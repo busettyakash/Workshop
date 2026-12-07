@@ -37,6 +37,21 @@ async function clearImportStockCache(userId, { includeProducts = true } = {}) {
 }
 
 async function ensureImportStockSchema() {
+  const checkRes = await query(`
+    SELECT
+      (SELECT COUNT(*) FROM information_schema.columns
+       WHERE table_schema = 'public' AND table_name = 'import_stock'
+         AND column_name IN ('hsn_code','updated_price','updated_price_date','buyer_name','buyer_phone','buyer_city','buyer_state','buying_price','price_covers','loose_kg','note','add_stock_qty','paid_amount','amount_paid','total_amount','balance_due','payment_mode','created_by_name','created_by_email','created_by_role')) AS i_cols,
+      (SELECT COUNT(*) FROM information_schema.columns
+       WHERE table_schema = 'public' AND table_name = 'import_stock_payments'
+         AND column_name IN ('payment_date','note','notes')) AS p_cols
+  `).catch(() => ({ rows: [] }))
+
+  const row = checkRes.rows[0]
+  if (Number(row?.i_cols) === 20 && Number(row?.p_cols) === 3) {
+    return
+  }
+
   // Batch all ALTER TABLE ADD COLUMN calls into a single DO $$ block — 1 round trip instead of 15+
   await query(`
     DO $$

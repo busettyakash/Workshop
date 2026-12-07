@@ -83,7 +83,7 @@ export default function People() {
     fetchRequestRef.current = requestId
     setLoading(true)
     try {
-      const res = await api.get(`/people?page=${currentPage}&limit=${limit}&search=${encodeURIComponent(search)}&sort=${sort}&persona=${filterPersona}&status=${filterStatus}&_t=${Date.now()}`)
+      const res = await api.get(`/people?page=${currentPage}&limit=${limit}&search=${encodeURIComponent(search)}&sort=${sort}&persona=${filterPersona}&status=${filterStatus}`)
       if (requestId !== fetchRequestRef.current) return
       setPeople(res.data?.data || [])
       setTotal(res.data?.total || 0)

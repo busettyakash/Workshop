@@ -4,7 +4,8 @@ import Sidebar from '../../components/layout/Sidebar'
 import Topbar from '../../components/layout/Topbar'
 import { useAppDispatch, useAppSelector } from '../../redux/hooks'
 import { setActiveNav, selectSidebarOpen, addToast } from '../../redux/slices/uiSlice'
-import { ArrowLeft, Loader2, Trash2, Check, CheckCircle2, AlertTriangle } from 'lucide-react'
+import { Loader2, Trash2, Check, CheckCircle2, AlertTriangle } from 'lucide-react'
+import WorkflowJourneyHeader from '../../components/ui/WorkflowJourneyHeader'
 import api from '../../api/client'
 import { getBulkUnitDetails } from '../../utils/unitHelpers'
 import '../Dashboard/Dashboard.css'
@@ -202,32 +203,35 @@ export default function ImportStockNote() {
             </div>
           ) : (
             <div>
-              {/* Header */}
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16 }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                  <h2 style={{ fontSize: '1.1rem', fontWeight: 700, color: '#0f172a', margin: 0 }}>
-                    Note details: {stockItem?.name}
-                  </h2>
-                  <span className="attio-badge attio-badge-blue" style={{ fontSize: '0.72rem', padding: '2px 8px' }}>
-                    {stockItem?.status ? (stockItem.status.charAt(0).toUpperCase() + stockItem.status.slice(1)) : 'Draft'}
-                  </span>
-                </div>
+              <WorkflowJourneyHeader
+                compact
+                eyebrow="IMPORT STOCK · VIEW & PAYMENTS"
+                title={stockItem?.name || 'Import Stock Details'}
+                status={stockItem?.status ? (stockItem.status.charAt(0).toUpperCase() + stockItem.status.slice(1)) : 'Pending'}
+                chips={[
+                  { badge: (stockItem?.buyer_name || 'S').charAt(0).toUpperCase(), label: stockItem?.buyer_name || 'Supplier / Buyer' },
+                  { label: stockItem?.sku || 'SKU N/A' },
+                  { label: `${stockItem?.stock || 0} ${unitPlural}` },
+                  { label: `Balance ₹${remainingBalance.toLocaleString('en-IN', { minimumFractionDigits: 2 })}` }
+                ]}
+                journeyLabel={`Stock import journey · Cost ₹${calculatedSupplierCost.toLocaleString('en-IN', { minimumFractionDigits: 2 })}`}
+                rightDateLabel={`${payments.length} payment${payments.length === 1 ? '' : 's'} logged`}
+                milestones={[
+                  { id: 'supplier', label: 'Supplier & Buyer', done: Boolean(stockItem?.buyer_name), current: !stockItem?.buyer_name },
+                  { id: 'stocked', label: 'Batch Stocked', done: true, current: false },
+                  { id: 'payments', label: 'Supplier Paid', done: remainingBalance <= 0, current: remainingBalance > 0, stateLabel: remainingBalance > 0 ? `₹${remainingBalance.toLocaleString('en-IN')} due` : 'Paid' },
+                  { id: 'synced', label: 'Synced to Inventory', done: stockItem?.status === 'active' || stockItem?.status === 'added', current: stockItem?.status !== 'active' && stockItem?.status !== 'added' && remainingBalance <= 0 }
+                ]}
+                primaryAction={{
+                  label: 'Edit Product',
+                  onClick: () => navigate(`/import-stock/edit/${id}`)
+                }}
+                onBack={() => navigate('/import-stock')}
+                backLabel="Back to Import Stock"
+              />
 
-                <button
-                  type="button"
-                  className="attio-btn"
-                  onClick={() => navigate('/import-stock')}
-                  style={{ display: 'inline-flex', alignItems: 'center', gap: 5, height: 32, fontSize: '0.78rem', padding: '0 12px' }}
-                >
-                  <ArrowLeft size={13} /> Back to Import Stock
-                </button>
-              </div>
-
-              {/* Note Card */}
-              <div className="attio-table-card" style={{ padding: 24, background: '#ffffff', minHeight: 400, display: 'flex', flexDirection: 'column' }}>
-                {/* Note Body */}
-                <div style={{ flex: 1, display: 'flex', flexDirection: 'column' }}>
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+              {/* Note Body */}
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
                     {/* Grid Layout for Supplier & Product */}
                     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 14 }}>
                       {/* Supplier/Buyer details */}
@@ -329,14 +333,11 @@ export default function ImportStockNote() {
                       )}
                     </div>
 
-                    {/* Record Supplier Payment Card */}
+                    {/* Record Supplier Payment */}
                     <div style={{
                       background: '#ffffff',
-                      border: '1px solid #e2e8f0',
-                      borderRadius: 10,
-                      padding: '16px 18px',
-                      marginTop: 14,
-                      boxShadow: '0 1px 3px rgba(0, 0, 0, 0.04)',
+                      borderTop: '1px solid #e2e8f0',
+                      padding: '14px 0 0',
                       display: 'flex',
                       flexDirection: 'column',
                       gap: 14
@@ -567,18 +568,16 @@ export default function ImportStockNote() {
 
                         {/* Transactions Table */}
                         <div style={{
-                          border: '1px solid #e2e8f0',
-                          borderRadius: 8,
                           overflow: 'hidden',
                           background: '#ffffff'
                         }}>
                           <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: '0.80rem' }}>
                             <thead>
-                              <tr style={{ background: '#f8fafc', borderBottom: '1px solid #e2e8f0', color: '#64748b', fontSize: '0.72rem', textTransform: 'uppercase', letterSpacing: '0.03em' }}>
-                                <th style={{ padding: '8px 14px', fontWeight: 600 }}>Date</th>
-                                <th style={{ padding: '8px 14px', fontWeight: 600 }}>Payment Mode</th>
-                                <th style={{ padding: '8px 14px', fontWeight: 600, textAlign: 'right' }}>Amount Paid</th>
-                                <th style={{ padding: '8px 14px', fontWeight: 600, textAlign: 'center', width: 44 }}>Action</th>
+                              <tr style={{ background: '#ffffff', borderBottom: '1px solid #f1f5f9', color: '#64748b', fontSize: '0.72rem', letterSpacing: '0.02em' }}>
+                                <th style={{ padding: '8px 14px', fontWeight: 500 }}>Date</th>
+                                <th style={{ padding: '8px 14px', fontWeight: 500 }}>Payment Mode</th>
+                                <th style={{ padding: '8px 14px', fontWeight: 500, textAlign: 'right' }}>Amount Paid</th>
+                                <th style={{ padding: '8px 14px', fontWeight: 500, textAlign: 'center', width: 44 }}>Action</th>
                               </tr>
                             </thead>
                             <tbody>
@@ -659,8 +658,6 @@ export default function ImportStockNote() {
                         </div>
                       </div>
                     )}
-                  </div>
-                </div>
               </div>
             </div>
           )}

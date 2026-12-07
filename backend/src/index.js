@@ -249,22 +249,24 @@ process.on('uncaughtException', (err) => {
 
 import pool from './lib/db.js'
 
-// ── Ensure schema health on startup ──
-try {
-  await pool.query(`
-    CREATE TABLE IF NOT EXISTS workspace_members (
-      id SERIAL PRIMARY KEY,
-      workspace_owner_id TEXT NOT NULL,
-      member_email TEXT NOT NULL,
-      role TEXT DEFAULT 'Member',
-      permissions JSONB DEFAULT '{}'::jsonb,
-      created_at TIMESTAMP DEFAULT NOW(),
-      UNIQUE (workspace_owner_id, member_email)
-    );
-    ALTER TABLE workspace_members ADD COLUMN IF NOT EXISTS permissions JSONB DEFAULT '{}'::jsonb;
-  `)
-} catch (err) {
-  console.warn('[DB Schema Init]', err.message)
+// ── Ensure schema health on startup (skip blocking DDL on Vercel cold starts) ──
+if (!process.env.VERCEL) {
+  try {
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS workspace_members (
+        id SERIAL PRIMARY KEY,
+        workspace_owner_id TEXT NOT NULL,
+        member_email TEXT NOT NULL,
+        role TEXT DEFAULT 'Member',
+        permissions JSONB DEFAULT '{}'::jsonb,
+        created_at TIMESTAMP DEFAULT NOW(),
+        UNIQUE (workspace_owner_id, member_email)
+      );
+      ALTER TABLE workspace_members ADD COLUMN IF NOT EXISTS permissions JSONB DEFAULT '{}'::jsonb;
+    `)
+  } catch (err) {
+    console.warn('[DB Schema Init]', err.message)
+  }
 }
 
 if (process.env.NODE_ENV !== 'test' && !process.env.VERCEL) {

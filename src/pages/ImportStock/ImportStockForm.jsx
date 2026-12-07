@@ -4,7 +4,8 @@ import Sidebar from '../../components/layout/Sidebar'
 import Topbar from '../../components/layout/Topbar'
 import { useAppDispatch, useAppSelector } from '../../redux/hooks'
 import { setActiveNav, selectSidebarOpen, addToast } from '../../redux/slices/uiSlice'
-import { ArrowLeft, Loader2, ArrowRight } from 'lucide-react'
+import { Loader2, ArrowRight } from 'lucide-react'
+import WorkflowJourneyHeader from '../../components/ui/WorkflowJourneyHeader'
 import api from '../../api/client'
 import { getRandomInt } from '../../utils/cryptoUtils'
 import { usePermissions, getFirstAccessibleRoute } from '../../utils/permissionUtils'
@@ -272,12 +273,6 @@ export default function ImportStockForm() {
     }
   }
 
-  const handleNextStep2 = () => {
-    if (validateStep2()) {
-      setStep(3)
-    }
-  }
-
   const handleSubmit = async (e) => {
     if (e) e.preventDefault()
     if (!validateStep2()) {
@@ -394,6 +389,24 @@ Total Volume / Weight: ${(Number.parseFloat(form.stock || 0) * bw).toLocaleStrin
     submitButtonText = 'Update Product'
   }
 
+  const isStockSynced = form.status === 'active' || form.status === 'added'
+  const todayFormatted = new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
+
+  const handleImportStepSelect = (nextStep) => {
+    if (nextStep === 1) {
+      setStep(1)
+    } else if (nextStep === 2) {
+      if (validateStep1()) setStep(2)
+    } else if (nextStep === 3) {
+      if (!validateStep1()) return
+      if (!validateStep2()) {
+        setStep(2)
+        return
+      }
+      setStep(3)
+    }
+  }
+
   return (
     <div className="ws-dash-layout">
       <Sidebar />
@@ -401,75 +414,69 @@ Total Volume / Weight: ${(Number.parseFloat(form.stock || 0) * bw).toLocaleStrin
         <Topbar />
         <main className="ws-dash-body">
 
-          {/* ── Top Bar Header (Quotes Style) ── */}
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 14 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-              <h2 style={{ fontSize: '1.05rem', fontWeight: 700, color: '#0f172a', margin: 0 }}>
-                {id ? 'Edit Import Stock Product' : 'Add Import Stock Product'}
-              </h2>
-              <span className="attio-badge attio-badge-blue" style={{ fontSize: '0.72rem', padding: '2px 8px' }}>
-                {form.status ? (form.status.charAt(0).toUpperCase() + form.status.slice(1)) : 'Draft'}
-              </span>
-            </div>
-
-            <button
-              type="button"
-              className="attio-btn attio-btn-primary"
-              onClick={() => navigate('/import-stock')}
-              style={{ display: 'inline-flex', alignItems: 'center', gap: 5, height: 32, fontSize: '0.78rem', padding: '0 12px' }}
-            >
-              <ArrowLeft size={13} /> Back to Import Stock
-            </button>
-          </div>
-
-          {/* ── Stepper Navigation Bar (Increased box sizes by 2%) ── */}
-          <div className="attio-table-card" style={{ padding: '8px 14px', display: 'flex', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', width: '100%', maxWidth: 700, margin: '0 auto 16px', boxSizing: 'border-box', flexWrap: 'nowrap', gap: 10 }}>
-            <button
-              type="button"
-              onClick={() => setStep(1)}
-              style={{
-                flex: 1, display: 'flex', flexDirection: 'row', alignItems: 'center', gap: 8, padding: '7px 12px', borderRadius: 6, cursor: 'pointer',
-                background: step === 1 ? '#eff6ff' : '#f8fafc', border: `1px solid ${step === 1 ? '#2563eb' : '#e2e8f0'}`, textAlign: 'left'
-              }}
-            >
-              <div style={{ width: 20, height: 20, borderRadius: '50%', background: step === 1 ? '#2563eb' : '#94a3b8', color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, fontSize: '0.72rem', flexShrink: 0 }}>1</div>
-              <div style={{ fontSize: '0.78rem', fontWeight: 600, color: step === 1 ? '#1e40af' : '#475467', whiteSpace: 'nowrap' }}>
-                Step 1: Supplier & Buyer Details
-              </div>
-            </button>
-
-            <ArrowRight size={13} style={{ color: '#cbd5e1', flexShrink: 0 }} />
-
-            <button
-              type="button"
-              onClick={() => { if (validateStep1()) setStep(2) }}
-              style={{
-                flex: 1, display: 'flex', flexDirection: 'row', alignItems: 'center', gap: 8, padding: '7px 12px', borderRadius: 6, cursor: 'pointer',
-                background: step === 2 ? '#eff6ff' : '#f8fafc', border: `1px solid ${step === 2 ? '#2563eb' : '#e2e8f0'}`, textAlign: 'left'
-              }}
-            >
-              <div style={{ width: 20, height: 20, borderRadius: '50%', background: step === 2 ? '#2563eb' : '#94a3b8', color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, fontSize: '0.72rem', flexShrink: 0 }}>2</div>
-              <div style={{ fontSize: '0.78rem', fontWeight: 600, color: step === 2 ? '#1e40af' : '#475467', whiteSpace: 'nowrap' }}>
-                Step 2: Products & Line Items
-              </div>
-            </button>
-
-            <ArrowRight size={13} style={{ color: '#cbd5e1', flexShrink: 0 }} />
-
-            <button
-              type="button"
-              onClick={() => { if (validateStep1() && validateStep2()) setStep(3) }}
-              style={{
-                flex: 1, display: 'flex', flexDirection: 'row', alignItems: 'center', gap: 8, padding: '7px 12px', borderRadius: 6, cursor: 'pointer',
-                background: step === 3 ? '#eff6ff' : '#f8fafc', border: `1px solid ${step === 3 ? '#2563eb' : '#e2e8f0'}`, textAlign: 'left'
-              }}
-            >
-              <div style={{ width: 20, height: 20, borderRadius: '50%', background: step === 3 ? '#2563eb' : '#94a3b8', color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, fontSize: '0.72rem', flexShrink: 0 }}>3</div>
-              <div style={{ fontSize: '0.78rem', fontWeight: 600, color: step === 3 ? '#1e40af' : '#475467', whiteSpace: 'nowrap' }}>
-                Step 3: Review & Save
-              </div>
-            </button>
-          </div>
+          <WorkflowJourneyHeader
+            eyebrow={id ? 'IMPORT STOCK · EDIT ITEM' : 'IMPORT STOCK · NEW ENTRY'}
+            title={form.name?.trim() || (id ? 'Edit Import Stock Product' : 'Add Import Stock Product')}
+            status={form.status ? (form.status.charAt(0).toUpperCase() + form.status.slice(1)) : 'Pending'}
+            chips={[
+              {
+                badge: (form.buyer_name || 'S').charAt(0).toUpperCase(),
+                label: form.buyer_name?.trim() || 'Supplier / Buyer'
+              },
+              { label: form.sku?.trim() || 'SKU Pending' },
+              { label: `${form.stock || 0} ${uomShort}` },
+              {
+                label: sellPriceDisplay
+                  ? `₹${sellPriceDisplay} / ${form.price_covers || form.bag_weight || 1} ${uomShort}`
+                  : 'Pricing pending'
+              }
+            ]}
+            journeyLabel={`Stock import journey · Price date ${form.updated_price_date || todayStr}`}
+            rightDateLabel={`Today · ${todayFormatted}`}
+            activeStep={step}
+            onStepSelect={handleImportStepSelect}
+            milestones={[
+              {
+                id: 'supplier',
+                stepNumber: 1,
+                label: 'Supplier & Buyer',
+                done: step > 1 || isStockSynced,
+                current: step === 1 && !isStockSynced
+              },
+              {
+                id: 'products',
+                stepNumber: 2,
+                label: 'Products & Pricing',
+                done: step > 2 || isStockSynced,
+                current: step === 2 && !isStockSynced
+              },
+              {
+                id: 'review',
+                stepNumber: 3,
+                label: 'Review & Save',
+                done: isStockSynced,
+                current: step === 3 && !isStockSynced
+              },
+              {
+                id: 'synced',
+                label: 'Synced to Inventory',
+                done: isStockSynced,
+                current: false
+              }
+            ]}
+            tabs={[
+              { stepNumber: 1, label: 'Supplier & Buyer Details' },
+              { stepNumber: 2, label: 'Products & Line Items' },
+              { stepNumber: 3, label: 'Review & Save' }
+            ]}
+            primaryAction={{
+              label: submitButtonText,
+              onClick: handleSubmit,
+              disabled: saving
+            }}
+            onBack={() => navigate('/import-stock')}
+            backLabel="Back to Import Stock"
+          />
 
           {loading ? (
             <div style={{ display: 'flex', justifyContent: 'center', padding: '80px 0' }}>
@@ -478,9 +485,9 @@ Total Volume / Weight: ${(Number.parseFloat(form.stock || 0) * bw).toLocaleStrin
           ) : (
             <div>
 
-              {/* ── STEP 1: Supplier & Buyer Details (4-column row 1 + Stock Status bottom Box 1) ── */}
+              {/* ── STEP 1: Supplier & Buyer Details (4-column row 1 + Stock Status bottom) ── */}
               {step === 1 && (
-                <div className="attio-table-card" style={{ padding: 14, display: 'flex', flexDirection: 'column', gap: 12 }}>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 12, paddingTop: 4 }}>
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 12 }}>
                     <div>
                       <label style={{ display: 'block', fontSize: '0.72rem', fontWeight: 600, color: '#475569', marginBottom: 3 }}>
@@ -581,7 +588,7 @@ Total Volume / Weight: ${(Number.parseFloat(form.stock || 0) * bw).toLocaleStrin
 
               {/* ── STEP 2: Products & Line Items (Quotes Style) ── */}
               {step === 2 && (
-                <div className="attio-table-card" style={{ padding: 14, display: 'flex', flexDirection: 'column', gap: 14 }}>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 14, paddingTop: 4 }}>
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 12 }}>
                     <div>
                       <label style={{ display: 'block', fontSize: '0.72rem', fontWeight: 600, color: '#475569', marginBottom: 3 }}>Product Name *</label>
@@ -893,32 +900,14 @@ Total Volume / Weight: ${(Number.parseFloat(form.stock || 0) * bw).toLocaleStrin
                     <textarea name="description" value={form.description} onChange={handleChange} placeholder="Add product notes or batch details..." rows={2} style={{ ...inp('description'), height: 'auto', padding: '6px 8px', resize: 'vertical' }} onFocus={() => setFocus('description')} onBlur={() => setFocus(null)} />
                   </div>
 
-                  <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 10, paddingTop: 10, borderTop: '1px solid #f1f5f9' }}>
-                    <button
-                      type="button"
-                      onClick={() => setStep(1)}
-                      style={{ height: 34, padding: '0 16px', border: '1px solid #e5e7eb', borderRadius: 5, background: '#fff', color: '#4b5563', fontSize: '0.78rem', fontWeight: 500, cursor: 'pointer' }}
-                    >
-                      ← Back to Supplier Info
-                    </button>
-
-                    <button
-                      type="button"
-                      className="attio-btn attio-btn-primary"
-                      onClick={handleNextStep2}
-                      style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '8px 20px', fontSize: '0.8125rem', fontWeight: 600, borderRadius: 6, height: 34, cursor: 'pointer' }}
-                    >
-                      Next: Review & Save <ArrowRight size={15} />
-                    </button>
-                  </div>
                 </div>
               )}
 
               {/* ── STEP 3: Summary & Confirmation (Quotes Style) ── */}
               {step === 3 && (
-                <div className="attio-table-card" style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 14 }}>
-                  <div style={{ borderBottom: '1px solid #f3f4f6', paddingBottom: 10, marginBottom: 10 }}>
-                    <h2 style={{ fontSize: '1rem', fontWeight: 700, color: '#111827', margin: 0 }}>Review Import Stock Summary</h2>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 14, paddingTop: 4 }}>
+                  <div style={{ padding: '2px 0' }}>
+                    <h2 style={{ fontSize: '0.98rem', fontWeight: 700, color: '#111827', margin: 0 }}>Review Import Stock Summary</h2>
                     <p style={{ fontSize: '0.75rem', color: '#6b7280', margin: '2px 0 0' }}>Confirm supplier details, unit pricing, profit margins, and stock quantities before saving.</p>
                   </div>
 
@@ -1021,26 +1010,6 @@ Total Volume / Weight: ${(Number.parseFloat(form.stock || 0) * bw).toLocaleStrin
                     </div>
                   </div>
 
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginTop: 10, paddingTop: 10, borderTop: '1px solid #f1f5f9' }}>
-                    <button
-                      type="button"
-                      onClick={() => setStep(2)}
-                      style={{ height: 34, padding: '0 16px', border: '1px solid #e5e7eb', borderRadius: 5, background: '#fff', color: '#4b5563', fontSize: '0.78rem', fontWeight: 500, cursor: 'pointer' }}
-                    >
-                      ← Back to Product Details
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={handleSubmit}
-                      disabled={saving}
-                      className="attio-btn attio-btn-primary"
-                      style={{ height: 34, padding: '0 22px', display: 'flex', alignItems: 'center', gap: 6, fontSize: '0.8125rem', borderRadius: 6, cursor: saving ? 'not-allowed' : 'pointer' }}
-                    >
-                      {saving && <Loader2 size={15} className="ws-chat-loader-spin" />}
-                      {submitButtonText}
-                    </button>
-                  </div>
                 </div>
               )}
 

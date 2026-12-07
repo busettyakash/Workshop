@@ -11,6 +11,17 @@ import { parsePaginationParams, encodeCursor } from '../utils/pagination.js'
 
 /* Ensure table exists with user_id */
 const ensureTable = async () => {
+  const checkRes = await query(`
+    SELECT COUNT(*) AS p_cols
+    FROM information_schema.columns
+    WHERE table_schema = 'public' AND table_name = 'people'
+      AND column_name IN ('user_id','company','company_name','created_by_name','created_by_email','created_by_role')
+  `).catch(() => ({ rows: [] }))
+
+  if (Number(checkRes.rows[0]?.p_cols) === 6) {
+    return
+  }
+
   await query(`
     CREATE TABLE IF NOT EXISTS people (
       id           SERIAL PRIMARY KEY,

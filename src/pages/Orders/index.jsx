@@ -353,7 +353,6 @@ export default function Orders() {
           page,
           limit,
           search: search.trim() || undefined,
-          _t: Date.now(),
         },
       })
       if (requestId !== fetchRequestRef.current) return

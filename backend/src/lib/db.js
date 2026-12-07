@@ -10,31 +10,35 @@ if (fs.existsSync('.env.local')) {
 import dns from 'node:dns'
 import pg from 'pg'
 
-try {
-  const defaultDns = (process.env.CUSTOM_DNS_SERVERS || '8.8.8.8,8.8.4.4').split(',')
-  dns.setServers(defaultDns)
-} catch {}
+const isDevelopment = process.env.NODE_ENV !== 'production' && !process.env.VERCEL
 
-const originalLookup = dns.lookup
-dns.lookup = function (hostname, options, callback) {
-  if (typeof options === 'function') {
-    callback = options
-    options = {}
-  }
-  if (hostname === 'localhost' || hostname === '127.0.0.1') {
-    return originalLookup(hostname, options, callback)
-  }
-  dns.resolve4(hostname, (err, addresses) => {
-    if (err || !addresses || addresses.length === 0) {
+if (isDevelopment) {
+  try {
+    const defaultDns = (process.env.CUSTOM_DNS_SERVERS || '8.8.8.8,8.8.4.4').split(',')
+    dns.setServers(defaultDns)
+  } catch {}
+
+  const originalLookup = dns.lookup
+  dns.lookup = function (hostname, options, callback) {
+    if (typeof options === 'function') {
+      callback = options
+      options = {}
+    }
+    if (hostname === 'localhost' || hostname === '127.0.0.1') {
       return originalLookup(hostname, options, callback)
     }
-    if (options?.all) {
-      const results = addresses.map(addr => ({ address: addr, family: 4 }))
-      callback(null, results)
-    } else {
-      callback(null, addresses[0], 4)
-    }
-  })
+    dns.resolve4(hostname, (err, addresses) => {
+      if (err || !addresses || addresses.length === 0) {
+        return originalLookup(hostname, options, callback)
+      }
+      if (options?.all) {
+        const results = addresses.map(addr => ({ address: addr, family: 4 }))
+        callback(null, results)
+      } else {
+        callback(null, addresses[0], 4)
+      }
+    })
+  }
 }
 
 const { Pool, types } = pg
@@ -57,7 +61,6 @@ const normalizeConnectionString = (urlStr) => {
   }
 }
 const dbUrl = normalizeConnectionString(rawDbUrl)
-const isDevelopment = process.env.NODE_ENV !== 'production' && !process.env.VERCEL
 
 const getPoolMax = () => {
   const configuredMax = Number.parseInt(process.env.PG_POOL_MAX, 10)
@@ -72,7 +75,7 @@ const createPool = () => new Pool({
   ssl: { rejectUnauthorized: false },
   max: getPoolMax(),
   min: process.env.VERCEL ? 0 : 1,
-  idleTimeoutMillis: process.env.VERCEL ? 5000 : 120000, // 2m in dev so connections stay warm while typing credentials
+  idleTimeoutMillis: process.env.VERCEL ? 60000 : 120000, // Keep warm serverless sockets alive across rapid UI clicks
   connectionTimeoutMillis: 10000,
   statement_timeout: 30000,
   idle_in_transaction_session_timeout: 10000,
@@ -112,8 +115,6 @@ try {
       pool.query('SELECT 1').catch(() => {})
     }, 25000)
     heartbeatTimer.unref()
-  } else {
-    await pool.query('SELECT 1')
   }
 } catch (err) {
   console.warn('[DB Warmup Warning]', err.message)

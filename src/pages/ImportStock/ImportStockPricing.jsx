@@ -4,8 +4,10 @@ import Sidebar from '../../components/layout/Sidebar'
 import Topbar from '../../components/layout/Topbar'
 import { useAppDispatch, useAppSelector } from '../../redux/hooks'
 import { setActiveNav, selectSidebarOpen, addToast } from '../../redux/slices/uiSlice'
-import { Loader2, ArrowLeft } from 'lucide-react'
-import { getAvatarColor, getSingleLetter, getCategoryTagStyle } from '../../utils/tableHelpers'
+import { Loader2 } from 'lucide-react'
+import WorkflowJourneyHeader from '../../components/ui/WorkflowJourneyHeader'
+import PriceHistoryLogTable from '../../components/ui/PriceHistoryLogTable'
+import { getSingleLetter } from '../../utils/tableHelpers'
 import { getBulkUnitDetails, formatStockDisplay } from '../../utils/unitHelpers'
 import api from '../../api/client'
 import '../Dashboard/Dashboard.css'
@@ -53,26 +55,10 @@ function computeSellRatePerUnit(sellingPriceVal, pc, bagWeight) {
   return sellingPriceVal.toFixed(2)
 }
 
-function getStatusBadgeStyle(status) {
-  if (status === 'active') {
-    return { background: '#dcfce7', color: '#15803d', border: '1px solid #bbf7d0' }
-  }
-  if (status === 'added') {
-    return { background: '#e0f2fe', color: '#0369a1', border: '1px solid #bae6fd' }
-  }
-  return { background: '#f1f5f9', color: '#475569', border: '1px solid #e2e8f0' }
-}
-
 function getBuyingPriceSubtext(rawBP, pc, buyRatePerUnit, uomShort) {
   if (rawBP <= 0) return 'Purchase price from supplier'
   if (pc > 0) return `₹${buyRatePerUnit} / ${uomShort} cost (${pc} ${uomShort} batch)`
   return `₹${buyRatePerUnit} / ${uomShort} cost`
-}
-
-function computeHistoryUnitRate(curPrice, displayCoveragePrice, pc, bagWeight) {
-  if (pc > 0) return (displayCoveragePrice / pc).toFixed(2)
-  if (bagWeight > 0) return (curPrice / bagWeight).toFixed(2)
-  return curPrice.toFixed(2)
 }
 
 export default function ImportStockPricing() {
@@ -204,9 +190,6 @@ export default function ImportStockPricing() {
   const buyRatePerUnit = computeBuyRatePerUnit(rawBP, pc, bagWeight)
   const sellRatePerUnit = computeSellRatePerUnit(sellingPriceVal, pc, bagWeight)
   const activeRatePerUnit = (rawUP > 0 && pc > 0) ? (updatedPriceVal / pc).toFixed(2) : sellRatePerUnit
-
-  const catStyle = getCategoryTagStyle(item.category)
-  const statusBadgeStyle = getStatusBadgeStyle(item.status)
   const stockDisplay = formatStockDisplay(item.stock, item.bag_weight, item.unit, item.loose_kg)
 
   const renderHistoryTable = () => {
@@ -225,98 +208,11 @@ export default function ImportStockPricing() {
       )
     }
     return (
-      <table className="attio-table">
-        <thead>
-          <tr>
-            <th>EFFECTIVE DATE</th>
-            <th>PRICE / RATE</th>
-            <th>PER BAG PRICE</th>
-            <th>UNIT RATE</th>
-            <th>DIFFERENCE</th>
-            <th>REVISION NOTES</th>
-          </tr>
-        </thead>
-        <tbody>
-          {history.map((row, idx) => {
-            const prevRow = history[idx + 1]
-            const curPrice = Number.parseFloat(row.new_price || 0)
-            const prevPrice = prevRow ? Number.parseFloat(prevRow.new_price || 0) : null
-            const diff = prevPrice !== null ? (curPrice - prevPrice) : 0
-            const isUp = diff > 0
-
-            // Calculate rates
-            const bagPrice = curPrice
-            let displayCoveragePrice = curPrice
-            if (pc > 0 && bagWeight > 0 && pc !== bagWeight) {
-              displayCoveragePrice = (curPrice / bagWeight) * pc
-            }
-            const unitRate = computeHistoryUnitRate(curPrice, displayCoveragePrice, pc, bagWeight)
-
-            const dateStr = formatIndianDateTime(row.created_at || row.effective_date)
-
-            return (
-              <tr key={row.id || idx}>
-                <td>
-                  <div style={{ fontWeight: 600, color: '#1e293b', fontSize: '0.85rem' }}>
-                    {dateStr}
-                  </div>
-                </td>
-                <td>
-                  <div style={{ display: 'flex', flexDirection: 'column' }}>
-                    <span style={{ fontWeight: 700, color: '#0f172a', fontSize: '0.9rem' }}>
-                      {formatINR(displayCoveragePrice)}
-                    </span>
-                    <span style={{ fontSize: '0.72rem', color: '#64748b', fontWeight: 500 }}>
-                      {pc > 0 ? `${pc} ${uomShort} rate` : `Per ${uomShort}`}
-                    </span>
-                  </div>
-                </td>
-                <td>
-                  <div style={{ display: 'flex', flexDirection: 'column' }}>
-                    <span style={{ fontWeight: 600, color: '#15803d', fontSize: '0.88rem' }}>
-                      {formatINR(bagPrice)}
-                    </span>
-                    <span style={{ fontSize: '0.72rem', color: '#64748b', fontWeight: 500 }}>
-                      Per {bagWeight} {uomShort} bag
-                    </span>
-                  </div>
-                </td>
-                <td>
-                  <span style={{ fontWeight: 600, color: '#2563eb', fontSize: '0.85rem' }}>
-                    ₹{unitRate} / {uomShort}
-                  </span>
-                </td>
-                <td>
-                  {prevPrice !== null && diff !== 0 ? (
-                    <span style={{
-                      padding: '3px 8px',
-                      borderRadius: 6,
-                      fontSize: '0.75rem',
-                      fontWeight: 700,
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      background: isUp ? '#dcfce7' : '#fee2e2',
-                      color: isUp ? '#15803d' : '#dc2626',
-                      border: `1px solid ${isUp ? '#bbf7d0' : '#fecaca'}`
-                    }}>
-                      {isUp ? `+${formatINR(diff)}` : `-${formatINR(Math.abs(diff))}`}
-                    </span>
-                  ) : (
-                    <span style={{ color: '#9ca3af', fontSize: '0.78rem' }}>
-                      Initial Benchmark
-                    </span>
-                  )}
-                </td>
-                <td>
-                  <span style={{ color: '#475569', fontSize: '0.8125rem' }}>
-                    {row.notes || 'Price adjustment'}
-                  </span>
-                </td>
-              </tr>
-            )
-          })}
-        </tbody>
-      </table>
+      <PriceHistoryLogTable
+        history={history}
+        product={item}
+        flushEdges
+      />
     )
   }
 
@@ -325,71 +221,42 @@ export default function ImportStockPricing() {
       <Sidebar />
       <div className={`ws-dash-content ${sidebarOpen ? 'sidebar-open' : 'sidebar-closed'}`}>
         <Topbar />
-        <main className="ws-dash-body" style={{ padding: '24px 32px' }}>
-          
-          {/* Top Bar Header */}
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 20 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-              <div className="attio-avatar" style={{ background: getAvatarColor(item.name), width: 34, height: 34, fontSize: '0.95rem' }}>
-                {getSingleLetter(item.name)}
-              </div>
-              <div>
-                <h1 style={{ margin: 0, fontSize: '1.25rem', fontWeight: 700, color: '#0f172a' }}>
-                  {item.name}
-                </h1>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 2 }}>
-                  <span style={{ fontSize: '0.8rem', color: '#64748b', fontWeight: 500 }}>
-                    HSN: <strong style={{ color: '#334155' }}>{item.hsn_code || item.sku || '—'}</strong>
-                  </span>
-                  <span className="attio-category-tag" style={{ background: catStyle.bg, color: catStyle.text, border: `1px solid ${catStyle.border}`, borderRadius: 4, padding: '1px 8px', fontSize: '0.72rem', fontWeight: 600 }}>
-                    {item.category || 'General'}
-                  </span>
-                  <span style={{
-                    fontSize: '0.72rem',
-                    fontWeight: 600,
-                    padding: '1px 8px',
-                    borderRadius: 4,
-                    background: statusBadgeStyle.background,
-                    color: statusBadgeStyle.color,
-                    border: statusBadgeStyle.border
-                  }}>
-                    {item.status ? item.status.toUpperCase() : 'PENDING'}
-                  </span>
-                </div>
-              </div>
-            </div>
+        <main className="ws-dash-body">
 
-            <div style={{ display: 'flex', gap: 8 }}>
-              <button
-                type="button"
-                className="attio-btn"
-                onClick={() => navigate('/import-stock')}
-                style={{ display: 'inline-flex', alignItems: 'center', gap: 5, height: 32, fontSize: '0.78rem', padding: '0 12px' }}
-              >
-                <ArrowLeft size={13} /> Back to Import Stock
-              </button>
-              <button
-                type="button"
-                className="attio-btn"
-                onClick={() => navigate(`/import-stock/${item.id}/note`)}
-                style={{ display: 'inline-flex', alignItems: 'center', height: 32, fontSize: '0.78rem', padding: '0 12px', fontWeight: 600 }}
-              >
-                Supplier Details & Note
-              </button>
-              <button
-                type="button"
-                className="attio-btn attio-btn-primary"
-                onClick={() => navigate(`/import-stock/edit/${item.id}`)}
-                style={{ display: 'inline-flex', alignItems: 'center', height: 32, fontSize: '0.78rem', padding: '0 12px', fontWeight: 600 }}
-              >
-                Edit Product
-              </button>
-            </div>
-          </div>
+          <WorkflowJourneyHeader
+            compact
+            eyebrow="IMPORT STOCK · PRICING VIEW"
+            title={item.name}
+            status={item.status ? (item.status.charAt(0).toUpperCase() + item.status.slice(1)) : 'Pending'}
+            chips={[
+              { badge: getSingleLetter(item.name), label: item.category || 'General' },
+              { label: `HSN: ${item.hsn_code || item.sku || '—'}` },
+              { label: stockDisplay },
+              { label: `Active: ₹${activeRatePerUnit}/${uomShort}` }
+            ]}
+            journeyLabel={`Pricing journey · ${history.length} price revision${history.length === 1 ? '' : 's'}`}
+            rightDateLabel={`Updated ${formatIndianDateTime(item.updated_at || item.created_at)}`}
+            milestones={[
+              { id: 'base', label: 'Base Cost Set', done: rawBP > 0 || rawP > 0, current: !(rawBP > 0 || rawP > 0) },
+              { id: 'selling', label: 'Selling Rate Set', done: rawP > 0, current: false },
+              { id: 'market', label: 'Market Rate Updated', done: rawUP > 0, current: rawUP <= 0 },
+              { id: 'synced', label: 'Synced to Inventory', done: item.status === 'active' || item.status === 'added', current: false }
+            ]}
+            secondaryAction={{
+              label: 'Supplier Details & Note',
+              onClick: () => navigate(`/import-stock/${item.id}/note`)
+            }}
+            primaryAction={{
+              label: 'Edit Product',
+              onClick: () => navigate(`/import-stock/edit/${item.id}`)
+            }}
+            onBack={() => navigate('/import-stock')}
+            backLabel="Back to Import Stock"
+          />
 
           {/* 4 Pricing KPI Overview Cards */}
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 14, marginBottom: 18 }}>
-            
+
             {/* 1. Buying Price Card */}
             <div style={{
               background: '#fffdf5',
@@ -536,9 +403,9 @@ export default function ImportStockPricing() {
             )}
           </div>
 
-          {/* Price History Log Table Card */}
-          <div className="attio-table-card">
-            <div style={{ padding: '16px 20px', borderBottom: '1px solid #e2e8f0', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+          {/* Price History Log Table */}
+          <div style={{ background: '#ffffff', overflow: 'hidden', borderTop: '1px solid #f1f5f9', paddingTop: 12 }}>
+            <div style={{ padding: '6px 0 12px', borderBottom: '1px solid #f1f5f9', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <div>
                 <h3 style={{ margin: 0, fontSize: '1rem', fontWeight: 700, color: '#0f172a' }}>
                   Price History Log

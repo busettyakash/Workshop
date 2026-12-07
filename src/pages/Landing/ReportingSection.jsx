@@ -1,228 +1,325 @@
 import React, { useState } from 'react'
-import { Package, Tag } from 'lucide-react'
+import { useNavigate } from 'react-router'
+import ReportsDashboardView from '../Reports/ReportsDashboardView'
 import './Landing.css'
 
-/* ── Bar chart data: Products / Deals / Revenue per month ── */
-const BAR_DATA = [
-  { label: 'July',      products: 62, deals: 45, revenue: 88 },
-  { label: 'August',    products: 78, deals: 92, revenue: 110 },
-  { label: 'September', products: 50, deals: 38, revenue: 70 },
-]
-
-const BAR_SERIES = [
-  { key: 'products', label: 'Products',  color: '#3b82f6' },
-  { key: 'deals',    label: 'Deals',     color: '#f43f5e' },
-  { key: 'revenue',  label: 'Revenue',   color: '#10b981' },
-]
-
-/* ── Donut: Products breakdown ── */
-const DONUT_SEGMENTS = [
-  { label: 'Electronics',  pct: 32, color: '#f43f5e' },
-  { label: 'Apparel',      pct: 22, color: '#38bdf8' },
-  { label: 'Grocery',      pct: 18, color: '#10b981' },
-  { label: 'Appliances',   pct: 16, color: '#a78bfa' },
-  { label: 'Others',       pct: 12, color: '#fb923c' },
-]
-
-function buildDonutPaths(segments, cx, cy, r, gap = 2) {
-  const paths = []
-  let startAngle = -90
-  const total = segments.reduce((s, seg) => s + seg.pct, 0)
-  segments.forEach((seg) => {
-    const angleDeg = (seg.pct / total) * 360 - gap
-    const endAngle = startAngle + angleDeg
-    const toRad = (d) => (d * Math.PI) / 180
-    const x1 = cx + r * Math.cos(toRad(startAngle))
-    const y1 = cy + r * Math.sin(toRad(startAngle))
-    const x2 = cx + r * Math.cos(toRad(endAngle))
-    const y2 = cy + r * Math.sin(toRad(endAngle))
-    const largeArc = angleDeg > 180 ? 1 : 0
-    paths.push({
-      d: `M ${cx} ${cy} L ${x1} ${y1} A ${r} ${r} 0 ${largeArc} 1 ${x2} ${y2} Z`,
-      color: seg.color,
-      label: seg.label,
-    })
-    startAngle = endAngle + gap
-  })
-  return paths
+const SHOWCASE_DATA = {
+  billing: {
+    tab: 'billing',
+    dayFilter: 'Last 6 months',
+    periodLabels: { start: 'Jul 2026', end: 'Dec 2026' },
+    summary: {
+      card1: {
+        title: 'Billed value',
+        leftLabel: 'Gross (with GST)',
+        leftValue: 490211,
+        leftSub: '37 total bills',
+        rightLabel: 'Net (without GST)',
+        rightValue: 415433,
+        rightSub: 'Before tax & charges',
+        footerText: '18 active customer accounts'
+      },
+      card2: {
+        title: 'Collected revenue',
+        value: 412850,
+        sub: '31 paid bills · 18 accounts',
+        metrics: [
+          { label: 'Paid', value: 412850, format: 'currency', tone: 'neutral' },
+          { label: 'Unpaid', value: 77361, format: 'currency', tone: 'red' },
+          { label: 'Discounts', value: 12450, format: 'currency', tone: 'neutral' },
+          { label: 'GST Tax', value: 74778, format: 'currency', tone: 'neutral' }
+        ]
+      },
+      card3: {
+        title: 'Billing health',
+        value: 37,
+        sub: 'Invoices by payment status',
+        metrics: [
+          { label: 'Paid', value: 31, format: 'number', tone: 'green' },
+          { label: 'Unpaid', value: 6, format: 'number', tone: 'red' },
+          { label: 'Avg bill', value: 13249, format: 'currency', tone: 'neutral' },
+          { label: 'Open quotes', value: 8, format: 'number', tone: 'neutral' }
+        ]
+      },
+      card4: {
+        title: 'Collection rate',
+        pct: 84.2,
+        sub: 'Paid share of total billed amount',
+        tone: 'green',
+        leftLabel: 'Avg / period',
+        leftValue: 81702,
+        rightLabel: 'Healthy range',
+        rightValue: '80–100%'
+      }
+    },
+    monthlyChart: {
+      title: 'Billed vs collected by period',
+      subtitle: 'Paid next to unpaid · collection % on top',
+      legend: [
+        { key: 'barA', label: 'Paid', color: '#8baac9' },
+        { key: 'barB', label: 'Unpaid', color: '#fc5c5c' }
+      ],
+      data: [
+        { label: 'Jul 2026', barA: 64000, barB: 12000, barC: 0, pct: 84 },
+        { label: 'Aug 2026', barA: 98500, barB: 24500, barC: 0, pct: 80 },
+        { label: 'Sep 2026', barA: 146350, barB: 40861, barC: 0, pct: 78 },
+        { label: 'Oct 2026', barA: 52000, barB: 8000, barC: 0, pct: 87 },
+        { label: 'Nov 2026', barA: 34000, barB: 4000, barC: 0, pct: 89 },
+        { label: 'Dec 2026', barA: 18000, barB: 0, barC: 0, pct: 100 }
+      ]
+    },
+    spreadChart: {
+      title: 'Collection spread',
+      subtitle: 'Accounts per collection tier',
+      legend: [
+        { label: 'Under-collected (<80%)', color: '#f5b82e' },
+        { label: 'Healthy (80–100%)', color: '#89dd8d' },
+        { label: 'Has unpaid', color: '#fb5656' }
+      ],
+      data: [
+        { label: '< 50%', count: 1, tone: 'amber' },
+        { label: '50–80%', count: 3, tone: 'amber' },
+        { label: '80–99%', count: 4, tone: 'green' },
+        { label: '100% Paid', count: 8, tone: 'green' },
+        { label: 'Has Unpaid', count: 2, tone: 'red' }
+      ]
+    },
+    table: {
+      title: 'Bills needing action',
+      subtitle: 'Unpaid first, then paid · 4 sample invoices',
+      tabs: [
+        { key: 'All', label: 'All', count: 4 },
+        { key: 'Unpaid', label: 'Unpaid', count: 2 },
+        { key: 'Paid', label: 'Paid', count: 2 }
+      ],
+      columns: ['Bill', 'Category', 'Customer', 'Billed', 'Unpaid', 'Status', 'Discount', 'Date / Due'],
+      rows: [
+        { id: 1, ref: 'INV-2041', secondary: 'Grains & Staples', account: 'Sri Lakshmi Traders', primaryValue: 42800, secondaryValue: 42800, status: 'Unpaid', extraMetric: 800, dateLabel: '2026-09-18' },
+        { id: 2, ref: 'INV-2045', secondary: 'Oils & Pulses', account: 'Metro Mart Retail', primaryValue: 34561, secondaryValue: 34561, status: 'Unpaid', extraMetric: 500, dateLabel: '2026-09-27' },
+        { id: 3, ref: 'INV-2039', secondary: 'Beverages', account: 'GreenValley Superstore', primaryValue: 61200, secondaryValue: 0, status: 'Paid', extraMetric: 1200, dateLabel: '2026-09-24' },
+        { id: 4, ref: 'INV-2034', secondary: 'Grains & Staples', account: 'Apex Foods Pvt Ltd', primaryValue: 28900, secondaryValue: 0, status: 'Paid', extraMetric: 0, dateLabel: '2026-09-21' }
+      ]
+    }
+  },
+  inventory: {
+    tab: 'inventory',
+    dayFilter: 'Last 6 months',
+    periodLabels: { start: 'Jul 2026', end: 'Dec 2026' },
+    summary: {
+      card1: {
+        title: 'Inventory valuation',
+        leftLabel: 'Total stock value',
+        leftValue: 384500,
+        leftSub: '12 catalog SKUs',
+        rightLabel: 'Avg SKU value',
+        rightValue: 32042,
+        rightSub: 'Per product average',
+        footerText: '4 product categories tracked'
+      },
+      card2: {
+        title: 'Stock units',
+        value: 642,
+        sub: '11 in-stock SKUs · 4 categories',
+        metrics: [
+          { label: 'In stock', value: 11, format: 'number', tone: 'green' },
+          { label: 'Low stock', value: 3, format: 'number', tone: 'amber' },
+          { label: 'Out of stock', value: 1, format: 'number', tone: 'red' },
+          { label: 'Categories', value: 4, format: 'number', tone: 'neutral' }
+        ]
+      },
+      card3: {
+        title: 'Catalog health',
+        value: 12,
+        sub: 'Products by stock threshold',
+        metrics: [
+          { label: 'Healthy (16+)', value: 8, format: 'number', tone: 'green' },
+          { label: 'Low (1–15)', value: 3, format: 'number', tone: 'amber' },
+          { label: 'Out (0)', value: 1, format: 'number', tone: 'red' },
+          { label: 'Avg units', value: 54, format: 'number', tone: 'neutral' }
+        ]
+      },
+      card4: {
+        title: 'Availability rate',
+        pct: 91.7,
+        sub: 'In-stock share of active catalog',
+        tone: 'green',
+        leftLabel: 'Avg value / cat',
+        leftValue: 96125,
+        rightLabel: 'Healthy range',
+        rightValue: '85–100%'
+      }
+    },
+    monthlyChart: {
+      title: 'Stock value by category',
+      subtitle: 'Healthy stock value next to low & critical stock · healthy % on top',
+      legend: [
+        { key: 'barA', label: 'Healthy value', color: '#8baac9' },
+        { key: 'barB', label: 'Low stock value', color: '#9de3a0' },
+        { key: 'barC', label: 'Critical (<5) value', color: '#fc5c5c' }
+      ],
+      data: [
+        { label: 'Grains', barA: 148000, barB: 18000, barC: 0, pct: 89 },
+        { label: 'Oils', barA: 92000, barB: 24000, barC: 8500, pct: 74 },
+        { label: 'Pulses', barA: 56000, barB: 12000, barC: 0, pct: 82 },
+        { label: 'Spices', barA: 26000, barB: 0, barC: 0, pct: 100 }
+      ]
+    },
+    spreadChart: {
+      title: 'Stock level spread',
+      subtitle: 'Products per quantity range',
+      legend: [
+        { label: 'Low (5–15)', color: '#f5b82e' },
+        { label: 'Healthy (16+)', color: '#89dd8d' },
+        { label: 'Out / Critical (<5)', color: '#fb5656' }
+      ],
+      data: [
+        { label: 'Out (0)', count: 1, tone: 'red' },
+        { label: 'Critical (1–4)', count: 1, tone: 'red' },
+        { label: 'Low (5–15)', count: 2, tone: 'amber' },
+        { label: 'Healthy (16–50)', count: 5, tone: 'green' },
+        { label: 'High (50+)', count: 3, tone: 'green' }
+      ]
+    },
+    table: {
+      title: 'Products needing restock',
+      subtitle: 'Out-of-stock first, then low stock · 4 sample items',
+      tabs: [
+        { key: 'All', label: 'All', count: 4 },
+        { key: 'Out of Stock', label: 'Out of Stock', count: 1 },
+        { key: 'Low Stock', label: 'Low Stock', count: 1 },
+        { key: 'Healthy', label: 'Healthy', count: 2 }
+      ],
+      columns: ['Product', 'Category', 'SKU / HSN', 'Stock Value', 'Unit Price', 'Status', 'On Hand', 'Loose (kg)', 'Updated'],
+      rows: [
+        { id: 1, ref: 'Sunflower Oil 15L', secondary: 'Oils', account: 'SKU-OIL-015', primaryValue: 0, secondaryValue: 2150, status: 'Out of Stock', qtyLabel: '0 tins', extraMetric: 0, dateLabel: '2026-09-27' },
+        { id: 2, ref: 'Toor Dal Premium 25kg', secondary: 'Pulses', account: 'SKU-DAL-025', primaryValue: 26400, secondaryValue: 3300, status: 'Low Stock', qtyLabel: '8 bags', extraMetric: 12.5, dateLabel: '2026-09-26' },
+        { id: 3, ref: 'Sona Masoori Rice 25kg', secondary: 'Grains', account: 'SKU-RIC-025', primaryValue: 96000, secondaryValue: 1600, status: 'Healthy', qtyLabel: '60 bags', extraMetric: 18, dateLabel: '2026-09-25' },
+        { id: 4, ref: 'Turmeric Powder 10kg', secondary: 'Spices', account: 'SKU-SPC-010', primaryValue: 44800, secondaryValue: 1400, status: 'Healthy', qtyLabel: '32 packs', extraMetric: 0, dateLabel: '2026-09-22' }
+      ]
+    }
+  },
+  quotes: {
+    tab: 'quotes',
+    dayFilter: 'Last 6 months',
+    periodLabels: { start: 'Jul 2026', end: 'Dec 2026' },
+    summary: {
+      card1: {
+        title: 'Quote pipeline',
+        leftLabel: 'Total quoted',
+        leftValue: 318400,
+        leftSub: '24 quotes issued',
+        rightLabel: 'Converted orders',
+        rightValue: 214900,
+        rightSub: '15 accepted',
+        footerText: '14 customer accounts quoted'
+      },
+      card2: {
+        title: 'Accepted value',
+        value: 214900,
+        sub: '15 won quotes · 14 accounts',
+        metrics: [
+          { label: 'Accepted', value: 214900, format: 'currency', tone: 'green' },
+          { label: 'Pending', value: 78500, format: 'currency', tone: 'amber' },
+          { label: 'Declined', value: 25000, format: 'currency', tone: 'red' },
+          { label: 'GST Tax', value: 48569, format: 'currency', tone: 'neutral' }
+        ]
+      },
+      card3: {
+        title: 'Pipeline health',
+        value: 24,
+        sub: 'Quotes by response state',
+        metrics: [
+          { label: 'Accepted', value: 15, format: 'number', tone: 'green' },
+          { label: 'Pending', value: 6, format: 'number', tone: 'amber' },
+          { label: 'Declined', value: 3, format: 'number', tone: 'red' },
+          { label: 'Avg quote', value: 13267, format: 'currency', tone: 'neutral' }
+        ]
+      },
+      card4: {
+        title: 'Win rate',
+        pct: 62.5,
+        sub: 'Accepted share of total quotes',
+        tone: 'green',
+        leftLabel: 'Avg / period',
+        leftValue: 53067,
+        rightLabel: 'Target range',
+        rightValue: '40–100%'
+      }
+    },
+    monthlyChart: {
+      title: 'Quoted vs accepted by period',
+      subtitle: 'Accepted next to pending · declined · win % on top',
+      legend: [
+        { key: 'barA', label: 'Accepted', color: '#8baac9' },
+        { key: 'barB', label: 'Pending', color: '#9de3a0' },
+        { key: 'barC', label: 'Declined', color: '#fc5c5c' }
+      ],
+      data: [
+        { label: 'Jul 2026', barA: 42000, barB: 15000, barC: 0, pct: 74 },
+        { label: 'Aug 2026', barA: 68900, barB: 22500, barC: 10000, pct: 68 },
+        { label: 'Sep 2026', barA: 104000, barB: 41000, barC: 15000, pct: 65 }
+      ]
+    },
+    spreadChart: {
+      title: 'Quote size spread',
+      subtitle: 'Quotes per ticket size',
+      legend: [
+        { label: 'Small (< ₹25K)', color: '#f5b82e' },
+        { label: 'High value (₹25K+)', color: '#89dd8d' },
+        { label: 'Declined', color: '#fb5656' }
+      ],
+      data: [
+        { label: '< ₹5K', count: 4, tone: 'amber' },
+        { label: '₹5K–₹25K', count: 9, tone: 'amber' },
+        { label: '₹25K–₹1L', count: 7, tone: 'green' },
+        { label: '₹1L+', count: 1, tone: 'green' },
+        { label: 'Declined', count: 3, tone: 'red' }
+      ]
+    },
+    table: {
+      title: 'Quotes needing follow-up',
+      subtitle: 'Pending first, then declined · 4 sample quotes',
+      tabs: [
+        { key: 'All', label: 'All', count: 4 },
+        { key: 'Pending', label: 'Pending', count: 2 },
+        { key: 'Accepted', label: 'Accepted', count: 1 },
+        { key: 'Declined', label: 'Declined', count: 1 }
+      ],
+      columns: ['Quote', 'Order Ref', 'Customer', 'Total', 'Tax', 'Status', 'Subtotal', 'Valid Until'],
+      rows: [
+        { id: 1, ref: 'QT-1089', secondary: 'ORD-1089', account: 'Balaji Distributors', primaryValue: 48500, secondaryValue: 7398, status: 'Pending', extraMetric: 41102, dateLabel: '2026-10-15' },
+        { id: 2, ref: 'QT-1087', secondary: 'Quotation', account: 'Metro Mart Retail', primaryValue: 30000, secondaryValue: 4576, status: 'Pending', extraMetric: 25424, dateLabel: '2026-10-12' },
+        { id: 3, ref: 'QT-1084', secondary: 'Quotation', account: 'Deccan Cash & Carry', primaryValue: 25000, secondaryValue: 3814, status: 'Declined', extraMetric: 21186, dateLabel: '2026-10-08' },
+        { id: 4, ref: 'QT-1081', secondary: 'ORD-1081', account: 'Sri Lakshmi Traders', primaryValue: 62400, secondaryValue: 9519, status: 'Accepted', extraMetric: 52881, dateLabel: '2026-10-20' }
+      ]
+    }
+  }
 }
 
-/* ── Per-group tooltip data (INR + USD) ── */
-const TOOLTIP_DATA = [
-  {
-    month: 'Aug 2024',
-    product: 'Electronics',
-    inr: '₹1,87,450',
-    usd: 'USD 2,249.40',
-    change: '+63%',
-  },
-  {
-    month: 'May 2024',
-    product: 'Apparel',
-    inr: '₹1,15,800',
-    usd: 'USD 1,389.60',
-    change: '+28%',
-  },
-  {
-    month: 'Jul 2024',
-    product: 'Grocery',
-    inr: '₹76,200',
-    usd: 'USD 914.40',
-    change: '+11%',
-  },
-]
-
 export default function ReportingSection() {
-  const [hoveredBar, setHoveredBar] = useState(null)
-
-  const donutPaths  = buildDonutPaths(DONUT_SEGMENTS, 90, 90, 75)
-  const donutInner  = buildDonutPaths(DONUT_SEGMENTS, 90, 90, 50)
-  const MAX_H = 120
+  const navigate = useNavigate()
+  const [activeTab, setActiveTab] = useState('billing')
+  const [showFilterMenu, setShowFilterMenu] = useState(false)
 
   return (
-    <section className="ws-section ws-section--white ws-rpt-section">
-      <div className="ws-section-inner">
-
-        {/* ── Section header ── */}
-        <div className="ws-rpt-top-header">
-          <div>
-            <h2 className="ws-rpt-main-title">Business Metrics</h2>
-            <p className="ws-rpt-main-sub">
-              Overview of our sales pipeline, revenue growth, product performance, and more.
-            </p>
-          </div>
-        </div>
-
-        {/* ── Two charts side by side ── */}
-        <div className="ws-rpt-charts-row">
-
-          {/* ── Left: Bar chart ── */}
-          <div className="ws-rpt-card">
-            <div className="ws-rpt-card-header">
-              <div className="ws-rpt-card-title-row">
-                <span className="ws-rpt-card-title">Revenue growth by category</span>
-                <span className="ws-rpt-entity-badge ws-rpt-entity-badge--ws">
-                  <Package size={11} /> Products
-                </span>
-              </div>
-
-              {/* Legend */}
-              <div className="ws-rpt-legend">
-                {BAR_SERIES.map(s => (
-                  <div key={s.key} className="ws-rpt-legend-item">
-                    <span className="ws-rpt-legend-dot" style={{ background: s.color }} />
-                    {s.label}
-                  </div>
-                ))}
-              </div>
-            </div>
-
-            {/* Chart area */}
-            <div className="ws-rpt-bar-area">
-              {/* Y-axis */}
-              <div className="ws-rpt-yaxis">
-                {['₹2.8L', '₹2.4L', '₹2.0L', '₹1.6L', '₹1.2L', '₹0.8L', '₹0.4L'].map(l => (
-                  <span key={l} className="ws-rpt-yaxis-label">{l}</span>
-                ))}
-              </div>
-
-              <div className="ws-rpt-bar-chart">
-                <div className="ws-rpt-gridlines">
-                  {[0,1,2,3,4,5,6].map(i => <div key={i} className="ws-rpt-gridline" />)}
-                </div>
-
-                <div className="ws-rpt-bar-groups">
-                  {BAR_DATA.map((grp, gi) => {
-                    const tip = TOOLTIP_DATA[gi]
-                    return (
-                      <div
-                        key={grp.label}
-                        className="ws-rpt-bar-group"
-                        onMouseEnter={() => setHoveredBar(gi)}
-                        onMouseLeave={() => setHoveredBar(null)}
-                      >
-                        {BAR_SERIES.map(s => (
-                          <div
-                            key={s.key}
-                            className="ws-rpt-bar"
-                            style={{
-                              height: `${(grp[s.key] / MAX_H) * 100}%`,
-                              background: s.color,
-                              opacity: hoveredBar === gi ? 1 : 0.82,
-                            }}
-                          />
-                        ))}
-
-                        {/* Bilingual Tooltip */}
-                        {hoveredBar === gi && tip && (
-                          <div className="ws-rpt-tooltip">
-                            <div className="ws-rpt-tooltip-title">
-                              Revenue Contribution
-                              <span className="ws-rpt-tooltip-badge">↗ {tip.change}</span>
-                            </div>
-                            <div className="ws-rpt-tooltip-block">
-                              <div className="ws-rpt-tooltip-month">{tip.month}</div>
-                              <div className="ws-rpt-tooltip-row">
-                                <span className="ws-rpt-tooltip-lbl">Product</span>
-                                <span className="ws-rpt-tooltip-val">{tip.product}</span>
-                              </div>
-                              <div className="ws-rpt-tooltip-row">
-                                <span className="ws-rpt-tooltip-lbl">Revenue (INR)</span>
-                                <span className="ws-rpt-tooltip-val ws-rpt-tooltip-inr">{tip.inr}</span>
-                              </div>
-                              <div className="ws-rpt-tooltip-row">
-                                <span className="ws-rpt-tooltip-lbl">Revenue (USD)</span>
-                                <span className="ws-rpt-tooltip-val">{tip.usd}</span>
-                              </div>
-                            </div>
-                          </div>
-                        )}
-                      </div>
-                    )
-                  })}
-                </div>
-
-                {/* X-axis */}
-                <div className="ws-rpt-xaxis">
-                  {BAR_DATA.map(g => (
-                    <span key={g.label} className="ws-rpt-xaxis-label">{g.label}</span>
-                  ))}
-                </div>
-              </div>
-            </div>
-          </div>
-
-          {/* ── Right: Donut — Products ── */}
-          <div className="ws-rpt-card">
-            <div className="ws-rpt-card-header">
-              <div className="ws-rpt-card-title-row">
-                <span className="ws-rpt-card-title">Sales by product category</span>
-              </div>
-
-              {/* Legend */}
-              <div className="ws-rpt-legend">
-                {DONUT_SEGMENTS.map(s => (
-                  <div key={s.label} className="ws-rpt-legend-item">
-                    <span className="ws-rpt-legend-dot" style={{ background: s.color }} />
-                    {s.label}
-                  </div>
-                ))}
-              </div>
-            </div>
-
-            <div className="ws-rpt-donut-wrap">
-              <svg viewBox="0 0 180 180" className="ws-rpt-donut-svg">
-                {donutPaths.map((p, i) => (
-                  <path key={i} d={p.d} fill={p.color} opacity="0.9" />
-                ))}
-                {donutInner.map((p, i) => (
-                  <path key={`inner-${i}`} d={p.d} fill={p.color} opacity="0.35" />
-                ))}
-                <circle cx="90" cy="90" r="38" fill="white" />
-              </svg>
-            </div>
-          </div>
-
+    <section className="ws-section ws-section--white ws-rpt-section" style={{ padding: '0 0 80px' }}>
+      <div className="cds-inner">
+        <div className="cds-unified-wrapper" style={{ padding: '26px 28px' }}>
+          <ReportsDashboardView
+            activeTab={activeTab}
+            onTabChange={setActiveTab}
+            dayFilter="Last 6 months"
+            onDayFilterChange={() => { }}
+            customStart=""
+            customEnd=""
+            onCustomStartChange={() => { }}
+            onCustomEndChange={() => { }}
+            overview={SHOWCASE_DATA[activeTab]}
+            onNavigateRoute={navigate}
+            showFilterMenu={showFilterMenu}
+            setShowFilterMenu={setShowFilterMenu}
+            isLandingPreview
+          />
         </div>
       </div>
     </section>

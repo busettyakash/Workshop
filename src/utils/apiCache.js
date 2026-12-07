@@ -67,9 +67,10 @@ const _inFlight = new Map()
 export function buildCacheKey(url = '', params = {}) {
   const wsId = sessionStorage.getItem('ws_active_workspace_id') || 'default'
   const sorted = Object.keys(params)
+    .filter((k) => params[k] !== undefined && params[k] !== null)
     .sort((a, b) => a.localeCompare(b))
     .map((k) => `${k}=${params[k]}`)
-  const queryString = sorted ? `?${sorted}` : ''
+  const queryString = sorted.length > 0 ? `?${sorted.join('&')}` : ''
   return `${wsId}::${url}${queryString}`
 }
 

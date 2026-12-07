@@ -1,7 +1,7 @@
 import React, { useRef, useState, useEffect } from 'react'
 import { X, Printer } from 'lucide-react'
 import api from '../../api/client'
-import { getBulkUnitDetails } from '../../utils/unitHelpers'
+import { getBulkUnitDetails, formatRateUnitLabel } from '../../utils/unitHelpers'
 import './BillPreview.css'
 
 const INR = (v) => '₹' + Number(v || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
@@ -550,7 +550,7 @@ export default function BillPreview({ bill, quote, type, shopName, shopGstin, sh
                             )}
                             {hasBenchmark && (
                               <span style={{ fontSize: 9, color: '#0d9488', fontWeight: 600 }}>
-                                ({INR(price)} / {bw > 1 ? `${bw}${uomShort} ` : ''}{String(displayUnit || 'Bag').replace(/s$/, '')})
+                                ({INR(price)} / {formatRateUnitLabel(displayUnit, bw, uomShort, 'Bag')})
                               </span>
                             )}
                           </div>

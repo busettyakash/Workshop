@@ -12,6 +12,7 @@ import api from '../../api/client'
 import '../Dashboard/Dashboard.css'
 import './Products.css'
 import ConfirmModal from '../../components/ui/ConfirmModal'
+import PricingPreviewModal from '../../components/ui/PricingPreviewModal'
 import TablePagination from '../../components/ui/TablePagination'
 import { hasModulePermission, getFirstAccessibleRoute, usePermissions } from '../../utils/permissionUtils'
 
@@ -105,196 +106,7 @@ function BarcodeModal({ sku, onClose }) {
 }
 
 function PricingModal({ product, onClose }) {
-  const [history, setHistory] = useState([])
-  const [loadingHistory, setLoadingHistory] = useState(true)
-
-  const targetId = product?.product_id || product?.id
-  const bulkUnit = getBulkUnitDetails(product?.unit)
-  const bagWeight = Number.parseFloat(product?.bag_weight || 1)
-
-  const calcBagPrice = (rawVal) => {
-    const p = Number.parseFloat(rawVal || 0)
-    if (p <= 0) return 0
-    return p
-  }
-
-  const basePriceVal = calcBagPrice(product?.price)
-  const activeBagPrice = product?.updated_price ? calcBagPrice(product.updated_price) : basePriceVal
-
-  const unitPrice = (bagWeight > 0 ? (activeBagPrice / bagWeight) : activeBagPrice).toFixed(2)
-  const updatedDateStr = product?.updated_price_date ? String(product.updated_price_date).split('T')[0] : ''
-
-  useEffect(() => {
-    let isMounted = true
-    if (!targetId) {
-      setLoadingHistory(false)
-      return
-    }
-    api.get(`/products/${targetId}/price-history`)
-      .then(res => {
-        if (isMounted) setHistory(res.data || [])
-      })
-      .catch(() => {
-        if (isMounted) {
-          const defaultItems = []
-          if (product?.updated_price) {
-            defaultItems.push({
-              id: 'h2',
-              old_price: product.price,
-              new_price: product.updated_price,
-              effective_date: updatedDateStr || new Date().toISOString().split('T')[0],
-              notes: 'Updated Price'
-            })
-          }
-          if (product?.price) {
-            defaultItems.push({
-              id: 'h1',
-              old_price: null,
-              new_price: product.price,
-              effective_date: product.created_at ? String(product.created_at).split('T')[0] : new Date().toISOString().split('T')[0],
-              notes: 'Initial Base Price'
-            })
-          }
-          setHistory(defaultItems)
-        }
-      })
-      .finally(() => {
-        if (isMounted) setLoadingHistory(false)
-      })
-    return () => { isMounted = false }
-  }, [targetId])
-
-  if (!product) return null
-
-  let historyContent
-  if (loadingHistory) {
-    historyContent = (
-      <div style={{ padding: '20px', textAlign: 'center', color: '#64748b', fontSize: '0.8125rem' }}>Loading price history...</div>
-    )
-  } else if (history.length === 0) {
-    historyContent = (
-      <div style={{ padding: '20px', textAlign: 'center', color: '#9ca3af', fontSize: '0.8125rem' }}>No historical price records found</div>
-    )
-  } else {
-    historyContent = (
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 8, maxHeight: 220, overflowY: 'auto', paddingRight: 4 }}>
-        {history.map((item, idx) => {
-          const newRaw = Number.parseFloat(item.new_price || 0)
-          const oldRaw = item.old_price !== null && item.old_price !== undefined ? Number.parseFloat(item.old_price) : null
-
-          const newBagP = calcBagPrice(newRaw)
-          const oldBagP = oldRaw !== null ? calcBagPrice(oldRaw) : null
-
-          const diff = oldBagP !== null ? (newBagP - oldBagP) : 0
-          const isUp = diff > 0
-          const itemUnitPrice = bulkUnit ? (newBagP / bagWeight).toFixed(2) : null
-
-          return (
-            <div key={item.id || idx} style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: 8, padding: '10px 12px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 2 }}>
-                  <span style={{ fontWeight: 700, color: '#0f172a', fontSize: '0.875rem' }}>₹{newBagP.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
-                  {bagWeight > 1 && (
-                    <span style={{ fontSize: '0.72rem', color: '#64748b', fontWeight: 500 }}>
-                      ({bagWeight} {bulkUnit?.short || product?.unit || 'kgs'} price)
-                    </span>
-                  )}
-                  {diff !== 0 && (
-                    <span style={{ fontSize: '0.7rem', fontWeight: 600, color: isUp ? '#16a34a' : '#dc2626', background: isUp ? '#dcfce7' : '#fee2e2', padding: '1px 6px', borderRadius: 4 }}>
-                      {isUp ? `+₹${diff.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : `-₹${Math.abs(diff).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
-                    </span>
-                  )}
-                </div>
-                <div style={{ fontSize: '0.72rem', color: '#64748b' }}>
-                  {item.notes || 'Price change'} • <span style={{ color: '#475467' }}>{item.effective_date ? String(item.effective_date).split('T')[0] : 'N/A'}</span>
-                </div>
-              </div>
-              <div style={{ textAlign: 'right' }}>
-                {itemUnitPrice && (
-                  <div style={{ fontSize: '0.78rem', fontWeight: 600, color: '#2563eb' }}>
-                    ₹{Number.parseFloat(itemUnitPrice || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} / {bulkUnit.short}
-                  </div>
-                )}
-                {oldBagP !== null && (
-                  <div style={{ fontSize: '0.7rem', color: '#94a3b8' }}>
-                    Prev: ₹{oldBagP.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                  </div>
-                )}
-              </div>
-            </div>
-          )
-        })}
-      </div>
-    )
-  }
-
-  return (
-    <div
-      className="ws-modal-backdrop"
-      onClick={onClose}
-      onKeyDown={(e) => { if (e.key === 'Escape') onClose() }}
-    >
-      <div
-        className="ws-modal-card"
-        style={{ maxWidth: 480, width: '90%' }}
-        onClick={(e) => e.stopPropagation()}
-        onKeyDown={(e) => e.stopPropagation()}
-      >
-        <div className="ws-modal-header">
-          <div>
-            <h3 className="ws-modal-title" style={{ margin: 0 }}>Pricing & Price History</h3>
-            <p style={{ margin: '2px 0 0', fontSize: '0.75rem', color: '#64748b' }}>{product.name} ({product.sku || 'No SKU'})</p>
-          </div>
-          <button className="ws-modal-close-x" onClick={onClose} aria-label="Close">
-            <X size={16} />
-          </button>
-        </div>
-
-        <div className="ws-modal-body" style={{ padding: '18px 20px', display: 'flex', flexDirection: 'column', gap: 16 }}>
-          {/* Current Pricing Summary Cards */}
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
-            <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 8, padding: '10px 12px' }}>
-              <span style={{ fontSize: '0.72rem', color: '#64748b', fontWeight: 500 }}>Base Selling Price ({bagWeight} {bulkUnit?.short || product?.unit || 'kg'})</span>
-              <p style={{ margin: '2px 0 0', fontSize: '1rem', fontWeight: 700, color: '#0f172a' }}>
-                ₹{basePriceVal.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-              </p>
-            </div>
-            <div style={{ background: '#f0fdf4', border: '1px solid #bbf7d0', borderRadius: 8, padding: '10px 12px' }}>
-              <span style={{ fontSize: '0.72rem', color: '#166534', fontWeight: 500 }}>Active Updated Selling Price ({bagWeight} {bulkUnit?.short || product?.unit || 'kg'})</span>
-              <p style={{ margin: '2px 0 0', fontSize: '1rem', fontWeight: 700, color: '#15803d' }}>
-                ₹{activeBagPrice.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-              </p>
-            </div>
-          </div>
-
-          {bulkUnit && (
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: '#eff6ff', border: '1px solid #bfdbfe', borderRadius: 8, padding: '10px 14px' }}>
-              <div>
-                <span style={{ fontSize: '0.75rem', color: '#1e40af', fontWeight: 600 }}>Package Breakdown: {bulkUnit.name} ({bagWeight}{bulkUnit.short})</span>
-              </div>
-              <span style={{ fontSize: '0.875rem', fontWeight: 700, color: '#2563eb' }}>
-                ₹{Number.parseFloat(unitPrice || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} / {bulkUnit.short}
-              </span>
-            </div>
-          )}
-
-          {/* Price History Timeline */}
-          <div>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10, borderBottom: '1px solid #f1f5f9', paddingBottom: 6 }}>
-              <h4 style={{ margin: 0, fontSize: '0.85rem', fontWeight: 600, color: '#334155' }}>Selling Price History Log</h4>
-              <span style={{ fontSize: '0.72rem', color: '#64748b' }}>{history.length} record{history.length === 1 ? '' : 's'}</span>
-            </div>
-
-            {historyContent}
-          </div>
-        </div>
-
-        <div className="ws-modal-footer">
-          <button className="ws-modal-btn" onClick={onClose}>Close</button>
-        </div>
-      </div>
-    </div>
-  )
+  return <PricingPreviewModal product={product} onClose={onClose} titleLabel="Pricing & Price History" />
 }
 
 function ProductComparisonModal({ products, onClose, onRemoveProduct, onClearAll }) {
@@ -699,7 +511,7 @@ export default function Products() {
     fetchRequestRef.current = requestId
     setLoading(true)
     try {
-      const res = await api.get(`/products?page=${currentPage}&limit=${limit}&search=${encodeURIComponent(search)}&sort=${sort}&category=${filterCategory}&status=${filterStatus}&_t=${Date.now()}`)
+      const res = await api.get(`/products?page=${currentPage}&limit=${limit}&search=${encodeURIComponent(search)}&sort=${sort}&category=${filterCategory}&status=${filterStatus}`)
       if (requestId !== fetchRequestRef.current) return
       setProducts(res.data?.data || [])
       setTotal(res.data?.total || 0)

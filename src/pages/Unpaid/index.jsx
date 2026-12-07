@@ -254,7 +254,7 @@ export default function UnpaidBills() {
                                 onChange={() => handleSelectRow(bill.id)}
                               />
                             </td>
-                            <td className="ws-td-mono" style={{ fontWeight: 700, color: '#1e293b' }}>{invNum}</td>
+                            <td style={{ fontWeight: 600, color: '#0f172a', fontVariantNumeric: 'tabular-nums' }}>{invNum}</td>
                             <td>
                               {(() => {
                                 if (orderMatch) {

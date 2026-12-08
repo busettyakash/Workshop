@@ -62,7 +62,9 @@ api.interceptors.request.use((config) => {
 
   // ── Cache logic (GET only) ────────────────────────────────────────────────
   if (config.method?.toLowerCase() === 'get') {
-    const ttl = getTTLForUrl(config.url || '')
+    const urlStr = config.url || ''
+    const hasCacheBuster = urlStr.includes('_t=') || Boolean(config?.params?._t)
+    const ttl = hasCacheBuster ? 0 : getTTLForUrl(urlStr)
 
     if (ttl > 0) {
       const key = buildCacheKey(config.url || '', config.params || {})
@@ -145,6 +147,8 @@ api.interceptors.response.use(
       config &&
       config.method?.toLowerCase() === 'get' &&
       !config._isRetry &&
+      !axios.isCancel(err) &&
+      !config.signal?.aborted &&
       (!err.response || (err.response.status >= 500 && err.response.status <= 504))
     ) {
       config._isRetry = true

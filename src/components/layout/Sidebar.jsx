@@ -34,7 +34,7 @@ import {
   SettingsIcon
 } from '../icons/SidebarIcons'
 import {
-  setActiveNav, selectActiveNav, toggleSidebar, selectSidebarOpen,
+  selectActiveNav, toggleSidebar, selectSidebarOpen,
   selectSidebarTriggerHovered, selectSidebarContentHovered, setSidebarContentHovered, clearSidebarHover, addToast,
   selectAllChatsPanelOpen, setAllChatsPanelOpen, toggleAllChatsPanel
 } from '../../redux/slices/uiSlice'
@@ -44,6 +44,7 @@ import { ROUTES } from '../../constants'
 import api from '../../api/client'
 import { authApi } from '../../services/authApi'
 import { isOwnerOrAdmin, hasModulePermission } from '../../utils/permissionUtils'
+import { preloadRoute, preloadRoutes } from '../../routes/routeLoaders'
 import './Sidebar.css'
 
 const cleanChatTitle = (title) => {
@@ -172,6 +173,8 @@ function NavItem({ item, active, onClick, favorites, onToggleFav }) {
       <Link
         to={item.path}
         className="ws-sb-nav-item-btn"
+        onMouseEnter={() => preloadRoute(item.path)}
+        onFocus={() => preloadRoute(item.path)}
         onClick={() => onClick(item.label)}
         style={{ textDecoration: 'none' }}
       >
@@ -754,7 +757,10 @@ function SidebarSearchModal({
                   key={item.label}
                   type="button"
                   onClick={() => onExecuteItem(item)}
-                  onMouseEnter={() => setSelectedIndex(idx)}
+                  onMouseEnter={() => {
+                    setSelectedIndex(idx)
+                    if (item.path) preloadRoute(item.path)
+                  }}
                   style={{
                     width: '100%',
                     border: 'none',
@@ -970,6 +976,7 @@ export default function Sidebar() {
     const next = !automationsOpen
     setAutomationsOpen(next)
     if (next) {
+      preloadRoute('/workflows')
       setRecordsOpen(false)
       setBillingOpen(false)
     }
@@ -979,6 +986,7 @@ export default function Sidebar() {
     const next = !recordsOpen
     setRecordsOpen(next)
     if (next) {
+      preloadRoutes(RECORDS_NAV.map(i => i.path))
       setBillingOpen(false)
       setAutomationsOpen(false)
     }
@@ -988,6 +996,7 @@ export default function Sidebar() {
     const next = !billingOpen
     setBillingOpen(next)
     if (next) {
+      preloadRoutes(INVOICES_NAV.map(i => i.path))
       setRecordsOpen(false)
       setAutomationsOpen(false)
     }
@@ -1365,8 +1374,7 @@ export default function Sidebar() {
     return () => window.removeEventListener('ws-chats-updated', handleChatsUpdated)
   }, [])
 
-  const handleNav = (label) => {
-    dispatch(setActiveNav(label))
+  const handleNav = () => {
     dispatch(clearSidebarHover())
   }
   const handleLogout = () => {
@@ -1508,7 +1516,13 @@ export default function Sidebar() {
 
                 {automationsOpen && (
                   <div className="ws-sb-sublist">
-                    <Link to="/workflows" style={{ textDecoration: 'none' }} onClick={() => handleNav('Workflows')}>
+                    <Link
+                      to="/workflows"
+                      style={{ textDecoration: 'none' }}
+                      onMouseEnter={() => preloadRoute('/workflows')}
+                      onFocus={() => preloadRoute('/workflows')}
+                      onClick={() => handleNav('Workflows')}
+                    >
                       <div className={`ws-sb-subitem ${activeNav === 'Workflows' ? 'active' : ''}`}>
                         {ICON_MAP.Workflows}
                         <span>Workflows</span>
@@ -1545,7 +1559,14 @@ export default function Sidebar() {
                     const details = ALL_NAV_ITEMS[favLabel]
                     if (!details) return null
                     return (
-                      <Link to={details.path} key={favLabel} style={{ textDecoration: 'none' }} onClick={() => handleNav(favLabel)}>
+                      <Link
+                        to={details.path}
+                        key={favLabel}
+                        style={{ textDecoration: 'none' }}
+                        onMouseEnter={() => preloadRoute(details.path)}
+                        onFocus={() => preloadRoute(details.path)}
+                        onClick={() => handleNav(favLabel)}
+                      >
                         <div className={`ws-sb-subitem ${activeNav === favLabel ? 'active' : ''}`}>
                           {ICON_MAP[details.icon]}
                           <span>{favLabel}</span>
@@ -1587,7 +1608,14 @@ export default function Sidebar() {
               {recordsOpen && (
                 <div className="ws-sb-sublist">
                   {filteredRecordsNav.map(item => (
-                    <Link to={item.path} key={item.label} style={{ textDecoration: 'none' }} onClick={() => handleNav(item.label)}>
+                    <Link
+                      to={item.path}
+                      key={item.label}
+                      style={{ textDecoration: 'none' }}
+                      onMouseEnter={() => preloadRoute(item.path)}
+                      onFocus={() => preloadRoute(item.path)}
+                      onClick={() => handleNav(item.label)}
+                    >
                       <div className={`ws-sb-subitem ${activeNav === item.label ? 'active' : ''}`}>
                         {ICON_MAP[item.icon]}
                         <span>{item.label}</span>
@@ -1628,7 +1656,14 @@ export default function Sidebar() {
               {billingOpen && (
                 <div className="ws-sb-sublist">
                   {filteredInvoicesNav.map(item => (
-                    <Link to={item.path} key={item.label} style={{ textDecoration: 'none' }} onClick={() => handleNav(item.label)}>
+                    <Link
+                      to={item.path}
+                      key={item.label}
+                      style={{ textDecoration: 'none' }}
+                      onMouseEnter={() => preloadRoute(item.path)}
+                      onFocus={() => preloadRoute(item.path)}
+                      onClick={() => handleNav(item.label)}
+                    >
                       <div className={`ws-sb-subitem ${activeNav === item.label ? 'active' : ''}`}>
                         {ICON_MAP[item.icon]}
                         <span>{item.label}</span>
@@ -1681,7 +1716,8 @@ export default function Sidebar() {
                             <Link
                               to={`/dashboard?session=${chat.id}`}
                               className={`ws-sb-subitem ws-sb-chat-subitem ${isActive ? 'active' : ''}`}
-                              onClick={() => handleNav('Home')}
+                              onMouseEnter={() => preloadRoute('/dashboard')}
+                              onClick={() => handleNav()}
                               title={cleanChatTitle(chat.title)}
                             >
                               <MessageSquare size={13} style={{ flexShrink: 0, color: isActive ? '#2563eb' : '#6b7280' }} />

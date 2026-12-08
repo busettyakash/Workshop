@@ -33,7 +33,7 @@ const ROUTE_TTL_MAP = [
   { prefix: '/billing',        ttl: TTL.SHORT  },
   { prefix: '/products',       ttl: TTL.SHORT  },
   { prefix: '/people',         ttl: TTL.SHORT  },
-  { prefix: '/quotes',         ttl: TTL.SHORT  },
+  { prefix: '/quotes',         ttl: TTL.NONE   },
   { prefix: '/orders',         ttl: TTL.SHORT  },
   { prefix: '/import-stock',   ttl: TTL.SHORT  },
   { prefix: '/notes',          ttl: TTL.SHORT  },

@@ -99,7 +99,7 @@ export default function Emails() {
         dispatch(addToast({ message: 'Failed to load emails', type: 'error' }))
       }
     } finally {
-      if (requestId === fetchRequestRef.current && !options.silent) setLoading(false)
+      if (requestId === fetchRequestRef.current) setLoading(false)
     }
   }, [dispatch])
 

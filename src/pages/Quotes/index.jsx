@@ -387,11 +387,11 @@ function FullPageQuoteStepper({ quote, onBack, onSaved }) {
   }, [currentQuoteId, dispatch, formData.quote_number])
 
   useEffect(() => {
-    api.get('/people?limit=200')
+    api.get('/people?limit=20')
       .then(res => setPeople(res.data?.data || []))
       .catch(() => { })
 
-    api.get('/products?limit=200')
+    api.get('/products?limit=20')
       .then(res => {
         let raw = res.data
         if (typeof raw === 'string') {
@@ -1677,9 +1677,8 @@ export default function Quotes() {
       fetchRequestRef.current = requestId
       if (!isBackground) setLoading(true)
       try {
-        const cacheBuster = isBackground ? `&_t=${Date.now()}` : ''
         const res = await api.get(
-          `/quotes?page=${currentPage}&limit=${limit}&search=${encodeURIComponent(searchQuery)}&status=${filterStatus}${cacheBuster}`,
+          `/quotes?page=${currentPage}&limit=${limit}&search=${encodeURIComponent(searchQuery)}&status=${filterStatus}&_t=${Date.now()}`,
           signal ? { signal } : {}
         )
         if (requestId !== fetchRequestRef.current) return
@@ -1695,7 +1694,7 @@ export default function Quotes() {
           dispatch(addToast({ message: 'Failed to load quotes', type: 'error' }))
         }
       } finally {
-        if (requestId === fetchRequestRef.current && !isBackground) setLoading(false)
+        if (requestId === fetchRequestRef.current) setLoading(false)
       }
     }
 

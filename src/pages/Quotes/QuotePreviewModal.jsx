@@ -49,7 +49,7 @@ export default function QuotePreviewModal({ quote, products: initialProducts, on
       return
     }
 
-    api.get('/products?limit=200')
+    api.get('/products?limit=20')
       .then(res => {
         const prods = Array.isArray(res.data) ? res.data : (res.data?.data || [])
         const map = {}

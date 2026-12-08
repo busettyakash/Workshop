@@ -324,8 +324,8 @@ export default function BillForm() {
   const fetchData = async () => {
     try {
       const [resCust, resProd] = await Promise.all([
-        api.get('/people?persona=Customer&limit=200'),
-        api.get('/products?status=active&limit=100')
+        api.get('/people?persona=Customer&limit=20'),
+        api.get('/products?status=active&limit=20')
       ])
       const custs = resCust.data?.data || []
       const prods = resProd.data?.data || []

@@ -17,6 +17,7 @@ import { clearBillingCache } from './billing.js'
 import { clearOrdersCache } from './orders.js'
 import { clearPeopleCache } from './people.js'
 import { resolveBackendOrigin } from '../lib/backendUrl.js'
+import { parsePaginationParams } from '../utils/pagination.js'
 
 const router = express.Router()
 router.use(apiLimiter)
@@ -528,9 +529,7 @@ router.get('/', async (req, res) => {
   res.set('Cache-Control', 'no-store')
   try {
     const userId = getUserId(req)
-    const page = Number.parseInt(req.query.page, 10) || 1
-    const limit = Number.parseInt(req.query.limit, 10) || 20
-    const offset = (page - 1) * limit
+    const { page, limit, offset } = parsePaginationParams(req.query, 20)
     const search = req.query.search || ''
     const status = req.query.status || ''
     const _t = req.query._t

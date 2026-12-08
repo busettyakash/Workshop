@@ -1,56 +1,38 @@
-import React, { Suspense, lazy, useEffect } from 'react'
+import React, { Suspense, useEffect } from 'react'
 import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router'
 
-const CHUNK_RELOAD_KEY = 'ws_chunk_reload_ts'
-
-function lazyWithRetry(importer) {
-  return lazy(() =>
-    importer().catch((err) => {
-      try {
-        const lastReload = Number(sessionStorage.getItem(CHUNK_RELOAD_KEY) || 0)
-        if (!lastReload || Date.now() - lastReload > 15000) {
-          sessionStorage.setItem(CHUNK_RELOAD_KEY, String(Date.now()))
-          window.location.reload()
-          return new Promise(() => {})
-        }
-      } catch {
-        // Ignore storage errors
-      }
-      throw err
-    })
-  )
-}
-
-// Lazy route chunks for faster initial load and automatic transition spinner
-const Landing            = lazyWithRetry(() => import('./pages/Landing/index'))
-const Login              = lazyWithRetry(() => import('./pages/Auth/Login'))
-const AiChatDrawer       = lazyWithRetry(() => import('./components/chat/AiChatDrawer'))
-const Signup             = lazyWithRetry(() => import('./pages/Auth/Signup'))
-const ForgotPassword     = lazyWithRetry(() => import('./pages/Auth/ForgotPassword'))
-const PrivacyPolicy      = lazyWithRetry(() => import('./pages/Legal/PrivacyPolicy'))
-const TermsOfService     = lazyWithRetry(() => import('./pages/Legal/TermsOfService'))
-const NotFound           = lazyWithRetry(() => import('./pages/NotFound/index'))
-const Dashboard          = lazyWithRetry(() => import('./pages/Dashboard/index'))
-const Products           = lazyWithRetry(() => import('./pages/Products/index'))
-const Billing            = lazyWithRetry(() => import('./pages/Billing/index'))
-const BillForm           = lazyWithRetry(() => import('./pages/Billing/BillForm'))
-const Workflows          = lazyWithRetry(() => import('./pages/Workflows/index'))
-const ReportsPage        = lazyWithRetry(() => import('./pages/Reports/index'))
-const ImportStock        = lazyWithRetry(() => import('./pages/ImportStock/index'))
-const ImportStockForm    = lazyWithRetry(() => import('./pages/ImportStock/ImportStockForm'))
-const ImportStockNote    = lazyWithRetry(() => import('./pages/ImportStock/ImportStockNote'))
-const ImportStockPricing = lazyWithRetry(() => import('./pages/ImportStock/ImportStockPricing'))
-const Paid               = lazyWithRetry(() => import('./pages/Paid/index'))
-const Unpaid             = lazyWithRetry(() => import('./pages/Unpaid/index'))
-const People             = lazyWithRetry(() => import('./pages/People/index'))
-const PersonForm         = lazyWithRetry(() => import('./pages/People/PersonForm'))
-const PriceHistory       = lazyWithRetry(() => import('./pages/PriceHistory/index'))
-const ProfitMargin       = lazyWithRetry(() => import('./pages/ProfitMargin/index'))
-const Quotes             = lazyWithRetry(() => import('./pages/Quotes/index'))
-const Orders             = lazyWithRetry(() => import('./pages/Orders/index'))
-const Notes              = lazyWithRetry(() => import('./pages/Notes/index'))
-const Emails             = lazyWithRetry(() => import('./pages/Emails/index'))
-const Settings           = lazyWithRetry(() => import('./pages/Settings/index'))
+import {
+  Landing,
+  Login,
+  AiChatDrawer,
+  Signup,
+  ForgotPassword,
+  PrivacyPolicy,
+  TermsOfService,
+  NotFound,
+  Dashboard,
+  Products,
+  Billing,
+  BillForm,
+  Workflows,
+  ReportsPage,
+  ImportStock,
+  ImportStockForm,
+  ImportStockNote,
+  ImportStockPricing,
+  Paid,
+  Unpaid,
+  People,
+  PersonForm,
+  PriceHistory,
+  ProfitMargin,
+  Quotes,
+  Orders,
+  Notes,
+  Emails,
+  Settings,
+  scheduleWorkspacePrefetch,
+} from './routes/routeLoaders'
 
 // UI
 import ToastContainer from './components/ui/Toast'
@@ -80,21 +62,12 @@ function ScrollToTop() {
   return null
 }
 
-export default function App() {
-  const isAuth = useAppSelector(selectIsAuth)
+function AppRoutes() {
+  const location = useLocation()
 
   return (
-    <BrowserRouter>
-      <ScrollToTop />
-      <ErrorBoundary>
-        <ToastContainer />
-        {isAuth && (
-          <Suspense fallback={null}>
-            <AiChatDrawer />
-          </Suspense>
-        )}
-        <Suspense fallback={<PageLoader variant="page" label="Loading page..." />}>
-        <Routes>
+    <Suspense key={location.pathname} fallback={<PageLoader variant="page" label="Loading page..." />}>
+      <Routes>
         {/* Public */}
         <Route path="/"               element={<Landing />} />
         <Route path="/privacy"        element={<PrivacyPolicy />} />
@@ -136,7 +109,29 @@ export default function App() {
         {/* 404 */}
         <Route path="*" element={<NotFound />} />
       </Routes>
-      </Suspense>
+    </Suspense>
+  )
+}
+
+export default function App() {
+  const isAuth = useAppSelector(selectIsAuth)
+
+  useEffect(() => {
+    if (!isAuth) return undefined
+    return scheduleWorkspacePrefetch()
+  }, [isAuth])
+
+  return (
+    <BrowserRouter>
+      <ScrollToTop />
+      <ErrorBoundary>
+        <ToastContainer />
+        {isAuth && (
+          <Suspense fallback={null}>
+            <AiChatDrawer />
+          </Suspense>
+        )}
+        <AppRoutes />
       </ErrorBoundary>
     </BrowserRouter>
   )

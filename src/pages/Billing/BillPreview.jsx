@@ -149,7 +149,7 @@ export default function BillPreview({ bill, quote, type, shopName, shopGstin, sh
     // Dynamically fetch company profile and products from backend DB
     const fetchData = async () => {
       try {
-        const resProds = await api.get('/products?limit=100').catch(() => null)
+        const resProds = await api.get('/products?limit=20').catch(() => null)
         if (resProds?.data) {
           const prods = Array.isArray(resProds.data) ? resProds.data : (resProds.data.data || [])
           const pMap = {}

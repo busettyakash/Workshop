@@ -1,0 +1,181 @@
+import { lazy } from 'react'
+
+const CHUNK_RELOAD_KEY = 'ws_chunk_reload_ts'
+const preloadedPromises = new Map()
+
+function importWithCache(key, importer) {
+  const existing = preloadedPromises.get(key)
+  if (existing) return existing
+  const promise = importer().catch((err) => {
+    preloadedPromises.delete(key)
+    throw err
+  })
+  preloadedPromises.set(key, promise)
+  return promise
+}
+
+function lazyWithRetry(key, importer) {
+  return lazy(() =>
+    importWithCache(key, importer).catch((err) => {
+      try {
+        const lastReload = Number(sessionStorage.getItem(CHUNK_RELOAD_KEY) || 0)
+        if (!lastReload || Date.now() - lastReload > 15000) {
+          sessionStorage.setItem(CHUNK_RELOAD_KEY, String(Date.now()))
+          window.location.reload()
+          return new Promise(() => {})
+        }
+      } catch {
+        // Ignore storage errors
+      }
+      throw err
+    })
+  )
+}
+
+const ROUTE_IMPORTERS = {
+  '/': () => import('../pages/Landing/index'),
+  '/login': () => import('../pages/Auth/Login'),
+  '/signup': () => import('../pages/Auth/Signup'),
+  '/forgot-password': () => import('../pages/Auth/ForgotPassword'),
+  '/privacy': () => import('../pages/Legal/PrivacyPolicy'),
+  '/terms': () => import('../pages/Legal/TermsOfService'),
+  '/dashboard': () => import('../pages/Dashboard/index'),
+  '/products': () => import('../pages/Products/index'),
+  '/price-history': () => import('../pages/PriceHistory/index'),
+  '/billing': () => import('../pages/Billing/index'),
+  '/billing/form': () => import('../pages/Billing/BillForm'),
+  '/quotes': () => import('../pages/Quotes/index'),
+  '/orders': () => import('../pages/Orders/index'),
+  '/workflows': () => import('../pages/Workflows/index'),
+  '/reports': () => import('../pages/Reports/index'),
+  '/notes': () => import('../pages/Notes/index'),
+  '/emails': () => import('../pages/Emails/index'),
+  '/settings': () => import('../pages/Settings/index'),
+  '/profit-margin': () => import('../pages/ProfitMargin/index'),
+  '/import-stock': () => import('../pages/ImportStock/index'),
+  '/import-stock/form': () => import('../pages/ImportStock/ImportStockForm'),
+  '/import-stock/note': () => import('../pages/ImportStock/ImportStockNote'),
+  '/import-stock/pricing': () => import('../pages/ImportStock/ImportStockPricing'),
+  '/paid': () => import('../pages/Paid/index'),
+  '/unpaid': () => import('../pages/Unpaid/index'),
+  '/people': () => import('../pages/People/index'),
+  '/people/form': () => import('../pages/People/PersonForm'),
+  '/chat-drawer': () => import('../components/chat/AiChatDrawer'),
+  '/404': () => import('../pages/NotFound/index'),
+}
+
+export const Landing            = lazyWithRetry('/', ROUTE_IMPORTERS['/'])
+export const Login              = lazyWithRetry('/login', ROUTE_IMPORTERS['/login'])
+export const AiChatDrawer       = lazyWithRetry('/chat-drawer', ROUTE_IMPORTERS['/chat-drawer'])
+export const Signup             = lazyWithRetry('/signup', ROUTE_IMPORTERS['/signup'])
+export const ForgotPassword     = lazyWithRetry('/forgot-password', ROUTE_IMPORTERS['/forgot-password'])
+export const PrivacyPolicy      = lazyWithRetry('/privacy', ROUTE_IMPORTERS['/privacy'])
+export const TermsOfService     = lazyWithRetry('/terms', ROUTE_IMPORTERS['/terms'])
+export const NotFound           = lazyWithRetry('/404', ROUTE_IMPORTERS['/404'])
+export const Dashboard          = lazyWithRetry('/dashboard', ROUTE_IMPORTERS['/dashboard'])
+export const Products           = lazyWithRetry('/products', ROUTE_IMPORTERS['/products'])
+export const Billing            = lazyWithRetry('/billing', ROUTE_IMPORTERS['/billing'])
+export const BillForm           = lazyWithRetry('/billing/form', ROUTE_IMPORTERS['/billing/form'])
+export const Workflows          = lazyWithRetry('/workflows', ROUTE_IMPORTERS['/workflows'])
+export const ReportsPage        = lazyWithRetry('/reports', ROUTE_IMPORTERS['/reports'])
+export const ImportStock        = lazyWithRetry('/import-stock', ROUTE_IMPORTERS['/import-stock'])
+export const ImportStockForm    = lazyWithRetry('/import-stock/form', ROUTE_IMPORTERS['/import-stock/form'])
+export const ImportStockNote    = lazyWithRetry('/import-stock/note', ROUTE_IMPORTERS['/import-stock/note'])
+export const ImportStockPricing = lazyWithRetry('/import-stock/pricing', ROUTE_IMPORTERS['/import-stock/pricing'])
+export const Paid               = lazyWithRetry('/paid', ROUTE_IMPORTERS['/paid'])
+export const Unpaid             = lazyWithRetry('/unpaid', ROUTE_IMPORTERS['/unpaid'])
+export const People             = lazyWithRetry('/people', ROUTE_IMPORTERS['/people'])
+export const PersonForm         = lazyWithRetry('/people/form', ROUTE_IMPORTERS['/people/form'])
+export const PriceHistory       = lazyWithRetry('/price-history', ROUTE_IMPORTERS['/price-history'])
+export const ProfitMargin       = lazyWithRetry('/profit-margin', ROUTE_IMPORTERS['/profit-margin'])
+export const Quotes             = lazyWithRetry('/quotes', ROUTE_IMPORTERS['/quotes'])
+export const Orders             = lazyWithRetry('/orders', ROUTE_IMPORTERS['/orders'])
+export const Notes              = lazyWithRetry('/notes', ROUTE_IMPORTERS['/notes'])
+export const Emails             = lazyWithRetry('/emails', ROUTE_IMPORTERS['/emails'])
+export const Settings           = lazyWithRetry('/settings', ROUTE_IMPORTERS['/settings'])
+
+function resolveImporterKey(path) {
+  if (!path) return null
+  let clean = String(path).split('?')[0].split('#')[0]
+  while (clean.length > 1 && clean.endsWith('/')) {
+    clean = clean.slice(0, -1)
+  }
+  if (!clean) clean = '/'
+  if (ROUTE_IMPORTERS[clean]) return clean
+  if (clean.startsWith('/billing/')) return '/billing/form'
+  if (clean.startsWith('/people/')) return '/people/form'
+  if (clean.startsWith('/import-stock/')) {
+    if (clean.endsWith('/note')) return '/import-stock/note'
+    if (clean.endsWith('/pricing') || clean.endsWith('/view')) return '/import-stock/pricing'
+    return '/import-stock/form'
+  }
+  if (clean === '/account-settings' || clean === '/workspace-settings') return '/settings'
+  return null
+}
+
+export function preloadRoute(path) {
+  const key = resolveImporterKey(path)
+  if (!key) return null
+  return importWithCache(key, ROUTE_IMPORTERS[key]).catch(() => null)
+}
+
+export function preloadRoutes(paths = []) {
+  for (const p of paths) {
+    preloadRoute(p)
+  }
+}
+
+const CORE_WORKSPACE_PATHS = [
+  '/workflows',
+  '/quotes',
+  '/products',
+  '/billing',
+  '/orders',
+  '/people',
+  '/notes',
+  '/emails',
+  '/reports',
+  '/dashboard',
+  '/price-history',
+  '/import-stock',
+  '/profit-margin',
+  '/paid',
+  '/unpaid',
+  '/settings',
+]
+
+let workspacePrefetchScheduled = false
+
+export function scheduleWorkspacePrefetch() {
+  if (workspacePrefetchScheduled || typeof window === 'undefined') return () => {}
+  workspacePrefetchScheduled = true
+
+  let timerId = null
+  let idleId = null
+
+  const runPrefetch = () => {
+    const firstBatch = CORE_WORKSPACE_PATHS.slice(0, 6)
+    const secondBatch = CORE_WORKSPACE_PATHS.slice(6)
+    preloadRoutes(firstBatch)
+    timerId = setTimeout(() => {
+      preloadRoutes(secondBatch)
+    }, 350)
+  }
+
+  const startTimer = setTimeout(() => {
+    if (typeof window.requestIdleCallback === 'function') {
+      idleId = window.requestIdleCallback(runPrefetch, { timeout: 1500 })
+    } else {
+      runPrefetch()
+    }
+  }, 400)
+
+  return () => {
+    clearTimeout(startTimer)
+    clearTimeout(timerId)
+    if (idleId !== null && typeof window.cancelIdleCallback === 'function') {
+      window.cancelIdleCallback(idleId)
+    }
+    workspacePrefetchScheduled = false
+  }
+}

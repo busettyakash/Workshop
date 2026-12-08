@@ -13,6 +13,8 @@ import '../Products/Products.css'
 import TablePagination from '../../components/ui/TablePagination'
 import PriceHistoryLogTable from '../../components/ui/PriceHistoryLogTable'
 import PageLoader from '../../components/ui/PageLoader'
+import { useColumnReorder } from '../../hooks/useColumnReorder'
+import { useDebouncedValue, isRequestCanceled } from '../../hooks/useDebouncedValue'
 
 const formatINR = (val) => {
   if (val === null || val === undefined || val === '') return '—'
@@ -294,8 +296,8 @@ function ProductPriceHistoryDetail({ product, onBack }) {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
       {/* Top Navigation & Product Title Header */}
-      <div className="ws-unified-page-header" style={{ margin: '12px 0 0', padding: '8px 4px 12px' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', paddingLeft: 16 }}>
+      <div className="ws-unified-page-header" style={{ margin: '12px 0 0', padding: '8px 0 12px' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', paddingLeft: 0 }}>
           <div className="attio-avatar" style={{ background: getAvatarColor(product.name), width: 32, height: 32, borderRadius: 6, fontSize: '0.9rem', fontWeight: 700, display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff' }}>
             {getSingleLetter(product.name)}
           </div>
@@ -602,7 +604,20 @@ export default function PriceHistory() {
   const [total, setTotal] = useState(0)
 
   const [search, setSearch] = useState('')
+  const debouncedSearch = useDebouncedValue(search, 300)
   const [sort, setSort] = useState('')
+
+  const priceHistoryColumns = React.useMemo(() => [
+    { key: 'name', label: 'PRODUCT NAME', dragLabel: 'Product Name' },
+    { key: 'hsn', label: 'HSN CODE', dragLabel: 'HSN Code' },
+    { key: 'category', label: 'CATEGORY', dragLabel: 'Category' },
+    { key: 'selling_price', label: 'SELLING PRICE', dragLabel: 'Selling Price' },
+    { key: 'updated_price', label: 'UPDATED PRICE', dragLabel: 'Updated Price' },
+    { key: 'price_trend', label: 'PRICE TREND', dragLabel: 'Price Trend' },
+    { key: 'stock', label: 'STOCK', dragLabel: 'Stock' },
+    { key: 'created_by', label: 'CREATED BY', dragLabel: 'Created By' },
+  ], [])
+  const { orderedColumns: orderedHistoryCols, getHeaderDragProps } = useColumnReorder('price-history', priceHistoryColumns)
   const [filterCategory, setFilterCategory] = useState('')
   const [filterStatus, setFilterStatus] = useState('active')
   const [showFilterBar, setShowFilterBar] = useState(false)
@@ -622,24 +637,30 @@ export default function PriceHistory() {
     return pages
   }
 
-  const fetchProducts = async (currentPage = page) => {
+  const fetchProducts = async (currentPage = page, searchQuery = debouncedSearch, signal) => {
     setLoading(true)
     try {
-      const res = await api.get(`/products?page=${currentPage}&limit=${limit}&search=${encodeURIComponent(search)}&sort=${sort}&category=${filterCategory}&status=${filterStatus}`)
+      const res = await api.get(
+        `/products?page=${currentPage}&limit=${limit}&search=${encodeURIComponent(searchQuery)}&sort=${sort}&category=${filterCategory}&status=${filterStatus}`,
+        signal ? { signal } : {}
+      )
       setProducts(res.data?.data || [])
       setTotal(res.data?.total || 0)
     } catch (err) {
+      if (isRequestCanceled(err)) return
       const errMsg = err.response?.data?.error || err.message || 'Unknown error'
       dispatch(addToast({ message: `Failed to load product history: ${errMsg}`, type: 'error' }))
     } finally {
-      setLoading(false)
+      if (!signal?.aborted) setLoading(false)
     }
   }
 
   useEffect(() => {
     dispatch(setActiveNav('Product History'))
-    void fetchProducts(page)
-  }, [dispatch, page, search, sort, filterCategory, filterStatus])
+    const controller = new AbortController()
+    void fetchProducts(page, debouncedSearch, controller.signal)
+    return () => controller.abort()
+  }, [dispatch, page, debouncedSearch, sort, filterCategory, filterStatus])
 
   const getStockBadgeClass = (stock, looseKg = 0, bagWeight = 1) => {
     const s = Number.parseFloat(stock || 0)
@@ -785,79 +806,77 @@ export default function PriceHistory() {
                             <th style={{ width: 28, textAlign: 'left', paddingLeft: 4 }}>
                               <input type="checkbox" className="attio-chk" readOnly />
                             </th>
-                            <th>PRODUCT NAME</th>
-                            <th>HSN CODE</th>
-                            <th>CATEGORY</th>
-                            <th>SELLING PRICE</th>
-                            <th>UPDATED PRICE</th>
-                            <th>PRICE TREND</th>
-                            <th>STOCK</th>
-                            <th>CREATED BY</th>
+                            {orderedHistoryCols.map(col => (
+                              <th key={col.key} {...getHeaderDragProps(col)}>{col.label}</th>
+                            ))}
                           </tr>
                         </thead>
                         <tbody>
                           {products.map(row => {
                             const catStyle = getCategoryTagStyle(row.category)
-
-                            return (
-                              <tr key={row.id}>
-                                <td style={{ textAlign: 'left', paddingLeft: 4 }}>
-                                  <input type="checkbox" className="attio-chk" readOnly />
-                                </td>
-                                <td>
-                                  <button
-                                    type="button"
-                                    style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', background: 'none', border: 'none', padding: 0, textAlign: 'left' }}
-                                    onClick={() => setSelectedPricing(row)}
-                                    title="Click to view detailed price & stock history"
-                                  >
-                                    <div className="attio-avatar" style={{ background: getAvatarColor(row.name) }}>
-                                      {getSingleLetter(row.name)}
-                                    </div>
-                                    <span
-                                      style={{
-                                        fontWeight: 535,
-                                        fontSize: '0.89rem',
-                                        color: '#2563eb',
-                                        transition: 'color 0.15s ease'
-                                      }}
-                                      onMouseEnter={(e) => e.currentTarget.style.textDecoration = 'underline'}
-                                      onMouseLeave={(e) => e.currentTarget.style.textDecoration = 'none'}
-                                    >
-                                      {row.name}
-                                    </span>
-                                  </button>
-                                </td>
-                                <td>
-                                  <span style={{ color: '#1e293b', fontWeight: 600, fontSize: '0.85rem' }}>
-                                    {row.hsn_code || row.sku || '—'}
-                                  </span>
-                                </td>
-                                <td>
-                                  <span style={{
-                                    background: catStyle.bg,
-                                    color: catStyle.text,
-                                    border: `1px solid ${catStyle.border}`,
-                                    padding: '4px 12px',
-                                    borderRadius: '8px',
-                                    fontSize: '0.78rem',
-                                    fontWeight: 600,
-                                    display: 'inline-block'
-                                  }}>
-                                    {row.category || 'General'}
-                                  </span>
-                                </td>
-                                <td>
-                                  {(() => {
-                                    const bulkUnit = getBulkUnitDetails(row.unit)
-                                    const uomShort = (bulkUnit?.short || row.unit || 'kg').toLowerCase().replace(/s$/, '')
-                                    const pc = Number.parseFloat(row.price_covers || 0)
-                                    const bw = Number.parseFloat(row.bag_weight || 1)
-                                    const priceVal = getDisplayPrice(row.price, bw, pc)
-
-                                    const subtext = getPriceSubtext(pc, bw, uomShort)
-
-                                    return (
+                            const renderHistoryCell = (colKey) => {
+                              switch (colKey) {
+                                case 'name':
+                                  return (
+                                    <td key={colKey}>
+                                      <button
+                                        type="button"
+                                        style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', background: 'none', border: 'none', padding: 0, textAlign: 'left' }}
+                                        onClick={() => setSelectedPricing(row)}
+                                        title="Click to view detailed price & stock history"
+                                      >
+                                        <div className="attio-avatar" style={{ background: getAvatarColor(row.name) }}>
+                                          {getSingleLetter(row.name)}
+                                        </div>
+                                        <span
+                                          style={{
+                                            fontWeight: 535,
+                                            fontSize: '0.89rem',
+                                            color: '#2563eb',
+                                            transition: 'color 0.15s ease'
+                                          }}
+                                          onMouseEnter={(e) => e.currentTarget.style.textDecoration = 'underline'}
+                                          onMouseLeave={(e) => e.currentTarget.style.textDecoration = 'none'}
+                                        >
+                                          {row.name}
+                                        </span>
+                                      </button>
+                                    </td>
+                                  )
+                                case 'hsn':
+                                  return (
+                                    <td key={colKey}>
+                                      <span style={{ color: '#1e293b', fontWeight: 600, fontSize: '0.85rem' }}>
+                                        {row.hsn_code || row.sku || '—'}
+                                      </span>
+                                    </td>
+                                  )
+                                case 'category':
+                                  return (
+                                    <td key={colKey}>
+                                      <span style={{
+                                        background: catStyle.bg,
+                                        color: catStyle.text,
+                                        border: `1px solid ${catStyle.border}`,
+                                        padding: '4px 12px',
+                                        borderRadius: '8px',
+                                        fontSize: '0.78rem',
+                                        fontWeight: 600,
+                                        display: 'inline-block'
+                                      }}>
+                                        {row.category || 'General'}
+                                      </span>
+                                    </td>
+                                  )
+                                case 'selling_price': {
+                                  const bulkUnit = getBulkUnitDetails(row.unit)
+                                  const uomShort = (bulkUnit?.short || row.unit || 'kg').toLowerCase().replace(/s$/, '')
+                                  const pc = Number.parseFloat(row.price_covers || 0)
+                                  const bw = Number.parseFloat(row.bag_weight || 1)
+                                  const priceVal = getDisplayPrice(row.price, bw, pc)
+                                  const subtext = getPriceSubtext(pc, bw, uomShort)
+                                  return (
+                                    <td key={colKey}>
                                       <div style={{ display: 'flex', flexDirection: 'column' }}>
                                         <span style={{ fontWeight: 600, color: '#1e293b' }}>
                                           {formatINR(priceVal)}
@@ -866,21 +885,19 @@ export default function PriceHistory() {
                                           {subtext}
                                         </span>
                                       </div>
-                                    )
-                                  })()}
-                                </td>
-                                <td>
-                                  {(() => {
-                                    if (!row.updated_price) return <span style={{ color: '#9ca3af' }}>—</span>
-                                    const bulkUnit = getBulkUnitDetails(row.unit)
-                                    const uomShort = (bulkUnit?.short || row.unit || 'kg').toLowerCase().replace(/s$/, '')
-                                    const pc = Number.parseFloat(row.price_covers || 0)
-                                    const bw = Number.parseFloat(row.bag_weight || 1)
-                                    const updatedPriceVal = getDisplayPrice(row.updated_price, bw, pc)
-
-                                    const subtext = getPriceSubtext(pc, bw, uomShort)
-
-                                    return (
+                                    </td>
+                                  )
+                                }
+                                case 'updated_price': {
+                                  if (!row.updated_price) return <td key={colKey}><span style={{ color: '#9ca3af' }}>—</span></td>
+                                  const bulkUnit = getBulkUnitDetails(row.unit)
+                                  const uomShort = (bulkUnit?.short || row.unit || 'kg').toLowerCase().replace(/s$/, '')
+                                  const pc = Number.parseFloat(row.price_covers || 0)
+                                  const bw = Number.parseFloat(row.bag_weight || 1)
+                                  const updatedPriceVal = getDisplayPrice(row.updated_price, bw, pc)
+                                  const subtext = getPriceSubtext(pc, bw, uomShort)
+                                  return (
+                                    <td key={colKey}>
                                       <div style={{ display: 'flex', flexDirection: 'column' }}>
                                         <span style={{ fontWeight: 600, color: '#2563eb' }}>
                                           {formatINR(updatedPriceVal)}
@@ -889,40 +906,58 @@ export default function PriceHistory() {
                                           {subtext}
                                         </span>
                                       </div>
-                                    )
-                                  })()}
-                                </td>
-                                <td>
-                                  {(() => {
-                                    const pc = Number.parseFloat(row.price_covers || 100)
-                                    const bw = Number.parseFloat(row.bag_weight || 1)
-                                    const baseDisplay = getDisplayPrice(row.price, bw, pc)
-                                    const updDisplay = row.updated_price ? getDisplayPrice(row.updated_price, bw, pc) : null
-
-                                    return renderPriceTrendGraph(baseDisplay, updDisplay, row.id)
-                                  })()}
-                                </td>
-                                <td>
-                                  <span className={`attio-stock-badge ${getStockBadgeClass(row.stock, row.loose_kg, row.bag_weight)}`}>
-                                    {formatStockDisplay(row.stock, row.bag_weight, row.unit, row.loose_kg)}
-                                  </span>
-                                </td>
-                                <td>
-                                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, whiteSpace: 'nowrap' }}>
-                                    <span style={{ fontWeight: 600, fontSize: '0.80rem', color: '#1e293b' }}>
-                                      {row.created_by_name || 'Admin'}
-                                    </span>
-                                    {(row.created_by_name || 'Admin').toLowerCase().trim() !== (row.created_by_role || 'Admin').toLowerCase().trim() && (
-                                      <span style={{
-                                        fontSize: '0.70rem',
-                                        fontWeight: 500,
-                                        color: (row.created_by_role || 'Admin').toLowerCase() === 'member' ? '#2563eb' : '#64748b'
-                                      }}>
-                                        ({(row.created_by_role || '').toLowerCase() === 'member' ? 'Member' : 'Admin'})
+                                    </td>
+                                  )
+                                }
+                                case 'price_trend': {
+                                  const pc = Number.parseFloat(row.price_covers || 100)
+                                  const bw = Number.parseFloat(row.bag_weight || 1)
+                                  const baseDisplay = getDisplayPrice(row.price, bw, pc)
+                                  const updDisplay = row.updated_price ? getDisplayPrice(row.updated_price, bw, pc) : null
+                                  return (
+                                    <td key={colKey}>
+                                      {renderPriceTrendGraph(baseDisplay, updDisplay, row.id)}
+                                    </td>
+                                  )
+                                }
+                                case 'stock':
+                                  return (
+                                    <td key={colKey}>
+                                      <span className={`attio-stock-badge ${getStockBadgeClass(row.stock, row.loose_kg, row.bag_weight)}`}>
+                                        {formatStockDisplay(row.stock, row.bag_weight, row.unit, row.loose_kg)}
                                       </span>
-                                    )}
-                                  </div>
+                                    </td>
+                                  )
+                                case 'created_by':
+                                  return (
+                                    <td key={colKey}>
+                                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, whiteSpace: 'nowrap' }}>
+                                        <span style={{ fontWeight: 600, fontSize: '0.80rem', color: '#1e293b' }}>
+                                          {row.created_by_name || 'Admin'}
+                                        </span>
+                                        {(row.created_by_name || 'Admin').toLowerCase().trim() !== (row.created_by_role || 'Admin').toLowerCase().trim() && (
+                                          <span style={{
+                                            fontSize: '0.70rem',
+                                            fontWeight: 500,
+                                            color: (row.created_by_role || 'Admin').toLowerCase() === 'member' ? '#2563eb' : '#64748b'
+                                          }}>
+                                            ({(row.created_by_role || '').toLowerCase() === 'member' ? 'Member' : 'Admin'})
+                                          </span>
+                                        )}
+                                      </div>
+                                    </td>
+                                  )
+                                default:
+                                  return null
+                              }
+                            }
+
+                            return (
+                              <tr key={row.id}>
+                                <td style={{ textAlign: 'left', paddingLeft: 4 }}>
+                                  <input type="checkbox" className="attio-chk" readOnly />
                                 </td>
+                                {orderedHistoryCols.map(col => renderHistoryCell(col.key))}
                               </tr>
                             )
                           })}

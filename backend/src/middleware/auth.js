@@ -90,10 +90,7 @@ async function resolveInsForgeToken(token) {
  * Mutates user.id in place if a local ID is found.
  */
 async function mapLocalUserId(user) {
-  // If user.id is already a valid UUID / local ID from local JWT, skip lookup
-  if (user.id && user.id !== user.email && !user.id.startsWith('mock-')) {
-    return
-  }
+  if (!user?.email) return
 
   try {
     const cacheKey = `user_id_map:${user.email.toLowerCase()}`
@@ -187,10 +184,11 @@ async function resolveWorkspaceMembership(req, res, requestedWorkspaceId, user) 
   const cacheKey = `ws_membership:${requestedWorkspaceId}:${user.email.toLowerCase()}`
 
   try {
-    const cached = getMemoryCache(cacheKey) || await getCached(redis, cacheKey, 100)
+    // Check process-local cache without extending expiry; verify Redis version on miss or expiry
+    const memCached = getMemoryCache(cacheKey)
+    const cached = memCached || await getCached(redis, cacheKey, 100)
     if (cached) {
       if (cached.granted) {
-        setMemoryCache(cacheKey, cached, 60)
         req.workspaceId       = cached.resolvedOwnerId
         req.memberRole        = cached.role || 'Member'
         req.memberPermissions = cached.permissions || {}
@@ -223,12 +221,13 @@ async function resolveWorkspaceMembership(req, res, requestedWorkspaceId, user) 
         role: rows[0].role || 'Member',
         permissions: rows[0].permissions || {}
       }
-      setMemoryCache(cacheKey, membershipPayload, 60)
-      void setCached(redis, cacheKey, membershipPayload, 120)
+      setMemoryCache(cacheKey, membershipPayload, 15)
+      void setCached(redis, cacheKey, membershipPayload, 60)
       return { granted: true, resolvedOwnerId }
     }
 
-    void setCached(redis, cacheKey, { granted: false }, 60)
+    setMemoryCache(cacheKey, { granted: false }, 15)
+    void setCached(redis, cacheKey, { granted: false }, 30)
     return { granted: false }
   } catch (err) {
     console.error('[Auth Middleware] Workspace check exception:', err.message)
@@ -284,18 +283,9 @@ async function handleCrossWorkspaceAccess(req, res, next, requestedWorkspaceId, 
       return dbLocalStorage.run(resolvedOwnerId, () => next())
     }
 
-    if (user.id) {
-      req.workspaceId = user.id
-      return dbLocalStorage.run(user.id, () => next())
-    }
-
     return res.status(403).json({ error: 'Forbidden: You do not have access to this workspace' })
   } catch {
-    if (user.id) {
-      req.workspaceId = user.id
-      return dbLocalStorage.run(user.id, () => next())
-    }
-    return res.status(500).json({ error: 'Internal server error checking workspace membership' })
+    return res.status(503).json({ error: 'Service temporarily unavailable checking workspace membership. Please retry.' })
   }
 }
 
@@ -345,4 +335,30 @@ export async function requireAuth(req, res, next) {
   }
 
   return handleCrossWorkspaceAccess(req, res, next, requestedWorkspaceId, user)
+}
+
+export function isWorkspaceOwnerOrAdmin(req) {
+  const role = String(req?.memberRole || '').trim().toLowerCase()
+  return !req?.memberRole || role === 'owner' || role === 'admin'
+}
+
+export function hasWorkspacePermission(req, moduleKey, action = 'read') {
+  if (isWorkspaceOwnerOrAdmin(req)) return true
+  return req?.memberPermissions?.[moduleKey]?.[action] === true
+}
+
+export function requirePermission(moduleKey, action = 'read') {
+  return (req, res, next) => {
+    if (!hasWorkspacePermission(req, moduleKey, action)) {
+      return res.status(403).json({ error: `Forbidden: Missing ${moduleKey}.${action} permission` })
+    }
+    return next()
+  }
+}
+
+export function requireOwnerOrAdmin(req, res, next) {
+  if (!isWorkspaceOwnerOrAdmin(req)) {
+    return res.status(403).json({ error: 'Forbidden: Only workspace owners or admins can perform this action' })
+  }
+  return next()
 }

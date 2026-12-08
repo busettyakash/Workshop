@@ -19,7 +19,7 @@ export default function ImportStockNote() {
   const navigate = useNavigate()
   const sidebarOpen = useAppSelector(selectSidebarOpen)
 
-  const { canRead } = usePermissions('import_stock')
+  const { canRead, canEdit, canDelete } = usePermissions('import_stock')
 
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
@@ -456,35 +456,37 @@ export default function ImportStockNote() {
                         </div>
 
                         {/* Submit Button */}
-                        <div>
-                          <button
-                            type="button"
-                            onClick={() => handleSavePayment(false)}
-                            disabled={saving}
-                            style={{
-                              height: 36,
-                              padding: '0 16px',
-                              borderRadius: 7,
-                              background: '#2563eb',
-                              color: '#ffffff',
-                              border: 'none',
-                              fontSize: '0.80rem',
-                              fontWeight: 600,
-                              cursor: saving ? 'not-allowed' : 'pointer',
-                              display: 'inline-flex',
-                              alignItems: 'center',
-                              gap: 6,
-                              boxShadow: '0 2px 4px rgba(37, 99, 235, 0.2)',
-                              whiteSpace: 'nowrap',
-                              transition: 'background 0.15s, transform 0.1s'
-                            }}
-                            onMouseEnter={e => { if (!saving) e.currentTarget.style.background = '#1d4ed8' }}
-                            onMouseLeave={e => { if (!saving) e.currentTarget.style.background = '#2563eb' }}
-                          >
-                            {saving ? <Loader2 size={14} className="ws-chat-loader-spin" /> : <Check size={14} />}
-                            <span>Save Payment</span>
-                          </button>
-                        </div>
+                        {canEdit && (
+                          <div>
+                            <button
+                              type="button"
+                              onClick={() => handleSavePayment(false)}
+                              disabled={saving}
+                              style={{
+                                height: 36,
+                                padding: '0 16px',
+                                borderRadius: 7,
+                                background: '#2563eb',
+                                color: '#ffffff',
+                                border: 'none',
+                                fontSize: '0.80rem',
+                                fontWeight: 600,
+                                cursor: saving ? 'not-allowed' : 'pointer',
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: 6,
+                                boxShadow: '0 2px 4px rgba(37, 99, 235, 0.2)',
+                                whiteSpace: 'nowrap',
+                                transition: 'background 0.15s, transform 0.1s'
+                              }}
+                              onMouseEnter={e => { if (!saving) e.currentTarget.style.background = '#1d4ed8' }}
+                              onMouseLeave={e => { if (!saving) e.currentTarget.style.background = '#2563eb' }}
+                            >
+                              {saving ? <Loader2 size={14} className="ws-chat-loader-spin" /> : <Check size={14} />}
+                              <span>Save Payment</span>
+                            </button>
+                          </div>
+                        )}
                       </div>
 
                       {/* Real-time Overpayment Warning Notice */}
@@ -576,7 +578,7 @@ export default function ImportStockNote() {
                                 <th style={{ padding: '8px 14px', fontWeight: 500 }}>Date</th>
                                 <th style={{ padding: '8px 14px', fontWeight: 500 }}>Payment Mode</th>
                                 <th style={{ padding: '8px 14px', fontWeight: 500, textAlign: 'right' }}>Amount Paid</th>
-                                <th style={{ padding: '8px 14px', fontWeight: 500, textAlign: 'center', width: 44 }}>Action</th>
+                                {canDelete && <th style={{ padding: '8px 14px', fontWeight: 500, textAlign: 'center', width: 44 }}>Action</th>}
                               </tr>
                             </thead>
                             <tbody>
@@ -620,35 +622,37 @@ export default function ImportStockNote() {
                                     <td style={{ padding: '10px 14px', textAlign: 'right', fontWeight: 700, color: '#166534', fontSize: '0.86rem' }}>
                                       ₹{Number.parseFloat(p.amount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
                                     </td>
-                                    <td style={{ padding: '10px 14px', textAlign: 'center' }}>
-                                      <button
-                                        type="button"
-                                        onClick={() => handleDeletePaymentClick(p.id)}
-                                        style={{
-                                          background: 'transparent',
-                                          border: 'none',
-                                          color: '#94a3b8',
-                                          cursor: 'pointer',
-                                          padding: '4px 6px',
-                                          borderRadius: 4,
-                                          display: 'inline-flex',
-                                          alignItems: 'center',
-                                          justifyContent: 'center',
-                                          transition: 'all 0.15s'
-                                        }}
-                                        onMouseEnter={e => {
-                                          e.currentTarget.style.color = '#ef4444'
-                                          e.currentTarget.style.background = '#fee2e2'
-                                        }}
-                                        onMouseLeave={e => {
-                                          e.currentTarget.style.color = '#94a3b8'
-                                          e.currentTarget.style.background = 'transparent'
-                                        }}
-                                        title="Delete payment entry"
-                                      >
-                                        <Trash2 size={14} />
-                                      </button>
-                                    </td>
+                                    {canDelete && (
+                                      <td style={{ padding: '10px 14px', textAlign: 'center' }}>
+                                        <button
+                                          type="button"
+                                          onClick={() => handleDeletePaymentClick(p.id)}
+                                          style={{
+                                            background: 'transparent',
+                                            border: 'none',
+                                            color: '#94a3b8',
+                                            cursor: 'pointer',
+                                            padding: '4px 6px',
+                                            borderRadius: 4,
+                                            display: 'inline-flex',
+                                            alignItems: 'center',
+                                            justifyContent: 'center',
+                                            transition: 'all 0.15s'
+                                          }}
+                                          onMouseEnter={e => {
+                                            e.currentTarget.style.color = '#ef4444'
+                                            e.currentTarget.style.background = '#fee2e2'
+                                          }}
+                                          onMouseLeave={e => {
+                                            e.currentTarget.style.color = '#94a3b8'
+                                            e.currentTarget.style.background = 'transparent'
+                                          }}
+                                          title="Delete payment entry"
+                                        >
+                                          <Trash2 size={14} />
+                                        </button>
+                                      </td>
+                                    )}
                                   </tr>
                                 )
                               })}

@@ -1,6 +1,6 @@
 import { Router } from 'express'
 import { query } from '../lib/db.js'
-import { requireAuth } from '../middleware/auth.js'
+import { requireAuth, requirePermission } from '../middleware/auth.js'
 import { apiLimiter } from '../middleware/rateLimit.js'
 import { clearProductHsnCache } from '../lib/productCache.js'
 import redis from '../lib/redis.js'
@@ -157,23 +157,21 @@ export async function logStockHistory(paramsOrProductId, ...rest) {
   }
 }
 
-function getProductOrderColumn(sort) {
+function normalizeProductSort(sort) {
   switch (sort) {
-    case 'price_asc': return 'products.price ASC, products.id DESC'
-    case 'price_desc': return 'products.price DESC, products.id DESC'
-    case 'stock_asc': return 'products.stock ASC, products.id DESC'
-    case 'stock_desc': return 'products.stock DESC, products.id DESC'
-    default: return 'products.created_at DESC, products.id DESC'
+    case 'price_asc':
+    case 'price_desc':
+    case 'stock_asc':
+    case 'stock_desc':
+      return sort
+    default:
+      return 'default'
   }
 }
 
-async function fetchProductsWithCursor(res, { conditions, params, limit, orderCol, cursor }) {
-  if (cursor.created_at && cursor.id) {
-    params.push(cursor.created_at, cursor.id)
-    conditions.push(`(products.created_at, products.id) < ($${params.length - 1}, $${params.length})`)
-  }
-  const where = `WHERE ${conditions.join(' AND ')}`
-  params.push(limit + 1)
+async function fetchProductsWithCursor(res, { userId, searchPattern, categoryFilter, finalStatus, limit, sortMode, cursor }) {
+  const cursorCreatedAt = cursor.created_at || null
+  const cursorId = cursor.id || null
   const { rows } = await query(
     `SELECT products.*, 
        COALESCE(
@@ -185,8 +183,20 @@ async function fetchProductsWithCursor(res, { conditions, params, limit, orderCo
         CASE WHEN products.created_by_role ILIKE 'member' THEN 'Member' ELSE 'Admin' END AS created_by_role 
      FROM products
      LEFT JOIN shop_profiles sp ON products.user_id::text = sp.user_id::text
-     ${where} ORDER BY ${orderCol} LIMIT $${params.length}`,
-    params
+     WHERE (products.user_id::text = $1::text OR products.user_id = 'default-user' OR $1 = 'default-user')
+       AND ($2::text IS NULL OR COALESCE(products.name, '') ILIKE $2 OR COALESCE(products.sku, '') ILIKE $2 OR COALESCE(products.hsn_code, '') ILIKE $2)
+       AND ($3::text IS NULL OR products.category = $3)
+       AND ($4::text IS NULL OR products.status = $4)
+       AND ($5::timestamptz IS NULL OR $6::integer IS NULL OR (products.created_at, products.id) < ($5, $6))
+     ORDER BY
+       CASE WHEN $7::text = 'price_asc' THEN products.price END ASC,
+       CASE WHEN $7::text = 'price_desc' THEN products.price END DESC,
+       CASE WHEN $7::text = 'stock_asc' THEN products.stock END ASC,
+       CASE WHEN $7::text = 'stock_desc' THEN products.stock END DESC,
+       CASE WHEN $7::text = 'default' THEN products.created_at END DESC,
+       products.id DESC
+     LIMIT $8`,
+    [userId, searchPattern, categoryFilter, finalStatus, cursorCreatedAt, cursorId, sortMode, limit + 1]
   )
   const hasNextPage = rows.length > limit
   if (hasNextPage) rows.pop()
@@ -197,9 +207,7 @@ async function fetchProductsWithCursor(res, { conditions, params, limit, orderCo
   return res.json({ data: rows, limit, hasNextPage, nextCursor })
 }
 
-async function fetchProductsWithOffset({ conditions, params, page, limit, offset, orderCol }) {
-  const where = `WHERE ${conditions.join(' AND ')}`
-  const queryParams = [...params, limit, offset]
+async function fetchProductsWithOffset({ userId, searchPattern, categoryFilter, finalStatus, page, limit, offset, sortMode }) {
   const { rows: rawRows } = await query(
     `SELECT products.*, 
        COALESCE(
@@ -212,8 +220,19 @@ async function fetchProductsWithOffset({ conditions, params, page, limit, offset
        COUNT(*) OVER() AS _total_count 
      FROM products
      LEFT JOIN shop_profiles sp ON products.user_id::text = sp.user_id::text
-     ${where} ORDER BY ${orderCol} LIMIT $${queryParams.length - 1} OFFSET $${queryParams.length}`,
-    queryParams
+     WHERE (products.user_id::text = $1::text OR products.user_id = 'default-user' OR $1 = 'default-user')
+       AND ($2::text IS NULL OR COALESCE(products.name, '') ILIKE $2 OR COALESCE(products.sku, '') ILIKE $2 OR COALESCE(products.hsn_code, '') ILIKE $2)
+       AND ($3::text IS NULL OR products.category = $3)
+       AND ($4::text IS NULL OR products.status = $4)
+     ORDER BY
+       CASE WHEN $5::text = 'price_asc' THEN products.price END ASC,
+       CASE WHEN $5::text = 'price_desc' THEN products.price END DESC,
+       CASE WHEN $5::text = 'stock_asc' THEN products.stock END ASC,
+       CASE WHEN $5::text = 'stock_desc' THEN products.stock END DESC,
+       CASE WHEN $5::text = 'default' THEN products.created_at END DESC,
+       products.id DESC
+     LIMIT $6 OFFSET $7`,
+    [userId, searchPattern, categoryFilter, finalStatus, sortMode, limit, offset]
   )
 
   const total = rawRows.length > 0 ? Number.parseInt(rawRows[0]._total_count, 10) : 0
@@ -234,22 +253,10 @@ router.get('/', async (req, res) => {
   const { page, limit, offset, cursor } = parsePaginationParams(req.query, 20)
   const { search, category, status, sort, _t } = req.query
 
-  const params = [userId]
-  const conditions = ['(products.user_id::text = $1::text OR products.user_id = \'default-user\' OR $1 = \'default-user\')']
-
-  if (search?.trim()) {
-    params.push(`%${search.trim()}%`)
-    conditions.push(`(COALESCE(products.name, '') ILIKE $${params.length} OR COALESCE(products.sku, '') ILIKE $${params.length} OR COALESCE(products.hsn_code, '') ILIKE $${params.length})`)
-  }
-  if (category) { params.push(category); conditions.push(`products.category = $${params.length}`) }
-
+  const searchPattern = search?.trim() ? `%${search.trim()}%` : null
+  const categoryFilter = category || null
   const finalStatus = status === 'all' ? null : (status || 'active')
-  if (finalStatus) {
-    params.push(finalStatus)
-    conditions.push(`products.status = $${params.length}`)
-  }
-
-  const orderCol = getProductOrderColumn(sort)
+  const sortMode = normalizeProductSort(sort)
 
   // Cache non-search first-page results for 30s to avoid repeated DB hits
   const canCache = !search && !cursor && page === 1 && !category && !_t
@@ -267,9 +274,9 @@ router.get('/', async (req, res) => {
     }
 
     if (cursor) {
-      return await fetchProductsWithCursor(res, { conditions, params, limit, orderCol, cursor })
+      return await fetchProductsWithCursor(res, { userId, searchPattern, categoryFilter, finalStatus, limit, sortMode, cursor })
     }
-    const result = await fetchProductsWithOffset({ conditions, params, page, limit, offset, orderCol })
+    const result = await fetchProductsWithOffset({ userId, searchPattern, categoryFilter, finalStatus, page, limit, offset, sortMode })
 
     if (cacheKey && result) void setCached(redis, cacheKey, result, 30)
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate')
@@ -485,7 +492,7 @@ router.post('/', async (req, res) => {
       ]
     )
     const newProduct = rows[0]
-    clearProductHsnCache()
+    clearProductHsnCache(userId)
     await clearProductsCache(userId)
     await logPriceHistory(newProduct.id, userId, null, newProduct.price, new Date().toISOString().split('T')[0], 'Initial Base Price')
     if (newProduct.updated_price) {
@@ -631,7 +638,7 @@ router.put('/:id', async (req, res) => {
     )
 
     const updatedProd = rows[0]
-    clearProductHsnCache()
+    clearProductHsnCache(userId)
     await clearProductsCache(userId)
 
     await recordProductStockAndPriceUpdates(updatedProd, oldProduct, userId, {
@@ -653,7 +660,7 @@ router.delete('/:id', async (req, res) => {
   try {
     const { rows } = await query('DELETE FROM products WHERE id = $1 AND user_id = $2 RETURNING id', [req.params.id, userId])
     await clearProductsCache(userId)
-    clearProductHsnCache()
+    clearProductHsnCache(userId)
     if (!rows.length) {
       return res.json({ message: 'Product already deleted' })
     }
@@ -664,7 +671,7 @@ router.delete('/:id', async (req, res) => {
 })
 
 /* PATCH /api/products/:id/stock */
-router.patch('/:id/stock', async (req, res) => {
+router.patch('/:id/stock', requirePermission('products', 'edit'), async (req, res) => {
   const userId = req.workspaceId
   const { stock, add_stock } = req.body
   try {

@@ -10,6 +10,7 @@ import api from '../../api/client'
 import { useAuth } from '../../hooks/useAuth'
 import { hasModulePermission, getFirstAccessibleRoute } from '../../utils/permissionUtils'
 import PageLoader from '../../components/ui/PageLoader'
+import { isRequestCanceled } from '../../hooks/useDebouncedValue'
 import '../Dashboard/Dashboard.css'
 
 function getInitials(name = '') {
@@ -73,22 +74,27 @@ export default function Emails() {
   // Reply State
   const [replyText, setReplyText] = useState('')
   const fetchRequestRef = useRef(0)
+  const abortControllerRef = useRef(null)
 
   const fetchEmails = useCallback(async (q = '', dir = 'inbox', options = {}) => {
     const requestId = fetchRequestRef.current + 1
     fetchRequestRef.current = requestId
+    const controller = new AbortController()
+    abortControllerRef.current?.abort()
+    abortControllerRef.current = controller
+    const activeSignal = options.signal || controller.signal
     if (!options.silent) setLoading(true)
     try {
       const params = new URLSearchParams({ direction: dir })
       if (options.silent) params.set('_t', String(Date.now()))
       if (q) params.set('search', q)
-      const res = await api.get(`/emails?${params}`)
+      const res = await api.get(`/emails?${params}`, { signal: activeSignal })
       if (requestId !== fetchRequestRef.current) return
       const data = res.data?.data || []
       setEmails(data)
       setSelected(current => current ? (data.find(e => e.id === current.id) || null) : current)
-    } catch {
-      if (requestId !== fetchRequestRef.current) return
+    } catch (err) {
+      if (requestId !== fetchRequestRef.current || isRequestCanceled(err)) return
       if (!options.silent) {
         dispatch(addToast({ message: 'Failed to load emails', type: 'error' }))
       }
@@ -99,6 +105,7 @@ export default function Emails() {
 
   useEffect(() => {
     dispatch(setActiveNav('Emails'))
+    return () => abortControllerRef.current?.abort()
   }, [dispatch])
 
   // Debounced search
@@ -265,10 +272,10 @@ export default function Emails() {
             background: '#fff', height: '100%', overflow: 'hidden'
           }}>
             {/* Header */}
-            <div style={{ padding: '10px 14px 10px', borderBottom: '1px solid #f3f4f6' }}>
+            <div style={{ padding: '10px 16px', borderBottom: '1px solid #f3f4f6' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <h1 style={{ fontSize: '1.05rem', fontWeight: 600, color: '#0f172a', margin: 0, paddingLeft: 14 }}>Mail</h1>
+                  <h1 style={{ fontSize: '1.05rem', fontWeight: 600, color: '#0f172a', margin: 0, paddingLeft: 0 }}>Mail</h1>
                   {directionTab === 'inbox' && unreadCount > 0 && (
                     <span style={{ background: '#3d68f5', color: '#fff', fontSize: '0.65rem', fontWeight: 700, padding: '1px 6px', borderRadius: 10 }}>{unreadCount}</span>
                   )}

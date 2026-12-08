@@ -5,6 +5,7 @@ import {
   cacheGet,
   cacheSet,
   clearCache,
+  getCacheGeneration,
   getCacheStats,
   getInFlight,
   getTTLForUrl,
@@ -31,7 +32,7 @@ api.get = (url, config = {}) => {
   const urlStr = String(url || '')
   const ttl = getTTLForUrl(urlStr)
   const hasCacheBuster = urlStr.includes('_t=') || Boolean(config?.params?._t)
-  if (ttl > 0 && !hasCacheBuster) {
+  if (ttl > 0 && !hasCacheBuster && !config?.signal) {
     const key = buildCacheKey(urlStr, config?.params || {})
     const inFlight = getInFlight(key)
     if (inFlight) {
@@ -85,9 +86,10 @@ api.interceptors.request.use((config) => {
         return config
       }
 
-      // 2. Tag config so the response interceptor can cache it
+      // 2. Tag config so the response interceptor can cache it only for the same generation
       config._cacheKey = key
       config._cacheTTL = ttl
+      config._cacheGeneration = getCacheGeneration()
     }
   }
 
@@ -102,9 +104,13 @@ api.interceptors.response.use(
       console.log(`✅ [API Response ${res.status}] ${res.config.url || ''} ${source}`, res.data)
     }
 
-    // ── Store successful GET response in cache ────────────────────────────
-    if (res.config._cacheKey && res.config._cacheTTL) {
-      cacheSet(res.config._cacheKey, res.data, res.config._cacheTTL)
+    // ── Store successful GET response in cache if session generation matches ─
+    if (
+      res.config._cacheKey &&
+      res.config._cacheTTL &&
+      res.config._cacheGeneration === getCacheGeneration()
+    ) {
+      cacheSet(res.config._cacheKey, res.data, res.config._cacheTTL, res.config._cacheGeneration)
       if (import.meta.env.DEV) {
         console.log(`💾 [Cache SET] ${res.config.url} TTL=${res.config._cacheTTL}ms`)
       }

@@ -1,6 +1,6 @@
 import { Router } from 'express'
 import crypto from 'node:crypto'
-import { query } from '../lib/db.js'
+import pool, { query } from '../lib/db.js'
 import { requireAuth } from '../middleware/auth.js'
 import redis from '../lib/redis.js'
 import { getCached, setCached, deleteCachedPattern, clearMemoryCachePrefix } from '../lib/fastCache.js'
@@ -99,68 +99,33 @@ router.use(async (_req, _res, next) => {
 
 import { parsePaginationParams, encodeCursor } from '../utils/pagination.js'
 
-function buildBillingWhere(queryObj, userId, includeStatus = true) {
+function parseOptionalInt(val) {
+  if (val === undefined || val === null || val === '') return null
+  const parsed = Number.parseInt(val, 10)
+  return Number.isFinite(parsed) ? parsed : null
+}
+
+function buildBillingFilterValues(queryObj, includeStatus = true) {
   const { status, search, date, month, year, startDate, endDate } = queryObj
-  const params = [userId]
-  const conditions = ["(b.user_id::text = $1::text OR b.user_id = 'default-user' OR $1 = 'default-user')"]
-
-  if (includeStatus && status && status !== 'all') {
-    params.push(status)
-    conditions.push(`b.status = $${params.length}`)
-  }
-
-  if (search?.trim()) {
-    params.push(`%${search.trim()}%`)
-    conditions.push(`(
-      COALESCE(p.name, '') ILIKE $${params.length} 
-      OR COALESCE(b.bill_number, '') ILIKE $${params.length} 
-      OR COALESCE(b.order_number, '') ILIKE $${params.length} 
-      OR CAST(b.id AS TEXT) ILIKE $${params.length}
-    )`)
-  }
-
-  if (date) {
-    params.push(date)
-    conditions.push(`(b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date = $${params.length}::date`)
-  } else {
-    if (year) {
-      params.push(Number.parseInt(year, 10))
-      conditions.push(`EXTRACT(YEAR FROM (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')) = $${params.length}`)
-    }
-    if (month) {
-      params.push(Number.parseInt(month, 10))
-      conditions.push(`EXTRACT(MONTH FROM (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')) = $${params.length}`)
-    }
-    if (startDate) {
-      params.push(startDate)
-      conditions.push(`(b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date >= $${params.length}::date`)
-    }
-    if (endDate) {
-      params.push(endDate)
-      conditions.push(`(b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date <= $${params.length}::date`)
-    }
-  }
-
-  return { where: `WHERE ${conditions.join(' AND ')}`, params }
+  const statusFilter = (includeStatus && status && status !== 'all') ? status : null
+  const searchPattern = search?.trim() ? `%${search.trim()}%` : null
+  const exactDate = date || null
+  const yearInt = exactDate ? null : parseOptionalInt(year)
+  const monthInt = exactDate ? null : parseOptionalInt(month)
+  const startDateVal = exactDate ? null : (startDate || null)
+  const endDateVal = exactDate ? null : (endDate || null)
+  return [statusFilter, searchPattern, exactDate, yearInt, monthInt, startDateVal, endDateVal]
 }
 
-function resolveBillingSort(sort) {
-  if (sort === 'id_asc') return 'b.id ASC'
-  if (sort === 'id_desc') return 'b.id DESC'
-  if (sort === 'amount_asc') return 'b.amount ASC, b.id DESC'
-  if (sort === 'amount_desc') return 'b.amount DESC, b.id DESC'
-  return 'b.created_at DESC, b.id DESC'
+function normalizeBillingSort(sort) {
+  if (sort === 'id_asc' || sort === 'id_desc' || sort === 'amount_asc' || sort === 'amount_desc') return sort
+  return 'default'
 }
 
-async function fetchBillsWithCursor({ where, params, cursor, limit, orderCol }) {
-  const cursorParams = [...params]
-  const cursorConditions = [where ? where.replace(/^WHERE /, '') : '']
-  if (cursor.created_at && cursor.id) {
-    cursorParams.push(cursor.created_at, cursor.id)
-    cursorConditions.push(`(b.created_at, b.id) < ($${cursorParams.length - 1}, $${cursorParams.length})`)
-  }
-  const cursorWhere = `WHERE ${cursorConditions.filter(Boolean).join(' AND ')}`
-  cursorParams.push(limit + 1)
+async function fetchBillsWithCursor({ userId, filterValues, cursor, limit, sortMode }) {
+  const [statusFilter, searchPattern, exactDate, yearInt, monthInt, startDateVal, endDateVal] = filterValues
+  const cursorCreatedAt = cursor.created_at || null
+  const cursorId = cursor.id || null
 
   const { rows } = await query(
     `SELECT b.*,
@@ -175,9 +140,24 @@ async function fetchBillsWithCursor({ where, params, cursor, limit, orderCol }) 
      FROM bills b
      LEFT JOIN people p ON b.customer_id = p.id
      LEFT JOIN shop_profiles sp ON b.user_id::text = sp.user_id::text
-     ${cursorWhere} ORDER BY ${orderCol}
-     LIMIT $${cursorParams.length}`,
-    cursorParams
+     WHERE (b.user_id::text = $1::text OR b.user_id = 'default-user' OR $1 = 'default-user')
+       AND ($2::text IS NULL OR b.status = $2)
+       AND ($3::text IS NULL OR COALESCE(p.name, '') ILIKE $3 OR COALESCE(b.bill_number, '') ILIKE $3 OR COALESCE(b.order_number, '') ILIKE $3 OR CAST(b.id AS TEXT) ILIKE $3)
+       AND ($4::date IS NULL OR (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date = $4)
+       AND ($5::integer IS NULL OR EXTRACT(YEAR FROM (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')) = $5)
+       AND ($6::integer IS NULL OR EXTRACT(MONTH FROM (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')) = $6)
+       AND ($7::date IS NULL OR (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date >= $7)
+       AND ($8::date IS NULL OR (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date <= $8)
+       AND ($9::timestamptz IS NULL OR $10::integer IS NULL OR (b.created_at, b.id) < ($9, $10))
+     ORDER BY
+       CASE WHEN $11::text = 'id_asc' THEN b.id END ASC,
+       CASE WHEN $11::text = 'id_desc' THEN b.id END DESC,
+       CASE WHEN $11::text = 'amount_asc' THEN b.amount END ASC,
+       CASE WHEN $11::text = 'amount_desc' THEN b.amount END DESC,
+       CASE WHEN $11::text = 'default' THEN b.created_at END DESC,
+       CASE WHEN $11::text IN ('amount_asc', 'amount_desc', 'default') THEN b.id END DESC
+     LIMIT $12`,
+    [userId, statusFilter, searchPattern, exactDate, yearInt, monthInt, startDateVal, endDateVal, cursorCreatedAt, cursorId, sortMode, limit + 1]
   )
 
   const hasNextPage = rows.length > limit
@@ -189,16 +169,23 @@ async function fetchBillsWithCursor({ where, params, cursor, limit, orderCol }) 
   return { data: rows, limit, hasNextPage, nextCursor }
 }
 
-async function fetchBillsWithOffset({ where, params, page, limit, offset, orderCol }) {
-  const countParams = [...params]
-  const listParams = [...params, limit, offset]
+async function fetchBillsWithOffset({ userId, filterValues, page, limit, offset, sortMode }) {
+  const [statusFilter, searchPattern, exactDate, yearInt, monthInt, startDateVal, endDateVal] = filterValues
+  const filterParams = [userId, statusFilter, searchPattern, exactDate, yearInt, monthInt, startDateVal, endDateVal]
 
   const [count, listRes] = await Promise.all([
     query(
       `SELECT COUNT(*) FROM bills b 
        LEFT JOIN people p ON b.customer_id = p.id
-       ${where}`,
-      countParams
+       WHERE (b.user_id::text = $1::text OR b.user_id = 'default-user' OR $1 = 'default-user')
+         AND ($2::text IS NULL OR b.status = $2)
+         AND ($3::text IS NULL OR COALESCE(p.name, '') ILIKE $3 OR COALESCE(b.bill_number, '') ILIKE $3 OR COALESCE(b.order_number, '') ILIKE $3 OR CAST(b.id AS TEXT) ILIKE $3)
+         AND ($4::date IS NULL OR (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date = $4)
+         AND ($5::integer IS NULL OR EXTRACT(YEAR FROM (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')) = $5)
+         AND ($6::integer IS NULL OR EXTRACT(MONTH FROM (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')) = $6)
+         AND ($7::date IS NULL OR (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date >= $7)
+         AND ($8::date IS NULL OR (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date <= $8)`,
+      filterParams
     ),
     query(
       `SELECT b.*,
@@ -213,9 +200,23 @@ async function fetchBillsWithOffset({ where, params, page, limit, offset, orderC
        FROM bills b
        LEFT JOIN people p ON b.customer_id = p.id
        LEFT JOIN shop_profiles sp ON b.user_id::text = sp.user_id::text
-       ${where} ORDER BY ${orderCol}
-       LIMIT $${listParams.length - 1} OFFSET $${listParams.length}`,
-      listParams
+       WHERE (b.user_id::text = $1::text OR b.user_id = 'default-user' OR $1 = 'default-user')
+         AND ($2::text IS NULL OR b.status = $2)
+         AND ($3::text IS NULL OR COALESCE(p.name, '') ILIKE $3 OR COALESCE(b.bill_number, '') ILIKE $3 OR COALESCE(b.order_number, '') ILIKE $3 OR CAST(b.id AS TEXT) ILIKE $3)
+         AND ($4::date IS NULL OR (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date = $4)
+         AND ($5::integer IS NULL OR EXTRACT(YEAR FROM (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')) = $5)
+         AND ($6::integer IS NULL OR EXTRACT(MONTH FROM (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')) = $6)
+         AND ($7::date IS NULL OR (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date >= $7)
+         AND ($8::date IS NULL OR (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date <= $8)
+       ORDER BY
+         CASE WHEN $9::text = 'id_asc' THEN b.id END ASC,
+         CASE WHEN $9::text = 'id_desc' THEN b.id END DESC,
+         CASE WHEN $9::text = 'amount_asc' THEN b.amount END ASC,
+         CASE WHEN $9::text = 'amount_desc' THEN b.amount END DESC,
+         CASE WHEN $9::text = 'default' THEN b.created_at END DESC,
+         CASE WHEN $9::text IN ('amount_asc', 'amount_desc', 'default') THEN b.id END DESC
+       LIMIT $10 OFFSET $11`,
+      [...filterParams, sortMode, limit, offset]
     )
   ])
 
@@ -250,8 +251,8 @@ router.get('/', async (req, res) => {
     ? `billing:list:${userId}:${status || 'all'}:${sort || 'default'}:${date || ''}:${month || ''}:${year || ''}:${startDate || ''}:${endDate || ''}:${page}:${limit}`
     : null
 
-  const { where, params } = buildBillingWhere(req.query, userId, true)
-  const orderCol = resolveBillingSort(sort)
+  const filterValues = buildBillingFilterValues(req.query, true)
+  const sortMode = normalizeBillingSort(sort)
 
   try {
     if (cacheKey) {
@@ -260,11 +261,11 @@ router.get('/', async (req, res) => {
     }
 
     if (cursor) {
-      const cursorResult = await fetchBillsWithCursor({ where, params, cursor, limit, orderCol })
+      const cursorResult = await fetchBillsWithCursor({ userId, filterValues, cursor, limit, sortMode })
       return res.json(cursorResult)
     }
 
-    const offsetResult = await fetchBillsWithOffset({ where, params, page, limit, offset, orderCol })
+    const offsetResult = await fetchBillsWithOffset({ userId, filterValues, page, limit, offset, sortMode })
     if (cacheKey) void setCached(redis, cacheKey, offsetResult, 30)
 
     res.json(offsetResult)
@@ -286,13 +287,20 @@ router.get('/summary', async (req, res) => {
       const cached = await getCached(redis, cacheKey, 200)
       if (cached) return res.json(cached)
     }
-    const { where, params } = buildBillingWhere(req.query, userId, false)
+    const [, searchPattern, exactDate, yearInt, monthInt, startDateVal, endDateVal] = buildBillingFilterValues(req.query, false)
     const { rows } = await query(
       `SELECT b.status, COUNT(*) AS count, COALESCE(SUM(b.amount),0) AS total
        FROM bills b
        LEFT JOIN people p ON b.customer_id = p.id
-       ${where} GROUP BY b.status`,
-      params
+       WHERE (b.user_id::text = $1::text OR b.user_id = 'default-user' OR $1 = 'default-user')
+         AND ($2::text IS NULL OR COALESCE(p.name, '') ILIKE $2 OR COALESCE(b.bill_number, '') ILIKE $2 OR COALESCE(b.order_number, '') ILIKE $2 OR CAST(b.id AS TEXT) ILIKE $2)
+         AND ($3::date IS NULL OR (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date = $3)
+         AND ($4::integer IS NULL OR EXTRACT(YEAR FROM (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')) = $4)
+         AND ($5::integer IS NULL OR EXTRACT(MONTH FROM (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')) = $5)
+         AND ($6::date IS NULL OR (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date >= $6)
+         AND ($7::date IS NULL OR (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date <= $7)
+       GROUP BY b.status`,
+      [userId, searchPattern, exactDate, yearInt, monthInt, startDateVal, endDateVal]
     )
     if (cacheKey) void setCached(redis, cacheKey, rows, 30)
     res.json(rows)
@@ -310,32 +318,11 @@ router.get('/daily-stats', async (req, res) => {
     ? `billing:daily-stats:${userId}:${month || ''}:${year || ''}:${startDate || ''}:${endDate || ''}`
     : null
 
-  const params = [userId]
-  const conditions = ["(b.user_id::text = $1::text OR b.user_id = 'default-user' OR $1 = 'default-user')"]
-
-  if (startDate) {
-    params.push(startDate)
-    conditions.push(`(b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date >= $${params.length}::date`)
-  }
-  if (endDate) {
-    params.push(endDate)
-    conditions.push(`(b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date <= $${params.length}::date`)
-  }
-  if (!startDate && year) {
-    params.push(Number.parseInt(year, 10))
-    conditions.push(`EXTRACT(YEAR FROM (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')) = $${params.length}`)
-  }
-  if (!startDate && month) {
-    params.push(Number.parseInt(month, 10))
-    conditions.push(`EXTRACT(MONTH FROM (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')) = $${params.length}`)
-  }
-
-  // Default: last 30 days if no date range given
-  if (!startDate && !endDate && !month && !year) {
-    conditions.push(`(b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date >= (CURRENT_DATE - INTERVAL '29 days')`)
-  }
-
-  const where = `WHERE ${conditions.join(' AND ')}`
+  const startDateVal = startDate || null
+  const endDateVal = endDate || null
+  const yearInt = startDateVal ? null : parseOptionalInt(year)
+  const monthInt = startDateVal ? null : parseOptionalInt(month)
+  const useDefaultRange = !startDateVal && !endDateVal && monthInt === null && yearInt === null
 
   try {
     if (cacheKey) {
@@ -352,10 +339,15 @@ router.get('/daily-stats', async (req, res) => {
          COUNT(*) FILTER (WHERE b.status = 'unpaid') AS pending_count,
          COALESCE(SUM(b.amount) FILTER (WHERE b.status = 'unpaid'), 0) AS pending_revenue
        FROM bills b
-       ${where}
+       WHERE (b.user_id::text = $1::text OR b.user_id = 'default-user' OR $1 = 'default-user')
+         AND ($2::date IS NULL OR (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date >= $2)
+         AND ($3::date IS NULL OR (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date <= $3)
+         AND ($4::integer IS NULL OR EXTRACT(YEAR FROM (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')) = $4)
+         AND ($5::integer IS NULL OR EXTRACT(MONTH FROM (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')) = $5)
+         AND ($6::boolean = false OR (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date >= (CURRENT_DATE - INTERVAL '29 days'))
        GROUP BY (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date
        ORDER BY (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date DESC`,
-      params
+      [userId, startDateVal, endDateVal, yearInt, monthInt, useDefaultRange]
     )
     if (cacheKey) void setCached(redis, cacheKey, rows, 60)
     res.json(rows)
@@ -429,69 +421,44 @@ async function insertBillRecord({
   userId,
   createdByName,
   createdByEmail,
-  createdByRole
+  createdByRole,
+  dbQuery = query
 }) {
-  try {
-    const resDb = await query(
-      `INSERT INTO bills (customer_id, bill_number, items, amount, discount, due_date, notes, status, user_id, created_by_name, created_by_email, created_by_role, created_at, updated_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, NOW(), NOW())
-       RETURNING *`,
-      [
-        parsedCustomerId,
-        billNumber,
-        finalItemsJson,
-        finalAmount,
-        Number.parseFloat(discount || 0),
-        due_date || null,
-        notes || '',
-        status || 'unpaid',
-        userId,
-        createdByName || null,
-        createdByEmail || null,
-        createdByRole || null
-      ]
-    )
-    return resDb.rows
-  } catch {
-    const resDb = await query(
-      `INSERT INTO bills (customer_id, items, amount, discount, due_date, notes, status, user_id, created_at, updated_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NOW(), NOW())
-       RETURNING *`,
-      [
-        parsedCustomerId,
-        finalItemsJson,
-        finalAmount,
-        Number.parseFloat(discount || 0),
-        due_date || null,
-        notes || '',
-        status || 'unpaid',
-        userId
-      ]
-    )
-    return resDb.rows
-  }
+  const resDb = await dbQuery(
+    `INSERT INTO bills (customer_id, bill_number, items, amount, discount, due_date, notes, status, user_id, created_by_name, created_by_email, created_by_role, created_at, updated_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, NOW(), NOW())
+     RETURNING *`,
+    [
+      parsedCustomerId,
+      billNumber,
+      finalItemsJson,
+      finalAmount,
+      Number.parseFloat(discount || 0),
+      due_date || null,
+      notes || '',
+      status || 'unpaid',
+      userId,
+      createdByName || null,
+      createdByEmail || null,
+      createdByRole || null
+    ]
+  )
+  return resDb.rows
 }
 
-async function deductStockForBillItems(items, userId, billId) {
+async function deductStockForBillItems(items, userId, billId, dbQuery = query) {
   await deductStockForItemsBatch({
     items,
     userId,
     source: 'Bill',
     sourceRef: billId,
     actionLabel: 'bill creation',
-    dbQuery: query
+    dbQuery
   })
-  if (userId) {
-    await Promise.all([
-      deleteCachedPattern(redis, `import_stock:${userId}*`),
-      deleteCachedPattern(redis, `import_stock_note:${userId}*`),
-      clearProductsCache(userId),
-    ]).catch(() => {})
-  }
 }
 
-async function insertBillItems(billId, items) {
-  await insertBillItemsBatch({ billId, items, dbQuery: query, returnRows: false })
+async function insertBillItems(billId, items, dbQuery = query) {
+  await insertBillItemsBatch({ billId, items, dbQuery, returnRows: false })
 }
 
 /* POST /api/billing */
@@ -503,7 +470,7 @@ router.post('/', async (req, res) => {
   const parsedCustomerId = Number.isInteger(Number(customer_id)) && Number(customer_id) > 0 ? Number.parseInt(customer_id, 10) : null
   const billNumber = await generateUniqueBillNumber(customBillNum)
 
-  const catalogMap = await getProductHsnMap()
+  const catalogMap = await getProductHsnMap(userId)
   const enrichedItems = enrichItemsWithCache(items || [], catalogMap)
   const finalItemsJson = JSON.stringify(enrichedItems)
 
@@ -517,7 +484,21 @@ router.post('/', async (req, res) => {
   const orderDiscount = Number.parseFloat(discount || 0)
   const finalDiscount = orderDiscount >= lineDiscountsSum ? orderDiscount : (orderDiscount + lineDiscountsSum)
 
+  let client
+  let hasTxError = false
   try {
+    client = await pool.connect()
+    const txQuery = (text, params) => client.query(text, params)
+    if (userId) {
+      await client.query(`SELECT set_config('app.current_user_id', $1, false), set_config('app.bypass_rls', 'off', false)`, [String(userId)])
+    } else {
+      await client.query(`SELECT set_config('app.current_user_id', '', false), set_config('app.bypass_rls', 'on', false)`)
+    }
+    client.currentUserId = userId ? String(userId) : null
+    client.bypassRls = !userId
+
+    await client.query('BEGIN')
+
     const insertedRows = await insertBillRecord({
       parsedCustomerId,
       billNumber,
@@ -530,21 +511,37 @@ router.post('/', async (req, res) => {
       userId,
       createdByName: creatorName,
       createdByEmail: creatorEmail,
-      createdByRole: creatorRole
+      createdByRole: creatorRole,
+      dbQuery: txQuery
     })
 
     const billRecord = insertedRows[0]
     if (billRecord?.id) {
-      await insertBillItems(billRecord.id, enrichedItems)
+      await insertBillItems(billRecord.id, enrichedItems, txQuery)
     }
-    await deductStockForBillItems(enrichedItems, userId, billRecord?.id)
+    await deductStockForBillItems(enrichedItems, userId, billRecord?.id, txQuery)
 
+    await client.query('COMMIT')
+
+    if (userId) {
+      await Promise.all([
+        deleteCachedPattern(redis, `import_stock:${userId}*`),
+        deleteCachedPattern(redis, `import_stock_note:${userId}*`),
+        clearProductsCache(userId),
+      ]).catch(() => {})
+    }
     await clearBillingCache(userId)
 
     return res.status(201).json(billRecord)
   } catch (err) {
+    hasTxError = true
+    if (client) {
+      await client.query('ROLLBACK').catch(() => { })
+    }
     console.error('[Create Bill Error]', err)
     return res.status(500).json({ error: 'Failed to create bill: ' + err.message })
+  } finally {
+    client?.release(hasTxError)
   }
 })
 

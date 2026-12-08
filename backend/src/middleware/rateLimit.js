@@ -17,9 +17,8 @@ export const authLimiter = rateLimit({
   standardHeaders: true,
   legacyHeaders: false,
   skip: (req) => {
-    // Skip rate limiting in development or for local loopback requests
+    // Skip rate limiting only in explicit local development mode; never trust client Host headers
     if (process.env.NODE_ENV === 'development') return true
-    if (req.hostname === 'localhost') return true
     // Do not rate-limit GET requests like session checks (/auth/me)
     if (req.method === 'GET') return true
     return false

@@ -22,9 +22,11 @@ export default function Signup() {
   const inviteEmail = getParam('invite_email') || getParam('email') || getParam('to') || ''
   const inviteFrom = getParam('invite_from') || ''
   const inviteWorkspace = getParam('workspace') || ''
-  const isInviteFlow = Boolean(inviteFrom || inviteWorkspace || inviteEmail)
+  const inviteToken = getParam('invite_token') || ''
+  const isInviteFlow = Boolean(inviteToken || inviteFrom || inviteWorkspace || inviteEmail)
 
   const [step, setStep] = useState(1) // 1 to 5
+  const [verificationToken, setVerificationToken] = useState('')
   const [form, setForm] = useState({
     email: inviteEmail || '', password: '', confirmPassword: '',
     companyName: '', workspaceHandle: '', workspaceHandleManual: false,
@@ -160,6 +162,7 @@ export default function Signup() {
         companyName: inviteWorkspace || 'Workshop',
         isInvite: true,
         inviteFrom,
+        inviteToken,
       }
       const resultAction = await dispatch(registerThunk(payload))
       if (registerThunk.fulfilled.match(resultAction)) {
@@ -214,7 +217,10 @@ export default function Signup() {
     }
     setIsLoading(true)
     try {
-      await authApi.verifyOtp(form.email, form.otp)
+      const verifyRes = await authApi.verifyOtp(form.email, form.otp)
+      if (verifyRes?.verificationToken) {
+        setVerificationToken(verifyRes.verificationToken)
+      }
       showNotif('Email verified successfully! Continue to set up your workspace.', 'success')
       setStep(3)
     } catch (err) {
@@ -308,6 +314,7 @@ export default function Signup() {
         billingCountry: form.billingCountry,
         referralSource: form.referralSource,
         usageType: form.usageType,
+        verificationToken,
         workspaceHandle: form.workspaceHandle || derivedShopName.toLowerCase().replace(/[^a-z0-9]/g, '-'),
         inviteEmail: form.inviteEmail,
       }

@@ -1,4 +1,3 @@
-process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0';
 import fs from 'node:fs';
 import dotenv from 'dotenv';
 
@@ -15,7 +14,10 @@ dotenv.config();
     if (!urlStr) return urlStr;
     try {
       const parsed = new URL(urlStr);
-      parsed.searchParams.delete('sslmode');
+      const sslMode = parsed.searchParams.get('sslmode');
+      if (sslMode !== 'verify-full') {
+        parsed.searchParams.delete('sslmode');
+      }
       return parsed.toString();
     } catch {
       return urlStr;
@@ -23,24 +25,19 @@ dotenv.config();
   };
 
   const dbUrl = normalizeConnectionString(process.env.DATABASE_URL);
+  const sslConfig = process.env.DB_SSL_CA
+    ? { rejectUnauthorized: true, ca: process.env.DB_SSL_CA }
+    : { rejectUnauthorized: true };
 
   const pool = new Pool({
     connectionString: dbUrl,
-    ssl: { rejectUnauthorized: false },
+    ssl: sslConfig,
   });
 
   async function createTables() {
     console.log('Connecting to InsForge Database to initialize tables...');
 
     try {
-      // Drop deprecated tables if they still exist
-      await pool.query(`
-      DROP TABLE IF EXISTS deal_logs CASCADE;
-      DROP TABLE IF EXISTS deals CASCADE;
-      DROP TABLE IF EXISTS companies CASCADE;
-      DROP TABLE IF EXISTS customers CASCADE;
-    `).catch(() => { });
-
       await pool.query(`
       CREATE TABLE IF NOT EXISTS shop_profiles (
         user_id UUID PRIMARY KEY,

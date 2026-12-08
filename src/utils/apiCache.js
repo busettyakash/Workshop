@@ -63,19 +63,36 @@ const _store = new Map()
 
 // In-flight promise deduplication — Map<cacheKey, Promise<AxiosResponse>>
 const _inFlight = new Map()
+let _sessionGeneration = 0
+
+function getCurrentUserKey() {
+  try {
+    const rawUser = sessionStorage.getItem('ws_user')
+    if (!rawUser) return 'anon'
+    const parsed = JSON.parse(rawUser)
+    return String(parsed?.id || parsed?.email || 'anon')
+  } catch {
+    return 'anon'
+  }
+}
+
+export function getCacheGeneration() {
+  return _sessionGeneration
+}
 
 /**
  * Build a stable cache key from URL + params.
- * Includes workspace ID so different workspaces never share entries.
+ * Includes workspace ID and user identity so different workspaces/accounts never share entries.
  */
 export function buildCacheKey(url = '', params = {}) {
   const wsId = sessionStorage.getItem('ws_active_workspace_id') || 'default'
+  const userKey = getCurrentUserKey()
   const sorted = Object.keys(params)
     .filter((k) => params[k] !== undefined && params[k] !== null)
     .sort((a, b) => a.localeCompare(b))
     .map((k) => `${k}=${params[k]}`)
   const queryString = sorted.length > 0 ? `?${sorted.join('&')}` : ''
-  return `${wsId}::${url}${queryString}`
+  return `${wsId}::${userKey}::${url}${queryString}`
 }
 
 /** Return cached data if it exists and hasn't expired. */
@@ -93,9 +110,10 @@ export function cacheGet(key) {
   }
 }
 
-/** Store data under key with the given TTL (ms). */
-export function cacheSet(key, data, ttl) {
+/** Store data under key with the given TTL (ms) if generation still matches. */
+export function cacheSet(key, data, ttl, expectedGeneration) {
   if (!ttl || ttl <= 0) return // TTL.NONE means don't cache
+  if (expectedGeneration !== undefined && expectedGeneration !== _sessionGeneration) return
   _store.set(key, { data, expiresAt: Date.now() + ttl })
 }
 
@@ -111,8 +129,8 @@ export function cacheSet(key, data, ttl) {
 export function invalidatePrefix(prefix) {
   const lc = prefix.toLowerCase()
   for (const key of _store.keys()) {
-    // key format: "wsId::url?params" — match on the url part
-    const urlPart = key.split('::').slice(1).join('::')
+    // key format: "wsId::userKey::url?params" — match on the url part
+    const urlPart = key.split('::').slice(2).join('::')
     if (urlPart.toLowerCase().includes(lc)) {
       _store.delete(key)
     }
@@ -121,6 +139,7 @@ export function invalidatePrefix(prefix) {
 
 /** Wipe the entire cache (e.g. on logout / workspace switch). */
 export function clearCache() {
+  _sessionGeneration += 1
   _store.clear()
   _inFlight.clear()
 }

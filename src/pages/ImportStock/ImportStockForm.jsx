@@ -276,6 +276,12 @@ export default function ImportStockForm() {
     }
   }
 
+  const handleNextStep2 = () => {
+    if (validateStep2()) {
+      setStep(3)
+    }
+  }
+
   const handleSubmit = async (e) => {
     if (e) e.preventDefault()
     if (!validateStep2()) {
@@ -482,6 +488,19 @@ Total Volume / Weight: ${(Number.parseFloat(form.stock || 0) * bw).toLocaleStrin
               onClick: handleSubmit,
               disabled: saving
             }}
+            secondaryAction={
+              step === 2
+                ? {
+                    label: 'Next: Review & Save →',
+                    onClick: handleNextStep2
+                  }
+                : step === 3
+                  ? {
+                      label: '← Back to Pricing',
+                      onClick: () => setStep(2)
+                    }
+                  : undefined
+            }
             onBack={() => navigate('/import-stock')}
             backLabel="Back to Import Stock"
           />

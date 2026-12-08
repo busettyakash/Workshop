@@ -16,6 +16,7 @@ import '../Dashboard/Dashboard.css'
 import '../Products/Products.css'
 import TablePagination from '../../components/ui/TablePagination'
 import PageLoader from '../../components/ui/PageLoader'
+import { useColumnReorder } from '../../hooks/useColumnReorder'
 
 const formatINR = (val) => {
   if (val === null || val === undefined || val === '') return '—'
@@ -144,6 +145,20 @@ export default function ProfitMargin() {
     }
     return pages
   }
+
+  const marginColumns = useMemo(() => [
+    { key: 'name', label: 'PRODUCT NAME', dragLabel: 'Product Name' },
+    { key: 'category', label: 'CATEGORY', dragLabel: 'Category' },
+    { key: 'stock_bag', label: 'STOCK & BAG', dragLabel: 'Stock & Bag' },
+    { key: 'buyer_price', label: 'BUYER PRICE (COST)', dragLabel: 'Buyer Price (Cost)', headerStyle: { textAlign: 'right' } },
+    { key: 'seller_price', label: 'SELLER PRICE (RETAIL)', dragLabel: 'Seller Price (Retail)', headerStyle: { textAlign: 'right' } },
+    { key: 'profit_unit', label: 'PROFIT / UNIT', dragLabel: 'Profit / Unit', headerStyle: { textAlign: 'right' } },
+    { key: 'margin_pct', label: 'MARGIN (%)', dragLabel: 'Margin (%)', headerStyle: { textAlign: 'center' } },
+    { key: 'present_profit', label: 'PRESENT PROFIT', dragLabel: 'Present Profit', headerStyle: { textAlign: 'right' } },
+    { key: 'full_profit', label: 'FULL STOCK PROFIT', dragLabel: 'Full Stock Profit', headerStyle: { textAlign: 'right' } },
+    { key: 'supplier', label: 'SUPPLIER', dragLabel: 'Supplier' },
+  ], [])
+  const { orderedColumns: orderedMarginCols, getHeaderDragProps } = useColumnReorder('profit-margin', marginColumns)
 
   const getStockBadgeClass = (stock, looseKg = 0, bagWeight = 1) => {
     const s = Number.parseFloat(stock || 0)
@@ -364,16 +379,9 @@ export default function ProfitMargin() {
                         <th style={{ width: 28, textAlign: 'left', paddingLeft: 4 }}>
                           <input type="checkbox" className="attio-chk" readOnly />
                         </th>
-                        <th>PRODUCT NAME</th>
-                        <th>CATEGORY</th>
-                        <th>STOCK & BAG</th>
-                        <th style={{ textAlign: 'right' }}>BUYER PRICE (COST)</th>
-                        <th style={{ textAlign: 'right' }}>SELLER PRICE (RETAIL)</th>
-                        <th style={{ textAlign: 'right' }}>PROFIT / UNIT</th>
-                        <th style={{ textAlign: 'center' }}>MARGIN (%)</th>
-                        <th style={{ textAlign: 'right' }}>PRESENT PROFIT</th>
-                        <th style={{ textAlign: 'right' }}>FULL STOCK PROFIT</th>
-                        <th>SUPPLIER</th>
+                        {orderedMarginCols.map(col => (
+                          <th key={col.key} {...getHeaderDragProps(col)}>{col.label}</th>
+                        ))}
                       </tr>
                     </thead>
                     <tbody>
@@ -381,132 +389,133 @@ export default function ProfitMargin() {
                         const catStyle = getCategoryTagStyle(p.category)
                         const isLoss = p.is_loss
 
-                        return (
-                          <tr key={`${p.id}-${p.name}`}>
-                            <td style={{ textAlign: 'left', paddingLeft: 4 }}>
-                              <input type="checkbox" className="attio-chk" readOnly />
-                            </td>
-
-                            {/* 1. Product Name & Avatar */}
-                            <td>
-                              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                                <div className="attio-avatar" style={{ background: getAvatarColor(p.name) }}>
-                                  {getSingleLetter(p.name)}
-                                </div>
-                                <div style={{ display: 'flex', flexDirection: 'column' }}>
-                                  <span style={{ fontWeight: 535, fontSize: '0.89rem', color: '#1e293b' }}>
-                                    {p.name}
+                        const renderMarginCell = (colKey) => {
+                          switch (colKey) {
+                            case 'name':
+                              return (
+                                <td key={colKey}>
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                                    <div className="attio-avatar" style={{ background: getAvatarColor(p.name) }}>
+                                      {getSingleLetter(p.name)}
+                                    </div>
+                                    <div style={{ display: 'flex', flexDirection: 'column' }}>
+                                      <span style={{ fontWeight: 535, fontSize: '0.89rem', color: '#1e293b' }}>
+                                        {p.name}
+                                      </span>
+                                      <span style={{ fontSize: '0.72rem', color: '#64748b', fontWeight: 500 }}>
+                                        HSN: {p.hsn_code && p.hsn_code !== '—' ? p.hsn_code : (p.sku || '—')}
+                                      </span>
+                                    </div>
+                                  </div>
+                                </td>
+                              )
+                            case 'category':
+                              return (
+                                <td key={colKey}>
+                                  <span
+                                    className="attio-category-tag"
+                                    style={{
+                                      background: catStyle.bg,
+                                      color: catStyle.text,
+                                      border: `1px solid ${catStyle.border}`,
+                                      borderRadius: 6,
+                                      padding: '3px 10px',
+                                      fontSize: '0.75rem',
+                                      fontWeight: 600,
+                                      display: 'inline-flex',
+                                      alignItems: 'center'
+                                    }}
+                                  >
+                                    {p.category || 'General'}
                                   </span>
-                                  <span style={{ fontSize: '0.72rem', color: '#64748b', fontWeight: 500 }}>
-                                    HSN: {p.hsn_code && p.hsn_code !== '—' ? p.hsn_code : (p.sku || '—')}
+                                </td>
+                              )
+                            case 'stock_bag':
+                              return (
+                                <td key={colKey}>
+                                  <span className={`attio-stock-badge ${getStockBadgeClass(p.stock, p.loose_kg, p.bag_weight)}`}>
+                                    {formatStockDisplay(p.stock, p.bag_weight, p.unit, p.loose_kg)}
                                   </span>
-                                </div>
-                              </div>
-                            </td>
-
-                            {/* 2. Category Tag */}
-                            <td>
-                              <span 
-                                className="attio-category-tag" 
-                                style={{ 
-                                  background: catStyle.bg, 
-                                  color: catStyle.text, 
-                                  border: `1px solid ${catStyle.border}`, 
-                                  borderRadius: 6, 
-                                  padding: '3px 10px', 
-                                  fontSize: '0.75rem', 
-                                  fontWeight: 600, 
-                                  display: 'inline-flex', 
-                                  alignItems: 'center' 
-                                }}
-                              >
-                                {p.category || 'General'}
-                              </span>
-                            </td>
-
-                            {/* 3. Stock & Bag */}
-                            <td>
-                              <span className={`attio-stock-badge ${getStockBadgeClass(p.stock, p.loose_kg, p.bag_weight)}`}>
-                                {formatStockDisplay(p.stock, p.bag_weight, p.unit, p.loose_kg)}
-                              </span>
-                              <span style={{ display: 'block', fontSize: '0.70rem', color: '#64748b', marginTop: 3 }}>
-                                {p.bag_weight > 1 ? `${p.bag_weight} ${p.unit}/bag` : `Per ${p.unit || 'unit'}`}
-                              </span>
-                            </td>
-
-                            {/* 4. Buyer Price (Cost) */}
-                            <td style={{ textAlign: 'right' }}>
-                              <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end' }}>
-                                <span style={{ fontWeight: 600, color: '#1e293b' }}>
-                                  {formatINR(p.buyer_price)}
-                                </span>
-                                <span style={{ fontSize: '0.72rem', color: '#64748b', fontWeight: 500 }}>
-                                  {p.buy_rate_per_unit > 0 ? `₹${p.buy_rate_per_unit.toFixed(2)} / ${p.unit} cost` : '—'}
-                                  {p.bag_weight > 1 && p.buyer_pack_price > 0 ? ` · ₹${formatINR(p.buyer_pack_price)}/bag` : ''}
-                                </span>
-                              </div>
-                            </td>
-
-                            {/* 5. Seller Price (Retail) */}
-                            <td style={{ textAlign: 'right' }}>
-                              <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end' }}>
-                                <span style={{ fontWeight: 600, color: '#1e293b' }}>
-                                  {formatINR(p.seller_price)}
-                                </span>
-                                <span style={{ fontSize: '0.72rem', color: '#64748b', fontWeight: 500 }}>
-                                  {p.sell_rate_per_unit > 0 ? `₹${p.sell_rate_per_unit.toFixed(2)} / ${p.unit} retail` : '—'}
-                                  {p.bag_weight > 1 && p.seller_pack_price > 0 ? ` · ₹${formatINR(p.seller_pack_price)}/bag` : ''}
-                                </span>
-                              </div>
-                            </td>
-
-                            {/* 6. Profit / Unit */}
-                            <td style={{ textAlign: 'right' }}>
-                              <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end' }}>
-                                <span style={{ 
-                                  fontWeight: 700, 
-                                  color: isLoss ? '#dc2626' : '#16a34a',
-                                  display: 'inline-flex',
-                                  alignItems: 'center',
-                                  gap: 3
-                                }}>
-                                  {isLoss ? <TrendingDown size={13} /> : <TrendingUp size={13} />}
-                                  {isLoss ? '' : '+'}₹{Math.abs(p.margin_per_unit).toFixed(2)}
-                                </span>
-                                <span style={{ fontSize: '0.70rem', color: '#94a3b8' }}>
-                                  per {p.unit}
-                                  {(() => {
-                                    if (p.bag_weight > 1 && p.profit_per_pack !== undefined) {
-                                      const sign = p.profit_per_pack >= 0 ? '+' : ''
-                                      return ` · ${sign}₹${p.profit_per_pack.toFixed(0)}/bag`
-                                    }
-                                    return ''
-                                  })()}
-                                </span>
-                              </div>
-                            </td>
-
-                            {/* 7. Profit Margin (%) - Box type */}
-                            <td style={{ textAlign: 'center' }}>
-                              {(() => {
-                                let bg = '#eff6ff'
-                                let text = '#1d4ed8'
-                                let border = '#bfdbfe'
-                                if (isLoss) {
-                                  bg = '#fef2f2'
-                                  text = '#b91c1c'
-                                  border = '#fecaca'
-                                } else if (p.margin_pct >= 20) {
-                                  bg = '#f0fdf4'
-                                  text = '#15803d'
-                                  border = '#bbf7d0'
-                                } else if (p.margin_pct < 10) {
-                                  bg = '#fffbeb'
-                                  text = '#b45309'
-                                  border = '#fde68a'
-                                }
-                                return (
-                                  <span 
+                                  <span style={{ display: 'block', fontSize: '0.70rem', color: '#64748b', marginTop: 3 }}>
+                                    {p.bag_weight > 1 ? `${p.bag_weight} ${p.unit}/bag` : `Per ${p.unit || 'unit'}`}
+                                  </span>
+                                </td>
+                              )
+                            case 'buyer_price':
+                              return (
+                                <td key={colKey} style={{ textAlign: 'right' }}>
+                                  <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end' }}>
+                                    <span style={{ fontWeight: 600, color: '#1e293b' }}>
+                                      {formatINR(p.buyer_price)}
+                                    </span>
+                                    <span style={{ fontSize: '0.72rem', color: '#64748b', fontWeight: 500 }}>
+                                      {p.buy_rate_per_unit > 0 ? `₹${p.buy_rate_per_unit.toFixed(2)} / ${p.unit} cost` : '—'}
+                                      {p.bag_weight > 1 && p.buyer_pack_price > 0 ? ` · ₹${formatINR(p.buyer_pack_price)}/bag` : ''}
+                                    </span>
+                                  </div>
+                                </td>
+                              )
+                            case 'seller_price':
+                              return (
+                                <td key={colKey} style={{ textAlign: 'right' }}>
+                                  <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end' }}>
+                                    <span style={{ fontWeight: 600, color: '#1e293b' }}>
+                                      {formatINR(p.seller_price)}
+                                    </span>
+                                    <span style={{ fontSize: '0.72rem', color: '#64748b', fontWeight: 500 }}>
+                                      {p.sell_rate_per_unit > 0 ? `₹${p.sell_rate_per_unit.toFixed(2)} / ${p.unit} retail` : '—'}
+                                      {p.bag_weight > 1 && p.seller_pack_price > 0 ? ` · ₹${formatINR(p.seller_pack_price)}/bag` : ''}
+                                    </span>
+                                  </div>
+                                </td>
+                              )
+                            case 'profit_unit':
+                              return (
+                                <td key={colKey} style={{ textAlign: 'right' }}>
+                                  <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end' }}>
+                                    <span style={{
+                                      fontWeight: 700,
+                                      color: isLoss ? '#dc2626' : '#16a34a',
+                                      display: 'inline-flex',
+                                      alignItems: 'center',
+                                      gap: 3
+                                    }}>
+                                      {isLoss ? <TrendingDown size={13} /> : <TrendingUp size={13} />}
+                                      {isLoss ? '' : '+'}₹{Math.abs(p.margin_per_unit).toFixed(2)}
+                                    </span>
+                                    <span style={{ fontSize: '0.70rem', color: '#94a3b8' }}>
+                                      per {p.unit}
+                                      {(() => {
+                                        if (p.bag_weight > 1 && p.profit_per_pack !== undefined) {
+                                          const sign = p.profit_per_pack >= 0 ? '+' : ''
+                                          return ` · ${sign}₹${p.profit_per_pack.toFixed(0)}/bag`
+                                        }
+                                        return ''
+                                      })()}
+                                    </span>
+                                  </div>
+                                </td>
+                              )
+                            case 'margin_pct': {
+                              let bg = '#eff6ff'
+                              let text = '#1d4ed8'
+                              let border = '#bfdbfe'
+                              if (isLoss) {
+                                bg = '#fef2f2'
+                                text = '#b91c1c'
+                                border = '#fecaca'
+                              } else if (p.margin_pct >= 20) {
+                                bg = '#f0fdf4'
+                                text = '#15803d'
+                                border = '#bbf7d0'
+                              } else if (p.margin_pct < 10) {
+                                bg = '#fffbeb'
+                                text = '#b45309'
+                                border = '#fde68a'
+                              }
+                              return (
+                                <td key={colKey} style={{ textAlign: 'center' }}>
+                                  <span
                                     style={{
                                       display: 'inline-flex',
                                       alignItems: 'center',
@@ -523,62 +532,76 @@ export default function ProfitMargin() {
                                   >
                                     {p.margin_pct > 0 ? `+${p.margin_pct}%` : `${p.margin_pct}%`}
                                   </span>
-                                )
-                              })()}
-                            </td>
+                                </td>
+                              )
+                            }
+                            case 'present_profit':
+                              return (
+                                <td key={colKey} style={{ textAlign: 'right' }}>
+                                  <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end' }}>
+                                    <span style={{
+                                      fontWeight: 700,
+                                      color: (() => {
+                                        if (isLoss) return '#dc2626'
+                                        if ((p.present_profit || 0) > 0) return '#16a34a'
+                                        return '#64748b'
+                                      })(),
+                                      fontSize: '0.88rem'
+                                    }}>
+                                      {formatINR(p.present_profit !== undefined ? p.present_profit : p.total_potential_profit)}
+                                    </span>
+                                    <span style={{ fontSize: '0.70rem', color: '#64748b', marginTop: 1 }}>
+                                      {(() => {
+                                        if (p.bag_weight > 1 && p.profit_per_pack !== undefined) {
+                                          const looseStr = p.loose_kg > 0 ? ` +${p.loose_kg}kg` : ''
+                                          const unitsFormatted = (p.present_units || 0).toLocaleString('en-IN')
+                                          return `${p.stock || 0} bags${looseStr} (${unitsFormatted} ${p.unit})`
+                                        }
+                                        const finalUnits = p.present_units !== undefined ? p.present_units : (p.total_units_in_stock || 0)
+                                        return `${finalUnits.toLocaleString('en-IN')} ${p.unit} in hand`
+                                      })()}
+                                    </span>
+                                  </div>
+                                </td>
+                              )
+                            case 'full_profit':
+                              return (
+                                <td key={colKey} style={{ textAlign: 'right' }}>
+                                  <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end' }}>
+                                    <span style={{
+                                      fontWeight: 700,
+                                      color: isLoss ? '#dc2626' : '#0f172a',
+                                      fontSize: '0.88rem'
+                                    }}>
+                                      {formatINR(p.full_stock_profit)}
+                                    </span>
+                                    <span style={{ fontSize: '0.70rem', color: '#64748b', marginTop: 1 }}>
+                                      {p.bag_weight > 1 && p.profit_per_pack !== undefined
+                                        ? `${p.full_lot_stock} bags × ₹${p.profit_per_pack}/bag`
+                                        : `Lot: ${(p.full_units || 0).toLocaleString('en-IN')} ${p.unit}`}
+                                    </span>
+                                  </div>
+                                </td>
+                              )
+                            case 'supplier':
+                              return (
+                                <td key={colKey}>
+                                  <span style={{ fontSize: '0.82rem', color: '#334155', fontWeight: 500 }}>
+                                    {p.buyer_name || '—'}
+                                  </span>
+                                </td>
+                              )
+                            default:
+                              return null
+                          }
+                        }
 
-                            {/* 8. Present Stock Profit (Dynamic, reduces with billing) */}
-                            <td style={{ textAlign: 'right' }}>
-                              <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end' }}>
-                                <span style={{ 
-                                  fontWeight: 700, 
-                                  color: (() => {
-                                    if (isLoss) return '#dc2626'
-                                    if ((p.present_profit || 0) > 0) return '#16a34a'
-                                    return '#64748b'
-                                  })(),
-                                  fontSize: '0.88rem'
-                                }}>
-                                  {formatINR(p.present_profit !== undefined ? p.present_profit : p.total_potential_profit)}
-                                </span>
-                                <span style={{ fontSize: '0.70rem', color: '#64748b', marginTop: 1 }}>
-                                  {(() => {
-                                    if (p.bag_weight > 1 && p.profit_per_pack !== undefined) {
-                                      const looseStr = p.loose_kg > 0 ? ` +${p.loose_kg}kg` : ''
-                                      const unitsFormatted = (p.present_units || 0).toLocaleString('en-IN')
-                                      return `${p.stock || 0} bags${looseStr} (${unitsFormatted} ${p.unit})`
-                                    }
-                                    const finalUnits = p.present_units !== undefined ? p.present_units : (p.total_units_in_stock || 0)
-                                    return `${finalUnits.toLocaleString('en-IN')} ${p.unit} in hand`
-                                  })()}
-                                </span>
-                              </div>
+                        return (
+                          <tr key={`${p.id}-${p.name}`}>
+                            <td style={{ textAlign: 'left', paddingLeft: 4 }}>
+                              <input type="checkbox" className="attio-chk" readOnly />
                             </td>
-
-                            {/* 9. Full Stock Profit (Initial full imported lot) */}
-                            <td style={{ textAlign: 'right' }}>
-                              <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end' }}>
-                                <span style={{ 
-                                  fontWeight: 700, 
-                                  color: isLoss ? '#dc2626' : '#0f172a',
-                                  fontSize: '0.88rem'
-                                }}>
-                                  {formatINR(p.full_stock_profit)}
-                                </span>
-                                <span style={{ fontSize: '0.70rem', color: '#64748b', marginTop: 1 }}>
-                                  {p.bag_weight > 1 && p.profit_per_pack !== undefined
-                                    ? `${p.full_lot_stock} bags × ₹${p.profit_per_pack}/bag`
-                                    : `Lot: ${(p.full_units || 0).toLocaleString('en-IN')} ${p.unit}`}
-                                </span>
-                              </div>
-                            </td>
-
-                            {/* 9. Supplier */}
-                            <td>
-                              <span style={{ fontSize: '0.82rem', color: '#334155', fontWeight: 500 }}>
-                                {p.buyer_name || '—'}
-                              </span>
-                            </td>
+                            {orderedMarginCols.map(col => renderMarginCell(col.key))}
                           </tr>
                         )
                       })}

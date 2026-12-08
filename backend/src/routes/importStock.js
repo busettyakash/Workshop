@@ -1,6 +1,6 @@
 import { Router } from 'express'
 import { query, querySerial } from '../lib/db.js'
-import { requireAuth } from '../middleware/auth.js'
+import { requireAuth, requirePermission } from '../middleware/auth.js'
 import redis from '../lib/redis.js'
 import { getCached, setCached, deleteCached, deleteCachedPattern, clearMemoryCachePrefix } from '../lib/fastCache.js'
 import { clearProductsCache } from './products.js'
@@ -27,7 +27,7 @@ async function clearImportStockCache(userId, { includeProducts = true } = {}) {
       deleteCachedPattern(redis, `import_stock_note:${userId}*`),
     ]
     if (includeProducts) {
-      clearProductHsnCache()
+      clearProductHsnCache(userId)
       tasks.push(clearProductsCache(userId))
     }
     await Promise.all(tasks).catch(() => {})
@@ -170,79 +170,59 @@ function getIndianDateStr() {
   return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date())
 }
 
-const IMPORT_STOCK_LATERAL_JOIN = `
-  LEFT JOIN LATERAL (
-    SELECT id, stock, loose_kg, price_covers, updated_price, updated_price_date, updated_at FROM products 
-    WHERE (user_id::text = i.user_id::text OR user_id = 'default-user' OR i.user_id = 'default-user') 
-      AND (
-        (i.sku IS NOT NULL AND i.sku <> '' AND i.sku <> 'N/A' AND (sku = i.sku OR hsn_code = i.sku))
-        OR (LOWER(TRIM(name)) = LOWER(TRIM(i.name)))
-      ) 
-    ORDER BY updated_at DESC, created_at DESC LIMIT 1
-  ) p ON true
-`
-
-const IMPORT_STOCK_SELECT_FIELDS = `
-  i.*,
-  COALESCE(
-    NULLIF(TRIM(i.created_by_name), 'Admin'),
-    NULLIF(TRIM(CONCAT(sp.first_name, ' ', sp.last_name)), ''),
-    sp.shop_name,
-    'Admin'
-  ) AS created_by_name,
-  CASE WHEN i.created_by_role ILIKE 'member' THEN 'Member' ELSE 'Admin' END AS created_by_role,
-  p.id AS product_id,
-  CASE WHEN i.status = 'added' THEN COALESCE(p.stock, i.stock) ELSE i.stock END AS stock,
-  CASE WHEN i.status = 'added' THEN COALESCE(p.loose_kg, i.loose_kg) ELSE i.loose_kg END AS loose_kg,
-  CASE WHEN i.status = 'added' THEN COALESCE(p.price_covers, i.price_covers) ELSE i.price_covers END AS price_covers,
-  CASE 
-    WHEN i.status = 'added' THEN COALESCE(p.updated_price, i.updated_price)
-    ELSE i.updated_price
-  END AS updated_price,
-  CASE 
-    WHEN i.status = 'added' AND p.updated_price IS NOT NULL THEN COALESCE(GREATEST(p.updated_price_date, (p.updated_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date), p.updated_price_date, i.updated_price_date, (i.updated_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date)
-    WHEN i.updated_price IS NOT NULL THEN COALESCE(GREATEST(i.updated_price_date, (i.updated_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date), i.updated_price_date, (i.updated_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date)
-    ELSE COALESCE(p.updated_price_date, i.updated_price_date)
-  END AS updated_price_date
-`
-
-function buildImportStockFilters(userId, search, status, sort) {
-  const params = [userId]
-  const conditions = ['i.user_id = $1']
-
-  if (search) {
-    params.push(`%${search}%`)
-    conditions.push(`(i.name ILIKE $${params.length} OR i.sku ILIKE $${params.length} OR i.hsn_code ILIKE $${params.length})`)
-  }
-
-  if (status && status !== 'all') {
-    params.push(status)
-    conditions.push(`i.status = $${params.length}`)
-  }
-
-  let orderCol = 'i.created_at DESC, i.id DESC'
-  if (sort === 'name_asc') orderCol = 'i.name ASC, i.id DESC'
-  else if (sort === 'name_desc') orderCol = 'i.name DESC, i.id DESC'
-
-  return { params, conditions, orderCol }
+function normalizeImportStockSort(sort) {
+  if (sort === 'name_asc' || sort === 'name_desc') return sort
+  return 'default'
 }
 
-async function fetchImportStockCursor(res, { conditions, params, limit, orderCol, cursor, cacheKey }) {
-  if (cursor.created_at && cursor.id) {
-    params.push(cursor.created_at, cursor.id)
-    conditions.push(`(i.created_at, i.id) < ($${params.length - 1}, $${params.length})`)
-  }
-  const where = `WHERE ${conditions.join(' AND ')}`
-  params.push(limit + 1)
+async function fetchImportStockCursor(res, { userId, searchPattern, statusFilter, sortMode, limit, cursor, cacheKey }) {
+  const cursorCreatedAt = cursor.created_at || null
+  const cursorId = cursor.id || null
   const { rows } = await query(
-    `SELECT ${IMPORT_STOCK_SELECT_FIELDS}
+    `SELECT
+       i.*,
+       COALESCE(
+         NULLIF(TRIM(i.created_by_name), 'Admin'),
+         NULLIF(TRIM(CONCAT(sp.first_name, ' ', sp.last_name)), ''),
+         sp.shop_name,
+         'Admin'
+       ) AS created_by_name,
+       CASE WHEN i.created_by_role ILIKE 'member' THEN 'Member' ELSE 'Admin' END AS created_by_role,
+       p.id AS product_id,
+       CASE WHEN i.status = 'added' THEN COALESCE(p.stock, i.stock) ELSE i.stock END AS stock,
+       CASE WHEN i.status = 'added' THEN COALESCE(p.loose_kg, i.loose_kg) ELSE i.loose_kg END AS loose_kg,
+       CASE WHEN i.status = 'added' THEN COALESCE(p.price_covers, i.price_covers) ELSE i.price_covers END AS price_covers,
+       CASE 
+         WHEN i.status = 'added' THEN COALESCE(p.updated_price, i.updated_price)
+         ELSE i.updated_price
+       END AS updated_price,
+       CASE 
+         WHEN i.status = 'added' AND p.updated_price IS NOT NULL THEN COALESCE(GREATEST(p.updated_price_date, (p.updated_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date), p.updated_price_date, i.updated_price_date, (i.updated_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date)
+         WHEN i.updated_price IS NOT NULL THEN COALESCE(GREATEST(i.updated_price_date, (i.updated_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date), i.updated_price_date, (i.updated_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date)
+         ELSE COALESCE(p.updated_price_date, i.updated_price_date)
+       END AS updated_price_date
      FROM import_stock i
      LEFT JOIN shop_profiles sp ON i.user_id::text = sp.user_id::text
-     ${IMPORT_STOCK_LATERAL_JOIN}
-     ${where}
-     ORDER BY ${orderCol}
-     LIMIT $${params.length}`,
-    params
+     LEFT JOIN LATERAL (
+       SELECT id, stock, loose_kg, price_covers, updated_price, updated_price_date, updated_at FROM products 
+       WHERE (user_id::text = i.user_id::text OR user_id = 'default-user' OR i.user_id = 'default-user') 
+         AND (
+           (i.sku IS NOT NULL AND i.sku <> '' AND i.sku <> 'N/A' AND (sku = i.sku OR hsn_code = i.sku))
+           OR (LOWER(TRIM(name)) = LOWER(TRIM(i.name)))
+         ) 
+       ORDER BY updated_at DESC, created_at DESC LIMIT 1
+     ) p ON true
+     WHERE i.user_id = $1
+       AND ($2::text IS NULL OR i.name ILIKE $2 OR i.sku ILIKE $2 OR i.hsn_code ILIKE $2)
+       AND ($3::text IS NULL OR i.status = $3)
+       AND ($4::timestamptz IS NULL OR $5::integer IS NULL OR (i.created_at, i.id) < ($4, $5))
+     ORDER BY
+       CASE WHEN $6::text = 'name_asc' THEN i.name END ASC,
+       CASE WHEN $6::text = 'name_desc' THEN i.name END DESC,
+       CASE WHEN $6::text = 'default' THEN i.created_at END DESC,
+       i.id DESC
+     LIMIT $7`,
+    [userId, searchPattern, statusFilter, cursorCreatedAt, cursorId, sortMode, limit + 1]
   )
   const hasNextPage = rows.length > limit
   if (hasNextPage) rows.pop()
@@ -255,24 +235,63 @@ async function fetchImportStockCursor(res, { conditions, params, limit, orderCol
   return res.json(responsePayload)
 }
 
-async function fetchImportStockOffset(res, { conditions, params, limit, offset, page, orderCol, cacheKey }) {
-  const where = `WHERE ${conditions.join(' AND ')}`
-  const queryParams = [...params, limit, offset]
-
+async function fetchImportStockOffset(res, { userId, searchPattern, statusFilter, sortMode, limit, offset, page, cacheKey }) {
   const { rows: rawRows } = await query(
-    `SELECT ${IMPORT_STOCK_SELECT_FIELDS}, COUNT(*) OVER() AS _total_count
+    `SELECT
+       i.*,
+       COALESCE(
+         NULLIF(TRIM(i.created_by_name), 'Admin'),
+         NULLIF(TRIM(CONCAT(sp.first_name, ' ', sp.last_name)), ''),
+         sp.shop_name,
+         'Admin'
+       ) AS created_by_name,
+       CASE WHEN i.created_by_role ILIKE 'member' THEN 'Member' ELSE 'Admin' END AS created_by_role,
+       p.id AS product_id,
+       CASE WHEN i.status = 'added' THEN COALESCE(p.stock, i.stock) ELSE i.stock END AS stock,
+       CASE WHEN i.status = 'added' THEN COALESCE(p.loose_kg, i.loose_kg) ELSE i.loose_kg END AS loose_kg,
+       CASE WHEN i.status = 'added' THEN COALESCE(p.price_covers, i.price_covers) ELSE i.price_covers END AS price_covers,
+       CASE 
+         WHEN i.status = 'added' THEN COALESCE(p.updated_price, i.updated_price)
+         ELSE i.updated_price
+       END AS updated_price,
+       CASE 
+         WHEN i.status = 'added' AND p.updated_price IS NOT NULL THEN COALESCE(GREATEST(p.updated_price_date, (p.updated_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date), p.updated_price_date, i.updated_price_date, (i.updated_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date)
+         WHEN i.updated_price IS NOT NULL THEN COALESCE(GREATEST(i.updated_price_date, (i.updated_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date), i.updated_price_date, (i.updated_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date)
+         ELSE COALESCE(p.updated_price_date, i.updated_price_date)
+       END AS updated_price_date,
+       COUNT(*) OVER() AS _total_count
      FROM import_stock i
      LEFT JOIN shop_profiles sp ON i.user_id::text = sp.user_id::text
-     ${IMPORT_STOCK_LATERAL_JOIN}
-     ${where}
-     ORDER BY ${orderCol}
-     LIMIT $${queryParams.length - 1} OFFSET $${queryParams.length}`,
-    queryParams
+     LEFT JOIN LATERAL (
+       SELECT id, stock, loose_kg, price_covers, updated_price, updated_price_date, updated_at FROM products 
+       WHERE (user_id::text = i.user_id::text OR user_id = 'default-user' OR i.user_id = 'default-user') 
+         AND (
+           (i.sku IS NOT NULL AND i.sku <> '' AND i.sku <> 'N/A' AND (sku = i.sku OR hsn_code = i.sku))
+           OR (LOWER(TRIM(name)) = LOWER(TRIM(i.name)))
+         ) 
+       ORDER BY updated_at DESC, created_at DESC LIMIT 1
+     ) p ON true
+     WHERE i.user_id = $1
+       AND ($2::text IS NULL OR i.name ILIKE $2 OR i.sku ILIKE $2 OR i.hsn_code ILIKE $2)
+       AND ($3::text IS NULL OR i.status = $3)
+     ORDER BY
+       CASE WHEN $4::text = 'name_asc' THEN i.name END ASC,
+       CASE WHEN $4::text = 'name_desc' THEN i.name END DESC,
+       CASE WHEN $4::text = 'default' THEN i.created_at END DESC,
+       i.id DESC
+     LIMIT $5 OFFSET $6`,
+    [userId, searchPattern, statusFilter, sortMode, limit, offset]
   )
 
   let total = rawRows.length > 0 ? Number.parseInt(rawRows[0]._total_count, 10) : 0
   if (total === 0 && offset > 0) {
-    const countRes = await query(`SELECT COUNT(*) FROM import_stock i ${where}`, params)
+    const countRes = await query(
+      `SELECT COUNT(*) FROM import_stock i
+       WHERE i.user_id = $1
+         AND ($2::text IS NULL OR i.name ILIKE $2 OR i.sku ILIKE $2 OR i.hsn_code ILIKE $2)
+         AND ($3::text IS NULL OR i.status = $3)`,
+      [userId, searchPattern, statusFilter]
+    )
     total = Number.parseInt(countRes.rows[0]?.count, 10) || 0
   }
 
@@ -307,7 +326,9 @@ router.get('/', async (req, res) => {
   const { page, limit, offset, cursor } = parsePaginationParams(req.query, 20)
   const { search, status, sort } = req.query
 
-  const { params, conditions, orderCol } = buildImportStockFilters(userId, search, status, sort)
+  const searchPattern = search ? `%${search}%` : null
+  const statusFilter = (status && status !== 'all') ? status : null
+  const sortMode = normalizeImportStockSort(sort)
   const cacheKey = `import_stock:${userId}:${JSON.stringify({ search, status, sort, page, limit, cursor })}`
 
   try {
@@ -317,9 +338,9 @@ router.get('/', async (req, res) => {
     }
 
     if (cursor) {
-      return await fetchImportStockCursor(res, { conditions, params, limit, orderCol, cursor, cacheKey })
+      return await fetchImportStockCursor(res, { userId, searchPattern, statusFilter, sortMode, limit, cursor, cacheKey })
     }
-    return await fetchImportStockOffset(res, { conditions, params, limit, offset, page, orderCol, cacheKey })
+    return await fetchImportStockOffset(res, { userId, searchPattern, statusFilter, sortMode, limit, offset, page, cacheKey })
   } catch (err) {
     console.error('%s GET / ERROR', LOG_PREFIX)
     return res.status(500).json({ error: err.message })
@@ -494,6 +515,7 @@ async function logImportPriceChange(prodId, userId, oldEffective, newEffective, 
 }
 
 async function syncProductStockFromImportEdit(userId, oldRec, body, finalUpdatedPrice, finalPriceDate, importId) {
+  if (String(oldRec?.status || '').toLowerCase() !== 'added') return
   const existingProduct = await query(
     `SELECT id, stock, price, updated_price FROM products WHERE user_id=$1 AND (sku=$2 OR name=$3) LIMIT 1`,
     [userId, oldRec.sku || 'N/A', oldRec.name]
@@ -549,7 +571,7 @@ router.put('/:id', async (req, res) => {
   const { name, sku, category, price, buying_price, price_covers, updated_price, updated_price_date, stock, status, unit, description, bag_weight, buyer_name, buyer_phone, buyer_city, buyer_state, note, add_stock_qty } = req.body
   console.log('%s PUT /:id', LOG_PREFIX)
   try {
-    const oldImport = await query('SELECT sku, name, stock, updated_price, updated_price_date FROM import_stock WHERE id = $1 AND user_id = $2', [req.params.id, userId])
+    const oldImport = await query('SELECT sku, name, stock, status, updated_price, updated_price_date FROM import_stock WHERE id = $1 AND user_id = $2', [req.params.id, userId])
     const oldRec = oldImport.rows[0]
 
     const isUpdatedPriceChanged = updated_price !== undefined && updated_price !== null && String(updated_price) !== String(oldRec?.updated_price)
@@ -584,7 +606,7 @@ router.put('/:id', async (req, res) => {
       return res.status(404).json({ error: 'Import stock not found' })
     }
 
-    if (oldRec) {
+    if (oldRec && String(oldRec.status || '').toLowerCase() === 'added') {
       await syncProductStockFromImportEdit(userId, oldRec, req.body, finalUpdatedPrice, finalPriceDate, req.params.id)
     }
 
@@ -599,7 +621,7 @@ router.put('/:id', async (req, res) => {
 })
 
 /* PATCH /api/import-stock/:id/payment */
-router.patch('/:id/payment', async (req, res) => {
+router.patch('/:id/payment', requirePermission('import_stock', 'edit'), async (req, res) => {
   const userId = req.workspaceId
   const { paid_amount, payment_mode } = req.body
   try {
@@ -624,7 +646,7 @@ router.patch('/:id/payment', async (req, res) => {
 })
 
 /* POST /api/import-stock/:id/payments */
-router.post('/:id/payments', async (req, res) => {
+router.post('/:id/payments', requirePermission('import_stock', 'edit'), async (req, res) => {
   const userId = req.workspaceId
   const { amount, payment_mode, payment_date, note, notes } = req.body
   const paymentNote = note || notes || null
@@ -632,6 +654,14 @@ router.post('/:id/payments', async (req, res) => {
     return res.status(400).json({ error: 'Valid amount is required' })
   }
   try {
+    const parentRes = await query(
+      `SELECT id FROM import_stock WHERE id = $1 AND user_id = $2 LIMIT 1`,
+      [req.params.id, userId]
+    )
+    if (parentRes.rows.length === 0) {
+      return res.status(404).json({ error: 'Import stock record not found' })
+    }
+
     const { rows } = await query(
       `INSERT INTO import_stock_payments (import_stock_id, user_id, amount, payment_mode, payment_date, note, notes, created_at)
        VALUES ($1, $2, $3, $4, $5, $6, $6, NOW()) RETURNING *`,
@@ -653,7 +683,7 @@ router.post('/:id/payments', async (req, res) => {
 })
 
 /* DELETE /api/import-stock/:id/payments/:paymentId */
-router.delete('/:id/payments/:paymentId', async (req, res) => {
+router.delete('/:id/payments/:paymentId', requirePermission('import_stock', 'delete'), async (req, res) => {
   const userId = req.workspaceId
   try {
     await query(

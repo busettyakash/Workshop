@@ -30,6 +30,8 @@ export const authApi = {
       isInvite:        data.isInvite,
       inviteFrom:      data.inviteFrom,
       workspace:       data.workspace,
+      verificationToken: data.verificationToken,
+      inviteToken:     data.inviteToken,
     })
     return res.data
   },

@@ -178,14 +178,7 @@ router.get('/', async (req, res) => {
     }
   }
 
-  const params = [userId, direction]
-  let where = 'WHERE user_id = $1 AND direction = $2'
-
-  if (search) {
-    params.push(`%${search}%`)
-    const idx = params.length
-    where += ` AND (from_name ILIKE $${idx} OR from_email ILIKE $${idx} OR subject ILIKE $${idx} OR body ILIKE $${idx})`
-  }
+  const searchPattern = search ? `%${search}%` : null
 
   try {
     if (cacheKey) {
@@ -193,8 +186,11 @@ router.get('/', async (req, res) => {
       if (cached) return res.json(cached)
     }
     const { rows } = await query(
-      `SELECT * FROM emails ${where} ORDER BY created_at DESC`,
-      params
+      `SELECT * FROM emails
+       WHERE user_id = $1 AND direction = $2
+         AND ($3::text IS NULL OR from_name ILIKE $3 OR from_email ILIKE $3 OR subject ILIKE $3 OR body ILIKE $3)
+       ORDER BY created_at DESC`,
+      [userId, direction, searchPattern]
     )
     const resultPayload = { data: rows, total: rows.length }
     if (cacheKey) void setCached(redis, cacheKey, resultPayload, 30)

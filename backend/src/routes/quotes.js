@@ -2,7 +2,7 @@ import express from 'express'
 import crypto from 'node:crypto'
 import pool from '../lib/db.js'
 import { sendEmail } from '../lib/smtp.js'
-import { requireAuth } from '../middleware/auth.js'
+import { requireAuth, requirePermission } from '../middleware/auth.js'
 import { apiLimiter, emailLimiter } from '../middleware/rateLimit.js'
 import { getInvoiceEmailTemplate, getQuoteEmailTemplate } from '../utils/emailTemplates.js'
 import { getProductHsnMap, enrichItemsWithCache } from '../lib/productCache.js'
@@ -81,10 +81,113 @@ router.use(async (_req, _res, next) => {
   }
 })
 
-router.use((req, res, next) => {
-  if (req.path === '/respond') return next()
-  return requireAuth(req, res, next)
+const QUOTE_SIGNING_SECRET = process.env.JWT_SECRET || null
+
+export function computeQuoteToken(quoteId, createdAt = '') {
+  if (!QUOTE_SIGNING_SECRET) return null
+  return crypto.createHmac('sha256', QUOTE_SIGNING_SECRET)
+    .update(`${quoteId}:${createdAt}`)
+    .digest('hex')
+    .slice(0, 32)
+}
+
+/* ── PUBLIC RESPONSE ENDPOINT: GET /api/quotes/respond ── */
+router.get('/respond', emailLimiter, async (req, res) => {
+  res.set('Cache-Control', 'no-store')
+  try {
+    const { id, action, token } = req.query
+    if (!id || !['Accepted', 'Declined'].includes(action)) {
+      return res.status(400).send('<h3>Invalid quotation response request.</h3>')
+    }
+
+    const quoteRes = await pool.query('SELECT * FROM quotes WHERE id = $1', [id])
+    if (quoteRes.rows.length === 0) {
+      return res.status(404).send('<h3>Quotation not found.</h3>')
+    }
+
+    const quote = quoteRes.rows[0]
+
+    // Verify cryptographic token to prevent IDOR attacks
+    const expectedToken = computeQuoteToken(quote.id, quote.created_at)
+    const tokenStr = typeof token === 'string' ? token : ''
+    const tokenValid = Boolean(
+      QUOTE_SIGNING_SECRET &&
+      expectedToken &&
+      tokenStr.length === expectedToken.length &&
+      crypto.timingSafeEqual(Buffer.from(tokenStr), Buffer.from(expectedToken))
+    )
+    if (!tokenValid) {
+      return res.status(403).send('<h3>Forbidden: Invalid or missing quotation response token.</h3>')
+    }
+
+    const currentStatus = String(quote.status || '').trim().toLowerCase()
+    if (['accepted', 'declined', 'converted', 'expired'].includes(currentStatus)) {
+      let billInfo = null
+      if (['accepted', 'converted'].includes(currentStatus)) {
+        const bRes = await pool.query(
+          'SELECT bill_number FROM bills WHERE order_number = $1 OR notes LIKE $2 ORDER BY id DESC LIMIT 1',
+          [quote.order_number || '', `%${quote.quote_number}%`]
+        ).catch(() => ({ rows: [] }))
+        if (bRes.rows.length > 0) billInfo = bRes.rows[0]
+      }
+      return res.send(buildAlreadyRespondedHtml(quote, billInfo))
+    }
+
+    const generatedOrderNum = (quote.order_number && quote.order_number !== 'null') ? quote.order_number : `ORD-${crypto.randomInt(10000, 100000)}`
+
+    // Atomically claim the quotation only if it has not yet been accepted or declined
+    const updateRes = await pool.query(
+      `UPDATE quotes 
+       SET status = $1, order_number = $2, updated_at = NOW() 
+       WHERE id = $3 AND LOWER(status) NOT IN ('accepted', 'declined', 'converted', 'expired')
+       RETURNING *`,
+      [action, generatedOrderNum, id]
+    )
+
+    if (updateRes.rows.length === 0) {
+      const latestQuote = await pool.query('SELECT * FROM quotes WHERE id = $1', [id]).catch(() => ({ rows: [quote] }))
+      const finalQuote = latestQuote.rows[0] || quote
+      let billInfo = null
+      const bRes = await pool.query(
+        'SELECT bill_number FROM bills WHERE order_number = $1 OR notes LIKE $2 ORDER BY id DESC LIMIT 1',
+        [finalQuote.order_number || '', `%${finalQuote.quote_number}%`]
+      ).catch(() => ({ rows: [] }))
+      if (bRes.rows.length > 0) billInfo = bRes.rows[0]
+      return res.send(buildAlreadyRespondedHtml(finalQuote, billInfo))
+    }
+
+    const updatedQuote = updateRes.rows[0]
+
+    await pool.query(
+      `INSERT INTO emails (from_name, from_email, subject, body, preview, direction, is_read, user_id, created_at, updated_at)
+       VALUES ($1, $2, $3, $4, $5, 'inbox', false, $6, NOW(), NOW())`,
+      [
+        updatedQuote.customer_name || 'Customer',
+        updatedQuote.customer_email || 'customer@workshop.app',
+        `Re: Quotation #${updatedQuote.quote_number} ${action}`,
+        `<div style="font-family:-apple-system,BlinkMacSystemFont,sans-serif; padding:16px; color:#1e293b;">
+          <h3 style="margin-top:0; color:#0f172a;">Quotation #${escapeHtml(updatedQuote.quote_number)} ${escapeHtml(action)}</h3>
+          <p>Customer <strong>${escapeHtml(updatedQuote.customer_name)}</strong> has <strong>${escapeHtml(action.toLowerCase())}</strong> quotation #${escapeHtml(updatedQuote.quote_number)} for total amount ₹${Number.parseFloat(updatedQuote.total_amount || 0).toFixed(2)}.</p>
+          ${action === 'Accepted' ? `<p style="color:#16a34a; font-weight:bold;">✅ Order <strong>${escapeHtml(generatedOrderNum)}</strong> & Invoice generated in Billing.</p>` : ''}
+        </div>`,
+        `Quotation #${updatedQuote.quote_number} was ${action.toLowerCase()} by ${updatedQuote.customer_name}`,
+        updatedQuote.user_id
+      ]
+    ).catch(eErr => console.error('[Quote Response Inbox Record Error]', eErr.message))
+
+    const autoBillNotice = action === 'Accepted'
+      ? await handleQuoteAcceptedResponse(updatedQuote, generatedOrderNum)
+      : await handleQuoteDeclinedResponse(updatedQuote)
+
+    res.send(buildQuoteResponseRecordedHtml(updatedQuote, action, autoBillNotice))
+  } catch (err) {
+    console.error('[Quotes Respond Error]', err)
+    res.status(500).send('<h3>Error processing quotation response.</h3>')
+  }
 })
+
+router.use(apiLimiter)
+router.use(requireAuth)
 
 const getUserId = (req) => req.workspaceId || req.user?.id || 'default-user'
 
@@ -257,7 +360,7 @@ const decreaseProductStockForQuote = async (items, userId, quoteRef) => {
     source: 'Quote',
     sourceRef: quoteRef,
     actionLabel: 'quote acceptance',
-    dbQuery: (text, params) => pool.query(text, params)
+    dbQuery: (sqlText, sqlParams) => pool.query(sqlText, sqlParams)
   })
   if (userId) {
     await Promise.all([
@@ -365,7 +468,7 @@ const sendInvoiceEmailToCustomer = async (quote, bill, billItems, _orderNumber =
   const totalAmount = Number.parseFloat(bill?.amount || bill?.total_amount || quote?.total_amount || 0)
   const totalFormatted = totalAmount.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 
-  const catalogMap = await getProductHsnMap()
+  const catalogMap = await getProductHsnMap(quote.user_id)
   const enrichedBillItems = enrichItemsWithCache(billItems || [], catalogMap)
 
   // Generate Email HTML using external template file (invoiceTemplate.js)
@@ -420,7 +523,7 @@ const sendInvoiceEmailToCustomer = async (quote, bill, billItems, _orderNumber =
 }
 
 /* ── GET /api/quotes ── */
-router.get('/', apiLimiter, async (req, res) => {
+router.get('/', async (req, res) => {
   res.set('Cache-Control', 'no-store')
   try {
     const userId = getUserId(req)
@@ -437,41 +540,35 @@ router.get('/', apiLimiter, async (req, res) => {
       if (cached) return res.json(cached)
     }
 
-    let countQuery = "SELECT COUNT(*) FROM quotes WHERE (user_id::text = $1::text OR user_id = 'default-user' OR $1 = 'default-user')"
-    let dataQuery = `SELECT quotes.*, 
-      COALESCE(
-        NULLIF(TRIM(quotes.created_by_name), 'Admin'),
-        NULLIF(TRIM(CONCAT(sp.first_name, ' ', sp.last_name)), ''),
-        sp.shop_name,
-        'Admin'
-      ) AS created_by_name, 
-      CASE WHEN quotes.created_by_role ILIKE 'member' THEN 'Member' ELSE 'Admin' END AS created_by_role 
-    FROM quotes
-    LEFT JOIN shop_profiles sp ON quotes.user_id::text = sp.user_id::text
-    WHERE (quotes.user_id::text = $1::text OR quotes.user_id = 'default-user' OR $1 = 'default-user')`
-    const params = [userId]
-    let paramIdx = 2
-
-    if (search?.trim()) {
-      countQuery += ` AND (COALESCE(quote_number, '') ILIKE $${paramIdx} OR COALESCE(order_number, '') ILIKE $${paramIdx} OR COALESCE(customer_name, '') ILIKE $${paramIdx} OR COALESCE(customer_email, '') ILIKE $${paramIdx})`
-      dataQuery += ` AND (COALESCE(quotes.quote_number, '') ILIKE $${paramIdx} OR COALESCE(quotes.order_number, '') ILIKE $${paramIdx} OR COALESCE(quotes.customer_name, '') ILIKE $${paramIdx} OR COALESCE(quotes.customer_email, '') ILIKE $${paramIdx})`
-      params.push(`%${search.trim()}%`)
-      paramIdx++
-    }
-
-    if (status && status !== 'all') {
-      countQuery += ` AND status ILIKE $${paramIdx}`
-      dataQuery += ` AND quotes.status ILIKE $${paramIdx}`
-      params.push(status)
-      paramIdx++
-    }
-
-    dataQuery += ` ORDER BY quotes.created_at DESC LIMIT $${paramIdx} OFFSET $${paramIdx + 1}`
-    const dataParams = [...params, limit, offset]
+    const searchPattern = search?.trim() ? `%${search.trim()}%` : null
+    const statusParam = (status && status !== 'all') ? status : null
 
     const [countRes, dataRes] = await Promise.all([
-      pool.query(countQuery, params),
-      pool.query(dataQuery, dataParams)
+      pool.query(
+        `SELECT COUNT(*) FROM quotes
+         WHERE (user_id::text = $1::text OR user_id = 'default-user' OR $1 = 'default-user')
+           AND ($2::text IS NULL OR COALESCE(quote_number, '') ILIKE $2 OR COALESCE(order_number, '') ILIKE $2 OR COALESCE(customer_name, '') ILIKE $2 OR COALESCE(customer_email, '') ILIKE $2)
+           AND ($3::text IS NULL OR status ILIKE $3)`,
+        [userId, searchPattern, statusParam]
+      ),
+      pool.query(
+        `SELECT quotes.*,
+          COALESCE(
+            NULLIF(TRIM(quotes.created_by_name), 'Admin'),
+            NULLIF(TRIM(CONCAT(sp.first_name, ' ', sp.last_name)), ''),
+            sp.shop_name,
+            'Admin'
+          ) AS created_by_name,
+          CASE WHEN quotes.created_by_role ILIKE 'member' THEN 'Member' ELSE 'Admin' END AS created_by_role
+         FROM quotes
+         LEFT JOIN shop_profiles sp ON quotes.user_id::text = sp.user_id::text
+         WHERE (quotes.user_id::text = $1::text OR quotes.user_id = 'default-user' OR $1 = 'default-user')
+           AND ($2::text IS NULL OR COALESCE(quotes.quote_number, '') ILIKE $2 OR COALESCE(quotes.order_number, '') ILIKE $2 OR COALESCE(quotes.customer_name, '') ILIKE $2 OR COALESCE(quotes.customer_email, '') ILIKE $2)
+           AND ($3::text IS NULL OR quotes.status ILIKE $3)
+         ORDER BY quotes.created_at DESC
+         LIMIT $4 OFFSET $5`,
+        [userId, searchPattern, statusParam, limit, offset]
+      )
     ])
 
     const total = Number.parseInt(countRes.rows[0].count, 10)
@@ -534,12 +631,24 @@ function getStatusTheme(isAcc, isDec) {
   }
 }
 
+function escapeHtml(str) {
+  if (str === null || str === undefined) return ''
+  return String(str)
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;')
+}
+
 function getStatusText(quote, isAcc, isDec, statusLabel) {
+  const safeQuoteNum = escapeHtml(quote.quote_number || '')
+  const safeStatusLabel = escapeHtml(statusLabel)
   if (isAcc) {
     return {
       title: 'Quotation Confirmed & Accepted',
       heading: 'Quotation Confirmed!',
-      subtitle: `Quotation <strong>#${quote.quote_number}</strong> was accepted and has been registered in our system.`,
+      subtitle: `Quotation <strong>#${safeQuoteNum}</strong> was accepted and has been registered in our system.`,
       info: '✅ <strong>Order Recorded & Invoiced.</strong> Your order is safely confirmed. If you have questions or need any adjustments, please contact us.'
     }
   }
@@ -547,14 +656,14 @@ function getStatusText(quote, isAcc, isDec, statusLabel) {
     return {
       title: 'Quotation Declined',
       heading: 'Quotation Declined',
-      subtitle: `Quotation <strong>#${quote.quote_number}</strong> has been marked as declined.`,
+      subtitle: `Quotation <strong>#${safeQuoteNum}</strong> has been marked as declined.`,
       info: 'No orders or invoices were generated. If you would like an updated quote, please reach out to us.'
     }
   }
   return {
-    title: `Quotation ${statusLabel}`,
-    heading: `Quotation ${statusLabel}`,
-    subtitle: `Quotation <strong>#${quote.quote_number}</strong> has already been ${statusLabel.toLowerCase()}.`,
+    title: `Quotation ${safeStatusLabel}`,
+    heading: `Quotation ${safeStatusLabel}`,
+    subtitle: `Quotation <strong>#${safeQuoteNum}</strong> has already been ${safeStatusLabel.toLowerCase()}.`,
     info: 'No further action is required. Please contact us if you have questions.'
   }
 }
@@ -564,12 +673,16 @@ function buildAlreadyRespondedHtml(quote, billInfo = null) {
   const isAcc = ['accepted', 'converted'].includes(currentStatus)
   const isDec = currentStatus === 'declined'
   const statusLabel = resolveQuoteStatusLabel(quote, isAcc, isDec)
+  const safeStatusLabel = escapeHtml(statusLabel)
 
   const theme = getStatusTheme(isAcc, isDec)
   const text = getStatusText(quote, isAcc, isDec, statusLabel)
 
-  const orderNumber = quote.order_number || ''
-  const billNumber = billInfo?.bill_number || ''
+  const safeQuoteNumber = escapeHtml(quote.quote_number || 'N/A')
+  const safeTitleQuoteNumber = escapeHtml(quote.quote_number || '')
+  const safeOrderNumber = escapeHtml(quote.order_number || '')
+  const safeBillNumber = escapeHtml(billInfo?.bill_number || '')
+  const safeCustomerName = escapeHtml(quote.customer_name || 'Valued Customer')
   const formattedAmount = Number.parseFloat(quote.total_amount || 0).toLocaleString('en-IN', {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2
@@ -581,7 +694,7 @@ function buildAlreadyRespondedHtml(quote, billInfo = null) {
       <head>
         <meta charset="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-        <title>${text.title} · #${quote.quote_number || ''}</title>
+        <title>${text.title} · #${safeTitleQuoteNumber}</title>
         <style>
           * { box-sizing: border-box; }
           body {
@@ -684,28 +797,28 @@ function buildAlreadyRespondedHtml(quote, billInfo = null) {
       <body>
         <div class="card">
           <div class="icon-wrapper">${theme.icon}</div>
-          <div class="badge">Quotation ${statusLabel}</div>
+          <div class="badge">Quotation ${safeStatusLabel}</div>
           <h2>${text.heading}</h2>
           <p class="subtitle">${text.subtitle}</p>
 
           <div class="details-card">
             <div class="detail-row">
               <span class="detail-label">Quotation ID</span>
-              <span class="detail-val">#${quote.quote_number || 'N/A'}</span>
+              <span class="detail-val">#${safeQuoteNumber}</span>
             </div>
-            ${orderNumber ? `
+            ${safeOrderNumber ? `
             <div class="detail-row">
               <span class="detail-label">Order Number</span>
-              <span class="detail-val">${orderNumber}</span>
+              <span class="detail-val">${safeOrderNumber}</span>
             </div>` : ''}
-            ${billNumber ? `
+            ${safeBillNumber ? `
             <div class="detail-row">
               <span class="detail-label">Invoice Generated</span>
-              <span class="detail-val">#${billNumber}</span>
+              <span class="detail-val">#${safeBillNumber}</span>
             </div>` : ''}
             <div class="detail-row">
               <span class="detail-label">Customer</span>
-              <span class="detail-val">${quote.customer_name || 'Valued Customer'}</span>
+              <span class="detail-val">${safeCustomerName}</span>
             </div>
             <div class="detail-row">
               <span class="detail-label">Total Amount</span>
@@ -764,7 +877,7 @@ async function insertBillItemsForConvertedQuote(billId, items) {
   const createdItems = await insertBillItemsBatch({
     billId,
     items: validItems,
-    dbQuery: (text, params) => pool.query(text, params),
+    dbQuery: (sqlText, sqlParams) => pool.query(sqlText, sqlParams),
     returnRows: true
   })
   clearMemoryCachePrefix('reports:')
@@ -776,7 +889,7 @@ async function handleQuoteAcceptedResponse(quote, generatedOrderNum) {
   try {
     const customerId = await resolveCustomerForQuote(quote, quote.user_id)
     const items = parseQuoteLineItems(quote.line_items)
-    const catalogMap = await getProductHsnMap()
+    const catalogMap = await getProductHsnMap(quote.user_id)
     const enrichedItems = enrichItemsWithCache(items, catalogMap)
     const autoBillNum = `INV-${crypto.randomInt(100000, 1000000)}`
 
@@ -817,23 +930,28 @@ async function handleQuoteAcceptedResponse(quote, generatedOrderNum) {
       { waitUntilFinished: isServerless }
     )
 
+    const safeCustomerEmail = escapeHtml(quote.customer_email || 'your email')
+    const safeOrderNum = escapeHtml(generatedOrderNum)
+    const safeBillNum = escapeHtml(bill.bill_number || autoBillNum)
     const emailNoticeText = isEmailEnabled
-      ? ` The official billing invoice will come to your mail (<strong>${quote.customer_email || 'your email'}</strong>) — please check your inbox!`
+      ? ` The official billing invoice will come to your mail (<strong>${safeCustomerEmail}</strong>) — please check your inbox!`
       : ''
 
     return `<div style="background:#ecfdf5; border:1px solid #a7f3d0; color:#065f46; padding:20px; border-radius:12px; margin-top:20px; text-align:center;">
       <div style="font-size:1.15rem; font-weight:800; margin-bottom:6px; color:#047857;">Official Billing Invoice Issued Successfully</div>
-      <div style="font-size:0.95rem; line-height:1.5;">Order <strong>${generatedOrderNum}</strong> · Invoice <strong>#${bill.bill_number || autoBillNum}</strong> has been generated and sent to Unpaid Bills.${emailNoticeText}</div>
+      <div style="font-size:0.95rem; line-height:1.5;">Order <strong>${safeOrderNum}</strong> · Invoice <strong>#${safeBillNum}</strong> has been generated and sent to Unpaid Bills.${emailNoticeText}</div>
     </div>`
   } catch (billErr) {
     console.error('[Auto Bill Generation Error]', billErr.message)
     const isEmailEnabled = await isEmailStepActiveInWorkflow(quote.user_id).catch(() => false)
+    const safeCustomerEmail = escapeHtml(quote.customer_email || 'your email')
+    const safeOrderNum = escapeHtml(generatedOrderNum)
     const emailNoticeText = isEmailEnabled
-      ? ` The official billing invoice will come to your mail (<strong>${quote.customer_email || 'your email'}</strong>) — please check your inbox!`
+      ? ` The official billing invoice will come to your mail (<strong>${safeCustomerEmail}</strong>) — please check your inbox!`
       : ''
     return `<div style="background:#ecfdf5; border:1px solid #a7f3d0; color:#065f46; padding:20px; border-radius:12px; margin-top:20px; text-align:center;">
       <div style="font-size:1.15rem; font-weight:800; margin-bottom:6px; color:#047857;">Official Billing Invoice Issued Successfully</div>
-      <div style="font-size:0.95rem; line-height:1.5;">Order <strong>${generatedOrderNum}</strong> ·${emailNoticeText}</div>
+      <div style="font-size:0.95rem; line-height:1.5;">Order <strong>${safeOrderNum}</strong> ·${emailNoticeText}</div>
     </div>`
   }
 }
@@ -849,8 +967,9 @@ async function handleQuoteDeclinedResponse(quote) {
   )
 
   await clearQuoteCache(quote.user_id)
+  const safeCustomerEmail = escapeHtml(quote.customer_email || 'your email')
   const emailNoticeText = isEmailEnabled
-    ? ` A confirmation and follow-up has been sent to your email (<strong>${quote.customer_email || 'your email'}</strong>).`
+    ? ` A confirmation and follow-up has been sent to your email (<strong>${safeCustomerEmail}</strong>).`
     : ''
 
   return `<div style="background:#fef2f2; border:1px solid #fecaca; color:#991b1b; padding:18px 20px; border-radius:12px; margin-top:20px; text-align:center;">
@@ -861,6 +980,9 @@ async function handleQuoteDeclinedResponse(quote) {
 
 function buildQuoteResponseRecordedHtml(quote, action, autoBillNotice) {
   const isAcc = action === 'Accepted'
+  const safeAction = escapeHtml(action)
+  const safeCustomerName = escapeHtml(quote.customer_name || 'Customer')
+  const safeQuoteNumber = escapeHtml(quote.quote_number || '')
   return `
     <!DOCTYPE html>
     <html>
@@ -878,113 +1000,16 @@ function buildQuoteResponseRecordedHtml(quote, action, autoBillNotice) {
         <div class="card">
           <div style="font-size:3rem; margin-bottom:12px;">${isAcc ? '🎉' : '📋'}</div>
           <div class="badge ${isAcc ? 'accepted' : 'declined'}">
-            Quotation ${action}
+            Quotation ${safeAction}
           </div>
-          <h2 style="margin:0 0 8px; color:#0f172a; font-size:1.4rem;">Thank you, ${quote.customer_name || 'Customer'}!</h2>
-          <p style="color:#64748b; margin:0 0 16px; line-height:1.5;">Your response for Quotation <strong>#${quote.quote_number}</strong> has been saved.</p>
+          <h2 style="margin:0 0 8px; color:#0f172a; font-size:1.4rem;">Thank you, ${safeCustomerName}!</h2>
+          <p style="color:#64748b; margin:0 0 16px; line-height:1.5;">Your response for Quotation <strong>#${safeQuoteNumber}</strong> has been saved.</p>
           ${autoBillNotice}
         </div>
       </body>
     </html>
   `
 }
-
-const QUOTE_SIGNING_SECRET = process.env.JWT_SECRET || 'workshop_quote_salt_key'
-
-export function computeQuoteToken(quoteId, createdAt = '') {
-  return crypto.createHmac('sha256', QUOTE_SIGNING_SECRET)
-    .update(`${quoteId}:${createdAt}`)
-    .digest('hex')
-    .slice(0, 32)
-}
-
-/* ── PUBLIC RESPONSE ENDPOINT: GET /api/quotes/respond ── */
-router.get('/respond', emailLimiter, async (req, res) => {
-  res.set('Cache-Control', 'no-store')
-  try {
-    const { id, action, token } = req.query
-    if (!id || !['Accepted', 'Declined'].includes(action)) {
-      return res.status(400).send('<h3>Invalid quotation response request.</h3>')
-    }
-
-    const quoteRes = await pool.query('SELECT * FROM quotes WHERE id = $1', [id])
-    if (quoteRes.rows.length === 0) {
-      return res.status(404).send('<h3>Quotation not found.</h3>')
-    }
-
-    const quote = quoteRes.rows[0]
-
-    // Verify cryptographic token to prevent IDOR attacks
-    const expectedToken = computeQuoteToken(quote.id, quote.created_at)
-    if (!token || token !== expectedToken) {
-      return res.status(403).send('<h3>Forbidden: Invalid or missing quotation response token.</h3>')
-    }
-
-    const currentStatus = String(quote.status || '').trim().toLowerCase()
-    if (['accepted', 'declined', 'converted', 'expired'].includes(currentStatus)) {
-      let billInfo = null
-      if (['accepted', 'converted'].includes(currentStatus)) {
-        const bRes = await pool.query(
-          'SELECT bill_number FROM bills WHERE order_number = $1 OR notes LIKE $2 ORDER BY id DESC LIMIT 1',
-          [quote.order_number || '', `%${quote.quote_number}%`]
-        ).catch(() => ({ rows: [] }))
-        if (bRes.rows.length > 0) billInfo = bRes.rows[0]
-      }
-      return res.send(buildAlreadyRespondedHtml(quote, billInfo))
-    }
-
-    const generatedOrderNum = (quote.order_number && quote.order_number !== 'null') ? quote.order_number : `ORD-${crypto.randomInt(10000, 100000)}`
-
-    // Atomically claim the quotation only if it has not yet been accepted or declined
-    const updateRes = await pool.query(
-      `UPDATE quotes 
-       SET status = $1, order_number = $2, updated_at = NOW() 
-       WHERE id = $3 AND LOWER(status) NOT IN ('accepted', 'declined', 'converted', 'expired')
-       RETURNING *`,
-      [action, generatedOrderNum, id]
-    )
-
-    if (updateRes.rows.length === 0) {
-      const latestQuote = await pool.query('SELECT * FROM quotes WHERE id = $1', [id]).catch(() => ({ rows: [quote] }))
-      const finalQuote = latestQuote.rows[0] || quote
-      let billInfo = null
-      const bRes = await pool.query(
-        'SELECT bill_number FROM bills WHERE order_number = $1 OR notes LIKE $2 ORDER BY id DESC LIMIT 1',
-        [finalQuote.order_number || '', `%${finalQuote.quote_number}%`]
-      ).catch(() => ({ rows: [] }))
-      if (bRes.rows.length > 0) billInfo = bRes.rows[0]
-      return res.send(buildAlreadyRespondedHtml(finalQuote, billInfo))
-    }
-
-    const updatedQuote = updateRes.rows[0]
-
-    await pool.query(
-      `INSERT INTO emails (from_name, from_email, subject, body, preview, direction, is_read, user_id, created_at, updated_at)
-       VALUES ($1, $2, $3, $4, $5, 'inbox', false, $6, NOW(), NOW())`,
-      [
-        updatedQuote.customer_name || 'Customer',
-        updatedQuote.customer_email || 'customer@workshop.app',
-        `Re: Quotation #${updatedQuote.quote_number} ${action}`,
-        `<div style="font-family:-apple-system,BlinkMacSystemFont,sans-serif; padding:16px; color:#1e293b;">
-          <h3 style="margin-top:0; color:#0f172a;">Quotation #${updatedQuote.quote_number} ${action}</h3>
-          <p>Customer <strong>${updatedQuote.customer_name}</strong> has <strong>${action.toLowerCase()}</strong> quotation #${updatedQuote.quote_number} for total amount ₹${Number.parseFloat(updatedQuote.total_amount || 0).toFixed(2)}.</p>
-          ${action === 'Accepted' ? `<p style="color:#16a34a; font-weight:bold;">✅ Order <strong>${generatedOrderNum}</strong> & Invoice generated in Billing.</p>` : ''}
-        </div>`,
-        `Quotation #${updatedQuote.quote_number} was ${action.toLowerCase()} by ${updatedQuote.customer_name}`,
-        updatedQuote.user_id
-      ]
-    ).catch(eErr => console.error('[Quote Response Inbox Record Error]', eErr.message))
-
-    const autoBillNotice = action === 'Accepted'
-      ? await handleQuoteAcceptedResponse(updatedQuote, generatedOrderNum)
-      : await handleQuoteDeclinedResponse(updatedQuote)
-
-    res.send(buildQuoteResponseRecordedHtml(updatedQuote, action, autoBillNotice))
-  } catch (err) {
-    console.error('[Quotes Respond Error]', err)
-    res.status(500).send('<h3>Error processing quotation response.</h3>')
-  }
-})
 
 async function convertQuoteToBillRecord(quote, userId) {
   const customerId = await resolveCustomerForQuote(quote, userId)
@@ -1025,7 +1050,7 @@ async function convertQuoteToBillRecord(quote, userId) {
 }
 
 /* ── POST /api/quotes/:id/convert-to-bill ── */
-router.post('/:id/convert-to-bill', apiLimiter, async (req, res) => {
+router.post('/:id/convert-to-bill', requirePermission('quotes', 'edit'), async (req, res) => {
   try {
     const userId = getUserId(req)
     const { id } = req.params
@@ -1052,7 +1077,7 @@ router.post('/:id/send-email', emailLimiter, async (req, res) => {
 
     const [quoteRes, catalogMap] = await Promise.all([
       pool.query('SELECT * FROM quotes WHERE id = $1 AND user_id = $2', [id, userId]),
-      getProductHsnMap()
+      getProductHsnMap(userId)
     ])
     if (quoteRes.rows.length === 0) {
       return res.status(404).json({ error: 'Quote not found' })
@@ -1063,14 +1088,26 @@ router.post('/:id/send-email', emailLimiter, async (req, res) => {
       return res.status(400).json({ error: 'Customer email is missing for this quote' })
     }
 
-    let backendBase = process.env.BACKEND_URL
-    if (!backendBase) {
-      const rawHost = req.get('host') || 'localhost:5000'
-      const safeHost = (/^[a-zA-Z0-9.-]+(:\d+)?$/).test(rawHost) ? rawHost : 'localhost:5000'
-      const reqProtocol = (req.headers['x-forwarded-proto'] === 'https' || req.protocol === 'https') ? 'https' : 'http'
-      backendBase = `${reqProtocol}://${safeHost}`
+    const rawBackendUrl = process.env.BACKEND_URL
+    if (!rawBackendUrl) {
+      return res.status(500).json({ error: 'BACKEND_URL is not configured' })
     }
+    let backendBase
+    try {
+      const parsedBackend = new URL(rawBackendUrl)
+      const isProd = process.env.NODE_ENV === 'production' || Boolean(process.env.VERCEL)
+      if (parsedBackend.protocol !== 'https:' && (isProd || parsedBackend.protocol !== 'http:')) {
+        return res.status(500).json({ error: 'BACKEND_URL must use a valid origin protocol' })
+      }
+      backendBase = parsedBackend.origin
+    } catch {
+      return res.status(500).json({ error: 'BACKEND_URL is invalid' })
+    }
+
     const token = computeQuoteToken(quote.id, quote.created_at)
+    if (!token) {
+      return res.status(500).json({ error: 'Quote response signing secret is not configured' })
+    }
     const acceptUrl = `${backendBase}/api/quotes/respond?id=${quote.id}&token=${token}&action=Accepted`
     const declineUrl = `${backendBase}/api/quotes/respond?id=${quote.id}&token=${token}&action=Declined`
 
@@ -1135,7 +1172,7 @@ router.post('/:id/send-email', emailLimiter, async (req, res) => {
 })
 
 /* ── POST /api/quotes ── */
-router.post('/', apiLimiter, async (req, res) => {
+router.post('/', async (req, res) => {
   try {
     const userId = getUserId(req)
     const {
@@ -1287,7 +1324,7 @@ async function handleQuoteUpdateAccepted(updatedQuote, userId) {
 }
 
 /* ── GET /api/quotes/:id ── */
-router.get('/:id', apiLimiter, async (req, res, next) => {
+router.get('/:id', async (req, res, next) => {
   if (req.params.id === 'respond') return next()
   res.set('Cache-Control', 'no-store')
   try {
@@ -1314,7 +1351,7 @@ router.get('/:id', apiLimiter, async (req, res, next) => {
 })
 
 /* ── PUT /api/quotes/:id ── */
-router.put('/:id', apiLimiter, async (req, res) => {
+router.put('/:id', requirePermission('quotes', 'edit'), async (req, res) => {
   try {
     const userId = getUserId(req)
     const { id } = req.params
@@ -1385,7 +1422,7 @@ router.put('/:id', apiLimiter, async (req, res) => {
 })
 
 /* ── PATCH /api/quotes/:id/status ── */
-router.patch('/:id/status', apiLimiter, async (req, res) => {
+router.patch('/:id/status', requirePermission('quotes', 'edit'), async (req, res) => {
   try {
     const userId = getUserId(req)
     const { id } = req.params
@@ -1468,7 +1505,7 @@ router.patch('/:id/status', apiLimiter, async (req, res) => {
 })
 
 /* ── DELETE /api/quotes/:id ── */
-router.delete('/:id', apiLimiter, async (req, res) => {
+router.delete('/:id', async (req, res) => {
   try {
     const userId = getUserId(req)
     const { id } = req.params

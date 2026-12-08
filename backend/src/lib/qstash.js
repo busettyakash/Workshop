@@ -22,10 +22,6 @@ export async function verifyQStashSignature(req, res, next) {
   const signature = req.headers['upstash-signature']
 
   if (!signature) {
-    if (process.env.NODE_ENV !== 'production') {
-      req.qstashVerified = true
-      return next()
-    }
     return res.status(401).json({
       error: 'Unauthorized',
       message: 'Missing Upstash-Signature header'
@@ -36,12 +32,7 @@ export async function verifyQStashSignature(req, res, next) {
   const nextKey = process.env.QSTASH_NEXT_SIGNING_KEY
 
   if (!currentKey && !nextKey) {
-    if (process.env.NODE_ENV !== 'production') {
-      console.warn('[QSTASH AUTH] Warning: QStash signing keys are missing in environment variables. Allowing in development mode.')
-      req.qstashVerified = true
-      return next()
-    }
-    console.error('[QSTASH AUTH] Signing keys not configured in production environment')
+    console.error('[QSTASH AUTH] Signing keys not configured')
     return res.status(500).json({
       error: 'Configuration Error',
       message: 'QStash signing keys are not configured'

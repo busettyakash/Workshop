@@ -1,5 +1,5 @@
 import redis from './redis.js'
-import pool from './db.js'
+import { query, dbLocalStorage } from './db.js'
 
 // In-Memory Fast Cache with TTL to minimize Redis and DB calls completely
 const localCache = new Map()
@@ -34,9 +34,9 @@ function buildProductMap(rows) {
   return map
 }
 
-async function getCachedRedisMap() {
+async function getCachedRedisMap(wsKey) {
   try {
-    const redisCached = await redis.get('catalog:products_hsn_map')
+    const redisCached = await redis.get(`catalog:products_hsn_map:${wsKey}`)
     if (redisCached) {
       return typeof redisCached === 'string' ? JSON.parse(redisCached) : redisCached
     }
@@ -44,27 +44,35 @@ async function getCachedRedisMap() {
   return null
 }
 
-export async function getProductHsnMap() {
+export async function getProductHsnMap(workspaceId) {
+  const effectiveWs = workspaceId || dbLocalStorage.getStore()
+  if (!effectiveWs) return {}
+  const wsKey = String(effectiveWs)
+
   const now = Date.now()
-  if (localCache.has('products') && (now - localCache.get('products').timestamp < CACHE_TTL_MS)) {
-    return localCache.get('products').data
+  const localEntry = localCache.get(wsKey)
+  if (localEntry && (now - localEntry.timestamp < CACHE_TTL_MS)) {
+    return localEntry.data
   }
 
   // Check Redis Cache
-  const redisMap = await getCachedRedisMap()
+  const redisMap = await getCachedRedisMap(wsKey)
   if (redisMap) {
-    localCache.set('products', { data: redisMap, timestamp: now })
+    localCache.set(wsKey, { data: redisMap, timestamp: now })
     return redisMap
   }
 
-  // Single batch fetch from Postgres DB only if cache miss
+  // Single batch fetch from Postgres DB scoped to workspace only
   try {
-    const { rows } = await pool.query('SELECT id, name, hsn_code, sku, unit, bag_weight, price_covers, price, updated_price FROM products')
+    const { rows } = await query(
+      'SELECT id, name, hsn_code, sku, unit, bag_weight, price_covers, price, updated_price FROM products WHERE user_id::text = $1',
+      [wsKey]
+    )
     const map = buildProductMap(rows)
 
     // Save to Redis and Local Memory
-    redis.set('catalog:products_hsn_map', JSON.stringify(map), { ex: 300 }).catch(() => { })
-    localCache.set('products', { data: map, timestamp: now })
+    redis.set(`catalog:products_hsn_map:${wsKey}`, JSON.stringify(map), { ex: 300 }).catch(() => { })
+    localCache.set(wsKey, { data: map, timestamp: now })
     return map
   } catch (err) {
     console.error('[Catalog HSN Map Error]', err.message)
@@ -72,9 +80,15 @@ export async function getProductHsnMap() {
   }
 }
 
-export function clearProductHsnCache() {
-  localCache.delete('products')
-  redis.del('catalog:products_hsn_map').catch(() => { })
+export function clearProductHsnCache(workspaceId) {
+  const effectiveWs = workspaceId || dbLocalStorage.getStore()
+  if (!effectiveWs) {
+    localCache.clear()
+    return
+  }
+  const wsKey = String(effectiveWs)
+  localCache.delete(wsKey)
+  redis.del(`catalog:products_hsn_map:${wsKey}`).catch(() => { })
 }
 
 function findCatalogProduct(catalogMap, pId, cleanName, normName) {

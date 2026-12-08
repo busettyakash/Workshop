@@ -1,11 +1,10 @@
 import React, { Suspense, lazy, useEffect } from 'react'
 import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router'
 
-// Eager public entry pages
-import Landing from './pages/Landing/index'
-import Login   from './pages/Auth/Login'
-
 // Lazy route chunks for faster initial load and automatic transition spinner
+const Landing            = lazy(() => import('./pages/Landing/index'))
+const Login              = lazy(() => import('./pages/Auth/Login'))
+const AiChatDrawer       = lazy(() => import('./components/chat/AiChatDrawer'))
 const Signup             = lazy(() => import('./pages/Auth/Signup'))
 const ForgotPassword     = lazy(() => import('./pages/Auth/ForgotPassword'))
 const PrivacyPolicy      = lazy(() => import('./pages/Legal/PrivacyPolicy'))
@@ -36,7 +35,6 @@ const Settings           = lazy(() => import('./pages/Settings/index'))
 // UI
 import ToastContainer from './components/ui/Toast'
 import ErrorBoundary from './components/ui/ErrorBoundary'
-import AiChatDrawer from './components/chat/AiChatDrawer'
 import PageLoader from './components/ui/PageLoader'
 
 // Redux
@@ -63,13 +61,18 @@ function ScrollToTop() {
 }
 
 export default function App() {
+  const isAuth = useAppSelector(selectIsAuth)
 
   return (
     <BrowserRouter>
       <ScrollToTop />
       <ErrorBoundary>
         <ToastContainer />
-        <AiChatDrawer />
+        {isAuth && (
+          <Suspense fallback={null}>
+            <AiChatDrawer />
+          </Suspense>
+        )}
         <Suspense fallback={<PageLoader variant="page" label="Loading page..." />}>
         <Routes>
         {/* Public */}

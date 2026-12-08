@@ -1,6 +1,6 @@
 import { Router }     from 'express'
 import insforge       from '../lib/insforge.js'
-import { query }      from '../lib/db.js'
+import pool, { query } from '../lib/db.js'
 import redis          from '../lib/redis.js'
 import { deleteCached, deleteCachedPattern, getCached, setCached, getMemoryCache, setMemoryCache, deleteMemoryCache } from '../lib/fastCache.js'
 import resend         from '../lib/resend.js'
@@ -23,9 +23,9 @@ const OTP_TTL_SECONDS       = 300
 const OTP_COOLDOWN_SECONDS  = 60
 const OTP_SEND_LOCK_SECONDS = 30
 const OTP_MAX_ATTEMPTS      = 5
-const JWT_SECRET = process.env.JWT_SECRET || (process.env.NODE_ENV === 'production' ? null : 'dev_secret')
-if (process.env.NODE_ENV === 'production' && !process.env.JWT_SECRET) {
-  console.error('FATAL SECURITY WARNING: JWT_SECRET environment variable is missing in production mode!')
+const JWT_SECRET = process.env.JWT_SECRET || (process.env.NODE_ENV === 'production' || process.env.VERCEL ? null : 'dev_secret')
+if ((process.env.NODE_ENV === 'production' || process.env.VERCEL) && !JWT_SECRET) {
+  throw new Error('FATAL SECURITY ERROR: JWT_SECRET environment variable is required in production.')
 }
 
 // ─────────────────────────────────────────────
@@ -108,16 +108,20 @@ async function ensureWorkspaceTable() {
   `).catch(err => console.error('[DB] Error ensuring workspace tables and indexes:', err.message))
 }
 
-let ensureWorkspaceTableStarted = false
+let ensureWorkspaceTablePromise = null
 router.use(authLimiter)
-router.use((_req, _res, next) => {
-  if (!ensureWorkspaceTableStarted) {
-    ensureWorkspaceTableStarted = true
-    ensureWorkspaceTable().catch(err => {
-      console.warn('[DB Init Warning]', err.message)
+router.use(async (_req, _res, next) => {
+  try {
+    ensureWorkspaceTablePromise ||= ensureWorkspaceTable().catch((err) => {
+      ensureWorkspaceTablePromise = null
+      throw err
     })
+    await ensureWorkspaceTablePromise
+    next()
+  } catch (err) {
+    console.warn('[DB Init Warning]', err.message)
+    next()
   }
-  next()
 })
 
 // ─────────────────────────────────────────────
@@ -172,6 +176,16 @@ function getMemoryValue(key) {
 }
 
 function setMemoryValue(key, value, ttlSeconds) {
+  if (memoryStore.size > 1000) {
+    const now = Date.now()
+    for (const [k, entry] of memoryStore.entries()) {
+      if (!entry || entry.expires <= now) memoryStore.delete(k)
+    }
+    if (memoryStore.size > 1000) {
+      const oldestKey = memoryStore.keys().next().value
+      if (oldestKey) memoryStore.delete(oldestKey)
+    }
+  }
   memoryStore.set(key, { value, expires: Date.now() + ttlSeconds * 1000 })
 }
 
@@ -201,7 +215,7 @@ async function storeOtp(email, otp) {
   const key = getOtpKey(email)
   try {
     await redis.set(key, otp, { ex: OTP_TTL_SECONDS })
-    setMemoryValue(key, otp, OTP_TTL_SECONDS)
+    memoryStore.delete(key)
   } catch (err) {
     console.error('[OTP] Redis failed, using memory fallback:', err.message)
     setMemoryValue(key, otp, OTP_TTL_SECONDS)
@@ -231,16 +245,22 @@ const getOtpAttemptsKey = email => `otp_attempts:${email}`
 
 async function recordFailedOtpAttempt(email) {
   const key = getOtpAttemptsKey(email)
-  const current = (await redis.get(key).catch(() => null)) || getMemoryValue(key) || 0
-  const updated = Number(current) + 1
-  redis.set(key, updated, { ex: 900 }).catch(() => {})
-  setMemoryValue(key, updated, 900)
-  return updated
+  try {
+    const updated = await redis.incr(key)
+    if (updated === 1) {
+      await redis.expire(key, 900).catch(() => {})
+    }
+    return Number(updated)
+  } catch {
+    const current = Number(getMemoryValue(key) || 0) + 1
+    setMemoryValue(key, current, 900)
+    return current
+  }
 }
 
 async function isOtpLockedOut(email) {
   const key = getOtpAttemptsKey(email)
-  const attempts = (await redis.get(key).catch(() => null)) || getMemoryValue(key) || 0
+  const attempts = (await redis.get(key).catch(() => null)) ?? getMemoryValue(key) ?? 0
   return Number(attempts) >= OTP_MAX_ATTEMPTS
 }
 
@@ -301,6 +321,10 @@ async function trySendResend({ to, subject, html, logPrefix }) {
 }
 
 function logOtpDevFallback(_email, otp) {
+  if (process.env.NODE_ENV === 'production' || process.env.VERCEL) {
+    console.error('[OTP DELIVERY FAILED] All email providers failed in production')
+    return
+  }
   console.log('==================================================')
   console.log(`🔑 [OTP DEV/SANDBOX FALLBACK] Verification code: ${otp}`)
   console.log('==================================================')
@@ -344,7 +368,11 @@ async function sendOtpEmail(email, otp, logPrefix = 'OTP', knownUserName = null)
     }
   }
 
-  // 4. Dev / sandbox console fallback
+  // 4. Dev / sandbox console fallback (only in local non-production dev; fail cleanly in production)
+  if (process.env.NODE_ENV === 'production' || process.env.VERCEL) {
+    logOtpDevFallback(email, otp)
+    return { success: false }
+  }
   logOtpDevFallback(email, otp)
   return { success: true, devFallback: true }
 }
@@ -355,6 +383,13 @@ async function sendOtpEmail(email, otp, logPrefix = 'OTP', knownUserName = null)
  * Returns { status, body }.
  */
 async function issueOtp(email, logPrefix = 'OTP', knownUserName = null) {
+  if (await isOtpLockedOut(email)) {
+    return {
+      status: 429,
+      body: { message: 'Too many failed verification attempts. Please try again in 15 minutes.' },
+    }
+  }
+
   if (await hasOtpCooldown(email)) {
     return {
       status: 429,
@@ -374,12 +409,14 @@ async function issueOtp(email, logPrefix = 'OTP', knownUserName = null) {
   try {
     await storeOtp(email, otp)
 
-    // Dispatch email asynchronously so client receives an instant response (<200ms vs 7000ms+)
-    sendOtpEmail(email, otp, logPrefix, knownUserName).then(() => {
-      console.log('[%s] OTP email dispatched successfully', logPrefix)
-    }).catch((err) => {
-      console.error('[%s] Background email delivery failure:', logPrefix, err.message)
-    })
+    const sendRes = await sendOtpEmail(email, otp, logPrefix, knownUserName)
+    if (!sendRes?.success) {
+      await clearOtp(email)
+      return {
+        status: 503,
+        body: { message: 'Failed to deliver OTP email. Please retry shortly.' },
+      }
+    }
 
     setOtpCooldown(email).catch(() => {})
 
@@ -388,6 +425,7 @@ async function issueOtp(email, logPrefix = 'OTP', knownUserName = null) {
       body: { message: 'OTP sent to your email' }
     }
   } catch (err) {
+    await clearOtp(email).catch(() => {})
     console.error('[%s] Failed to store OTP:', logPrefix, err.message)
     return { status: 500, body: { message: 'Failed to generate OTP. Please try again.' } }
   } finally {
@@ -495,24 +533,14 @@ async function resolveLoginWorkspace(email, userId, shopName, profRow = null) {
     ? shopName
     : `${email.split('@')[0]}'s Workshop`
 
-  // Fast path: existing shop profile is directly the Owner of their own workspace (0ms DB delay)
-  if (profRow?.user_id) {
-    return {
-      activeRole: 'Owner',
-      activePermissions: null,
-      activeWorkspaceId: profRow.user_id,
-      activeWorkspaceName: profRow.shop_name || safeShopName
-    }
-  }
-
   try {
     const [invitedWorkspace, ownData] = await Promise.all([
       resolveInvitedWorkspace(email),
       hasOwnProductsOrBills(userId)
     ])
 
-    // User has their own products/bills → stay in own workspace as Owner
-    if (ownData) {
+    // User has their own products/bills OR has no invited workspaces → stay in own workspace as Owner
+    if (ownData || !invitedWorkspace) {
       return {
         activeRole: 'Owner',
         activePermissions: null,
@@ -521,18 +549,8 @@ async function resolveLoginWorkspace(email, userId, shopName, profRow = null) {
       }
     }
 
-    // No own data but invited to a team workspace → use invited role & permissions
-    if (invitedWorkspace) {
-      return invitedWorkspace
-    }
-
-    // New user: no data, no invite → own empty workspace
-    return {
-      activeRole: 'Owner',
-      activePermissions: null,
-      activeWorkspaceId: profRow?.user_id || userId,
-      activeWorkspaceName: profRow?.shop_name || safeShopName
-    }
+    // No own data and invited to a team workspace → use invited role & permissions
+    return invitedWorkspace
   } catch (err) {
     console.error('[Login] Error resolving initial workspace role:', err.message)
   }
@@ -540,8 +558,8 @@ async function resolveLoginWorkspace(email, userId, shopName, profRow = null) {
   return {
     activeRole: 'Owner',
     activePermissions: null,
-    activeWorkspaceId: userId,
-    activeWorkspaceName: safeShopName
+    activeWorkspaceId: profRow?.user_id || userId,
+    activeWorkspaceName: profRow?.shop_name || safeShopName
   }
 }
 
@@ -730,7 +748,75 @@ router.post('/reset-password', async (req, res) => {
   }
 })
 
-/* POST /api/auth/verify-otp — Verify a signup OTP without consuming it (consumed on register) */
+function isWorkspaceManager(req) {
+  if (!req.memberRole) return true
+  const role = String(req.memberRole).trim().toLowerCase()
+  return role === 'owner' || role === 'admin'
+}
+
+function resolveTrustedInviteFrontendUrl(req) {
+  const configuredPrimary = process.env.FRONTEND_URL || ''
+  const allowedList = [
+    configuredPrimary,
+    ...(process.env.ALLOWED_ORIGINS || '').split(','),
+    process.env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}` : '',
+    process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : '',
+  ]
+    .filter(Boolean)
+    .map(o => o.trim().toLowerCase())
+
+  const rawHeader = req.headers.origin || req.headers.referer
+  if (rawHeader) {
+    try {
+      const parsed = new URL(rawHeader)
+      const originLower = parsed.origin.toLowerCase()
+      const isAllowedExplicit = allowedList.includes(originLower)
+      const isTrustedVercel = parsed.protocol === 'https:' && parsed.hostname.endsWith('.vercel.app')
+      const isTrustedDevLocal = process.env.NODE_ENV !== 'production' && (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1')
+      if (isAllowedExplicit || isTrustedVercel || isTrustedDevLocal) {
+        if (!(originLower.includes('localhost') && configuredPrimary && !configuredPrimary.includes('localhost'))) {
+          return parsed.origin
+        }
+      }
+    } catch { /* ignore malformed origin/referer */ }
+  }
+
+  if (configuredPrimary) return configuredPrimary
+  if (process.env.VERCEL_URL) return `https://${process.env.VERCEL_URL}`
+  return 'http://localhost:5173'
+}
+
+const getSignupGrantKey = email => `signup_verified:${email}`
+
+async function issueSignupVerificationGrant(email) {
+  const grantToken = randomBytes(24).toString('hex')
+  const key = getSignupGrantKey(email)
+  try {
+    await redis.set(key, grantToken, { ex: 1800 })
+  } catch {
+    // fallback handled in memoryStore
+  }
+  setMemoryValue(key, grantToken, 1800)
+  return grantToken
+}
+
+async function consumeSignupVerificationGrant(email, providedToken) {
+  if (!email || !providedToken) return false
+  const key = getSignupGrantKey(email)
+  let stored = null
+  try {
+    stored = await redis.get(key)
+  } catch { /* fallback */ }
+  if (!stored) stored = getMemoryValue(key)
+  if (!stored || String(stored) !== String(providedToken)) {
+    return false
+  }
+  await redis.del(key).catch(() => {})
+  memoryStore.delete(key)
+  return true
+}
+
+/* POST /api/auth/verify-otp — Verify signup OTP and issue short-lived single-use verification grant */
 router.post('/verify-otp', async (req, res) => {
   const email = normalizeEmail(req.body?.email)
   const otp   = normalizeOtp(req.body?.otp)
@@ -747,7 +833,8 @@ router.post('/verify-otp', async (req, res) => {
     if (storedOtp && String(storedOtp) === otp) {
       await clearOtp(email)
       await clearOtpAttempts(email)
-      res.json({ message: 'OTP verified successfully' })
+      const verificationToken = await issueSignupVerificationGrant(email)
+      res.json({ message: 'OTP verified successfully', verificationToken })
     } else {
       await recordFailedOtpAttempt(email)
       res.status(400).json({ message: 'Invalid or expired OTP' })
@@ -830,16 +917,63 @@ async function resolveDefaultPendingWorkspace(email) {
 router.post('/register', async (req, res) => {
   const email = normalizeEmail(req.body?.email)
   const {
-    password, workspaceHandle, billingCountry, referralSource, usageType, inviteEmail, gstin,
-    companyLogo, logoUrl
+    password, workspaceHandle, billingCountry, referralSource, usageType, inviteEmail,
+    companyLogo, logoUrl, verificationToken, inviteToken
   } = req.body
   const actualLogo = companyLogo || logoUrl || null
 
-  const isInvite = await checkIsInviteUser(req.body, email)
   const fields = normalizeRegistrationFields(req.body, email)
+  if (fields.actualFirstName.length > 100 || fields.actualLastName.length > 100) {
+    return res.status(400).json({ message: 'First name and last name must be 100 characters or fewer' })
+  }
+  if (fields.actualPhone && fields.actualPhone.length > 50) {
+    return res.status(400).json({ message: 'Phone number must be 50 characters or fewer' })
+  }
+
+  // Verify email ownership server-side via either signed inviteToken or single-use OTP verification grant
+  let verifiedInviteWorkspaceId = null
+  if (inviteToken) {
+    try {
+      const decodedInvite = jwt.verify(inviteToken, JWT_SECRET)
+      if (
+        decodedInvite?.purpose !== 'workspace_invite' ||
+        normalizeEmail(decodedInvite.email) !== email
+      ) {
+        return res.status(403).json({ message: 'Invalid workspace invitation token for this email' })
+      }
+      const { rows: invRows } = await query(
+        `SELECT workspace_owner_id FROM workspace_members
+         WHERE workspace_owner_id = $1 AND LOWER(member_email) = LOWER($2)
+         LIMIT 1`,
+        [String(decodedInvite.workspaceId || ''), email]
+      )
+      if (invRows.length === 0) {
+        return res.status(403).json({ message: 'Workspace invitation is no longer active' })
+      }
+      verifiedInviteWorkspaceId = invRows[0].workspace_owner_id
+    } catch {
+      return res.status(403).json({ message: 'Invalid or expired workspace invitation link' })
+    }
+  } else {
+    const grantValid = await consumeSignupVerificationGrant(email, verificationToken)
+    if (!grantValid) {
+      return res.status(403).json({ message: 'Please verify your email OTP before completing registration.' })
+    }
+  }
+
+  const isInvite = Boolean(verifiedInviteWorkspaceId) || (await checkIsInviteUser(req.body, email))
   const validationError = validateRegistrationFields(email, password, fields, isInvite)
   if (validationError) {
     return res.status(400).json({ message: validationError })
+  }
+
+  // Prevent overwriting/hijacking an existing local account via /register
+  const existingLocal = await query(
+    'SELECT user_id, password FROM shop_profiles WHERE LOWER(email) = LOWER($1) LIMIT 1',
+    [email]
+  ).catch(() => ({ rows: [] }))
+  if (existingLocal.rows[0]?.password) {
+    return res.status(409).json({ message: 'An account with this email already exists. Please log in instead.' })
   }
 
   const { actualFirstName, actualLastName, actualPhone, actualGstin, actualShopName } = fields
@@ -864,7 +998,7 @@ router.post('/register', async (req, res) => {
     const userId = insforgeData?.user?.id || getLocalUserId(email)
     const hashedPassword = password ? hashPassword(password) : null
 
-    // Persist local profile with salted scrypt hashed password
+    // Persist local profile with salted scrypt hashed password (propagate write failures)
     await query(
       `INSERT INTO shop_profiles
          (email, user_id, shop_name, first_name, last_name, phone, gstin,
@@ -881,6 +1015,7 @@ router.post('/register', async (req, res) => {
          billing_country   = COALESCE(shop_profiles.billing_country,  EXCLUDED.billing_country),
          referral_source   = COALESCE(shop_profiles.referral_source,  EXCLUDED.referral_source),
          usage_type        = COALESCE(shop_profiles.usage_type,        EXCLUDED.usage_type),
+         password          = COALESCE(shop_profiles.password, EXCLUDED.password),
          logo_url          = COALESCE(EXCLUDED.logo_url, shop_profiles.logo_url)`,
       [
         email, userId, actualShopName, actualFirstName, actualLastName,
@@ -888,9 +1023,12 @@ router.post('/register', async (req, res) => {
         billingCountry || null, referralSource || null, usageType || null, hashedPassword,
         actualLogo
       ]
-    ).catch(err => console.error('DB Insert Error', err))
+    )
 
-    // Clear stale user ID mapping and revocation flags
+    // Clear stale user ID mapping and revocation flags in both Redis and memory cache
+    deleteMemoryCache(`user_id_map:${email.toLowerCase()}`)
+    deleteMemoryCache(`revoked_user:${email.toLowerCase()}`)
+    deleteMemoryCache(`user_exists:${email.toLowerCase()}`)
     await redis.del(`user_id_map:${email.toLowerCase()}`).catch(() => {})
     await redis.del(`revoked_user:${email.toLowerCase()}`).catch(() => {})
     void deleteCached(redis, `user_exists:${email.toLowerCase()}`)
@@ -918,7 +1056,7 @@ router.post('/register', async (req, res) => {
         id: userId, email, shopName: actualShopName,
         firstName: actualFirstName, lastName: actualLastName,
         first_name: actualFirstName, last_name: actualLastName,
-        phone: actualPhone, gstin,
+        phone: actualPhone, gstin: actualGstin,
       },
     }
 
@@ -963,16 +1101,24 @@ router.post('/login', async (req, res) => {
       prof = await getCached(redis, profileCacheKey, 80)
     }
 
-    if (!prof) {
-      const profile = await query(
-        'SELECT user_id, shop_name, first_name, last_name, phone, gstin, password FROM shop_profiles WHERE LOWER(email) = LOWER($1)',
-        [email]
-      ).catch(() => ({ rows: [] }))
-      prof = profile.rows[0] || null
-      if (prof) {
-        setMemoryCache(profileCacheKey, prof, 1800)
-        void setCached(redis, profileCacheKey, prof, 1800)
+    // Fetch authoritative password hash from DB (never store password hashes in Redis)
+    const credRes = await query(
+      'SELECT user_id, shop_name, first_name, last_name, phone, gstin, password FROM shop_profiles WHERE LOWER(email) = LOWER($1)',
+      [email]
+    ).catch(() => ({ rows: [] }))
+    const dbProf = credRes.rows[0] || null
+    if (dbProf) {
+      const safeProf = {
+        user_id: dbProf.user_id,
+        shop_name: dbProf.shop_name,
+        first_name: dbProf.first_name,
+        last_name: dbProf.last_name,
+        phone: dbProf.phone,
+        gstin: dbProf.gstin,
       }
+      prof = safeProf
+      setMemoryCache(profileCacheKey, safeProf, 1800)
+      void setCached(redis, profileCacheKey, safeProf, 1800)
     }
 
     let userId         = prof?.user_id || null
@@ -981,7 +1127,7 @@ router.post('/login', async (req, res) => {
     let lastName       = prof?.last_name   || ''
     const phoneVal     = prof?.phone       || ''
     const gstinVal     = prof?.gstin       || ''
-    const storedPassword = prof?.password  || null
+    const storedPassword = dbProf?.password || null
     let token          = null
 
     // ── Fast path: local password check with secure hash verification ──
@@ -991,9 +1137,6 @@ router.post('/login', async (req, res) => {
       if (storedPassword && !storedPassword.startsWith('scrypt:')) {
         const upgradedHash = hashPassword(password)
         query('UPDATE shop_profiles SET password = $1 WHERE LOWER(email) = LOWER($2)', [upgradedHash, email]).catch(() => {})
-        prof.password = upgradedHash
-        setMemoryCache(profileCacheKey, prof, 1800)
-        void setCached(redis, profileCacheKey, prof, 1800)
       }
       userId = userId || getLocalUserId(email)
       token = signLocalJwt({ sub: userId, email, shopName, firstName, lastName })
@@ -1181,6 +1324,10 @@ router.get('/me', async (req, res) => {
 
 /* POST /api/auth/invite — Invite a teammate to the current user's workspace */
 router.post('/invite', apiLimiter, requireAuth, async (req, res) => {
+  if (!isWorkspaceManager(req)) {
+    return res.status(403).json({ error: 'Forbidden: Only workspace owners or admins can invite members' })
+  }
+
   const email       = normalizeEmail(req.body?.email)
   const role        = req.body?.role || 'Member'
   const permissions = req.body?.permissions || null
@@ -1201,7 +1348,10 @@ router.post('/invite', apiLimiter, requireAuth, async (req, res) => {
       [req.workspaceId, email, role, JSON.stringify(finalPermissions)]
     )
 
-    // Invalidate membership cache and clear any revocation flags
+    // Invalidate membership cache and clear any revocation flags in both memory and Redis
+    deleteMemoryCache(`ws_membership:${req.workspaceId}:${email}`)
+    deleteMemoryCache(`revoked_user:${email.toLowerCase()}`)
+    deleteMemoryCache(`user_exists:${email.toLowerCase()}`)
     await Promise.allSettled([
       deleteCached(redis, `ws_membership:${req.workspaceId}:${email}`),
       deleteCached(redis, `workspace_member:${req.workspaceId}:${email}`),
@@ -1219,20 +1369,13 @@ router.post('/invite', apiLimiter, requireAuth, async (req, res) => {
       role,
     })
 
-    // Resolve frontend URL dynamically from request origin so Preview links point to the actual preview deployment
-    const reqOrigin = req.headers.origin || (req.headers.referer ? new URL(req.headers.referer).origin : null)
-    let frontendUrl = reqOrigin
-    if (!frontendUrl || (frontendUrl.includes('localhost') && process.env.FRONTEND_URL && !process.env.FRONTEND_URL.includes('localhost'))) {
-      frontendUrl = process.env.FRONTEND_URL
-    }
-    if (!frontendUrl && process.env.VERCEL_URL) {
-      frontendUrl = `https://${process.env.VERCEL_URL}`
-    }
-    if (!frontendUrl) {
-      frontendUrl = process.env.FRONTEND_URL || 'http://localhost:5173'
-    }
-
-    const signupLink   = `${frontendUrl}/signup?invite_email=${encodeURIComponent(email)}&email=${encodeURIComponent(email)}&invite_from=${encodeURIComponent(req.user.email)}&workspace=${encodeURIComponent(req.user.shopName || 'Workshop')}`
+    const frontendUrl = resolveTrustedInviteFrontendUrl(req)
+    const inviteToken = jwt.sign(
+      { purpose: 'workspace_invite', email, workspaceId: req.workspaceId },
+      JWT_SECRET,
+      { expiresIn: '7d' }
+    )
+    const signupLink   = `${frontendUrl}/signup?invite_email=${encodeURIComponent(email)}&email=${encodeURIComponent(email)}&invite_from=${encodeURIComponent(req.user.email)}&workspace=${encodeURIComponent(req.user.shopName || 'Workshop')}&invite_token=${encodeURIComponent(inviteToken)}`
     const subject      = `Invitation to collaborate on ${req.user.shopName || 'Workshop'}`
     const html         = getInviteEmailTemplate({
       inviteeEmail:  email,
@@ -1373,12 +1516,12 @@ router.get('/members', apiLimiter, requireAuth, async (req, res) => {
   try {
     const cached = await getCached(redis, cacheKey, 200)
     if (cached) return res.json(cached)
-    // Fetch workspace owner details
+    // Fetch workspace owner details strictly scoped to req.workspaceId
     const ownerRes = await query(
       `SELECT user_id, email, shop_name, created_at
        FROM shop_profiles
-       WHERE user_id::text = $1 OR LOWER(email) = LOWER($1) OR LOWER(email) = LOWER($2)`,
-      [req.workspaceId, req.user?.email || '']
+       WHERE user_id::text = $1 OR LOWER(email) = LOWER($1)`,
+      [req.workspaceId]
     )
 
     let membersList = []
@@ -1439,49 +1582,42 @@ router.get('/members', apiLimiter, requireAuth, async (req, res) => {
 
 /* PUT /api/auth/members/:id/permissions — Update a member's role and permissions */
 router.put('/members/:id/permissions', apiLimiter, requireAuth, async (req, res) => {
+  if (!isWorkspaceManager(req)) {
+    return res.status(403).json({ error: 'Forbidden: Only workspace owners or admins can update member permissions' })
+  }
+
   const memberId = String(req.params.id || '').trim()
   const { role, permissions } = req.body
 
   if (!memberId) return res.status(400).json({ error: 'Member ID is required' })
 
-  const workspaceFilter = `(
-    workspace_owner_id = $4
-    OR workspace_owner_id = $5
-    OR LOWER(workspace_owner_id) = LOWER($6)
-    OR workspace_owner_id IN (SELECT user_id::text FROM shop_profiles WHERE LOWER(email) = LOWER($6))
-  )`
-
   try {
+    const resolvedPerms = (role || permissions)
+      ? JSON.stringify(resolvePermissions(role || 'Member', permissions))
+      : null
+
     const { rows } = await query(
       `UPDATE workspace_members
        SET role        = COALESCE($1, role),
            permissions = COALESCE($2::jsonb, permissions)
        WHERE (id::text = $3 OR LOWER(member_email) = LOWER($3))
-         AND ${workspaceFilter}
+         AND (
+           workspace_owner_id = $4
+           OR workspace_owner_id IN (SELECT user_id::text FROM shop_profiles WHERE user_id::text = $4 OR LOWER(email) = LOWER($4))
+           OR LOWER(workspace_owner_id) IN (SELECT LOWER(email) FROM shop_profiles WHERE user_id::text = $4 OR LOWER(email) = LOWER($4))
+         )
        RETURNING id, member_email, role, permissions, created_at`,
       [
         role || null,
-        permissions ? JSON.stringify(permissions) : null,
+        resolvedPerms,
         memberId,
-        req.workspaceId,
-        String(req.user?.id || ''),
-        String(req.user?.email || '')
+        req.workspaceId
       ]
     )
 
-    let finalMember = rows[0]
-
+    const finalMember = rows[0]
     if (!finalMember) {
-      // Fallback: try updating by memberId or email directly
-      const { rows: fallbackRows } = await query(
-        `UPDATE workspace_members
-         SET role        = COALESCE($1, role),
-             permissions = COALESCE($2::jsonb, permissions)
-         WHERE id::text = $3 OR LOWER(member_email) = LOWER($3)
-         RETURNING id, member_email, role, permissions, created_at`,
-        [role || null, permissions ? JSON.stringify(permissions) : null, memberId]
-      )
-      finalMember = fallbackRows[0]
+      return res.status(404).json({ error: 'Member not found in this workspace' })
     }
 
     if (finalMember?.member_email) {
@@ -1530,108 +1666,62 @@ router.put('/members/:id/permissions', apiLimiter, requireAuth, async (req, res)
 })
 
 
-/* DELETE /api/auth/members/:id — Permanently remove a member from workspace and auth tables */
+/* DELETE /api/auth/members/:id — Remove a member from the current workspace */
 router.delete('/members/:id', apiLimiter, requireAuth, async (req, res) => {
+  if (!isWorkspaceManager(req)) {
+    return res.status(403).json({ error: 'Forbidden: Only workspace owners or admins can remove members' })
+  }
+
   const memberId = String(req.params.id || '').trim()
   if (!memberId) return res.status(400).json({ error: 'Member ID or email is required' })
 
-  const workspaceFilter = `(
-    workspace_owner_id = $2
-    OR workspace_owner_id = $3
-    OR LOWER(workspace_owner_id) = LOWER($4)
-    OR workspace_owner_id IN (SELECT user_id::text FROM shop_profiles WHERE LOWER(email) = LOWER($4))
-  )`
-
   try {
-    // 1. Fetch member details before deletion
+    // 1. Fetch matching membership strictly scoped to req.workspaceId
     const { rows: memberRows } = await query(
       `SELECT id, member_email FROM workspace_members
        WHERE (id::text = $1 OR LOWER(member_email) = LOWER($1))
-         AND ${workspaceFilter}`,
-      [memberId, req.workspaceId, String(req.user?.id || ''), String(req.user?.email || '')]
+         AND (
+           workspace_owner_id = $2
+           OR workspace_owner_id IN (SELECT user_id::text FROM shop_profiles WHERE user_id::text = $2 OR LOWER(email) = LOWER($2))
+           OR LOWER(workspace_owner_id) IN (SELECT LOWER(email) FROM shop_profiles WHERE user_id::text = $2 OR LOWER(email) = LOWER($2))
+         )`,
+      [memberId, req.workspaceId]
     )
 
-    let targetEmail = null
-    if (memberRows.length > 0 && memberRows[0].member_email) {
-      targetEmail = memberRows[0].member_email.toLowerCase()
-    } else if (memberId.includes('@')) {
-      targetEmail = memberId.toLowerCase()
+    if (memberRows.length === 0 || !memberRows[0].member_email) {
+      return res.status(404).json({ error: 'Member not found in this workspace' })
     }
 
+    const targetEmail = memberRows[0].member_email.toLowerCase()
+
     // Safety: cannot delete yourself
-    if (targetEmail && targetEmail === normalizeEmail(req.user.email)) {
+    if (targetEmail === normalizeEmail(req.user.email)) {
       return res.status(400).json({ error: 'You cannot delete yourself from the workspace' })
     }
 
-    // 2. Delete workspace_members row
-    const { rowCount } = await query(
+    // 2. Delete ONLY this workspace's membership row (preserve member's own shops & other workspaces)
+    await query(
       `DELETE FROM workspace_members
-       WHERE (id::text = $1 OR LOWER(member_email) = LOWER($1))
-         AND ${workspaceFilter}`,
-      [memberId, req.workspaceId, String(req.user?.id || ''), String(req.user?.email || '')]
+       WHERE id = $1
+         AND (
+           workspace_owner_id = $2
+           OR workspace_owner_id IN (SELECT user_id::text FROM shop_profiles WHERE user_id::text = $2 OR LOWER(email) = LOWER($2))
+           OR LOWER(workspace_owner_id) IN (SELECT LOWER(email) FROM shop_profiles WHERE user_id::text = $2 OR LOWER(email) = LOWER($2))
+         )`,
+      [memberRows[0].id, req.workspaceId]
     )
 
-    if (rowCount === 0) {
-      // Fallback: delete by id or email without workspace filter
-      await query(
-        'DELETE FROM workspace_members WHERE (id::text = $1 OR LOWER(member_email) = LOWER($1))',
-        [memberId]
-      )
-    }
+    // 3. Invalidate workspace membership, profile & auth caches for this workspace
+    deleteMemoryCache(`ws_membership:${req.workspaceId}:${targetEmail}`)
+    await Promise.allSettled([
+      deleteCached(redis, `ws_membership:${req.workspaceId}:${targetEmail}`),
+      deleteCached(redis, `workspace_member:${req.workspaceId}:${targetEmail}`),
+      deleteCached(redis, `workspaces:${targetEmail}`),
+      deleteCached(redis, `auth:members:${req.workspaceId}`),
+      deleteCached(redis, `auth:profile:${req.workspaceId}:${targetEmail}`)
+    ])
 
-    // 3. Purge from auth tables and shop_profiles
-    if (targetEmail) {
-      try {
-        await query(
-          'DELETE FROM auth.user_providers WHERE user_id IN (SELECT id FROM auth.users WHERE LOWER(email) = LOWER($1))',
-          [targetEmail]
-        ).catch(() => {})
-        await query('DELETE FROM auth.email_otps WHERE LOWER(email) = LOWER($1)', [targetEmail]).catch(() => {})
-        await query(
-          'DELETE FROM notifications WHERE user_id IN (SELECT id FROM auth.users WHERE LOWER(email) = LOWER($1))',
-          [targetEmail]
-        ).catch(() => {})
-        await query('DELETE FROM shop_profiles WHERE LOWER(email) = LOWER($1)', [targetEmail])
-        const { rowCount: authCount } = await query(
-          'DELETE FROM auth.users WHERE LOWER(email) = LOWER($1)',
-          [targetEmail]
-        ).catch(() => ({ rowCount: 0 }))
-        console.log(`[AUTH CLEANUP] Deleted user from auth.users (${authCount} rows)`)
-      } catch (err) {
-        console.error('[AUTH CLEANUP ERROR]', err.message)
-      }
-
-      // 4. Invalidate ALL caches and immediately blacklist the revoked user
-
-      // 4a. Write revocation to in-memory cache immediately (fastest path — no TTL wait)
-      setMemoryCache(`revoked_user:${targetEmail}`, true, 604800)
-
-      // 4b. Write revocation to Redis blacklist (persistent across restarts)
-      await redis.set(`revoked_user:${targetEmail}`, 'true', { ex: 604800 }).catch(() => {})
-
-      // 4c. Clear user_exists cache so the DB check re-runs and finds them gone
-      await redis.del(`user_exists:${targetEmail}`).catch(() => {})
-      deleteMemoryCache(`revoked_user:${targetEmail}`) // clear negative-cache in case it was set false
-      setMemoryCache(`revoked_user:${targetEmail}`, true, 604800) // re-set as true
-
-      // 4d. Clear workspace membership, profile & auth caches
-      await Promise.allSettled([
-        deleteCached(redis, `ws_membership:${req.workspaceId}:${targetEmail}`),
-        deleteCached(redis, `workspace_member:${req.workspaceId}:${targetEmail}`),
-        req.user?.id ? deleteCached(redis, `workspace_member:${req.user.id}:${targetEmail}`) : Promise.resolve(),
-        req.user?.email ? deleteCached(redis, `workspace_member:${req.user.email.toLowerCase()}:${targetEmail}`) : Promise.resolve(),
-        deleteCached(redis, `workspaces:${targetEmail}`),
-        deleteCached(redis, `user_auth_prof:${targetEmail}`),
-        deleteCached(redis, `auth:members:${req.workspaceId}`),
-        deleteCached(redis, `auth:profile:${req.workspaceId}:${targetEmail}`)
-      ])
-
-      // 4e. Clear user ID mapping cache
-      await redis.del(`user_id_map:${targetEmail}`).catch(() => {})
-    }
-
-    console.log('[DATABASE] Member permanently deleted from workspace and Authentication')
-    res.json({ message: 'Member permanently deleted from workspace and Authentication' })
+    res.json({ message: 'Member removed from workspace successfully' })
   } catch (err) {
     console.error('[MEMBER DELETE DATABASE ERROR]', err.message)
     res.status(500).json({ error: err.message })
@@ -1657,15 +1747,14 @@ router.post('/update-password', apiLimiter, requireAuth, async (req, res) => {
     let isPasswordValid = true
 
     if (storedPass) {
+      // Authoritative local credential (updated by OTP reset and password change)
       isPasswordValid = verifyPassword(currentPassword, storedPass)
-      if (!isPasswordValid) {
-        // Double-check via InsForge if local password doesn't match
-        try {
-          const { error } = await insforge.auth.signInWithPassword({ email, password: currentPassword })
-          if (!error) isPasswordValid = true
-        } catch {
-          isPasswordValid = false
-        }
+    } else {
+      try {
+        const { error } = await insforge.auth.signInWithPassword({ email, password: currentPassword })
+        if (error) isPasswordValid = false
+      } catch {
+        isPasswordValid = false
       }
     }
 
@@ -1698,7 +1787,7 @@ router.post('/update-password', apiLimiter, requireAuth, async (req, res) => {
 })
 
 /* GET /api/auth/diagnostic — Health check for backend services */
-router.get('/diagnostic', async (req, res) => {
+router.get('/diagnostic', apiLimiter, requireAuth, async (req, res) => {
   const status = {
     env: {
       NODE_ENV:                    process.env.NODE_ENV,
@@ -1812,21 +1901,22 @@ router.put('/profile', apiLimiter, requireAuth, async (req, res) => {
     const userEmail = req.user?.email
     if (!userEmail) return res.status(401).json({ error: 'Unauthorized' })
 
-    const { firstName, lastName, email, avatarUrl, avatar_url } = req.body
+    const { firstName, lastName, avatarUrl, avatar_url } = req.body
     const targetAvatar = avatarUrl !== undefined ? avatarUrl : avatar_url
+    // Retain verified login email; do not overwrite email identity from unverified profile payload
     if (targetAvatar !== undefined) {
       await query(
         `UPDATE shop_profiles
-         SET first_name = $1, last_name = $2, email = COALESCE($3, email), avatar_url = $4
-         WHERE LOWER(email) = LOWER($5)`,
-        [firstName, lastName, email, targetAvatar, userEmail]
+         SET first_name = $1, last_name = $2, avatar_url = $3
+         WHERE LOWER(email) = LOWER($4)`,
+        [firstName, lastName, targetAvatar, userEmail]
       )
     } else {
       await query(
         `UPDATE shop_profiles
-         SET first_name = $1, last_name = $2, email = COALESCE($3, email)
-         WHERE LOWER(email) = LOWER($4)`,
-        [firstName, lastName, email, userEmail]
+         SET first_name = $1, last_name = $2
+         WHERE LOWER(email) = LOWER($3)`,
+        [firstName, lastName, userEmail]
       )
     }
 
@@ -1841,12 +1931,10 @@ router.put('/profile', apiLimiter, requireAuth, async (req, res) => {
     }
 
     const normalizedProf = normalizeEmail(userEmail)
-    const normalizedNewEmail = email ? normalizeEmail(email) : null
     await Promise.allSettled([
       deleteCached(redis, `user_auth_prof:${normalizedProf}`),
       deleteCached(redis, `workspaces:${normalizedProf}`),
       deleteCached(redis, `auth:profile:${req.workspaceId || 'default'}:${normalizedProf}`),
-      normalizedNewEmail ? deleteCached(redis, `auth:profile:${req.workspaceId || 'default'}:${normalizedNewEmail}`) : Promise.resolve(),
       deleteCached(redis, `auth:members:${req.workspaceId}`),
       newName ? deleteCachedPattern(redis, `billing:list:${req.workspaceId}:*`) : Promise.resolve(),
       newName ? deleteCachedPattern(redis, `billing:item:${req.workspaceId}:*`) : Promise.resolve(),
@@ -1864,6 +1952,9 @@ router.put('/workspace', apiLimiter, requireAuth, async (req, res) => {
     const userEmail = req.user?.email
     const workspaceId = req.workspaceId
     if (!userEmail) return res.status(401).json({ error: 'Unauthorized' })
+    if (!isWorkspaceManager(req)) {
+      return res.status(403).json({ error: 'Forbidden: Only workspace owners or admins can update workspace settings' })
+    }
 
     const { shopName, phone, gstin, address, logoUrl, logo_url } = req.body
     const targetName = shopName !== undefined ? (shopName?.trim() || null) : null
@@ -1876,7 +1967,10 @@ router.put('/workspace', apiLimiter, requireAuth, async (req, res) => {
     } else if (logo_url !== undefined) {
       targetLogo = logo_url
     }
-    const targetWorkspaceId = workspaceId || null
+    const targetWorkspaceId = String(workspaceId || '')
+    if (!targetWorkspaceId) {
+      return res.status(400).json({ error: 'Workspace ID is required' })
+    }
 
     await query(
       `UPDATE shop_profiles
@@ -1885,8 +1979,8 @@ router.put('/workspace', apiLimiter, requireAuth, async (req, res) => {
            gstin     = COALESCE($3, gstin),
            address   = COALESCE($4, address),
            logo_url  = COALESCE($5, logo_url)
-       WHERE LOWER(email) = LOWER($6) OR (user_id IS NOT NULL AND user_id::text = $7)`,
-      [targetName, targetPhone, targetGstin, targetAddress, targetLogo, userEmail, targetWorkspaceId]
+       WHERE user_id::text = $6`,
+      [targetName, targetPhone, targetGstin, targetAddress, targetLogo, targetWorkspaceId]
     )
 
     const normalized = normalizeEmail(userEmail)
@@ -1918,17 +2012,23 @@ router.delete('/workspace', apiLimiter, requireAuth, async (req, res) => {
     const wsId      = String(req.workspaceId || '')
     if (!userEmail) return res.status(401).json({ error: 'Unauthorized' })
 
-    // Find if user is owner of this workspace
+    // Verify ownership strictly against requested workspaceId (no implicit fallback to own workspace)
     const ownerRes = await query(
       'SELECT user_id, shop_name FROM shop_profiles WHERE LOWER(email) = LOWER($1)',
       [userEmail]
     ).catch(() => ({ rows: [] }))
 
-    const profileUserId = ownerRes.rows[0]?.user_id ? String(ownerRes.rows[0].user_id) : userId
-    const isOwnerOfWs = (wsId === profileUserId || wsId === userId || wsId === userEmail || !wsId)
+    const profileUserId = ownerRes.rows[0]?.user_id ? String(ownerRes.rows[0].user_id) : ''
+    if (!wsId) {
+      return res.status(400).json({ error: 'Requested workspace ID could not be verified' })
+    }
+    const isOwnerOfWs = Boolean(
+      !req.memberRole &&
+      profileUserId &&
+      (wsId === profileUserId || wsId === userId)
+    )
 
     if (isOwnerOfWs) {
-      // 1. Find all invited members belonging to this workspace and delete their accounts
       const { rows: memberRows } = await query(
         `SELECT DISTINCT LOWER(member_email) AS member_email
          FROM workspace_members
@@ -1944,45 +2044,49 @@ router.delete('/workspace', apiLimiter, requireAuth, async (req, res) => {
         .map(r => r.member_email?.trim()?.toLowerCase())
         .filter(email => email && email !== userEmail.toLowerCase())
 
+      const targets = [...new Set([wsId, profileUserId, userEmail].filter(Boolean))]
+
+      // Run all required workspace data & membership deletes atomically in one transaction
+      const client = await pool.connect()
+      try {
+        await client.query('BEGIN')
+        await client.query(
+          `DELETE FROM workspace_members
+           WHERE workspace_owner_id = $1
+              OR workspace_owner_id = $2
+              OR LOWER(workspace_owner_id) = LOWER($3)
+              OR workspace_owner_id IN (SELECT user_id::text FROM shop_profiles WHERE LOWER(email) = LOWER($3))`,
+          [wsId, profileUserId, userEmail]
+        )
+        await client.query('DELETE FROM bill_items WHERE bill_id IN (SELECT id FROM bills WHERE user_id::text = ANY($1::text[]))', [targets])
+        await client.query('DELETE FROM product_price_history WHERE user_id::text = ANY($1::text[])', [targets])
+        await client.query('DELETE FROM product_stock_history WHERE user_id::text = ANY($1::text[])', [targets])
+        await client.query('DELETE FROM products WHERE user_id::text = ANY($1::text[])', [targets])
+        await client.query('DELETE FROM bills WHERE user_id::text = ANY($1::text[])', [targets])
+        await client.query('DELETE FROM quotes WHERE user_id::text = ANY($1::text[])', [targets])
+        await client.query('DELETE FROM orders WHERE user_id::text = ANY($1::text[])', [targets])
+        await client.query('DELETE FROM people WHERE user_id::text = ANY($1::text[])', [targets])
+        await client.query('DELETE FROM notes WHERE user_id::text = ANY($1::text[])', [targets])
+        await client.query('DELETE FROM emails WHERE user_id::text = ANY($1::text[])', [targets])
+        await client.query('DELETE FROM import_stock_payments WHERE user_id::text = ANY($1::text[])', [targets])
+        await client.query('DELETE FROM import_stock WHERE user_id::text = ANY($1::text[])', [targets])
+        await client.query('DELETE FROM bill_templates WHERE user_id::text = ANY($1::text[])', [targets])
+        await client.query('DELETE FROM workflow_outbox WHERE user_id::text = ANY($1::text[])', [targets])
+        await client.query('DELETE FROM workflow_runs WHERE user_id::text = ANY($1::text[]) OR workflow_id IN (SELECT id FROM workflows WHERE user_id::text = ANY($1::text[]))', [targets])
+        await client.query('DELETE FROM workflows WHERE user_id::text = ANY($1::text[])', [targets])
+        await client.query('DELETE FROM uoms WHERE user_id::text = ANY($1::text[])', [targets])
+        await client.query('DELETE FROM chat_sessions WHERE user_id::text = ANY($1::text[])', [targets])
+        await client.query('DELETE FROM workspace_members WHERE LOWER(member_email) = LOWER($1)', [userEmail])
+        await client.query('DELETE FROM shop_profiles WHERE LOWER(email) = LOWER($1) OR user_id::text = $2', [userEmail, profileUserId])
+        await client.query('COMMIT')
+      } catch (txErr) {
+        await client.query('ROLLBACK').catch(() => {})
+        throw txErr
+      } finally {
+        client.release()
+      }
+
       if (memberEmails.length > 0) {
-        const { rows: otherRows } = await query(
-          `SELECT DISTINCT LOWER(member_email) AS member_email
-           FROM workspace_members
-           WHERE LOWER(member_email) = ANY($1::text[])
-             AND workspace_owner_id != $2
-             AND workspace_owner_id != $3
-             AND LOWER(workspace_owner_id) != LOWER($4)`,
-          [memberEmails, wsId, profileUserId, userEmail]
-        ).catch(() => ({ rows: [] }))
-
-        const membersWithOtherWs = new Set(otherRows.map(r => r.member_email?.toLowerCase()))
-        const orphanEmails = memberEmails.filter(m => !membersWithOtherWs.has(m))
-
-        if (orphanEmails.length > 0) {
-          await Promise.allSettled([
-            query(
-              'DELETE FROM auth.user_providers WHERE user_id IN (SELECT id FROM auth.users WHERE LOWER(email) = ANY($1::text[]))',
-              [orphanEmails]
-            ),
-            query('DELETE FROM auth.email_otps WHERE LOWER(email) = ANY($1::text[])', [orphanEmails]),
-            query(
-              'DELETE FROM notifications WHERE user_id IN (SELECT id FROM auth.users WHERE LOWER(email) = ANY($1::text[]))',
-              [orphanEmails]
-            ),
-            query('DELETE FROM shop_profiles WHERE LOWER(email) = ANY($1::text[])', [orphanEmails]),
-            query('DELETE FROM auth.users WHERE LOWER(email) = ANY($1::text[])', [orphanEmails])
-          ])
-
-          await Promise.allSettled(
-            orphanEmails.flatMap(mEmail => [
-              redis.set(`revoked_user:${mEmail}`, 'true', { ex: 604800 }).catch(() => {}),
-              redis.del(`user_id_map:${mEmail}`).catch(() => {}),
-              deleteCached(redis, `user_exists:${mEmail}`),
-              deleteCached(redis, `user_auth_prof:${mEmail}`)
-            ])
-          )
-        }
-
         await Promise.allSettled(
           memberEmails.flatMap(mEmail => [
             deleteCached(redis, `ws_membership:${wsId}:${mEmail}`),
@@ -1991,42 +2095,14 @@ router.delete('/workspace', apiLimiter, requireAuth, async (req, res) => {
             deleteCached(redis, `workspaces:${mEmail}`)
           ])
         )
+        memberEmails.forEach(mEmail => {
+          deleteMemoryCache(`ws_membership:${wsId}:${mEmail}`)
+          deleteMemoryCache(`ws_membership:${profileUserId}:${mEmail}`)
+          deleteMemoryCache(`workspaces:${mEmail}`)
+        })
       }
 
-      // 2. Delete ALL membership records for this workspace
-      await query(
-        `DELETE FROM workspace_members
-         WHERE workspace_owner_id = $1
-            OR workspace_owner_id = $2
-            OR LOWER(workspace_owner_id) = LOWER($3)
-            OR workspace_owner_id IN (SELECT user_id::text FROM shop_profiles WHERE LOWER(email) = LOWER($3))`,
-        [wsId, profileUserId, userEmail]
-      )
-
-      // 3. Delete all records belonging to this workspace
-      const targets = [wsId, profileUserId, userEmail].filter(Boolean)
-      const inClause = targets.map((_, idx) => `$${idx + 1}`).join(', ')
-
-      await Promise.allSettled([
-        query(`DELETE FROM bill_items WHERE bill_id IN (SELECT id FROM bills WHERE user_id::text IN (${inClause}))`, targets),
-        query(`DELETE FROM products WHERE user_id::text IN (${inClause})`, targets),
-        query(`DELETE FROM bills WHERE user_id::text IN (${inClause})`, targets),
-        query(`DELETE FROM quotes WHERE user_id::text IN (${inClause})`, targets),
-        query(`DELETE FROM orders WHERE user_id::text IN (${inClause})`, targets),
-        query(`DELETE FROM people WHERE user_id::text IN (${inClause})`, targets),
-        query(`DELETE FROM notes WHERE user_id::text IN (${inClause})`, targets),
-        query(`DELETE FROM emails WHERE user_id::text IN (${inClause})`, targets),
-        query(`DELETE FROM import_stock WHERE user_id::text IN (${inClause})`, targets),
-        query(`DELETE FROM import_stock_payments WHERE user_id::text IN (${inClause})`, targets),
-        query(`DELETE FROM bill_templates WHERE user_id::text IN (${inClause})`, targets),
-        query(`DELETE FROM workflow_runs WHERE user_id::text IN (${inClause}) OR workflow_id IN (SELECT id FROM workflows WHERE user_id::text IN (${inClause}))`, [...targets, ...targets]),
-        query(`DELETE FROM workflows WHERE user_id::text IN (${inClause})`, targets),
-        query(`DELETE FROM uoms WHERE user_id::text IN (${inClause})`, targets),
-        query(`DELETE FROM chat_sessions WHERE user_id::text IN (${inClause})`, targets),
-        query(`DELETE FROM price_history WHERE user_id::text IN (${inClause})`, targets),
-      ])
-
-      // 4. Invalidate Redis caches for this workspace
+      // Clear owner Redis/memory caches & revoke owner session
       await Promise.allSettled(
         targets.map(async (target) => {
           const keys = await redis.keys(`emails:${target}:*`).catch(() => [])
@@ -2036,42 +2112,38 @@ router.delete('/workspace', apiLimiter, requireAuth, async (req, res) => {
           ])
         })
       )
-      try {
-        void deleteCached(redis, `user_id_map:${userEmail}`)
-        deleteMemoryCache(`workspaces:${normalizeEmail(userEmail)}`)
-      } catch {}
-
-      // 5. Remove this user from any other workspaces they were invited to
-      await query(
-        `DELETE FROM workspace_members WHERE LOWER(member_email) = LOWER($1)`,
-        [userEmail]
-      ).catch(() => {})
-
-      // 6. Delete admin workspace profile and auth credentials completely from the platform
-      await query(
-        `DELETE FROM shop_profiles WHERE LOWER(email) = LOWER($1) OR user_id::text = $2`,
-        [userEmail, profileUserId]
-      ).catch(() => {})
-      await query(
-        'DELETE FROM auth.user_providers WHERE user_id IN (SELECT id FROM auth.users WHERE LOWER(email) = LOWER($1))',
-        [userEmail]
-      ).catch(() => {})
+      deleteMemoryCache(`workspaces:${normalizeEmail(userEmail)}`)
+      setMemoryCache(`revoked_user:${userEmail.toLowerCase()}`, true, 604800)
+      await query('DELETE FROM auth.user_providers WHERE user_id IN (SELECT id FROM auth.users WHERE LOWER(email) = LOWER($1))', [userEmail]).catch(() => {})
       await query('DELETE FROM auth.email_otps WHERE LOWER(email) = LOWER($1)', [userEmail]).catch(() => {})
-      await query(
-        'DELETE FROM notifications WHERE user_id IN (SELECT id FROM auth.users WHERE LOWER(email) = LOWER($1))',
-        [userEmail]
-      ).catch(() => {})
+      await query('DELETE FROM notifications WHERE user_id IN (SELECT id FROM auth.users WHERE LOWER(email) = LOWER($1))', [userEmail]).catch(() => {})
       await query('DELETE FROM auth.users WHERE LOWER(email) = LOWER($1)', [userEmail]).catch(() => {})
       await redis.set(`revoked_user:${userEmail.toLowerCase()}`, 'true', { ex: 604800 }).catch(() => {})
+      void deleteCached(redis, `user_id_map:${userEmail}`)
       void deleteCached(redis, `user_exists:${userEmail.toLowerCase()}`)
     } else {
-      // Member leaving an invited workspace: remove from workspace_members
-      await query(
+      // Member leaving an invited workspace: remove only this workspace membership and invalidate all aliases
+      const emailLower = normalizeEmail(userEmail)
+      const { rowCount } = await query(
         `DELETE FROM workspace_members
          WHERE LOWER(member_email) = LOWER($1)
-           AND (workspace_owner_id = $2 OR LOWER(workspace_owner_id) = LOWER($2))`,
+           AND (workspace_owner_id = $2
+             OR LOWER(workspace_owner_id) = LOWER($2)
+             OR workspace_owner_id IN (SELECT user_id::text FROM shop_profiles WHERE user_id::text = $2 OR LOWER(email) = LOWER($2))
+             OR LOWER(workspace_owner_id) IN (SELECT LOWER(email) FROM shop_profiles WHERE user_id::text = $2 OR LOWER(email) = LOWER($2)))`,
         [userEmail, wsId]
       )
+      if (rowCount === 0) {
+        return res.status(403).json({ error: 'Forbidden: No active membership found for this workspace' })
+      }
+      deleteMemoryCache(`ws_membership:${wsId}:${emailLower}`)
+      deleteMemoryCache(`workspaces:${emailLower}`)
+      await Promise.allSettled([
+        deleteCached(redis, `ws_membership:${wsId}:${emailLower}`),
+        deleteCached(redis, `workspace_member:${wsId}:${emailLower}`),
+        deleteCached(redis, `workspaces:${emailLower}`),
+        deleteCached(redis, `auth:members:${wsId}`)
+      ])
     }
 
     res.json({ message: 'Workspace and all associated members and data deleted successfully!' })

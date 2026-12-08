@@ -121,12 +121,10 @@ export async function deductStockForItemsBatch({
          (cardinality($2::text[]) > 0 AND id::text = ANY($2::text[]))
          OR (cardinality($3::text[]) > 0 AND LOWER(TRIM(name)) = ANY($3::text[]))
          OR (cardinality($4::text[]) > 0 AND (hsn_code = ANY($4::text[]) OR sku = ANY($4::text[])))
-       )`,
+       )
+     FOR UPDATE`,
     [effectiveUser, [...new Set(ids)], [...new Set(namesLower)], [...new Set(codes)]]
-  ).catch(e => {
-    console.error('[Batch Product Lookup Error]', e.message)
-    return { rows: [] }
-  })
+  )
 
   const products = prodRes?.rows || []
   if (products.length === 0) return
@@ -179,7 +177,7 @@ export async function deductStockForItemsBatch({
      ) AS v
      WHERE p.id = v.id`,
     [updates.map(u => u.id), updates.map(u => u.stock), updates.map(u => u.loose_kg)]
-  ).catch(e => console.error('[Batch Products Stock Update Error]', e.message))
+  )
 
   if (historyRows.length > 0) {
     await ensureStockHistoryColumn(dbQuery)
@@ -252,18 +250,18 @@ export async function insertBillItemsBatch({ billId, items, dbQuery = defaultQue
       [billIds, prodIds, prodNames, quantities, prices, lineTotals]
     )
     return res?.rows || []
-  } catch {
-    try {
-      const res = await dbQuery(
-        `INSERT INTO bill_items (bill_id, product_id, quantity, price)
-         SELECT UNNEST($1::int[]), UNNEST($2::int[]), UNNEST($3::numeric[]), UNNEST($4::numeric[])
-         ${returnRows ? 'RETURNING *' : ''}`,
-        [billIds, prodIds, quantities, prices]
-      )
-      return res?.rows || []
-    } catch (e) {
-      console.error('[Batch Bill Items Insert Error]', e.message)
-      return []
+  } catch (err) {
+    // Fallback only for older bill_items schemas missing extra columns; fail if transaction already aborted
+    const msg = String(err?.message || '').toLowerCase()
+    if (!msg.includes('column') && !msg.includes('does not exist')) {
+      throw err
     }
+    const res = await dbQuery(
+      `INSERT INTO bill_items (bill_id, product_id, quantity, price)
+       SELECT UNNEST($1::int[]), UNNEST($2::int[]), UNNEST($3::numeric[]), UNNEST($4::numeric[])
+       ${returnRows ? 'RETURNING *' : ''}`,
+      [billIds, prodIds, quantities, prices]
+    )
+    return res?.rows || []
   }
 }

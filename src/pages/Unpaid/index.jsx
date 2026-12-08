@@ -13,6 +13,8 @@ import TablePagination from '../../components/ui/TablePagination'
 import BillPreview from '../Billing/BillPreview'
 import { useNavigate } from 'react-router'
 import { getFirstAccessibleRoute, usePermissions } from '../../utils/permissionUtils'
+import { useColumnReorder } from '../../hooks/useColumnReorder'
+import { useDebouncedValue, isRequestCanceled } from '../../hooks/useDebouncedValue'
 
 export default function UnpaidBills() {
   const dispatch = useAppDispatch()
@@ -20,6 +22,18 @@ export default function UnpaidBills() {
   const sidebarOpen = useAppSelector(selectSidebarOpen)
 
   const { canRead, canDelete, canEdit } = usePermissions('unpaid')
+
+  const unpaidColumns = React.useMemo(() => [
+    { key: 'invoice_id', label: 'INVOICE ID', dragLabel: 'Invoice ID' },
+    { key: 'source', label: 'QUOTE / ORDER #', dragLabel: 'Quote / Order #' },
+    { key: 'customer', label: 'CUSTOMER', dragLabel: 'Customer' },
+    { key: 'created_by', label: 'CREATED BY', dragLabel: 'Created By' },
+    { key: 'total_amount', label: 'TOTAL AMOUNT', dragLabel: 'Total Amount' },
+    { key: 'invoice_date', label: 'INVOICE DATE', dragLabel: 'Invoice Date' },
+    { key: 'due_date', label: 'DUE DATE', dragLabel: 'Due Date' },
+    { key: 'status', label: 'STATUS', dragLabel: 'Status' },
+  ], [])
+  const { orderedColumns: orderedUnpaidCols, getHeaderDragProps } = useColumnReorder('unpaid', unpaidColumns)
 
   const [bills, setBills] = useState([])
   const [loading, setLoading] = useState(true)
@@ -31,6 +45,7 @@ export default function UnpaidBills() {
   const [total, setTotal] = useState(0)
 
   const [search, setSearch] = useState('')
+  const debouncedSearch = useDebouncedValue(search, 300)
   const [sort, setSort] = useState('') // '' (default), 'id_asc', 'id_desc', 'amount_asc', 'amount_desc'
   const [showFilterBar, setShowFilterBar] = useState(false)
   const [selectedIds, setSelectedIds] = useState([])
@@ -67,28 +82,34 @@ export default function UnpaidBills() {
     return pages
   }
 
-  const fetchUnpaidBills = async (currentPage = page) => {
+  const fetchUnpaidBills = async (currentPage = page, searchQuery = debouncedSearch, signal) => {
     setLoading(true)
     try {
-      const res = await api.get(`/billing?status=unpaid&page=${currentPage}&limit=${limit}&search=${encodeURIComponent(search)}&sort=${sort}`)
+      const res = await api.get(
+        `/billing?status=unpaid&page=${currentPage}&limit=${limit}&search=${encodeURIComponent(searchQuery)}&sort=${sort}`,
+        signal ? { signal } : {}
+      )
       setBills(res.data?.data || [])
       setTotal(res.data?.total || 0)
     } catch (err) {
+      if (isRequestCanceled(err)) return
       console.error(err)
       dispatch(addToast({ message: 'Failed to load unpaid bills', type: 'error' }))
     } finally {
-      setLoading(false)
+      if (!signal?.aborted) setLoading(false)
     }
   }
 
   useEffect(() => {
     if (!canRead) {
       navigate(getFirstAccessibleRoute(), { replace: true })
-      return
+      return undefined
     }
     dispatch(setActiveNav('Unpaid'))
-    fetchUnpaidBills(page)
-  }, [dispatch, page, search, sort, canRead])
+    const controller = new AbortController()
+    fetchUnpaidBills(page, debouncedSearch, controller.signal)
+    return () => controller.abort()
+  }, [dispatch, page, debouncedSearch, sort, canRead])
 
   const handleMarkPaid = async (id) => {
     const prevBills = bills
@@ -223,14 +244,9 @@ export default function UnpaidBills() {
                             onChange={handleSelectAll}
                           />
                         </th>
-                        <th>INVOICE ID</th>
-                        <th>QUOTE / ORDER #</th>
-                        <th>CUSTOMER</th>
-                        <th>CREATED BY</th>
-                        <th>TOTAL AMOUNT</th>
-                        <th>INVOICE DATE</th>
-                        <th>DUE DATE</th>
-                        <th>STATUS</th>
+                        {orderedUnpaidCols.map(col => (
+                          <th key={col.key} {...getHeaderDragProps(col)}>{col.label}</th>
+                        ))}
                         <th style={{ textAlign: 'right' }}>ACTIONS</th>
                       </tr>
                     </thead>
@@ -243,6 +259,87 @@ export default function UnpaidBills() {
                         const orderMatch = bill.order_number || bill.notes?.match(/ORD-\w+/i)?.[0]
                         const quoteMatch = bill.notes?.match(/QT-\w+/i)?.[0]
 
+                        const renderUnpaidCell = (colKey) => {
+                          switch (colKey) {
+                            case 'invoice_id':
+                              return <td key={colKey} style={{ fontWeight: 600, color: '#0f172a', fontVariantNumeric: 'tabular-nums' }}>{invNum}</td>
+                            case 'source':
+                              return (
+                                <td key={colKey}>
+                                  {(() => {
+                                    if (orderMatch) {
+                                      return (
+                                        <span style={{ color: '#2563eb', fontWeight: 700, fontSize: '0.78rem', fontFamily: 'monospace' }}>
+                                          {orderMatch}
+                                        </span>
+                                      )
+                                    }
+                                    if (quoteMatch) {
+                                      return (
+                                        <span style={{ color: '#475569', fontWeight: 600, fontSize: '0.78rem', fontFamily: 'monospace' }}>
+                                          {quoteMatch}
+                                        </span>
+                                      )
+                                    }
+                                    return (
+                                      <span style={{ color: '#94a3b8', fontSize: '0.78rem', fontWeight: 500 }}>
+                                        Direct Bill
+                                      </span>
+                                    )
+                                  })()}
+                                </td>
+                              )
+                            case 'customer':
+                              return (
+                                <td key={colKey}>
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                                    <div className="attio-avatar" style={{ background: getAvatarColor(name) }}>
+                                      {getSingleLetter(name)}
+                                    </div>
+                                    <span className="ws-table-name-text">
+                                      {name}
+                                    </span>
+                                  </div>
+                                </td>
+                              )
+                            case 'created_by':
+                              return (
+                                <td key={colKey}>
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, whiteSpace: 'nowrap' }}>
+                                    <span style={{ fontWeight: 600, fontSize: '0.80rem', color: '#1e293b' }}>
+                                      {bill.created_by_name || 'Admin'}
+                                    </span>
+                                    {(bill.created_by_name || 'Admin').toLowerCase().trim() !== (bill.created_by_role || 'Admin').toLowerCase().trim() && (
+                                      <span style={{
+                                        fontSize: '0.70rem',
+                                        fontWeight: 500,
+                                        color: (bill.created_by_role || '').toLowerCase() === 'member' ? '#2563eb' : '#64748b'
+                                      }}>
+                                        ({(bill.created_by_role || '').toLowerCase() === 'member' ? 'Member' : 'Admin'})
+                                      </span>
+                                    )}
+                                  </div>
+                                </td>
+                              )
+                            case 'total_amount':
+                              return <td key={colKey} className="ws-td-price">{formatCurrency(bill.amount)}</td>
+                            case 'invoice_date':
+                              return <td key={colKey} style={{ color: 'var(--color-text-secondary)', fontSize: '0.8rem' }}>{formatDate(bill.created_at || bill.date || bill.issue_date)}</td>
+                            case 'due_date':
+                              return <td key={colKey} style={{ color: 'var(--color-text-secondary)', fontSize: '0.8rem' }}>{formatDate(bill.due_date)}</td>
+                            case 'status':
+                              return (
+                                <td key={colKey}>
+                                  <span className="ws-pill-topic" style={{ background: colors.bg, color: colors.text, borderColor: colors.border }}>
+                                    Pending
+                                  </span>
+                                </td>
+                              )
+                            default:
+                              return null
+                          }
+                        }
+
                         return (
                           <tr key={bill.id} style={{ background: isRowSelected ? '#f0f5ff' : undefined }}>
                             <td style={{ textAlign: 'left', paddingLeft: 4 }}>
@@ -253,64 +350,7 @@ export default function UnpaidBills() {
                                 onChange={() => handleSelectRow(bill.id)}
                               />
                             </td>
-                            <td style={{ fontWeight: 600, color: '#0f172a', fontVariantNumeric: 'tabular-nums' }}>{invNum}</td>
-                            <td>
-                              {(() => {
-                                if (orderMatch) {
-                                  return (
-                                    <span style={{ color: '#2563eb', fontWeight: 700, fontSize: '0.78rem', fontFamily: 'monospace' }}>
-                                      {orderMatch}
-                                    </span>
-                                  )
-                                }
-                                if (quoteMatch) {
-                                  return (
-                                    <span style={{ color: '#475569', fontWeight: 600, fontSize: '0.78rem', fontFamily: 'monospace' }}>
-                                      {quoteMatch}
-                                    </span>
-                                  )
-                                }
-                                return (
-                                  <span style={{ color: '#94a3b8', fontSize: '0.78rem', fontWeight: 500 }}>
-                                    Direct Bill
-                                  </span>
-                                )
-                              })()}
-                            </td>
-                            <td>
-                              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                                <div className="attio-avatar" style={{ background: getAvatarColor(name) }}>
-                                  {getSingleLetter(name)}
-                                </div>
-                                <span className="ws-table-name-text">
-                                  {name}
-                                </span>
-                              </div>
-                            </td>
-                            <td>
-                              <div style={{ display: 'flex', alignItems: 'center', gap: 6, whiteSpace: 'nowrap' }}>
-                                <span style={{ fontWeight: 600, fontSize: '0.80rem', color: '#1e293b' }}>
-                                  {bill.created_by_name || 'Admin'}
-                                </span>
-                                {(bill.created_by_name || 'Admin').toLowerCase().trim() !== (bill.created_by_role || 'Admin').toLowerCase().trim() && (
-                                  <span style={{
-                                    fontSize: '0.70rem',
-                                    fontWeight: 500,
-                                    color: (bill.created_by_role || '').toLowerCase() === 'member' ? '#2563eb' : '#64748b'
-                                  }}>
-                                    ({(bill.created_by_role || '').toLowerCase() === 'member' ? 'Member' : 'Admin'})
-                                  </span>
-                                )}
-                              </div>
-                            </td>
-                            <td className="ws-td-price">{formatCurrency(bill.amount)}</td>
-                            <td style={{ color: 'var(--color-text-secondary)', fontSize: '0.8rem' }}>{formatDate(bill.created_at || bill.date || bill.issue_date)}</td>
-                            <td style={{ color: 'var(--color-text-secondary)', fontSize: '0.8rem' }}>{formatDate(bill.due_date)}</td>
-                            <td>
-                              <span className="ws-pill-topic" style={{ background: colors.bg, color: colors.text, borderColor: colors.border }}>
-                                Pending
-                              </span>
-                            </td>
+                            {orderedUnpaidCols.map(col => renderUnpaidCell(col.key))}
                             <td>
                               <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: 6 }}>
                                 <button 

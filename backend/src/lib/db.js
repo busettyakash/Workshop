@@ -54,7 +54,9 @@ const normalizeConnectionString = (urlStr) => {
   if (!urlStr) return urlStr
   try {
     const parsed = new URL(urlStr)
-    parsed.searchParams.delete('sslmode')
+    if (parsed.searchParams.get('sslmode') !== 'verify-full') {
+      parsed.searchParams.delete('sslmode')
+    }
     return parsed.toString()
   } catch {
     return urlStr

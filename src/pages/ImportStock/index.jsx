@@ -15,6 +15,8 @@ import PageLoader from '../../components/ui/PageLoader'
 import PricingPreviewModal from '../../components/ui/PricingPreviewModal'
 import TablePagination from '../../components/ui/TablePagination'
 import { getFirstAccessibleRoute, usePermissions } from '../../utils/permissionUtils'
+import { useColumnReorder } from '../../hooks/useColumnReorder'
+import { useDebouncedValue, isRequestCanceled } from '../../hooks/useDebouncedValue'
 
 function PricingModal({ product, onClose }) {
   return <PricingPreviewModal product={product} onClose={onClose} titleLabel="Pricing & Price History" />
@@ -42,6 +44,19 @@ export default function ImportStock() {
 
   const { canRead, canCreate, canEdit, canDelete } = usePermissions('import_stock')
 
+  const importStockColumns = React.useMemo(() => [
+    { key: 'name', label: 'PRODUCT NAME', dragLabel: 'Product Name' },
+    { key: 'hsn', label: 'HSN CODE', dragLabel: 'HSN Code' },
+    { key: 'category', label: 'CATEGORY', dragLabel: 'Category' },
+    { key: 'buying_price', label: 'BUYING PRICE', dragLabel: 'Buying Price' },
+    { key: 'selling_price', label: 'SELLING PRICE', dragLabel: 'Selling Price' },
+    { key: 'updated_price', label: 'UPDATED PRICE', dragLabel: 'Updated Price' },
+    { key: 'stock', label: 'STOCK', dragLabel: 'Stock' },
+    { key: 'status', label: 'STATUS', dragLabel: 'Status' },
+    { key: 'created_by', label: 'CREATED BY', dragLabel: 'Created By' },
+  ], [])
+  const { orderedColumns: orderedImportCols, getHeaderDragProps } = useColumnReorder('import-stock', importStockColumns)
+
   const [products, setProducts] = useState([])
   const [loading, setLoading] = useState(true)
   const [selectedIds, setSelectedIds] = useState([])
@@ -59,6 +74,7 @@ export default function ImportStock() {
   const [total, setTotal] = useState(0)
 
   const [search, setSearch] = useState('')
+  const debouncedSearch = useDebouncedValue(search, 300)
   const [sort, setSort] = useState('') // '' (default), 'name_asc', 'name_desc'
   const [filterStatus, setFilterStatus] = useState('all') // default all
   const [showFilterBar, setShowFilterBar] = useState(false)
@@ -83,23 +99,29 @@ export default function ImportStock() {
   useEffect(() => {
     if (!canRead) {
       navigate(getFirstAccessibleRoute(), { replace: true })
-      return
+      return undefined
     }
     dispatch(setActiveNav('Import Stock'))
-    fetchProducts(page)
-  }, [dispatch, page, search, sort, filterStatus, location.key, canRead])
+    const controller = new AbortController()
+    fetchProducts(page, debouncedSearch, controller.signal)
+    return () => controller.abort()
+  }, [dispatch, page, debouncedSearch, sort, filterStatus, location.key, canRead])
 
-  const fetchProducts = async (currentPage = page) => {
+  const fetchProducts = async (currentPage = page, searchQuery = debouncedSearch, signal) => {
     setLoading(true)
     try {
-      const res = await api.get(`/import-stock?page=${currentPage}&limit=${limit}&search=${encodeURIComponent(search)}&sort=${sort}&status=${filterStatus}`)
+      const res = await api.get(
+        `/import-stock?page=${currentPage}&limit=${limit}&search=${encodeURIComponent(searchQuery)}&sort=${sort}&status=${filterStatus}`,
+        signal ? { signal } : {}
+      )
       setProducts(res.data?.data || [])
       setTotal(res.data?.total || 0)
     } catch (err) {
+      if (isRequestCanceled(err)) return
       console.error('[ImportStock] Failed to load:', err?.response?.status, err?.response?.data)
       dispatch(addToast({ message: 'Failed to load import stock', type: 'error' }))
     } finally {
-      setLoading(false)
+      if (!signal?.aborted) setLoading(false)
     }
   }
 
@@ -128,7 +150,6 @@ export default function ImportStock() {
         'Buying Price Unit',
         'Selling Price (INR)',
         'Selling Price Unit',
-        'Per Bag Price (INR)',
         'Updated Price (INR)',
         'Stock Display',
         'Bags / Stock',
@@ -175,7 +196,6 @@ export default function ImportStock() {
           `"${bpSubtext}"`,
           priceVal.toFixed(2),
           `"${spSubtext}"`,
-          rawP.toFixed(2),
           rawUP > 0 ? rawUP.toFixed(2) : '—',
           `"${stockText}"`,
           p.stock || 0,
@@ -392,16 +412,9 @@ export default function ImportStock() {
                             }}
                           />
                         </th>
-                        <th>PRODUCT NAME</th>
-                        <th>HSN CODE</th>
-                        <th>CATEGORY</th>
-                        <th>BUYING PRICE</th>
-                        <th>SELLING PRICE</th>
-                        <th>PER BAG PRICE</th>
-                        <th>UPDATED PRICE</th>
-                        <th>STOCK</th>
-                        <th>STATUS</th>
-                        <th>CREATED BY</th>
+                        {orderedImportCols.map(col => (
+                          <th key={col.key} {...getHeaderDragProps(col)}>{col.label}</th>
+                        ))}
                         <th style={{ textAlign: 'right' }}>ACTIONS</th>
                       </tr>
                     </thead>
@@ -438,51 +451,50 @@ export default function ImportStock() {
                           )
                         }
 
-                        return (
-                          <tr key={row.id}>
-                            <td style={{ textAlign: 'left', paddingLeft: 4 }}>
-                              {checkboxElement}
-                            </td>
-                            <td>
-                              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                                <div className="attio-avatar" style={{ background: getAvatarColor(row.name) }}>
-                                  {getSingleLetter(row.name)}
-                                </div>
-                                <button
-                                  type="button"
-                                  className="ws-table-primary-text"
-                                  onClick={() => navigate(`/import-stock/edit/${row.id}`)}
-                                  style={{ background: 'none', border: 'none', padding: 0, textAlign: 'left', fontWeight: 535, fontSize: '0.89rem', color: '#1e293b', cursor: 'pointer' }}
-                                >
-                                  {row.name}
-                                </button>
-                              </div>
-                            </td>
-                            <td style={{ color: '#1e293b', fontWeight: 600, fontSize: '0.85rem' }}>
-                              {row.hsn_code || row.sku || '—'}
-                            </td>
-                            <td>
-                              {(() => {
-                                const catStyle = getCategoryTagStyle(row.category)
-                                return (
+                        const renderImportCell = (colKey) => {
+                          switch (colKey) {
+                            case 'name':
+                              return (
+                                <td key={colKey}>
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                                    <div className="attio-avatar" style={{ background: getAvatarColor(row.name) }}>
+                                      {getSingleLetter(row.name)}
+                                    </div>
+                                    <button
+                                      type="button"
+                                      className="ws-table-primary-text"
+                                      onClick={() => navigate(`/import-stock/edit/${row.id}`)}
+                                      style={{ background: 'none', border: 'none', padding: 0, textAlign: 'left', fontWeight: 535, fontSize: '0.89rem', color: '#1e293b', cursor: 'pointer' }}
+                                    >
+                                      {row.name}
+                                    </button>
+                                  </div>
+                                </td>
+                              )
+                            case 'hsn':
+                              return (
+                                <td key={colKey} style={{ color: '#1e293b', fontWeight: 600, fontSize: '0.85rem' }}>
+                                  {row.hsn_code || row.sku || '—'}
+                                </td>
+                              )
+                            case 'category': {
+                              const catStyle = getCategoryTagStyle(row.category)
+                              return (
+                                <td key={colKey}>
                                   <span className="attio-category-tag" style={{ background: catStyle.bg, color: catStyle.text, border: `1px solid ${catStyle.border}`, borderRadius: 6, padding: '3px 10px', fontSize: '0.75rem', fontWeight: 600, display: 'inline-flex', alignItems: 'center' }}>
                                     {row.category || 'Unassigned'}
                                   </span>
-                                )
-                              })()}
-                            </td>
-                            {/* ── Buying Price ── */}
-                            <td className="ws-td-price">
-                              {(() => {
-                                const rawBP = Number.parseFloat(row.buying_price || 0)
-                                if (rawBP <= 0) return <span style={{ color: '#9ca3af' }}>—</span>
-
-                                const bulkUnit = getBulkUnitDetails(row.unit)
-                                const uomShort = (bulkUnit?.short || row.unit || 'kg').toLowerCase().replace(/s$/, '')
-
-                                const subtext = getPriceSubtext(row.price_covers, row.bag_weight, uomShort)
-
-                                return (
+                                </td>
+                              )
+                            }
+                            case 'buying_price': {
+                              const rawBP = Number.parseFloat(row.buying_price || 0)
+                              if (rawBP <= 0) return <td key={colKey} className="ws-td-price"><span style={{ color: '#9ca3af' }}>—</span></td>
+                              const bulkUnit = getBulkUnitDetails(row.unit)
+                              const uomShort = (bulkUnit?.short || row.unit || 'kg').toLowerCase().replace(/s$/, '')
+                              const subtext = getPriceSubtext(row.price_covers, row.bag_weight, uomShort)
+                              return (
+                                <td key={colKey} className="ws-td-price">
                                   <div style={{ display: 'flex', flexDirection: 'column' }}>
                                     <span style={{ fontWeight: 600, color: '#1e293b' }}>
                                       ₹{rawBP.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
@@ -491,26 +503,22 @@ export default function ImportStock() {
                                       {subtext}
                                     </span>
                                   </div>
-                                )
-                              })()}
-                            </td>
-                            {/* ── Selling Price ── */}
-                            <td className="ws-td-price">
-                              {(() => {
-                                const bulkUnit = getBulkUnitDetails(row.unit)
-                                const uomShort = (bulkUnit?.short || row.unit || 'kg').toLowerCase().replace(/s$/, '')
-                                const pc = Number.parseFloat(row.price_covers || 0)
-                                const bw = Number.parseFloat(row.bag_weight || 1)
-                                const rawP = Number.parseFloat(row.price || 0)
-
-                                let priceVal = rawP
-                                if (pc > 0 && bw > 0 && pc !== bw) {
-                                  priceVal = (rawP / bw) * pc
-                                }
-
-                                const subtext = getPriceSubtext(row.price_covers, row.bag_weight, uomShort)
-
-                                return (
+                                </td>
+                              )
+                            }
+                            case 'selling_price': {
+                              const bulkUnit = getBulkUnitDetails(row.unit)
+                              const uomShort = (bulkUnit?.short || row.unit || 'kg').toLowerCase().replace(/s$/, '')
+                              const pc = Number.parseFloat(row.price_covers || 0)
+                              const bw = Number.parseFloat(row.bag_weight || 1)
+                              const rawP = Number.parseFloat(row.price || 0)
+                              let priceVal = rawP
+                              if (pc > 0 && bw > 0 && pc !== bw) {
+                                priceVal = (rawP / bw) * pc
+                              }
+                              const subtext = getPriceSubtext(row.price_covers, row.bag_weight, uomShort)
+                              return (
+                                <td key={colKey} className="ws-td-price">
                                   <div style={{ display: 'flex', flexDirection: 'column' }}>
                                     <span style={{ fontWeight: 600, color: '#1e293b' }}>
                                       ₹{priceVal.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
@@ -519,50 +527,23 @@ export default function ImportStock() {
                                       {subtext}
                                     </span>
                                   </div>
-                                )
-                              })()}
-                            </td>
-                            {/* ── Per Bag Price ── */}
-                            <td className="ws-td-price">
-                              {(() => {
-                                const bulkUnit = getBulkUnitDetails(row.unit)
-                                const uomShort = (bulkUnit?.short || row.unit || 'kg').toLowerCase().replace(/s$/, '')
-                                const bw = Number.parseFloat(row.bag_weight || 1)
-                                const rawP = Number.parseFloat(row.price || 0)
-
-                                if (rawP <= 0) return <span style={{ color: '#9ca3af' }}>—</span>
-
-                                const subtext = bw > 1 ? `Per ${bw} ${uomShort} bag` : `Per bag`
-
-                                return (
-                                  <div style={{ display: 'flex', flexDirection: 'column' }}>
-                                    <span style={{ fontWeight: 600, color: '#0f766e' }}>
-                                      ₹{rawP.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                                    </span>
-                                    <span style={{ fontSize: '0.72rem', color: '#64748b', fontWeight: 500 }}>
-                                      {subtext}
-                                    </span>
-                                  </div>
-                                )
-                              })()}
-                            </td>
-                            <td className="ws-td-price">
-                              {(() => {
-                                if (!row.updated_price) return <span style={{ color: '#9ca3af' }}>—</span>
-                                const bulkUnit = getBulkUnitDetails(row.unit)
-                                const uomShort = (bulkUnit?.short || row.unit || 'kg').toLowerCase().replace(/s$/, '')
-                                const pc = Number.parseFloat(row.price_covers || 0)
-                                const bw = Number.parseFloat(row.bag_weight || 1)
-                                const rawUP = Number.parseFloat(row.updated_price || 0)
-
-                                let updatedPriceVal = rawUP
-                                if (pc > 0 && bw > 0 && pc !== bw) {
-                                  updatedPriceVal = (rawUP / bw) * pc
-                                }
-
-                                const subtext = getPriceSubtext(row.price_covers, row.bag_weight, uomShort)
-
-                                return (
+                                </td>
+                              )
+                            }
+                            case 'updated_price': {
+                              if (!row.updated_price) return <td key={colKey} className="ws-td-price"><span style={{ color: '#9ca3af' }}>—</span></td>
+                              const bulkUnit = getBulkUnitDetails(row.unit)
+                              const uomShort = (bulkUnit?.short || row.unit || 'kg').toLowerCase().replace(/s$/, '')
+                              const pc = Number.parseFloat(row.price_covers || 0)
+                              const bw = Number.parseFloat(row.bag_weight || 1)
+                              const rawUP = Number.parseFloat(row.updated_price || 0)
+                              let updatedPriceVal = rawUP
+                              if (pc > 0 && bw > 0 && pc !== bw) {
+                                updatedPriceVal = (rawUP / bw) * pc
+                              }
+                              const subtext = getPriceSubtext(row.price_covers, row.bag_weight, uomShort)
+                              return (
+                                <td key={colKey} className="ws-td-price">
                                   <div style={{ display: 'flex', flexDirection: 'column' }}>
                                     <span style={{ fontWeight: 600, color: '#2563eb' }}>
                                       ₹{updatedPriceVal.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
@@ -571,22 +552,20 @@ export default function ImportStock() {
                                       {subtext}
                                     </span>
                                   </div>
-                                )
-                              })()}
-                            </td>
-                            <td>
-                              {(() => {
-                                const s = Number.parseFloat(row.stock || 0)
-                                const l = Number.parseFloat(row.loose_kg || 0)
-                                const bw = Number.parseFloat(row.bag_weight || 1)
-                                const totalBase = (bw > 1 ? s * bw : s) + l
-                                const labelText = formatStockDisplay(row.stock, row.bag_weight, row.unit, row.loose_kg)
-
-                                const isOut = totalBase <= 0
-                                const isLow = totalBase > 0 && totalBase <= 10
-                                const badgeStyle = getStockBadgeStyle(isOut, isLow)
-
-                                return (
+                                </td>
+                              )
+                            }
+                            case 'stock': {
+                              const s = Number.parseFloat(row.stock || 0)
+                              const l = Number.parseFloat(row.loose_kg || 0)
+                              const bw = Number.parseFloat(row.bag_weight || 1)
+                              const totalBase = (bw > 1 ? s * bw : s) + l
+                              const labelText = formatStockDisplay(row.stock, row.bag_weight, row.unit, row.loose_kg)
+                              const isOut = totalBase <= 0
+                              const isLow = totalBase > 0 && totalBase <= 10
+                              const badgeStyle = getStockBadgeStyle(isOut, isLow)
+                              return (
+                                <td key={colKey}>
                                   <span
                                     style={{
                                       background: badgeStyle.bg,
@@ -603,46 +582,63 @@ export default function ImportStock() {
                                   >
                                     {labelText}
                                   </span>
-                                )
-                              })()}
-                            </td>
-                            <td>
-                              <span
-                                style={{
-                                  background: '#e0e7ff',
-                                  color: '#3730a3',
-                                  border: '1px solid #c7d2fe',
-                                  borderRadius: 6,
-                                  padding: '2px 10px',
-                                  height: 22,
-                                  fontSize: '0.75rem',
-                                  fontWeight: 500,
-                                  display: 'inline-flex',
-                                  alignItems: 'center',
-                                  justifyContent: 'center',
-                                  minWidth: 52,
-                                  textAlign: 'center'
-                                }}
-                              >
-                                active
-                              </span>
-                            </td>
-                            <td>
-                              <div style={{ display: 'flex', alignItems: 'center', gap: 6, whiteSpace: 'nowrap' }}>
-                                <span style={{ fontWeight: 600, fontSize: '0.80rem', color: '#1e293b' }}>
-                                  {row.created_by_name || 'Admin'}
-                                </span>
-                                {(row.created_by_name || 'Admin').toLowerCase().trim() !== (row.created_by_role || 'Admin').toLowerCase().trim() && (
-                                  <span style={{
-                                    fontSize: '0.70rem',
-                                    fontWeight: 500,
-                                    color: (row.created_by_role || 'Admin').toLowerCase() === 'member' ? '#2563eb' : '#64748b'
-                                  }}>
-                                    ({(row.created_by_role || '').toLowerCase() === 'member' ? 'Member' : 'Admin'})
+                                </td>
+                              )
+                            }
+                            case 'status':
+                              return (
+                                <td key={colKey}>
+                                  <span
+                                    style={{
+                                      background: '#e0e7ff',
+                                      color: '#3730a3',
+                                      border: '1px solid #c7d2fe',
+                                      borderRadius: 6,
+                                      padding: '2px 10px',
+                                      height: 22,
+                                      fontSize: '0.75rem',
+                                      fontWeight: 500,
+                                      display: 'inline-flex',
+                                      alignItems: 'center',
+                                      justifyContent: 'center',
+                                      minWidth: 52,
+                                      textAlign: 'center'
+                                    }}
+                                  >
+                                    {row.status || 'active'}
                                   </span>
-                                )}
-                              </div>
+                                </td>
+                              )
+                            case 'created_by':
+                              return (
+                                <td key={colKey}>
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, whiteSpace: 'nowrap' }}>
+                                    <span style={{ fontWeight: 600, fontSize: '0.80rem', color: '#1e293b' }}>
+                                      {row.created_by_name || 'Admin'}
+                                    </span>
+                                    {(row.created_by_name || 'Admin').toLowerCase().trim() !== (row.created_by_role || 'Admin').toLowerCase().trim() && (
+                                      <span style={{
+                                        fontSize: '0.70rem',
+                                        fontWeight: 500,
+                                        color: (row.created_by_role || 'Admin').toLowerCase() === 'member' ? '#2563eb' : '#64748b'
+                                      }}>
+                                        ({(row.created_by_role || '').toLowerCase() === 'member' ? 'Member' : 'Admin'})
+                                      </span>
+                                    )}
+                                  </div>
+                                </td>
+                              )
+                            default:
+                              return null
+                          }
+                        }
+
+                        return (
+                          <tr key={row.id}>
+                            <td style={{ textAlign: 'left', paddingLeft: 4 }}>
+                              {checkboxElement}
                             </td>
+                            {orderedImportCols.map(col => renderImportCell(col.key))}
                             <td>
                               <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: 6 }}>
                                 <button

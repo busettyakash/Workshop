@@ -1,6 +1,6 @@
 import { Router } from 'express'
 import { query } from '../lib/db.js'
-import { requireAuth } from '../middleware/auth.js'
+import { requireAuth, requireOwnerOrAdmin } from '../middleware/auth.js'
 import { apiLimiter } from '../middleware/rateLimit.js'
 import redis from '../lib/redis.js'
 import { getCached, setCached, deleteCached } from '../lib/fastCache.js'
@@ -69,7 +69,7 @@ router.get('/', async (req, res) => {
 })
 
 /* DELETE /api/uoms/all - Clear all UOMs */
-router.delete('/all', async (req, res) => {
+router.delete('/all', requireOwnerOrAdmin, async (req, res) => {
   const workspaceId = req.workspaceId || req.user?.id
   try {
     await ensureUomsTable()
@@ -85,7 +85,7 @@ router.delete('/all', async (req, res) => {
 })
 
 /* POST /api/uoms - Create UOM */
-router.post('/', async (req, res) => {
+router.post('/', requireOwnerOrAdmin, async (req, res) => {
   const userId = req.workspaceId || req.user?.id
   const { code, name, category, is_bulk, presets, status } = req.body
   if (!code || !name) return res.status(400).json({ error: 'code and name are required' })
@@ -107,7 +107,7 @@ router.post('/', async (req, res) => {
 })
 
 /* PUT /api/uoms/:id - Update UOM */
-router.put('/:id', async (req, res) => {
+router.put('/:id', requireOwnerOrAdmin, async (req, res) => {
   const workspaceId = req.workspaceId || req.user?.id
   const { code, name, category, is_bulk, presets, status } = req.body
   try {
@@ -128,7 +128,7 @@ router.put('/:id', async (req, res) => {
 })
 
 /* DELETE /api/uoms/:id - Delete UOM */
-router.delete('/:id', async (req, res) => {
+router.delete('/:id', requireOwnerOrAdmin, async (req, res) => {
   const workspaceId = req.workspaceId || req.user?.id
   try {
     await ensureUomsTable()

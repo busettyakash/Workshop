@@ -15,6 +15,7 @@ import {
 } from 'lucide-react'
 import './Reports.css'
 import PageLoader from '../../components/ui/PageLoader'
+import { useColumnReorder } from '../../hooks/useColumnReorder'
 
 const MODE_TABS = [
   { key: 'billing', title: 'Billing & Sales', sub: 'Revenue & GST', icon: Receipt, route: '/billing', routeLabel: 'Open billing' },
@@ -179,20 +180,59 @@ export default function ReportsDashboardView({
     return hideUnpaidColumn ? cols.filter(c => c !== 'Unpaid') : cols
   }, [tableData, hideUnpaidColumn])
 
+  const hasQtyColumn = useMemo(
+    () => (tableData?.rows || []).some(r => r.qtyLabel !== undefined),
+    [tableData]
+  )
+
+  const reportColumnDefs = useMemo(() => {
+    const slotKeys = [
+      'ref',
+      'secondary',
+      'account',
+      'primaryValue',
+      ...(!hideUnpaidColumn ? ['secondaryValue'] : []),
+      'status',
+      ...(hasQtyColumn ? ['qtyLabel'] : []),
+      'extraMetric',
+      'dateLabel',
+    ]
+    return visibleColumns.map((col, idx) => ({
+      key: slotKeys[idx] || `col_${idx}`,
+      label: col,
+      dragLabel: col,
+    }))
+  }, [visibleColumns, hideUnpaidColumn, hasQtyColumn])
+
+  const { orderedColumns: orderedReportCols, getHeaderDragProps } = useColumnReorder(
+    `reports-${activeTab}`,
+    reportColumnDefs
+  )
+
+  const getReportCsvCellValue = (r, key) => {
+    switch (key) {
+      case 'ref': return r.ref
+      case 'secondary': return r.secondary
+      case 'account': return r.account
+      case 'primaryValue': return r.primaryValue
+      case 'secondaryValue': return r.secondaryValue
+      case 'status': return r.status
+      case 'qtyLabel': return r.qtyLabel
+      case 'extraMetric': return activeTab === 'inventory' ? (r.looseLabel || `${r.extraMetric} kg`) : r.extraMetric
+      case 'dateLabel': return r.dateLabel
+      default: return ''
+    }
+  }
+
   const handleExportCsv = () => {
     if (!tableData || filteredRows.length === 0) return
-    const headers = visibleColumns
+    const headers = orderedReportCols.map(c => c.label)
     const escapeCell = (val) => `"${String(val ?? '').replaceAll('"', '""')}"`
     const csvLines = [
       headers.map(escapeCell).join(','),
-      ...filteredRows.map(r => {
-        const base = [r.ref, r.secondary, r.account, r.primaryValue]
-        if (!hideUnpaidColumn) base.push(r.secondaryValue)
-        base.push(r.status)
-        if (r.qtyLabel !== undefined) base.push(r.qtyLabel)
-        base.push(activeTab === 'inventory' ? (r.looseLabel || `${r.extraMetric} kg`) : r.extraMetric, r.dateLabel)
-        return base.map(escapeCell).join(',')
-      })
+      ...filteredRows.map(r =>
+        orderedReportCols.map(c => getReportCsvCellValue(r, c.key)).map(escapeCell).join(',')
+      )
     ]
     const blob = new Blob([csvLines.join('\n')], { type: 'text/csv;charset=utf-8;' })
     const url = URL.createObjectURL(blob)
@@ -684,49 +724,72 @@ export default function ReportsDashboardView({
             <table className="ws-rep-table">
               <thead>
                 <tr>
-                  {visibleColumns.map(col => (
-                    <th key={col}>{col}</th>
+                  {orderedReportCols.map(col => (
+                    <th key={col.key} {...getHeaderDragProps(col)}>{col.label}</th>
                   ))}
                 </tr>
               </thead>
               <tbody>
                 {paginatedRows.length === 0 ? (
                   <tr>
-                    <td colSpan={visibleColumns.length} className="ws-rep-empty">
+                    <td colSpan={orderedReportCols.length || 1} className="ws-rep-empty">
                       {loading ? 'Loading report records...' : 'No records match the current filter.'}
                     </td>
                   </tr>
                 ) : (
                   paginatedRows.map(row => {
                     const pillTone = getStatusPillTone(row.status)
+                    const renderReportCell = (colKey) => {
+                      switch (colKey) {
+                        case 'ref':
+                          return <td key={colKey} className="ws-rep-ref-cell">{row.ref}</td>
+                        case 'secondary':
+                          return <td key={colKey} style={{ color: '#475569' }}>{row.secondary}</td>
+                        case 'account':
+                          return (
+                            <td key={colKey}>
+                              <span className="ws-rep-account-pill" title={row.account}>
+                                <User size={12} aria-hidden="true" />
+                                {row.account}
+                              </span>
+                            </td>
+                          )
+                        case 'primaryValue':
+                          return <td key={colKey} style={{ fontWeight: 600 }}>{formatExactINR(row.primaryValue)}</td>
+                        case 'secondaryValue':
+                          return (
+                            <td key={colKey} style={{ color: row.secondaryValue > 0 && activeTab === 'billing' ? '#dc2626' : '#475569', fontWeight: 600 }}>
+                              {formatExactINR(row.secondaryValue)}
+                            </td>
+                          )
+                        case 'status':
+                          return (
+                            <td key={colKey}>
+                              <span className={`ws-rep-status-pill ${pillTone}`}>
+                                {row.status}
+                              </span>
+                            </td>
+                          )
+                        case 'qtyLabel':
+                          return row.qtyLabel !== undefined ? <td key={colKey}>{row.qtyLabel}</td> : <td key={colKey}>—</td>
+                        case 'extraMetric':
+                          return (
+                            <td key={colKey}>
+                              {activeTab === 'inventory'
+                                ? (row.looseLabel || `${row.extraMetric} kg`)
+                                : formatExactINR(row.extraMetric)}
+                            </td>
+                          )
+                        case 'dateLabel':
+                          return <td key={colKey} style={{ color: '#64748b' }}>{row.dateLabel}</td>
+                        default:
+                          return null
+                      }
+                    }
+
                     return (
                       <tr key={`${activeTab}-${row.id}`}>
-                        <td className="ws-rep-ref-cell">{row.ref}</td>
-                        <td style={{ color: '#475569' }}>{row.secondary}</td>
-                        <td>
-                          <span className="ws-rep-account-pill" title={row.account}>
-                            <User size={12} aria-hidden="true" />
-                            {row.account}
-                          </span>
-                        </td>
-                        <td style={{ fontWeight: 600 }}>{formatExactINR(row.primaryValue)}</td>
-                        {!hideUnpaidColumn && (
-                          <td style={{ color: row.secondaryValue > 0 && activeTab === 'billing' ? '#dc2626' : '#475569', fontWeight: 600 }}>
-                            {formatExactINR(row.secondaryValue)}
-                          </td>
-                        )}
-                        <td>
-                          <span className={`ws-rep-status-pill ${pillTone}`}>
-                            {row.status}
-                          </span>
-                        </td>
-                        {row.qtyLabel !== undefined && <td>{row.qtyLabel}</td>}
-                        <td>
-                          {activeTab === 'inventory'
-                            ? (row.looseLabel || `${row.extraMetric} kg`)
-                            : formatExactINR(row.extraMetric)}
-                        </td>
-                        <td style={{ color: '#64748b' }}>{row.dateLabel}</td>
+                        {orderedReportCols.map(col => renderReportCell(col.key))}
                       </tr>
                     )
                   })

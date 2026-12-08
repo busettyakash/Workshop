@@ -69,12 +69,8 @@ export const sendEmail = async ({ to, subject, html, attachments = [] }, retries
       err.message?.includes('connection')
 
     if (isConnErr && retriesLeft > 0) {
-      console.log('[SMTP RECONNECT] Re-establishing fresh SMTP transport connection...')
-      try {
-        transporter.close()
-      } catch {
-        // ignore close errors
-      }
+      console.log('[SMTP RECONNECT] Re-establishing fresh SMTP transport connection without aborting queued pool sends...')
+      // Replace shared pool reference for future sends without closing in-flight pooled messages
       transporter = createTransporter()
       await new Promise(r => setTimeout(r, 600))
       return sendEmail({ to, subject, html, attachments }, retriesLeft - 1)

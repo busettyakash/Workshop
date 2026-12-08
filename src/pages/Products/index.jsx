@@ -16,6 +16,8 @@ import PageLoader from '../../components/ui/PageLoader'
 import PricingPreviewModal from '../../components/ui/PricingPreviewModal'
 import TablePagination from '../../components/ui/TablePagination'
 import { hasModulePermission, getFirstAccessibleRoute, usePermissions } from '../../utils/permissionUtils'
+import { useColumnReorder } from '../../hooks/useColumnReorder'
+import { useDebouncedValue, isRequestCanceled } from '../../hooks/useDebouncedValue'
 
 
 const getStockBadgeClass = (stock, looseKg = 0, bagWeight = 1) => {
@@ -484,6 +486,7 @@ export default function Products() {
   const [total, setTotal] = useState(0)
 
   const [search, setSearch] = useState('')
+  const debouncedSearch = useDebouncedValue(search, 300)
   const [sort, setSort] = useState('') // '' (default), 'name_asc', 'name_desc'
   const [filterCategory, setFilterCategory] = useState('')
   const [filterStatus, setFilterStatus] = useState('active') // default active
@@ -507,17 +510,20 @@ export default function Products() {
     return pages
   }
 
-  const fetchProducts = async (currentPage = page) => {
+  const fetchProducts = async (currentPage = page, searchQuery = debouncedSearch, signal) => {
     const requestId = fetchRequestRef.current + 1
     fetchRequestRef.current = requestId
     setLoading(true)
     try {
-      const res = await api.get(`/products?page=${currentPage}&limit=${limit}&search=${encodeURIComponent(search)}&sort=${sort}&category=${filterCategory}&status=${filterStatus}`)
+      const res = await api.get(
+        `/products?page=${currentPage}&limit=${limit}&search=${encodeURIComponent(searchQuery)}&sort=${sort}&category=${filterCategory}&status=${filterStatus}`,
+        signal ? { signal } : {}
+      )
       if (requestId !== fetchRequestRef.current) return
       setProducts(res.data?.data || [])
       setTotal(res.data?.total || 0)
     } catch (err) {
-      if (requestId !== fetchRequestRef.current) return
+      if (isRequestCanceled(err) || requestId !== fetchRequestRef.current) return
       console.error(err)
       dispatch(addToast({ message: 'Failed to load products', type: 'error' }))
     } finally {
@@ -528,11 +534,27 @@ export default function Products() {
   useEffect(() => {
     if (!canRead) {
       navigate(getFirstAccessibleRoute(), { replace: true })
-      return
+      return undefined
     }
     dispatch(setActiveNav('Products'))
-    fetchProducts(page)
-  }, [dispatch, page, search, sort, filterCategory, filterStatus, canRead])
+    const controller = new AbortController()
+    fetchProducts(page, debouncedSearch, controller.signal)
+    return () => controller.abort()
+  }, [dispatch, page, debouncedSearch, sort, filterCategory, filterStatus, canRead])
+
+  const productColumns = React.useMemo(() => [
+    { key: 'name', label: 'PRODUCT NAME', dragLabel: 'Product Name' },
+    { key: 'hsn', label: 'HSN CODE', dragLabel: 'HSN Code' },
+    { key: 'category', label: 'CATEGORY', dragLabel: 'Category' },
+    { key: 'selling_price', label: 'SELLING PRICE', dragLabel: 'Selling Price' },
+    { key: 'updated_price', label: 'UPDATED PRICE', dragLabel: 'Updated Price' },
+    { key: 'stock', label: 'STOCK', dragLabel: 'Stock' },
+    { key: 'status', label: 'STATUS', dragLabel: 'Status' },
+    { key: 'created_by', label: 'CREATED BY', dragLabel: 'Created By' },
+    { key: 'next_restock', label: 'NEXT RESTOCK', dragLabel: 'Next Restock' },
+    { key: 'barcode', label: 'BARCODE', dragLabel: 'Barcode' },
+  ], [])
+  const { orderedColumns: orderedProductCols, getHeaderDragProps } = useColumnReorder('products', productColumns)
 
 
 
@@ -724,16 +746,9 @@ export default function Products() {
                             title="Select all on this page"
                           />
                         </th>
-                        <th>PRODUCT NAME</th>
-                        <th>HSN CODE</th>
-                        <th>CATEGORY</th>
-                        <th>SELLING PRICE</th>
-                        <th>UPDATED PRICE</th>
-                        <th>STOCK</th>
-                        <th>STATUS</th>
-                        <th>CREATED BY</th>
-                        <th>NEXT RESTOCK</th>
-                        <th>BARCODE</th>
+                        {orderedProductCols.map(col => (
+                          <th key={col.key} {...getHeaderDragProps(col)}>{col.label}</th>
+                        ))}
                         <th style={{ textAlign: 'right' }}>ACTIONS</th>
                       </tr>
                     </thead>
@@ -742,6 +757,167 @@ export default function Products() {
                         const restockOpts = ['TBD', 'In 30 mins', 'Tomorrow', 'Next week', 'Next month']
                         const restock = row.next_restock_time || 'TBD'
                         const isSelected = selectedProducts.some(sp => sp.id === row.id)
+
+                        const renderProductCell = (colKey) => {
+                          switch (colKey) {
+                            case 'name':
+                              return (
+                                <td key={colKey}>
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                                    <div className="attio-avatar" style={{ background: getAvatarColor(row.name) }}>
+                                      {getSingleLetter(row.name)}
+                                    </div>
+                                    <span style={{ fontWeight: 535, fontSize: '0.89rem', color: '#1e293b' }}>
+                                      {row.name}
+                                    </span>
+                                  </div>
+                                </td>
+                              )
+                            case 'hsn':
+                              return (
+                                <td key={colKey}>
+                                  <span style={{ color: '#1e293b', fontWeight: 600, fontSize: '0.85rem' }}>
+                                    {row.hsn_code || row.sku || '10064000'}
+                                  </span>
+                                </td>
+                              )
+                            case 'category': {
+                              const catStyle = getCategoryTagStyle(row.category)
+                              return (
+                                <td key={colKey}>
+                                  <span className="attio-category-tag" style={{ background: catStyle.bg, color: catStyle.text, border: `1px solid ${catStyle.border}`, borderRadius: 6, padding: '3px 10px', fontSize: '0.75rem', fontWeight: 600, display: 'inline-flex', alignItems: 'center' }}>
+                                    {row.category || 'Unassigned'}
+                                  </span>
+                                </td>
+                              )
+                            }
+                            case 'selling_price': {
+                              const bulkUnit = getBulkUnitDetails(row.unit)
+                              const uomShort = (bulkUnit?.short || row.unit || 'kg').toLowerCase().replace(/s$/, '')
+                              const pc = Number.parseFloat(row.price_covers || 0)
+                              const bw = Number.parseFloat(row.bag_weight || 1)
+                              const rawP = Number.parseFloat(row.price || 0)
+                              let priceVal = rawP
+                              if (pc > 0 && bw > 0 && pc !== bw) {
+                                priceVal = (rawP / bw) * pc
+                              }
+                              let subtext = `Per ${uomShort} price`
+                              if (pc > 0) subtext = `${pc} ${uomShort} price`
+                              else if (bw > 1) subtext = `${bw} ${uomShort} price`
+                              return (
+                                <td key={colKey}>
+                                  <div style={{ display: 'flex', flexDirection: 'column' }}>
+                                    <span style={{ fontWeight: 600, color: '#1e293b' }}>
+                                      ₹{priceVal.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                    </span>
+                                    <span style={{ fontSize: '0.72rem', color: '#64748b', fontWeight: 500 }}>
+                                      {subtext}
+                                    </span>
+                                  </div>
+                                </td>
+                              )
+                            }
+                            case 'updated_price': {
+                              if (!row.updated_price) return <td key={colKey}><span style={{ color: '#9ca3af' }}>—</span></td>
+                              const bulkUnit = getBulkUnitDetails(row.unit)
+                              const uomShort = (bulkUnit?.short || row.unit || 'kg').toLowerCase().replace(/s$/, '')
+                              const pc = Number.parseFloat(row.price_covers || 0)
+                              const bw = Number.parseFloat(row.bag_weight || 1)
+                              const rawUP = Number.parseFloat(row.updated_price || 0)
+                              let updatedPriceVal = rawUP
+                              if (pc > 0 && bw > 0 && pc !== bw) {
+                                updatedPriceVal = (rawUP / bw) * pc
+                              }
+                              let subtext = `Per ${uomShort} price`
+                              if (pc > 0) subtext = `${pc} ${uomShort} price`
+                              else if (bw > 1) subtext = `${bw} ${uomShort} price`
+                              return (
+                                <td key={colKey}>
+                                  <div style={{ display: 'flex', flexDirection: 'column' }}>
+                                    <span style={{ fontWeight: 600, color: '#2563eb' }}>
+                                      ₹{updatedPriceVal.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                    </span>
+                                    <span style={{ fontSize: '0.72rem', color: '#64748b', fontWeight: 500 }}>
+                                      {subtext}
+                                    </span>
+                                  </div>
+                                </td>
+                              )
+                            }
+                            case 'stock':
+                              return (
+                                <td key={colKey}>
+                                  <span className={`attio-stock-badge ${getStockBadgeClass(row.stock, row.loose_kg, row.bag_weight)}`}>
+                                    {formatStockDisplay(row.stock, row.bag_weight, row.unit, row.loose_kg)}
+                                  </span>
+                                </td>
+                              )
+                            case 'status':
+                              return (
+                                <td key={colKey}>
+                                  <span className={`attio-status-badge ${row.status === 'active' ? 'attio-status-active' : 'attio-status-inactive'}`}>
+                                    {row.status}
+                                  </span>
+                                </td>
+                              )
+                            case 'created_by':
+                              return (
+                                <td key={colKey}>
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, whiteSpace: 'nowrap' }}>
+                                    <span style={{ fontWeight: 600, fontSize: '0.80rem', color: '#1e293b' }}>
+                                      {row.created_by_name || 'Admin'}
+                                    </span>
+                                    {(row.created_by_name || 'Admin').toLowerCase().trim() !== (row.created_by_role || 'Admin').toLowerCase().trim() && (
+                                      <span style={{
+                                        fontSize: '0.70rem',
+                                        fontWeight: 500,
+                                        color: (row.created_by_role || 'Admin').toLowerCase() === 'member' ? '#2563eb' : '#64748b'
+                                      }}>
+                                        ({(row.created_by_role || '').toLowerCase() === 'member' ? 'Member' : 'Admin'})
+                                      </span>
+                                    )}
+                                  </div>
+                                </td>
+                              )
+                            case 'next_restock': {
+                              const bwVal = Number.parseFloat(row.bag_weight || 1)
+                              const bwMultiplier = Math.max(bwVal, 1)
+                              const computedStock = (Number.parseFloat(row.stock || 0) * bwMultiplier) + Number.parseFloat(row.loose_kg || 0)
+                              return (
+                                <td key={colKey}>
+                                  {computedStock <= 0 ? (
+                                    <select
+                                      value={restock}
+                                      onChange={(e) => handleUpdateRestock(row, e.target.value)}
+                                      className="attio-select"
+                                      style={{ padding: '2px 6px', fontSize: '0.75rem' }}
+                                    >
+                                      {restockOpts.map(opt => (
+                                        <option key={opt} value={opt}>{opt}</option>
+                                      ))}
+                                    </select>
+                                  ) : <span style={{ color: '#9ca3af' }}>—</span>}
+                                </td>
+                              )
+                            }
+                            case 'barcode':
+                              return (
+                                <td key={colKey}>
+                                  {row.sku ? (
+                                    <button
+                                      type="button"
+                                      onClick={() => setSelectedSku(row.sku)}
+                                      style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer' }}
+                                    >
+                                      <ProductBarcode sku={row.sku} />
+                                    </button>
+                                  ) : <span style={{ color: '#9ca3af' }}>—</span>}
+                                </td>
+                              )
+                            default:
+                              return null
+                          }
+                        }
 
                         return (
                           <tr key={row.id} style={{ background: isSelected ? '#f0f5ff' : undefined }}>
@@ -754,155 +930,7 @@ export default function Products() {
                                 title="Select product"
                               />
                             </td>
-                            <td>
-                              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                                <div className="attio-avatar" style={{ background: getAvatarColor(row.name) }}>
-                                  {getSingleLetter(row.name)}
-                                </div>
-                                <span style={{ fontWeight: 535, fontSize: '0.89rem', color: '#1e293b' }}>
-                                  {row.name}
-                                </span>
-                              </div>
-                            </td>
-                            <td>
-                              <span style={{ color: '#1e293b', fontWeight: 600, fontSize: '0.85rem' }}>
-                                {row.hsn_code || row.sku || '10064000'}
-                              </span>
-                            </td>
-                            <td>
-                              {(() => {
-                                const catStyle = getCategoryTagStyle(row.category)
-                                return (
-                                  <span className="attio-category-tag" style={{ background: catStyle.bg, color: catStyle.text, border: `1px solid ${catStyle.border}`, borderRadius: 6, padding: '3px 10px', fontSize: '0.75rem', fontWeight: 600, display: 'inline-flex', alignItems: 'center' }}>
-                                    {row.category || 'Unassigned'}
-                                  </span>
-                                )
-                              })()}
-                            </td>
-                            <td>
-                              {(() => {
-                                const bulkUnit = getBulkUnitDetails(row.unit)
-                                const uomShort = (bulkUnit?.short || row.unit || 'kg').toLowerCase().replace(/s$/, '')
-                                const pc = Number.parseFloat(row.price_covers || 0)
-                                const bw = Number.parseFloat(row.bag_weight || 1)
-                                const rawP = Number.parseFloat(row.price || 0)
-
-                                let priceVal = rawP
-                                if (pc > 0 && bw > 0 && pc !== bw) {
-                                  priceVal = (rawP / bw) * pc
-                                }
-
-                                let subtext = `Per ${uomShort} price`
-                                if (pc > 0) {
-                                  subtext = `${pc} ${uomShort} price`
-                                } else if (bw > 1) {
-                                  subtext = `${bw} ${uomShort} price`
-                                }
-
-                                return (
-                                  <div style={{ display: 'flex', flexDirection: 'column' }}>
-                                    <span style={{ fontWeight: 600, color: '#1e293b' }}>
-                                      ₹{priceVal.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                                    </span>
-                                    <span style={{ fontSize: '0.72rem', color: '#64748b', fontWeight: 500 }}>
-                                      {subtext}
-                                    </span>
-                                  </div>
-                                )
-                              })()}
-                            </td>
-                            <td>
-                              {(() => {
-                                if (!row.updated_price) return <span style={{ color: '#9ca3af' }}>—</span>
-                                const bulkUnit = getBulkUnitDetails(row.unit)
-                                const uomShort = (bulkUnit?.short || row.unit || 'kg').toLowerCase().replace(/s$/, '')
-                                const pc = Number.parseFloat(row.price_covers || 0)
-                                const bw = Number.parseFloat(row.bag_weight || 1)
-                                const rawUP = Number.parseFloat(row.updated_price || 0)
-
-                                let updatedPriceVal = rawUP
-                                if (pc > 0 && bw > 0 && pc !== bw) {
-                                  updatedPriceVal = (rawUP / bw) * pc
-                                }
-
-                                let subtext = `Per ${uomShort} price`
-                                if (pc > 0) {
-                                  subtext = `${pc} ${uomShort} price`
-                                } else if (bw > 1) {
-                                  subtext = `${bw} ${uomShort} price`
-                                }
-
-                                return (
-                                  <div style={{ display: 'flex', flexDirection: 'column' }}>
-                                    <span style={{ fontWeight: 600, color: '#2563eb' }}>
-                                      ₹{updatedPriceVal.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                                    </span>
-                                    <span style={{ fontSize: '0.72rem', color: '#64748b', fontWeight: 500 }}>
-                                      {subtext}
-                                    </span>
-                                  </div>
-                                )
-                              })()}
-                            </td>
-                            <td>
-                              <span className={`attio-stock-badge ${getStockBadgeClass(row.stock, row.loose_kg, row.bag_weight)}`}>
-                                {formatStockDisplay(row.stock, row.bag_weight, row.unit, row.loose_kg)}
-                              </span>
-                            </td>
-                            <td>
-                              <span className={`attio-status-badge ${row.status === 'active' ? 'attio-status-active' : 'attio-status-inactive'}`}>
-                                {row.status}
-                              </span>
-                            </td>
-                            <td>
-                              <div style={{ display: 'flex', alignItems: 'center', gap: 6, whiteSpace: 'nowrap' }}>
-                                <span style={{ fontWeight: 600, fontSize: '0.80rem', color: '#1e293b' }}>
-                                  {row.created_by_name || 'Admin'}
-                                </span>
-                                {(row.created_by_name || 'Admin').toLowerCase().trim() !== (row.created_by_role || 'Admin').toLowerCase().trim() && (
-                                  <span style={{
-                                    fontSize: '0.70rem',
-                                    fontWeight: 500,
-                                    color: (row.created_by_role || 'Admin').toLowerCase() === 'member' ? '#2563eb' : '#64748b'
-                                  }}>
-                                    ({(row.created_by_role || '').toLowerCase() === 'member' ? 'Member' : 'Admin'})
-                                  </span>
-                                )}
-                              </div>
-                            </td>
-                            <td>
-                              {(() => {
-                                const bwVal = Number.parseFloat(row.bag_weight || 1)
-                                const bwMultiplier = Math.max(bwVal, 1)
-                                const computedStock = (Number.parseFloat(row.stock || 0) * bwMultiplier) + Number.parseFloat(row.loose_kg || 0)
-                                if (computedStock <= 0) {
-                                  return (
-                                    <select
-                                      value={restock}
-                                      onChange={(e) => handleUpdateRestock(row, e.target.value)}
-                                      className="attio-select"
-                                      style={{ padding: '2px 6px', fontSize: '0.75rem' }}
-                                    >
-                                      {restockOpts.map(opt => (
-                                        <option key={opt} value={opt}>{opt}</option>
-                                      ))}
-                                    </select>
-                                  )
-                                }
-                                return <span style={{ color: '#9ca3af' }}>—</span>
-                              })()}
-                            </td>
-                            <td>
-                              {row.sku ? (
-                                <button
-                                  type="button"
-                                  onClick={() => setSelectedSku(row.sku)}
-                                  style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer' }}
-                                >
-                                  <ProductBarcode sku={row.sku} />
-                                </button>
-                              ) : <span style={{ color: '#9ca3af' }}>—</span>}
-                            </td>
+                            {orderedProductCols.map(col => renderProductCell(col.key))}
                             <td>
                               <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: 6 }}>
                                 <button

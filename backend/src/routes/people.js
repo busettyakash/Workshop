@@ -82,24 +82,10 @@ router.get('/', async (req, res) => {
   const { page, limit, offset, cursor } = parsePaginationParams(req.query, 20)
   const { search = '', status = '', persona = '', sort = '', _t } = req.query
 
-  const params = [userId]
-  const conditions = ['people.user_id = $1']
-  if (search) {
-    params.push(`%${search}%`)
-    conditions.push(`(people.name ILIKE $${params.length} OR people.email ILIKE $${params.length} OR people.company ILIKE $${params.length} OR people.company_name ILIKE $${params.length})`)
-  }
-  if (status && status !== 'all') {
-    params.push(status)
-    conditions.push(`people.status = $${params.length}`)
-  }
-  if (persona && persona !== 'all') {
-    params.push(persona)
-    conditions.push(`people.persona = $${params.length}`)
-  }
-
-  let orderCol = 'people.created_at DESC, people.id DESC'
-  if (sort === 'name_asc') orderCol = 'people.name ASC, people.id DESC'
-  else if (sort === 'name_desc') orderCol = 'people.name DESC, people.id DESC'
+  const searchPattern = search ? `%${search}%` : null
+  const statusFilter = (status && status !== 'all') ? status : null
+  const personaFilter = (persona && persona !== 'all') ? persona : null
+  const sortMode = (sort === 'name_asc' || sort === 'name_desc') ? sort : 'default'
 
   // Skip cache when _t (cache-bust) param is present — always serve fresh DB data
   const cacheKey = _t ? null : `people:${userId}:${JSON.stringify({ page, limit, offset, cursor, search, status, persona, sort })}`
@@ -114,12 +100,8 @@ router.get('/', async (req, res) => {
     }
 
     if (cursor) {
-      if (cursor.created_at && cursor.id) {
-        params.push(cursor.created_at, cursor.id)
-        conditions.push(`(people.created_at, people.id) < ($${params.length - 1}, $${params.length})`)
-      }
-      const where = `WHERE ${conditions.join(' AND ')}`
-      params.push(limit + 1)
+      const cursorCreatedAt = cursor.created_at || null
+      const cursorId = cursor.id || null
       const { rows } = await query(
         `SELECT people.*, 
            COALESCE(
@@ -131,8 +113,18 @@ router.get('/', async (req, res) => {
             CASE WHEN people.created_by_role ILIKE 'member' THEN 'Member' ELSE 'Admin' END AS created_by_role 
          FROM people
          LEFT JOIN shop_profiles sp ON people.user_id::text = sp.user_id::text
-         ${where} ORDER BY ${orderCol} LIMIT $${params.length}`,
-        params
+         WHERE people.user_id = $1
+           AND ($2::text IS NULL OR people.name ILIKE $2 OR people.email ILIKE $2 OR people.company ILIKE $2 OR people.company_name ILIKE $2)
+           AND ($3::text IS NULL OR people.status = $3)
+           AND ($4::text IS NULL OR people.persona = $4)
+           AND ($5::timestamptz IS NULL OR $6::integer IS NULL OR (people.created_at, people.id) < ($5, $6))
+         ORDER BY
+           CASE WHEN $7::text = 'name_asc' THEN people.name END ASC,
+           CASE WHEN $7::text = 'name_desc' THEN people.name END DESC,
+           CASE WHEN $7::text = 'default' THEN people.created_at END DESC,
+           people.id DESC
+         LIMIT $8`,
+        [userId, searchPattern, statusFilter, personaFilter, cursorCreatedAt, cursorId, sortMode, limit + 1]
       )
       const hasNextPage = rows.length > limit
       if (hasNextPage) rows.pop()
@@ -146,8 +138,6 @@ router.get('/', async (req, res) => {
       return res.json(result)
     }
 
-    const where = `WHERE ${conditions.join(' AND ')}`
-    const queryParams = [...params, limit, offset]
     const { rows: rawRows } = await query(
       `SELECT people.*, 
          COALESCE(
@@ -160,8 +150,17 @@ router.get('/', async (req, res) => {
          COUNT(*) OVER() AS _total_count 
        FROM people
        LEFT JOIN shop_profiles sp ON people.user_id::text = sp.user_id::text
-       ${where} ORDER BY ${orderCol} LIMIT $${queryParams.length - 1} OFFSET $${queryParams.length}`,
-      queryParams
+       WHERE people.user_id = $1
+         AND ($2::text IS NULL OR people.name ILIKE $2 OR people.email ILIKE $2 OR people.company ILIKE $2 OR people.company_name ILIKE $2)
+         AND ($3::text IS NULL OR people.status = $3)
+         AND ($4::text IS NULL OR people.persona = $4)
+       ORDER BY
+         CASE WHEN $5::text = 'name_asc' THEN people.name END ASC,
+         CASE WHEN $5::text = 'name_desc' THEN people.name END DESC,
+         CASE WHEN $5::text = 'default' THEN people.created_at END DESC,
+         people.id DESC
+       LIMIT $6 OFFSET $7`,
+      [userId, searchPattern, statusFilter, personaFilter, sortMode, limit, offset]
     )
 
     const total = rawRows.length > 0 ? Number.parseInt(rawRows[0]._total_count, 10) : 0

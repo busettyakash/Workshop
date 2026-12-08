@@ -80,18 +80,30 @@ function sanitizeLogInput(input) {
   return typeof input === 'string' ? input.replace(/[\r\n]/g, '') : String(input || '').replace(/[\r\n]/g, '')
 }
 
-/* ── Request Logger Middleware ── */
-if (!process.env.VERCEL && process.env.NODE_ENV !== 'test') {
+/* ── Server-Timing & Request Logger Middleware ── */
+if (process.env.NODE_ENV !== 'test') {
   app.use((req, res, next) => {
-    const start = Date.now()
+    const startNs = process.hrtime.bigint()
+    const origWriteHead = res.writeHead.bind(res)
+    res.writeHead = (...args) => {
+      if (!res.headersSent) {
+        const durMs = Number(process.hrtime.bigint() - startNs) / 1e6
+        res.setHeader('Server-Timing', `app;dur=${durMs.toFixed(1)}`)
+      }
+      return origWriteHead(...args)
+    }
     res.on('finish', () => {
-      const duration = Date.now() - start
+      const duration = Math.round(Number(process.hrtime.bigint() - startNs) / 1e6)
       const safeMethod = sanitizeLogInput(req.method)
       const safeUrl = sanitizeLogInput(req.originalUrl)
-      const safeWorkspace = sanitizeLogInput(req.headers['x-workspace-id'] || 'None')
-      const hasAuth = req.headers.authorization ? 'Yes' : 'No'
-      const logLine = `[Request] ${safeMethod} ${safeUrl} - Status: ${res.statusCode} (${duration}ms) - Auth: ${hasAuth} - Workspace: ${safeWorkspace}`
-      console.log(logLine)
+      if (!process.env.VERCEL) {
+        const safeWorkspace = sanitizeLogInput(req.headers['x-workspace-id'] || 'None')
+        const hasAuth = req.headers.authorization ? 'Yes' : 'No'
+        console.log(`[Request] ${safeMethod} ${safeUrl} - Status: ${res.statusCode} (${duration}ms) - Auth: ${hasAuth} - Workspace: ${safeWorkspace}`)
+      }
+      if (duration > 500) {
+        console.warn(`[Slow Request] ${safeMethod} ${safeUrl} - ${duration}ms (status=${res.statusCode})`)
+      }
     })
     next()
   })
@@ -152,25 +164,48 @@ app.use(express.json({
 }))
 app.use(express.urlencoded({ extended: true, limit: '2mb' }))
 
-/* ── Response Gzip Compression (Production only) ── */
+/* ── Response Brotli / Gzip Compression (Production only, skips SSE) ── */
+function compressPayload(encoding, body, callback) {
+  if (encoding === 'br') {
+    zlib.brotliCompress(
+      body,
+      { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 4 } },
+      callback
+    )
+    return
+  }
+  zlib.gzip(body, callback)
+}
+
 if (process.env.NODE_ENV === 'production' || process.env.VERCEL) {
   app.use((req, res, next) => {
-    const acceptEncoding = req.headers['accept-encoding'] || ''
-    if (!acceptEncoding.includes('gzip')) return next()
+    const acceptEncoding = String(req.headers['accept-encoding'] || '')
+    let encoding = ''
+    if (/\bbr\b/i.test(acceptEncoding)) {
+      encoding = 'br'
+    } else if (/\bgzip\b/i.test(acceptEncoding)) {
+      encoding = 'gzip'
+    }
+    if (!encoding) return next()
 
     const originalJson = res.json.bind(res)
     res.json = function (data) {
       try {
+        const contentType = String(res.getHeader('Content-Type') || '')
+        if (contentType.includes('text/event-stream') || res.getHeader('Content-Encoding')) {
+          return originalJson(data)
+        }
         const body = Buffer.from(JSON.stringify(data))
         if (body.length < 1024) {
           return originalJson(data)
         }
-        zlib.gzip(body, (err, compressed) => {
-          if (err) return originalJson(data)
-          res.setHeader('Content-Encoding', 'gzip')
+        compressPayload(encoding, body, (err, compressed) => {
+          if (err || res.headersSent) return originalJson(data)
+          res.setHeader('Content-Encoding', encoding)
           res.setHeader('Content-Type', 'application/json; charset=utf-8')
+          res.setHeader('Content-Length', compressed.length)
           res.setHeader('Vary', 'Accept-Encoding')
-          res.send(compressed)
+          res.end(compressed)
         })
       } catch {
         return originalJson(data)

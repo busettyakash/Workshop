@@ -16,6 +16,8 @@ import ConfirmModal from '../../components/ui/ConfirmModal'
 import PageLoader from '../../components/ui/PageLoader'
 import QuotePreviewModal from './QuotePreviewModal'
 import { usePermissions, getFirstAccessibleRoute } from '../../utils/permissionUtils'
+import { useColumnReorder } from '../../hooks/useColumnReorder'
+import { useDebouncedValue, isRequestCanceled } from '../../hooks/useDebouncedValue'
 
 function useCloseOnOutsideClick(containerRef, setOpen) {
   useEffect(() => {
@@ -1500,6 +1502,19 @@ export default function Quotes() {
 
   const { canRead, canCreate, canEdit, canDelete } = usePermissions('quotes')
 
+  const quoteColumns = React.useMemo(() => [
+    { key: 'quote_number', label: 'QUOTE #', dragLabel: 'Quote #' },
+    { key: 'customer', label: 'CUSTOMER', dragLabel: 'Customer' },
+    { key: 'shop_company', label: 'SHOP / COMPANY', dragLabel: 'Shop / Company' },
+    { key: 'total_amount', label: 'TOTAL AMOUNT', dragLabel: 'Total Amount' },
+    { key: 'created_by', label: 'CREATED BY', dragLabel: 'Created By' },
+    { key: 'issue_date', label: 'ISSUE DATE', dragLabel: 'Issue Date' },
+    { key: 'valid_until', label: 'VALID UNTIL', dragLabel: 'Valid Until' },
+    { key: 'status', label: 'STATUS', dragLabel: 'Status' },
+    { key: 'deal_closed', label: 'DEAL CLOSED', dragLabel: 'Deal Closed' },
+  ], [])
+  const { orderedColumns: orderedQuoteCols, getHeaderDragProps } = useColumnReorder('quotes', quoteColumns)
+
   const [quotes, setQuotes] = useState([])
   const [loading, setLoading] = useState(true)
   const [isFormOpen, setIsFormOpen] = useState(false)
@@ -1515,6 +1530,7 @@ export default function Quotes() {
   const [total, setTotal] = useState(0)
 
   const [search, setSearch] = useState('')
+  const debouncedSearch = useDebouncedValue(search, 300)
   const [filterStatus, setFilterStatus] = useState('')
   const [showFilterBar, setShowFilterBar] = useState(false)
   const fetchRequestRef = useRef(0)
@@ -1534,18 +1550,21 @@ export default function Quotes() {
     return pages
   }
 
-  const fetchQuotes = async (currentPage = page, isBackground = false) => {
+  const fetchQuotes = async (currentPage = page, isBackground = false, searchQuery = debouncedSearch, signal) => {
     const requestId = fetchRequestRef.current + 1
     fetchRequestRef.current = requestId
     if (!isBackground) setLoading(true)
     try {
       const cacheBuster = isBackground ? `&_t=${Date.now()}` : ''
-      const res = await api.get(`/quotes?page=${currentPage}&limit=${limit}&search=${encodeURIComponent(search)}&status=${filterStatus}${cacheBuster}`)
+      const res = await api.get(
+        `/quotes?page=${currentPage}&limit=${limit}&search=${encodeURIComponent(searchQuery)}&status=${filterStatus}${cacheBuster}`,
+        signal ? { signal } : {}
+      )
       if (requestId !== fetchRequestRef.current) return
       setQuotes(res.data?.data || [])
       setTotal(res.data?.total || 0)
     } catch (err) {
-      if (requestId !== fetchRequestRef.current) return
+      if (isRequestCanceled(err) || requestId !== fetchRequestRef.current) return
       console.error(err)
       if (!isBackground) {
         dispatch(addToast({ message: 'Failed to load quotes', type: 'error' }))
@@ -1558,36 +1577,38 @@ export default function Quotes() {
   useEffect(() => {
     if (!canRead) {
       navigate(getFirstAccessibleRoute(), { replace: true })
-      return
+      return undefined
     }
     dispatch(setActiveNav('Quotes'))
     dispatch(setSidebarOpen(true))
-    void fetchQuotes(page)
+    const controller = new AbortController()
+    void fetchQuotes(page, false, debouncedSearch, controller.signal)
 
     // Poll for quote acceptance/rejection from customer emails (only when tab is visible)
     const pollTimer = setInterval(() => {
       if (!document.hidden) {
-        void fetchQuotes(page, true)
+        void fetchQuotes(page, true, debouncedSearch)
       }
     }, 5000)
 
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'visible') {
-        void fetchQuotes(page, true)
+        void fetchQuotes(page, true, debouncedSearch)
       }
     }
     const handleFocus = () => {
-      if (!document.hidden) void fetchQuotes(page, true)
+      if (!document.hidden) void fetchQuotes(page, true, debouncedSearch)
     }
     window.addEventListener('focus', handleFocus)
     document.addEventListener('visibilitychange', handleVisibilityChange)
 
     return () => {
+      controller.abort()
       clearInterval(pollTimer)
       window.removeEventListener('focus', handleFocus)
       document.removeEventListener('visibilitychange', handleVisibilityChange)
     }
-  }, [dispatch, page, search, filterStatus, canRead])
+  }, [dispatch, page, debouncedSearch, filterStatus, canRead])
 
   const handleUpdateStatus = async (quoteId, newStatus) => {
     const prevQuotes = quotes
@@ -1785,15 +1806,9 @@ export default function Quotes() {
                                 title="Select all on this page"
                               />
                             </th>
-                            <th>QUOTE #</th>
-                            <th>CUSTOMER</th>
-                            <th>SHOP / COMPANY</th>
-                            <th>TOTAL AMOUNT</th>
-                            <th>CREATED BY</th>
-                            <th>ISSUE DATE</th>
-                            <th>VALID UNTIL</th>
-                            <th>STATUS</th>
-                            <th>DEAL CLOSED</th>
+                            {orderedQuoteCols.map(col => (
+                              <th key={col.key} {...getHeaderDragProps(col)}>{col.label}</th>
+                            ))}
                             <th style={{ textAlign: 'right' }}>ACTIONS</th>
                           </tr>
                         </thead>
@@ -1804,6 +1819,140 @@ export default function Quotes() {
                             const validStr = row.valid_until ? String(row.valid_until).split('T')[0] : '—'
                             const isClosed = row.status === 'Accepted' || row.status === 'Declined' || row.status === 'Rejected'
                             const isSelected = selectedQuotes.some(sq => sq.id === row.id)
+
+                            const renderQuoteCell = (colKey) => {
+                              switch (colKey) {
+                                case 'quote_number':
+                                  return (
+                                    <td key={colKey}>
+                                      <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                                        <span style={{ fontFamily: 'monospace', fontWeight: 700, color: '#1e293b', fontSize: '0.85rem' }}>
+                                          {row.quote_number}
+                                        </span>
+                                        {row.status === 'Accepted' && (
+                                          <span style={{ fontSize: '0.72rem', fontWeight: 700, color: '#2563eb' }}>
+                                            {row.order_number || `ORD-${row.quote_number ? row.quote_number.replace(/^QT-?/i, '') : row.id}`}
+                                          </span>
+                                        )}
+                                      </div>
+                                    </td>
+                                  )
+                                case 'customer':
+                                  return (
+                                    <td key={colKey}>
+                                      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                                        <div className="attio-avatar" style={{ background: getAvatarColor(row.customer_name) }}>
+                                          {getSingleLetter(row.customer_name)}
+                                        </div>
+                                        <div>
+                                          <div style={{ fontWeight: 600, color: '#1e293b' }}>{row.customer_name}</div>
+                                          {row.customer_phone && <div style={{ fontSize: '0.72rem', color: '#64748b' }}>{row.customer_phone}</div>}
+                                        </div>
+                                      </div>
+                                    </td>
+                                  )
+                                case 'shop_company':
+                                  return (
+                                    <td key={colKey}>
+                                      <div style={{ fontSize: '0.8125rem' }}>
+                                        <div style={{ fontWeight: 600, color: '#1e40af' }}>
+                                          From: {row.shop_name || 'Workshop Store'}
+                                        </div>
+                                        <div style={{ fontSize: '0.75rem', color: '#475467' }}>
+                                          To: {row.customer_company || row.customer_name}
+                                        </div>
+                                      </div>
+                                    </td>
+                                  )
+                                case 'total_amount':
+                                  return (
+                                    <td key={colKey}>
+                                      <span style={{ fontWeight: 700, color: '#0f172a' }}>
+                                        ₹{Number.parseFloat(row.total_amount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                      </span>
+                                    </td>
+                                  )
+                                case 'created_by':
+                                  return (
+                                    <td key={colKey}>
+                                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, whiteSpace: 'nowrap' }}>
+                                        <span style={{ fontWeight: 600, fontSize: '0.80rem', color: '#1e293b' }}>
+                                          {row.created_by_name || 'Admin'}
+                                        </span>
+                                        {(row.created_by_name || 'Admin').toLowerCase().trim() !== (row.created_by_role || 'Admin').toLowerCase().trim() && (
+                                          <span style={{
+                                            fontSize: '0.70rem',
+                                            fontWeight: 500,
+                                            color: (row.created_by_role || 'Admin').toLowerCase() === 'member' ? '#2563eb' : '#64748b'
+                                          }}>
+                                            ({(row.created_by_role || '').toLowerCase() === 'member' ? 'Member' : 'Admin'})
+                                          </span>
+                                        )}
+                                      </div>
+                                    </td>
+                                  )
+                                case 'issue_date':
+                                  return (
+                                    <td key={colKey}>
+                                      <span style={{ fontSize: '0.8125rem', color: '#475467' }}>
+                                        {issueStr}
+                                      </span>
+                                    </td>
+                                  )
+                                case 'valid_until':
+                                  return (
+                                    <td key={colKey}>
+                                      <span style={{ fontSize: '0.8125rem', color: '#475467' }}>
+                                        {validStr}
+                                      </span>
+                                    </td>
+                                  )
+                                case 'status':
+                                  return (
+                                    <td key={colKey}>
+                                      <span style={{
+                                        background: stBadge.bg,
+                                        color: stBadge.text,
+                                        border: `1px solid ${stBadge.border}`,
+                                        padding: '3px 10px',
+                                        borderRadius: '6px',
+                                        fontSize: '0.75rem',
+                                        fontWeight: 600,
+                                        display: 'inline-block'
+                                      }}>
+                                        {stBadge.label}
+                                      </span>
+                                    </td>
+                                  )
+                                case 'deal_closed':
+                                  return (
+                                    <td key={colKey}>
+                                      {isClosed ? (
+                                        <span style={{
+                                          background: '#fee2e2',
+                                          color: '#dc2626',
+                                          border: '1px solid #fecaca',
+                                          padding: '3px 10px',
+                                          borderRadius: '6px',
+                                          fontSize: '0.75rem',
+                                          fontWeight: 700,
+                                          display: 'inline-flex',
+                                          alignItems: 'center',
+                                          gap: 4
+                                        }}>
+                                          ✓ Deal Closed
+                                        </span>
+                                      ) : (
+                                        <span style={{ color: '#94a3b8', fontSize: '0.78rem', fontWeight: 500 }}>
+                                          Open
+                                        </span>
+                                      )}
+                                    </td>
+                                  )
+                                default:
+                                  return null
+                              }
+                            }
 
                             return (
                               <tr key={row.id} style={{ background: isSelected ? '#f0f5ff' : undefined }}>
@@ -1816,106 +1965,7 @@ export default function Quotes() {
                                     title="Select quote"
                                   />
                                 </td>
-                                <td>
-                                  <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-                                    <span style={{ fontFamily: 'monospace', fontWeight: 700, color: '#1e293b', fontSize: '0.85rem' }}>
-                                      {row.quote_number}
-                                    </span>
-                                    {row.status === 'Accepted' && (
-                                      <span style={{ fontSize: '0.72rem', fontWeight: 700, color: '#2563eb' }}>
-                                        {row.order_number || `ORD-${row.quote_number ? row.quote_number.replace(/^QT-?/i, '') : row.id}`}
-                                      </span>
-                                    )}
-                                  </div>
-                                </td>
-                                <td>
-                                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                                    <div className="attio-avatar" style={{ background: getAvatarColor(row.customer_name) }}>
-                                      {getSingleLetter(row.customer_name)}
-                                    </div>
-                                    <div>
-                                      <div style={{ fontWeight: 600, color: '#1e293b' }}>{row.customer_name}</div>
-                                      {row.customer_phone && <div style={{ fontSize: '0.72rem', color: '#64748b' }}>{row.customer_phone}</div>}
-                                    </div>
-                                  </div>
-                                </td>
-                                <td>
-                                  <div style={{ fontSize: '0.8125rem' }}>
-                                    <div style={{ fontWeight: 600, color: '#1e40af' }}>
-                                      From: {row.shop_name || 'Workshop Store'}
-                                    </div>
-                                    <div style={{ fontSize: '0.75rem', color: '#475467' }}>
-                                      To: {row.customer_company || row.customer_name}
-                                    </div>
-                                  </div>
-                                </td>
-                                <td>
-                                  <span style={{ fontWeight: 700, color: '#0f172a' }}>
-                                    ₹{Number.parseFloat(row.total_amount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                                  </span>
-                                </td>
-                                <td>
-                                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, whiteSpace: 'nowrap' }}>
-                                    <span style={{ fontWeight: 600, fontSize: '0.80rem', color: '#1e293b' }}>
-                                      {row.created_by_name || 'Admin'}
-                                    </span>
-                                    {(row.created_by_name || 'Admin').toLowerCase().trim() !== (row.created_by_role || 'Admin').toLowerCase().trim() && (
-                                      <span style={{
-                                        fontSize: '0.70rem',
-                                        fontWeight: 500,
-                                        color: (row.created_by_role || 'Admin').toLowerCase() === 'member' ? '#2563eb' : '#64748b'
-                                      }}>
-                                        ({(row.created_by_role || '').toLowerCase() === 'member' ? 'Member' : 'Admin'})
-                                      </span>
-                                    )}
-                                  </div>
-                                </td>
-                                <td>
-                                  <span style={{ fontSize: '0.8125rem', color: '#475467' }}>
-                                    {issueStr}
-                                  </span>
-                                </td>
-                                <td>
-                                  <span style={{ fontSize: '0.8125rem', color: '#475467' }}>
-                                    {validStr}
-                                  </span>
-                                </td>
-                                <td>
-                                  <span style={{
-                                    background: stBadge.bg,
-                                    color: stBadge.text,
-                                    border: `1px solid ${stBadge.border}`,
-                                    padding: '3px 10px',
-                                    borderRadius: '6px',
-                                    fontSize: '0.75rem',
-                                    fontWeight: 600,
-                                    display: 'inline-block'
-                                  }}>
-                                    {stBadge.label}
-                                  </span>
-                                </td>
-                                <td>
-                                  {isClosed ? (
-                                    <span style={{
-                                      background: '#fee2e2',
-                                      color: '#dc2626',
-                                      border: '1px solid #fecaca',
-                                      padding: '3px 10px',
-                                      borderRadius: '6px',
-                                      fontSize: '0.75rem',
-                                      fontWeight: 700,
-                                      display: 'inline-flex',
-                                      alignItems: 'center',
-                                      gap: 4
-                                    }}>
-                                      ✓ Deal Closed
-                                    </span>
-                                  ) : (
-                                    <span style={{ color: '#94a3b8', fontSize: '0.78rem', fontWeight: 500 }}>
-                                      Open
-                                    </span>
-                                  )}
-                                </td>
+                                {orderedQuoteCols.map(col => renderQuoteCell(col.key))}
                                 <td style={{ textAlign: 'right' }}>
                                   <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
 
@@ -1978,12 +2028,12 @@ export default function Quotes() {
         <QuotePreviewModal
           quote={viewingQuote}
           onClose={() => setViewingQuote(null)}
-          onEdit={() => {
+          onEdit={canEdit ? () => {
             const q = viewingQuote
             setViewingQuote(null)
             setEditingQuote(q)
-          }}
-          onStatusChange={handleUpdateStatus}
+          } : undefined}
+          onStatusChange={canEdit ? handleUpdateStatus : undefined}
         />
       )}
 

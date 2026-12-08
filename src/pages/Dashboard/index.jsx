@@ -2,6 +2,7 @@ import React, { useEffect, useState, useRef } from 'react'
 import Sidebar from '../../components/layout/Sidebar'
 import Topbar from '../../components/layout/Topbar'
 import api from '../../api/client'
+import { streamChat } from '../../api/chatStream'
 import { useAuth } from '../../hooks/useAuth'
 import { useAppDispatch, useAppSelector } from '../../redux/hooks'
 import { addToast, setActiveNav, selectSidebarOpen } from '../../redux/slices/uiSlice'
@@ -355,20 +356,42 @@ export default function Dashboard() {
 
     try {
       const payload = updated.map(m => ({ role: m.role, content: m.content }))
-      const res = await api.post('/chat', {
+      const aiMsgId = Date.now() + 1
+      let streamedMessageAdded = false
+
+      const { content: finalContent, cached: isCached } = await streamChat({
         messages: payload,
         conversationId: activeConvId,
-        title: currentTitle
+        title: currentTitle,
+        onDelta: (partialContent) => {
+          if (!streamedMessageAdded) {
+            streamedMessageAdded = true
+            setIsLoading(false)
+            setMessages(prev => [...prev, {
+              id: aiMsgId,
+              role: 'assistant',
+              content: partialContent,
+              time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+              cached: false
+            }])
+          } else {
+            setMessages(prev => prev.map(m => m.id === aiMsgId ? { ...m, content: partialContent } : m))
+          }
+        }
       })
 
-      const aiMsg = {
-        id: Date.now() + 1,
-        role: 'assistant',
-        content: res.data.content,
-        time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-        cached: res.data.cached
+      if (!streamedMessageAdded) {
+        const aiMsg = {
+          id: aiMsgId,
+          role: 'assistant',
+          content: finalContent,
+          time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+          cached: isCached
+        }
+        setMessages(prev => [...prev, aiMsg])
+      } else if (isCached) {
+        setMessages(prev => prev.map(m => m.id === aiMsgId ? { ...m, cached: true } : m))
       }
-      setMessages(prev => [...prev, aiMsg])
       const sRes = await api.get('/chat/sessions')
       const latestSessions = sRes.data || []
       setSessions(latestSessions)

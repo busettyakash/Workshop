@@ -61,13 +61,7 @@ router.get('/', async (req, res) => {
   const userId = req.workspaceId
   const { search, _t } = req.query
   const cacheKey = (!search && !_t) ? `notes:${userId}:list` : null
-  const params = [userId]
-  let where = 'WHERE user_id = $1'
-
-  if (search) {
-    params.push(`%${search}%`)
-    where += ` AND (title ILIKE $${params.length} OR body ILIKE $${params.length})`
-  }
+  const searchPattern = search ? `%${search}%` : null
 
   try {
     if (cacheKey) {
@@ -75,8 +69,11 @@ router.get('/', async (req, res) => {
       if (cached) return res.json(cached)
     }
     const { rows } = await query(
-      `SELECT * FROM notes ${where} ORDER BY updated_at DESC`,
-      params
+      `SELECT * FROM notes
+       WHERE user_id = $1
+         AND ($2::text IS NULL OR title ILIKE $2 OR body ILIKE $2)
+       ORDER BY updated_at DESC`,
+      [userId, searchPattern]
     )
     const resultPayload = { data: rows, total: rows.length }
     if (cacheKey) void setCached(redis, cacheKey, resultPayload, 60)

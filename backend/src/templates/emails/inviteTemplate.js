@@ -20,6 +20,7 @@ export const getInviteEmailTemplate = ({
   const safeInviterEmail = escapeHtml(inviterEmail)
   const safeWorkspaceName = escapeHtml(workspaceName)
   const safeRole = escapeHtml(role)
+  const safeSignupLink = escapeHtml(signupLink)
 
   return `
 <!DOCTYPE html>
@@ -87,7 +88,7 @@ export const getInviteEmailTemplate = ({
 
                 <!-- CTA Button -->
                 <div style="margin: 28px 0; text-align: left;">
-                  <a href="${signupLink}" style="display: inline-block; background-color: #2563eb; color: #ffffff; text-decoration: none; padding: 12px 28px; border-radius: 8px; font-weight: 700; font-size: 15px; box-shadow: 0 2px 4px rgba(37, 99, 235, 0.2);">
+                  <a href="${safeSignupLink}" style="display: inline-block; background-color: #2563eb; color: #ffffff; text-decoration: none; padding: 12px 28px; border-radius: 8px; font-weight: 700; font-size: 15px; box-shadow: 0 2px 4px rgba(37, 99, 235, 0.2);">
                     Accept Invitation &rarr;
                   </a>
                 </div>

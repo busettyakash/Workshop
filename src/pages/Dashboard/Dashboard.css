@@ -1702,6 +1702,7 @@
   border-radius: var(--radius-xl);
   width: 100%;
   max-width: 440px;
+  max-height: 92vh;
   box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.1), 0 10px 10px -5px rgba(0, 0, 0, 0.04);
   display: flex;
   flex-direction: column;
@@ -1727,6 +1728,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-shrink: 0;
 }
 
 .ws-modal-title {
@@ -1760,8 +1762,13 @@
   display: flex;
   flex-direction: column;
   gap: 20px;
-  max-height: 70vh;
+  flex: 1 1 auto;
+  min-height: 0;
   overflow-y: auto;
+}
+
+.ws-modal-body > * {
+  flex-shrink: 0;
 }
 
 .ws-modal-section-title {
@@ -1850,6 +1857,7 @@
   align-items: center;
   justify-content: flex-end;
   gap: 12px;
+  flex-shrink: 0;
 }
 
 .ws-modal-btn {
@@ -3038,7 +3046,7 @@
   align-items: center !important;
   gap: 10px !important;
   flex-shrink: 0 !important;
-  padding-left: 14px !important;
+  padding-left: 0 !important;
 }
 
 .ws-unified-header-title {
@@ -3179,10 +3187,10 @@ button.attio-page-btn.active {
   background: #f8fafc !important;
 }
 
-.ws-table-styled th:first-child,
-.attio-table th:first-child,
-.ws-table-styled td:first-child,
-.attio-table td:first-child {
+.ws-table-styled th:first-child:has(.ws-table-checkbox, .attio-chk),
+.attio-table th:first-child:has(.ws-table-checkbox, .attio-chk),
+.ws-table-styled td:first-child:has(.ws-table-checkbox, .attio-chk),
+.attio-table td:first-child:has(.ws-table-checkbox, .attio-chk) {
   padding-left: 4px !important;
   padding-right: 8px !important;
   width: 28px !important;

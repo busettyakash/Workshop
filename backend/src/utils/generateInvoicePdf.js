@@ -40,7 +40,7 @@ function formatPdfRateSubtext(hasBenchmark, price, bagWeight, uomShort, displayU
   if (!hasBenchmark) return ''
   const bwPrefix = bagWeight > 1 ? `${bagWeight}${uomShort} ` : ''
   const unitLabel = String(displayUnit || 'Bag').replace(/s$/, '')
-  return `<div style="font-size:9px;color:#0d9488;font-weight:600;">(${INR(price)} / ${bwPrefix}${unitLabel})</div>`
+  return `<div style="font-size:9px;color:#0d9488;font-weight:600;">(${INR(price)} / ${escapeHtml(bwPrefix)}${escapeHtml(unitLabel)})</div>`
 }
 
 function parseItems(items) {
@@ -1194,7 +1194,8 @@ export async function generateInvoicePdfBuffer({ quote = {}, bill = {}, billItem
     // Lazy-load puppeteer/chromium on first PDF request to keep startup memory low
     await ensurePuppeteer()
 
-    const catalogMap = await getProductHsnMap().catch(() => ({}))
+    const workspaceId = quote?.user_id || bill?.user_id || shop?.user_id || null
+    const catalogMap = workspaceId ? await getProductHsnMap(workspaceId).catch(() => ({})) : {}
     const html = buildInvoiceHtml({ quote, bill, billItems, shop, catalogMap, type })
 
     let browser = null
@@ -1239,48 +1240,18 @@ export async function generateInvoicePdfBuffer({ quote = {}, bill = {}, billItem
 
     try {
       const page = await browser.newPage()
+      await page.setJavaScriptEnabled(false)
       await page.setRequestInterception(true)
       page.on('request', req => {
         try {
-          const urlStr = req.url()
-          const parsed = new URL(urlStr)
-
-          // 1. Data and about:blank URLs are safe in-memory browser constructs
+          const parsed = new URL(req.url())
+          // Invoices are self-contained HTML; only allow data: and about:blank, block all external requests
           if (parsed.protocol === 'data:' || parsed.protocol === 'about:') {
             return req.continue()
           }
-
-          // 2. Only allow standard web protocols (blocks file://, javascript:, etc.)
-          if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-            return req.abort()
-          }
-
-          const hostname = (parsed.hostname || '').toLowerCase()
-
-          // 3. Always block cloud metadata endpoint
-          const cloudMetadataHost = ['169', '254', '169', '254'].join('.')
-          if (hostname === cloudMetadataHost || hostname.endsWith('.internal')) {
-            return req.abort()
-          }
-
-          // 4. In production, prevent SSRF access to internal network and localhost
-          if (process.env.NODE_ENV === 'production') {
-            const loopbackIpv4 = ['127', '0', '0', '1'].join('.')
-            if (
-              hostname === 'localhost' ||
-              hostname === loopbackIpv4 ||
-              hostname === '::1' ||
-              hostname.startsWith('10.') ||
-              hostname.startsWith('192.168.') ||
-              /^172\.(1[6-9]|2\d|3[01])\./.test(hostname)
-            ) {
-              return req.abort()
-            }
-          }
-
-          req.continue()
+          return req.abort()
         } catch {
-          req.abort()
+          return req.abort()
         }
       })
       await page.setContent(html, { waitUntil: 'domcontentloaded', timeout: 5000 })

@@ -3,7 +3,9 @@ import { useNavigate, useLocation } from 'react-router'
 import { Sparkles, X, Send, Plus, Maximize2, Loader2 } from 'lucide-react'
 import { useAppDispatch, useAppSelector } from '../../redux/hooks'
 import { selectChatOpen, setChatOpen } from '../../redux/slices/uiSlice'
-import api from '../../api/client'
+import { selectUser } from '../../redux/slices/authSlice'
+import { streamChat } from '../../api/chatStream'
+import { isRequestCanceled } from '../../hooks/useDebouncedValue'
 import './AiChatDrawer.css'
 
 const SUGGESTIONS = [
@@ -18,6 +20,9 @@ export default function AiChatDrawer() {
   const navigate = useNavigate()
   const location = useLocation()
   const isOpen = useAppSelector(selectChatOpen)
+  const user = useAppSelector(selectUser)
+  const activeWorkspaceId = sessionStorage.getItem('ws_active_workspace_id') || 'default'
+  const authIdentity = `${user?.id || user?.email || 'anon'}::${activeWorkspaceId}`
 
   const [messages, setMessages] = useState([])
   const [input, setInput] = useState('')
@@ -25,6 +30,23 @@ export default function AiChatDrawer() {
   const [conversationId, setConversationId] = useState(() => `drawer_${Date.now()}`)
   const scrollRef = useRef(null)
   const inputRef = useRef(null)
+  const activeIdentityRef = useRef(authIdentity)
+  const requestSeqRef = useRef(0)
+  const abortControllerRef = useRef(null)
+
+  // Reset chat state and invalidate pending completions when authenticated account/workspace changes
+  useEffect(() => {
+    if (activeIdentityRef.current !== authIdentity) {
+      activeIdentityRef.current = authIdentity
+      requestSeqRef.current += 1
+      abortControllerRef.current?.abort()
+      abortControllerRef.current = null
+      setMessages([])
+      setInput('')
+      setLoading(false)
+      setConversationId(`drawer_${Date.now()}`)
+    }
+  }, [authIdentity])
 
   // Auto-scroll on new message
   useEffect(() => {
@@ -57,22 +79,51 @@ export default function AiChatDrawer() {
     if (!textToSend) setInput('')
     setLoading(true)
 
+    const reqSeq = requestSeqRef.current
+    const reqIdentity = activeIdentityRef.current
+    const controller = new AbortController()
+    abortControllerRef.current = controller
+
     try {
       const payload = updated.map(m => ({ role: m.role, content: m.content }))
-      const res = await api.post('/chat', {
+      const aiMsgId = Date.now() + 1
+      let streamedMessageAdded = false
+
+      const { content: finalContent } = await streamChat({
         messages: payload,
         conversationId,
-        title: text.slice(0, 30)
+        title: text.slice(0, 30),
+        signal: controller.signal,
+        onDelta: (partialContent) => {
+          if (requestSeqRef.current !== reqSeq || activeIdentityRef.current !== reqIdentity) return
+          if (!streamedMessageAdded) {
+            streamedMessageAdded = true
+            setLoading(false)
+            setMessages(prev => [...prev, {
+              id: aiMsgId,
+              role: 'assistant',
+              content: partialContent,
+              time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+            }])
+          } else {
+            setMessages(prev => prev.map(m => m.id === aiMsgId ? { ...m, content: partialContent } : m))
+          }
+        }
       })
 
-      const aiMsg = {
-        id: Date.now() + 1,
-        role: 'assistant',
-        content: res.data?.content || 'I processed your request.',
-        time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+      if (requestSeqRef.current !== reqSeq || activeIdentityRef.current !== reqIdentity) return
+
+      if (!streamedMessageAdded) {
+        const aiMsg = {
+          id: aiMsgId,
+          role: 'assistant',
+          content: finalContent || 'I processed your request.',
+          time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+        }
+        setMessages(prev => [...prev, aiMsg])
       }
-      setMessages(prev => [...prev, aiMsg])
     } catch (err) {
+      if (requestSeqRef.current !== reqSeq || activeIdentityRef.current !== reqIdentity || isRequestCanceled(err)) return
       console.error('[AI Chat Drawer Error]', err)
       const errorMsg = {
         id: Date.now() + 1,
@@ -82,7 +133,12 @@ export default function AiChatDrawer() {
       }
       setMessages(prev => [...prev, errorMsg])
     } finally {
-      setLoading(false)
+      if (abortControllerRef.current === controller) {
+        abortControllerRef.current = null
+      }
+      if (requestSeqRef.current === reqSeq && activeIdentityRef.current === reqIdentity) {
+        setLoading(false)
+      }
     }
   }
 

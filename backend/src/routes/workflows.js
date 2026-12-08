@@ -68,29 +68,44 @@ function resolveBranchSteps(nodes, isDeclinedBranch) {
 }
 
 async function resolveWorkflowQuote(run, companyName) {
+  const wsUserId = run?.user_id
   let quote = null
-  const redisQuoteId = await redis.get(`run:${run.id}:quote_id`).catch(() => null)
-  if (redisQuoteId) {
-    const qRes = await query('SELECT * FROM quotes WHERE id = $1', [redisQuoteId]).catch(() => ({ rows: [] }))
-    quote = qRes.rows[0]
-  }
-  if (!quote && run.quote_id) {
-    const qRes = await query('SELECT * FROM quotes WHERE id = $1', [run.quote_id]).catch(() => ({ rows: [] }))
-    quote = qRes.rows[0]
-  }
-  if (!quote && companyName) {
-    const qtRegex = /QT-\w+/i
-    const qNumMatch = qtRegex.exec(String(companyName)) || qtRegex.exec(String(run.test_company))
-    if (qNumMatch) {
-      const qRes = await query('SELECT * FROM quotes WHERE quote_number ILIKE $1 OR id::text = $2 LIMIT 1', [`%${qNumMatch[0]}%`, qNumMatch[0].replace(/\D/g, '')]).catch(() => ({ rows: [] }))
+  if (wsUserId) {
+    const redisQuoteId = await redis.get(`run:${run.id}:quote_id`).catch(() => null)
+    if (redisQuoteId) {
+      const qRes = await query(
+        'SELECT * FROM quotes WHERE id = $1 AND user_id::text = $2::text',
+        [redisQuoteId, String(wsUserId)]
+      ).catch(() => ({ rows: [] }))
       quote = qRes.rows[0]
     }
-  }
-  if (!quote && companyName) {
-    const rawCust = String(companyName).split('(')[0].split('·')[0].trim()
-    if (rawCust) {
-      const qRes = await query('SELECT * FROM quotes WHERE LOWER(customer_name) = LOWER($1) ORDER BY id DESC LIMIT 1', [rawCust]).catch(() => ({ rows: [] }))
+    if (!quote && run.quote_id) {
+      const qRes = await query(
+        'SELECT * FROM quotes WHERE id = $1 AND user_id::text = $2::text',
+        [run.quote_id, String(wsUserId)]
+      ).catch(() => ({ rows: [] }))
       quote = qRes.rows[0]
+    }
+    if (!quote && companyName) {
+      const qtRegex = /QT-\w+/i
+      const qNumMatch = String(companyName).match(qtRegex) || String(run.test_company || '').match(qtRegex)
+      if (qNumMatch) {
+        const qRes = await query(
+          'SELECT * FROM quotes WHERE (quote_number ILIKE $1 OR id::text = $2) AND user_id::text = $3::text LIMIT 1',
+          [`%${qNumMatch[0]}%`, qNumMatch[0].replace(/\D/g, ''), String(wsUserId)]
+        ).catch(() => ({ rows: [] }))
+        quote = qRes.rows[0]
+      }
+    }
+    if (!quote && companyName) {
+      const rawCust = String(companyName).split('(')[0].split('·')[0].trim()
+      if (rawCust) {
+        const qRes = await query(
+          'SELECT * FROM quotes WHERE LOWER(customer_name) = LOWER($1) AND user_id::text = $2::text ORDER BY id DESC LIMIT 1',
+          [rawCust, String(wsUserId)]
+        ).catch(() => ({ rows: [] }))
+        quote = qRes.rows[0]
+      }
     }
   }
   return quote || {
@@ -103,10 +118,21 @@ async function resolveWorkflowQuote(run, companyName) {
 async function resolveWorkflowBill(quote, run) {
   let bill = null
   let billItems = []
-  if (quote?.quote_number || quote?.order_number) {
+  const wsUserId = quote?.user_id || run?.user_id
+  const quoteNum = String(quote?.quote_number || '').trim()
+  const orderNum = String(quote?.order_number || '').trim()
+  const orderMatch = (orderNum && orderNum !== 'null') ? orderNum : null
+  const quoteMatch = quoteNum ? `%#${quoteNum}%` : null
+  if (wsUserId && (orderMatch || quoteMatch)) {
     const bRes = await query(
-      'SELECT * FROM bills WHERE notes ILIKE $1 OR (order_number IS NOT NULL AND order_number = $2) ORDER BY id DESC LIMIT 1',
-      [`%${quote.quote_number || ''}%`, quote.order_number || '']
+      `SELECT * FROM bills
+       WHERE user_id::text = $1::text
+         AND (
+           ($2::text IS NOT NULL AND order_number IS NOT NULL AND order_number = $2)
+           OR ($3::text IS NOT NULL AND notes ILIKE $3)
+         )
+       ORDER BY id DESC LIMIT 1`,
+      [String(wsUserId), orderMatch, quoteMatch]
     ).catch(() => ({ rows: [] }))
     bill = bRes.rows[0]
   }
@@ -306,7 +332,7 @@ async function executeCustomerInvoiceEmailAction(currentAction, run, companyName
     return `Send Email: Delivered official Tax Invoice PDF & Order confirmation guidelines to ${companyName}.`
   }
 
-  const catalogMap = await getProductHsnMap().catch(() => ({}))
+  const catalogMap = await getProductHsnMap(targetUserId).catch(() => ({}))
   const enrichedBillItems = enrichItemsWithCache(billItems || [], catalogMap)
 
   const dateObj = new Date()
@@ -1120,18 +1146,28 @@ router.delete('/:id', async (req, res) => {
 router.get('/:id/runs', async (req, res) => {
   res.set('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate')
   triggerBackgroundRecoveryIfDue()
-  const cacheKey = `workflow_runs:wf:${req.params.id}`
-  const cached = getMemoryCache(cacheKey)
-  if (cached) return res.json(cached)
+  const wsId = String(req.workspaceId || '')
+  const cacheKey = `workflow_runs:ws:${wsId}:wf:${req.params.id}`
 
   try {
+    const wfCheck = await query(
+      'SELECT id FROM workflows WHERE id = $1 AND user_id::text = $2::text LIMIT 1',
+      [req.params.id, wsId]
+    )
+    if (wfCheck.rows.length === 0) {
+      return res.status(404).json({ error: 'Workflow not found' })
+    }
+
+    const cached = getMemoryCache(cacheKey)
+    if (cached) return res.json(cached)
+
     const { rows } = await query(
       `SELECT r.*, w.name as workflow_name 
        FROM workflow_runs r 
        LEFT JOIN workflows w ON r.workflow_id = w.id 
-       WHERE r.workflow_id = $1 
+       WHERE r.workflow_id = $1 AND (r.user_id::text = $2::text OR w.user_id::text = $2::text)
        ORDER BY r.created_at DESC LIMIT 50`,
-      [req.params.id]
+      [req.params.id, wsId]
     )
     setMemoryCache(cacheKey, rows, 15)
     res.json(rows)
@@ -1337,11 +1373,25 @@ router.get('/:id/runs/:runId/logs', async (req, res) => {
   res.set('Pragma', 'no-cache')
   res.set('Expires', '0')
   triggerBackgroundRecoveryIfDue()
-  const memLogKey = `workflow_run_logs:${req.params.runId}`
-  const cachedLogs = getMemoryCache(memLogKey)
-  if (cachedLogs) return res.json(cachedLogs)
+  const wsId = String(req.workspaceId || '')
+  const memLogKey = `workflow_run_logs:ws:${wsId}:wf:${req.params.id}:run:${req.params.runId}`
 
   try {
+    const runCheck = await query(
+      `SELECT r.id
+       FROM workflow_runs r
+       LEFT JOIN workflows w ON r.workflow_id = w.id
+       WHERE r.id = $1 AND r.workflow_id = $2 AND (r.user_id::text = $3::text OR w.user_id::text = $3::text)
+       LIMIT 1`,
+      [req.params.runId, req.params.id, wsId]
+    )
+    if (runCheck.rows.length === 0) {
+      return res.status(404).json({ error: 'Workflow run not found' })
+    }
+
+    const cachedLogs = getMemoryCache(memLogKey)
+    if (cachedLogs) return res.json(cachedLogs)
+
     const logKey = `run:${req.params.runId}:logs`
     const rawLogs = await redis.lrange(logKey, 0, -1).catch(() => [])
     let logs = (Array.isArray(rawLogs) ? rawLogs : []).map(parseWorkflowLogEntry)

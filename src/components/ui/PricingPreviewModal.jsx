@@ -131,7 +131,7 @@ export default function PricingPreviewModal({ product, onClose, titleLabel = 'Pr
           </button>
         </div>
 
-        <div className="ws-modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 14, maxHeight: '78vh', overflowY: 'auto' }}>
+        <div className="ws-modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 14, flex: '1 1 auto', minHeight: 0, overflowY: 'auto' }}>
           <WorkflowJourneyHeader
             compact
             eyebrow="PRICING & PRICE HISTORY · VIEW"
@@ -194,7 +194,7 @@ export default function PricingPreviewModal({ product, onClose, titleLabel = 'Pr
             </div>
           </div>
 
-          <div style={{ border: '1px solid #e2e8f0', borderRadius: 8, maxHeight: 280, overflowY: 'auto', overflowX: 'auto' }}>
+          <div style={{ border: '1px solid #e2e8f0', borderRadius: 8, overflowX: 'auto', flexShrink: 0 }}>
             {loadingHistory && (
               <div style={{ padding: 18, textAlign: 'center', color: '#64748b', fontSize: '0.8rem' }}>Loading price history...</div>
             )}

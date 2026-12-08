@@ -18,6 +18,7 @@ import './Workflows.css'
 import ConfirmModal from '../../components/ui/ConfirmModal'
 import PageLoader from '../../components/ui/PageLoader'
 import { useAuth } from '../../hooks/useAuth'
+import { useColumnReorder } from '../../hooks/useColumnReorder'
 import { getRandomString } from '../../utils/cryptoUtils'
 
 /* ─── Trigger data ─── */
@@ -257,6 +258,16 @@ export default function Workflows() {
   const userFullName = [userFirstName, userLastName].filter(Boolean).join(' ') || user?.name || (user?.email ? user.email.split('@')[0] : 'User')
   const initials = (shopName || userFullName || 'WS').slice(0, 2).toUpperCase()
 
+  const workflowColumns = React.useMemo(() => [
+    { key: 'workflow', label: 'WORKFLOW', dragLabel: 'Workflow' },
+    { key: 'runs', label: 'RUNS', dragLabel: 'Runs', headerStyle: { textAlign: 'center' } },
+    { key: 'status', label: 'STATUS', dragLabel: 'Status' },
+    { key: 'created_by', label: 'CREATED BY', dragLabel: 'Created By' },
+    { key: 'last_published', label: 'LAST PUBLISHED', dragLabel: 'Last Published' },
+    { key: 'last_run', label: 'LAST RUN', dragLabel: 'Last Run' },
+  ], [])
+  const { orderedColumns: orderedWorkflowCols, getHeaderDragProps } = useColumnReorder('workflows', workflowColumns)
+
   const statusBadge = (wf) => {
     if (wf.is_live) return { label: 'Live',   cls: 'live' }
     const hasNodes = (wf.nodes || []).length > 0
@@ -443,12 +454,9 @@ export default function Workflows() {
                     <thead>
                       <tr>
                         <th style={{ width: 32, textAlign: 'center', paddingLeft: 6 }}></th>
-                        <th>WORKFLOW</th>
-                        <th style={{ textAlign: 'center' }}>RUNS</th>
-                        <th>STATUS</th>
-                        <th>CREATED BY</th>
-                        <th>LAST PUBLISHED</th>
-                        <th>LAST RUN</th>
+                        {orderedWorkflowCols.map(col => (
+                          <th key={col.key} {...getHeaderDragProps(col)}>{col.label}</th>
+                        ))}
                         <th style={{ width: 80, textAlign: 'center' }}>ACTIONS</th>
                       </tr>
                     </thead>
@@ -462,6 +470,147 @@ export default function Workflows() {
                           recentRuns = wf.recent_runs
                         } else if (typeof wf.recent_runs === 'string') {
                           try { recentRuns = JSON.parse(wf.recent_runs) } catch { recentRuns = [] }
+                        }
+
+                        const renderWorkflowCell = (colKey) => {
+                          switch (colKey) {
+                            case 'workflow':
+                              return (
+                                <td key={colKey}>
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                                    <button
+                                      onClick={e => handleToggleStar(wf.id, e)}
+                                      title={wf.is_starred ? "Remove favorite" : "Star workflow"}
+                                      style={{
+                                        background: 'transparent',
+                                        border: 'none',
+                                        cursor: 'pointer',
+                                        padding: '4px',
+                                        borderRadius: 4,
+                                        display: 'flex',
+                                        alignItems: 'center',
+                                        justifyContent: 'center',
+                                        transition: 'transform 0.15s ease'
+                                      }}
+                                      onMouseEnter={e => e.currentTarget.style.transform = 'scale(1.18)'}
+                                      onMouseLeave={e => e.currentTarget.style.transform = 'scale(1)'}
+                                    >
+                                      <Star
+                                        size={15}
+                                        color={wf.is_starred ? '#f59e0b' : '#94a3b8'}
+                                        fill={wf.is_starred ? '#f59e0b' : 'none'}
+                                        strokeWidth={wf.is_starred ? 0 : 2}
+                                      />
+                                    </button>
+                                    <div
+                                      style={{
+                                        background: wf.is_live ? '#eff6ff' : '#f8fafc',
+                                        border: wf.is_live ? '1px solid #bfdbfe' : '1px solid #e2e8f0',
+                                        borderRadius: 7,
+                                        width: 28,
+                                        height: 28,
+                                        display: 'flex',
+                                        alignItems: 'center',
+                                        justifyContent: 'center',
+                                        flexShrink: 0
+                                      }}
+                                    >
+                                      <GitBranch size={15} color={wf.is_live ? '#2563eb' : '#64748b'} />
+                                    </div>
+                                    <span style={{ fontWeight: 600, fontSize: '0.86rem', color: '#0f172a' }}>
+                                      {wf.name}
+                                    </span>
+                                  </div>
+                                </td>
+                              )
+                            case 'runs':
+                              return (
+                                <td key={colKey} style={{ textAlign: 'center' }}>
+                                  <button
+                                    type="button"
+                                    style={{
+                                      cursor: 'pointer',
+                                      background: (wf.runs_count > 0) ? '#eff6ff' : '#f1f5f9',
+                                      color: (wf.runs_count > 0) ? '#2563eb' : '#64748b',
+                                      fontWeight: 700,
+                                      fontSize: '0.74rem',
+                                      padding: '2px 8px',
+                                      borderRadius: 12,
+                                      display: 'inline-block',
+                                      border: 'none',
+                                      fontFamily: 'inherit'
+                                    }}
+                                    onClick={(e) => {
+                                      e.stopPropagation()
+                                      openWorkflow(wf, 'runs')
+                                    }}
+                                    title="Click to view execution runs"
+                                  >
+                                    {wf.runs_count || 0}
+                                  </button>
+                                </td>
+                              )
+                            case 'status':
+                              return (
+                                <td key={colKey}>
+                                  <button
+                                    type="button"
+                                    className={`ws-wfl-badge ws-wfl-badge--${badge.cls}`}
+                                    style={{ cursor: 'pointer', userSelect: 'none', border: 'none', fontFamily: 'inherit' }}
+                                    onClick={(e) => {
+                                      e.stopPropagation()
+                                      handleToggleLive(!wf.is_live, wf)
+                                    }}
+                                    title={`Click to switch to ${wf.is_live ? 'Draft (OFF)' : 'Live (ON)'}`}
+                                  >
+                                    {badge.label}
+                                  </button>
+                                </td>
+                              )
+                            case 'created_by':
+                              return (
+                                <td key={colKey}>
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                                    <div
+                                      className="attio-avatar"
+                                      style={{
+                                        background: '#f1f5f9',
+                                        color: '#475569',
+                                        width: 22, height: 22,
+                                        fontSize: '0.68rem',
+                                        fontWeight: 700,
+                                        borderRadius: 11,
+                                        display: 'grid', placeItems: 'center'
+                                      }}
+                                    >
+                                      {initials}
+                                    </div>
+                                    <span style={{ fontSize: '0.8rem', color: '#334155' }}>
+                                      {userFullName}
+                                    </span>
+                                  </div>
+                                </td>
+                              )
+                            case 'last_published':
+                              return (
+                                <td key={colKey} style={{ color: '#64748b', fontSize: '0.8rem' }}>
+                                  {wf.is_live ? fmtDate(wf.updated_at) : '—'}
+                                </td>
+                              )
+                            case 'last_run':
+                              return (
+                                <td key={colKey} style={{ color: '#64748b', fontSize: '0.8rem', whiteSpace: 'nowrap' }}>
+                                  {(() => {
+                                    if (wf.last_run_at) {
+                                      return new Date(wf.last_run_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+                                    }
+                                    return wf.runs_count > 0 ? 'Active' : '—'
+                                  })()}
+                                </td>
+                              )
+                            default:
+                              return null
+                          }
                         }
 
                         return (
@@ -483,126 +632,7 @@ export default function Workflows() {
                                   {isExpanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
                                 </button>
                               </td>
-                              <td>
-                                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                                  {/* Star Button */}
-                                  <button
-                                    onClick={e => handleToggleStar(wf.id, e)}
-                                    title={wf.is_starred ? "Remove favorite" : "Star workflow"}
-                                    style={{
-                                      background: 'transparent',
-                                      border: 'none',
-                                      cursor: 'pointer',
-                                      padding: '4px',
-                                      borderRadius: 4,
-                                      display: 'flex',
-                                      alignItems: 'center',
-                                      justifyContent: 'center',
-                                      transition: 'transform 0.15s ease'
-                                    }}
-                                    onMouseEnter={e => e.currentTarget.style.transform = 'scale(1.18)'}
-                                    onMouseLeave={e => e.currentTarget.style.transform = 'scale(1)'}
-                                  >
-                                    <Star
-                                      size={15}
-                                      color={wf.is_starred ? '#f59e0b' : '#94a3b8'}
-                                      fill={wf.is_starred ? '#f59e0b' : 'none'}
-                                      strokeWidth={wf.is_starred ? 0 : 2}
-                                    />
-                                  </button>
-
-                                  {/* Workflow Branch Icon */}
-                                  <div
-                                    style={{
-                                      background: wf.is_live ? '#eff6ff' : '#f8fafc',
-                                      border: wf.is_live ? '1px solid #bfdbfe' : '1px solid #e2e8f0',
-                                      borderRadius: 7,
-                                      width: 28,
-                                      height: 28,
-                                      display: 'flex',
-                                      alignItems: 'center',
-                                      justifyContent: 'center',
-                                      flexShrink: 0
-                                    }}
-                                  >
-                                    <GitBranch size={15} color={wf.is_live ? '#2563eb' : '#64748b'} />
-                                  </div>
-
-                                  <span style={{ fontWeight: 600, fontSize: '0.86rem', color: '#0f172a' }}>
-                                    {wf.name}
-                                  </span>
-                                </div>
-                              </td>
-                              <td style={{ textAlign: 'center' }}>
-                                <button
-                                  type="button"
-                                  style={{
-                                    cursor: 'pointer',
-                                    background: (wf.runs_count > 0) ? '#eff6ff' : '#f1f5f9',
-                                    color: (wf.runs_count > 0) ? '#2563eb' : '#64748b',
-                                    fontWeight: 700,
-                                    fontSize: '0.74rem',
-                                    padding: '2px 8px',
-                                    borderRadius: 12,
-                                    display: 'inline-block',
-                                    border: 'none',
-                                    fontFamily: 'inherit'
-                                  }}
-                                  onClick={(e) => {
-                                    e.stopPropagation()
-                                    openWorkflow(wf, 'runs')
-                                  }}
-                                  title="Click to view execution runs"
-                                >
-                                  {wf.runs_count || 0}
-                                </button>
-                              </td>
-                              <td>
-                                <button
-                                  type="button"
-                                  className={`ws-wfl-badge ws-wfl-badge--${badge.cls}`}
-                                  style={{ cursor: 'pointer', userSelect: 'none', border: 'none', fontFamily: 'inherit' }}
-                                  onClick={(e) => {
-                                    e.stopPropagation()
-                                    handleToggleLive(!wf.is_live, wf)
-                                  }}
-                                  title={`Click to switch to ${wf.is_live ? 'Draft (OFF)' : 'Live (ON)'}`}
-                                >
-                                  {badge.label}
-                                </button>
-                              </td>
-                              <td>
-                                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                                  <div
-                                    className="attio-avatar"
-                                    style={{
-                                      background: '#f1f5f9',
-                                      color: '#475569',
-                                      width: 22, height: 22,
-                                      fontSize: '0.68rem',
-                                      fontWeight: 700,
-                                      borderRadius: 11,
-                                      display: 'grid', placeItems: 'center'
-                                    }}
-                                  >
-                                    {initials}
-                                  </div>
-                                  <span style={{ fontSize: '0.8rem', color: '#334155' }}>
-                                    {userFullName}
-                                  </span>
-                                </div>
-                              </td>
-                              <td style={{ color: '#64748b', fontSize: '0.8rem' }}>
-                                {wf.is_live ? fmtDate(wf.updated_at) : '—'}
-                              </td>
-                              <td style={{ color: '#64748b', fontSize: '0.8rem', whiteSpace: 'nowrap' }}>
-                                {(() => {
-                                  if (wf.last_run_at) {
-                                    return new Date(wf.last_run_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
-                                  }
-                                  return wf.runs_count > 0 ? 'Active' : '—'
-                                })()}
-                              </td>
+                              {orderedWorkflowCols.map(col => renderWorkflowCell(col.key))}
                               <td style={{ textAlign: 'center' }}>
                                 <button
                                   className="ws-chat-history-delete-btn"

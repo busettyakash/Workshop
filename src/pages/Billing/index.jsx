@@ -16,7 +16,9 @@ import PageLoader from '../../components/ui/PageLoader'
 import TablePagination from '../../components/ui/TablePagination'
 import BillPreview from './BillPreview'
 import { useNavigate } from 'react-router'
-import { getFirstAccessibleRoute, usePermissions } from '../../utils/permissionUtils'
+import { usePermissions, getFirstAccessibleRoute } from '../../utils/permissionUtils'
+import { useColumnReorder } from '../../hooks/useColumnReorder'
+import { useDebouncedValue, isRequestCanceled } from '../../hooks/useDebouncedValue'
 
 const STATUS_MAP = {
   paid: { bg: '#dcfce7', text: '#166534', label: 'Paid' },
@@ -242,6 +244,18 @@ export default function Billing() {
 
   const { canRead, canCreate, canEdit, canDelete } = usePermissions('billing')
 
+  const billingColumns = React.useMemo(() => [
+    { key: 'invoice_id', label: 'INVOICE ID', dragLabel: 'Invoice ID' },
+    { key: 'source', label: 'QUOTE / ORDER #', dragLabel: 'Quote / Order #' },
+    { key: 'customer', label: 'CUSTOMER', dragLabel: 'Customer' },
+    { key: 'created_by', label: 'CREATED BY', dragLabel: 'Created By' },
+    { key: 'total', label: 'TOTAL', dragLabel: 'Total' },
+    { key: 'invoice_date', label: 'INVOICE DATE', dragLabel: 'Invoice Date' },
+    { key: 'due_date', label: 'DUE DATE', dragLabel: 'Due Date' },
+    { key: 'status', label: 'STATUS', dragLabel: 'Status' },
+  ], [])
+  const { orderedColumns: orderedBillingCols, getHeaderDragProps } = useColumnReorder('billing', billingColumns)
+
   const [bills, setBills] = useState([])
   const [summary, setSummary] = useState({ revenue: 0, count: 0, pending: 0, paid: 0 })
   const [loading, setLoading] = useState(true)
@@ -265,6 +279,7 @@ export default function Billing() {
   const todayStr = getTodayStr()
 
   const [search, setSearch] = useState('')
+  const debouncedSearch = useDebouncedValue(search, 300)
   const [sort, setSort] = useState('') // '' (default), 'id_asc', 'id_desc', 'amount_asc', 'amount_desc'
   const [filterStatus, setFilterStatus] = useState('all') // default all
   const [filterMonth, setFilterMonth] = useState('')
@@ -278,6 +293,7 @@ export default function Billing() {
   const [dailyRangeMonth, setDailyRangeMonth] = useState('')
   const [dailyRangeYear, setDailyRangeYear] = useState('')
   const fetchRequestRef = useRef(0)
+  const abortControllerRef = useRef(null)
 
   const handlePrevDay = () => {
     const baseDateStr = filterDate || todayStr
@@ -366,13 +382,17 @@ export default function Billing() {
       return
     }
     dispatch(setActiveNav('Billing'))
-    fetchData(page)
+    const controller = new AbortController()
+    abortControllerRef.current?.abort()
+    abortControllerRef.current = controller
+    fetchData(page, controller.signal)
     // Load shop info from sessionStorage
     try {
       const u = JSON.parse(sessionStorage.getItem('ws_user') || '{}')
       setShopInfo({ shopName: u.shopName || '', gstin: u.gstin || '', phone: u.phone || '', address: u.address || '' })
     } catch { }
-  }, [dispatch, page, search, sort, filterStatus, filterMonth, filterYear, filterDate, canRead])
+    return () => controller.abort()
+  }, [dispatch, page, debouncedSearch, sort, filterStatus, filterMonth, filterYear, filterDate, canRead])
 
   useEffect(() => {
     if (showDailyBreakdown) void fetchDailyStats()
@@ -393,7 +413,7 @@ export default function Billing() {
     }
   }
 
-  const fetchData = async (currentPage = page) => {
+  const fetchData = async (currentPage = page, signal) => {
     const requestId = fetchRequestRef.current + 1
     fetchRequestRef.current = requestId
     setLoading(true)
@@ -403,7 +423,7 @@ export default function Billing() {
       queryParams.set('page', currentPage)
       queryParams.set('limit', limit)
       if (statusParam) queryParams.set('status', statusParam)
-      if (search.trim()) queryParams.set('search', search.trim())
+      if (debouncedSearch.trim()) queryParams.set('search', debouncedSearch.trim())
       if (sort) queryParams.set('sort', sort)
       if (filterDate) queryParams.set('date', filterDate)
       if (filterMonth) queryParams.set('month', filterMonth)
@@ -413,11 +433,11 @@ export default function Billing() {
       if (filterDate) summaryParams.set('date', filterDate)
       if (filterMonth) summaryParams.set('month', filterMonth)
       if (filterYear) summaryParams.set('year', filterYear)
-      if (search.trim()) summaryParams.set('search', search.trim())
+      if (debouncedSearch.trim()) summaryParams.set('search', debouncedSearch.trim())
 
       const [billsRes, summaryRes] = await Promise.all([
-        api.get(`/billing?${queryParams.toString()}`),
-        api.get(`/billing/summary?${summaryParams.toString()}`)
+        api.get(`/billing?${queryParams.toString()}`, { signal }),
+        api.get(`/billing/summary?${summaryParams.toString()}`, { signal })
       ])
       if (requestId !== fetchRequestRef.current) return
       setBills(billsRes.data?.data || [])
@@ -431,8 +451,8 @@ export default function Billing() {
         else if (s.status === 'unpaid') { pendingCount = cnt }
       })
       setSummary({ revenue: rev, count: totalCount, pending: pendingCount, paid: paidCount })
-    } catch {
-      if (requestId !== fetchRequestRef.current) return
+    } catch (err) {
+      if (requestId !== fetchRequestRef.current || isRequestCanceled(err)) return
       dispatch(addToast({ message: 'Failed to load billing details', type: 'error' }))
     } finally {
       if (requestId === fetchRequestRef.current) setLoading(false)
@@ -928,14 +948,9 @@ export default function Billing() {
                             onChange={handleSelectAll}
                           />
                         </th>
-                        <th>INVOICE ID</th>
-                        <th>QUOTE / ORDER #</th>
-                        <th>CUSTOMER</th>
-                        <th>CREATED BY</th>
-                        <th>TOTAL</th>
-                        <th>INVOICE DATE</th>
-                        <th>DUE DATE</th>
-                        <th>STATUS</th>
+                        {orderedBillingCols.map(col => (
+                          <th key={col.key} {...getHeaderDragProps(col)}>{col.label}</th>
+                        ))}
                         <th style={{ textAlign: 'right' }}>ACTIONS</th>
                       </tr>
                     </thead>
@@ -949,6 +964,67 @@ export default function Billing() {
                         const orderMatch = bill.order_number || bill.notes?.match(/ORD-\w+/i)?.[0]
                         const quoteMatch = bill.notes?.match(/QT-\w+/i)?.[0]
 
+                        const renderBillCell = (colKey) => {
+                          switch (colKey) {
+                            case 'invoice_id':
+                              return (
+                                <td key={colKey} style={{ fontWeight: 600, color: '#0f172a', fontVariantNumeric: 'tabular-nums' }}>{invNum}</td>
+                              )
+                            case 'source':
+                              return (
+                                <td key={colKey}>
+                                  {renderSourceBadge(orderMatch, quoteMatch)}
+                                </td>
+                              )
+                            case 'customer':
+                              return (
+                                <td key={colKey}>
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                                    <div className="attio-avatar" style={{ background: getAvatarColor(name) }}>
+                                      {getSingleLetter(name)}
+                                    </div>
+                                    <span className="ws-table-name-text">{name}</span>
+                                  </div>
+                                </td>
+                              )
+                            case 'created_by':
+                              return (
+                                <td key={colKey}>
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, whiteSpace: 'nowrap' }}>
+                                    <span style={{ fontWeight: 600, fontSize: '0.80rem', color: '#1e293b' }}>
+                                      {bill.created_by_name || 'Admin'}
+                                    </span>
+                                    {(bill.created_by_name || 'Admin').toLowerCase().trim() !== (bill.created_by_role || 'Admin').toLowerCase().trim() && (
+                                      <span style={{
+                                        fontSize: '0.70rem',
+                                        fontWeight: 500,
+                                        color: (bill.created_by_role || '').toLowerCase() === 'member' ? '#2563eb' : '#64748b'
+                                      }}>
+                                        ({(bill.created_by_role || '').toLowerCase() === 'member' ? 'Member' : 'Admin'})
+                                      </span>
+                                    )}
+                                  </div>
+                                </td>
+                              )
+                            case 'total':
+                              return <td key={colKey} className="ws-td-price">{formatCurrency(bill.amount)}</td>
+                            case 'invoice_date':
+                              return <td key={colKey} style={{ color: 'var(--color-text-secondary)', fontSize: '0.8rem' }}>{formatDate(bill.created_at)}</td>
+                            case 'due_date':
+                              return <td key={colKey} style={{ color: 'var(--color-text-secondary)', fontSize: '0.8rem' }}>{formatDate(bill.due_date)}</td>
+                            case 'status':
+                              return (
+                                <td key={colKey}>
+                                  <span className="ws-pill-topic" style={{ background: colors.bg, color: colors.text, borderColor: colors.border }}>
+                                    {bill.status === 'paid' ? 'Paid' : 'Pending'}
+                                  </span>
+                                </td>
+                              )
+                            default:
+                              return null
+                          }
+                        }
+
                         return (
                           <tr key={bill.id} style={{ background: isRowSelected ? '#f0f5ff' : undefined }}>
                             <td style={{ textAlign: 'left', paddingLeft: 4 }}>
@@ -959,42 +1035,7 @@ export default function Billing() {
                                 onChange={() => handleSelectRow(bill.id)}
                               />
                             </td>
-                            <td style={{ fontWeight: 600, color: '#0f172a', fontVariantNumeric: 'tabular-nums' }}>{invNum}</td>
-                            <td>
-                              {renderSourceBadge(orderMatch, quoteMatch)}
-                            </td>
-                            <td>
-                              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                                <div className="attio-avatar" style={{ background: getAvatarColor(name) }}>
-                                  {getSingleLetter(name)}
-                                </div>
-                                <span className="ws-table-name-text">{name}</span>
-                              </div>
-                            </td>
-                            <td>
-                              <div style={{ display: 'flex', alignItems: 'center', gap: 6, whiteSpace: 'nowrap' }}>
-                                <span style={{ fontWeight: 600, fontSize: '0.80rem', color: '#1e293b' }}>
-                                  {bill.created_by_name || 'Admin'}
-                                </span>
-                                {(bill.created_by_name || 'Admin').toLowerCase().trim() !== (bill.created_by_role || 'Admin').toLowerCase().trim() && (
-                                  <span style={{
-                                    fontSize: '0.70rem',
-                                    fontWeight: 500,
-                                    color: (bill.created_by_role || '').toLowerCase() === 'member' ? '#2563eb' : '#64748b'
-                                  }}>
-                                    ({(bill.created_by_role || '').toLowerCase() === 'member' ? 'Member' : 'Admin'})
-                                  </span>
-                                )}
-                              </div>
-                            </td>
-                            <td className="ws-td-price">{formatCurrency(bill.amount)}</td>
-                            <td style={{ color: 'var(--color-text-secondary)', fontSize: '0.8rem' }}>{formatDate(bill.created_at)}</td>
-                            <td style={{ color: 'var(--color-text-secondary)', fontSize: '0.8rem' }}>{formatDate(bill.due_date)}</td>
-                            <td>
-                              <span className="ws-pill-topic" style={{ background: colors.bg, color: colors.text, borderColor: colors.border }}>
-                                {bill.status === 'paid' ? 'Paid' : 'Pending'}
-                              </span>
-                            </td>
+                            {orderedBillingCols.map(col => renderBillCell(col.key))}
                             <td>
                               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 6 }}>
                                 {/* Preview */}

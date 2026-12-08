@@ -1,6 +1,6 @@
 import { Router } from 'express'
 import { query } from '../lib/db.js'
-import { requireAuth } from '../middleware/auth.js'
+import { requireAuth, requirePermission } from '../middleware/auth.js'
 import { apiLimiter } from '../middleware/rateLimit.js'
 import { parsePaginationParams, encodeCursor } from '../utils/pagination.js'
 import redis from '../lib/redis.js'
@@ -9,6 +9,7 @@ import { getCached, setCached, deleteCachedPattern, clearMemoryCachePrefix } fro
 const router = Router()
 router.use(apiLimiter)
 router.use(requireAuth)
+router.use(requirePermission('orders', 'read'))
 
 export async function clearOrdersCache(userId) {
   try {
@@ -56,58 +57,51 @@ router.use(async (_req, _res, next) => {
   }
 })
 
-function ordersUnion(whereClause = '') {
-  return `
-    SELECT *
-    FROM (
-      SELECT
-        q.id,
-        'quote' AS source,
-        COALESCE(NULLIF(q.order_number, ''), 'ORD-' || REPLACE(q.quote_number, 'QT-', ''), 'ORD-' || q.id::text) AS order_number,
-        NULL::text AS bill_number,
-        q.quote_number,
-        NULL::integer AS customer_id,
-        q.customer_company,
-        q.customer_name,
-        q.customer_phone,
-        q.customer_email,
-        q.total_amount,
-        q.tax_amount,
-        q.status,
-        NULL::date AS due_date,
-        q.issue_date,
-        q.valid_until,
-        q.line_items::text AS line_items,
-        q.notes,
-        q.user_id,
-        COALESCE(
-          NULLIF(TRIM(q.created_by_name), 'Admin'),
-          NULLIF(TRIM(CONCAT(sp.first_name, ' ', sp.last_name)), ''),
-          sp.shop_name,
-          'Admin'
-        ) AS created_by_name,
-        COALESCE(q.created_by_email, '') AS created_by_email,
-        CASE WHEN q.created_by_role ILIKE 'member' THEN 'Member' ELSE 'Admin' END AS created_by_role,
-        q.created_at,
-        q.updated_at
-      FROM quotes q
-      LEFT JOIN shop_profiles sp ON q.user_id::text = sp.user_id::text
-      WHERE (q.user_id::text = $1::text OR q.user_id = 'default-user' OR $1 = 'default-user')
-        AND q.status ILIKE 'Accepted'
-    ) orders
-    ${whereClause}
-  `
-}
-
-async function fetchOrdersWithCursor(res, { conditions, params, limit, cursor }) {
-  params.push(cursor.created_at, cursor.id)
-  conditions.push(`(created_at, id) < ($${params.length - 1}, $${params.length})`)
-  const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : ''
-  params.push(limit + 1)
-
+async function fetchOrdersWithCursor(res, { userId, searchPattern, limit, cursor }) {
   const { rows } = await query(
-    `${ordersUnion(where)} ORDER BY created_at DESC, id DESC LIMIT $${params.length}`,
-    params
+    `SELECT * FROM (
+       SELECT
+         q.id,
+         'quote' AS source,
+         COALESCE(NULLIF(q.order_number, ''), 'ORD-' || REPLACE(q.quote_number, 'QT-', ''), 'ORD-' || q.id::text) AS order_number,
+         q.quote_number,
+         q.customer_name,
+         q.customer_phone,
+         q.customer_email,
+         q.customer_company,
+         q.total_amount,
+         q.status,
+         q.issue_date,
+         q.valid_until,
+         q.line_items::text AS line_items,
+         q.notes,
+         q.user_id,
+         COALESCE(
+           NULLIF(TRIM(q.created_by_name), 'Admin'),
+           NULLIF(TRIM(CONCAT(sp.first_name, ' ', sp.last_name)), ''),
+           sp.shop_name,
+           'Admin'
+         ) AS created_by_name,
+         COALESCE(q.created_by_email, '') AS created_by_email,
+         CASE WHEN q.created_by_role ILIKE 'member' THEN 'Member' ELSE 'Admin' END AS created_by_role,
+         q.created_at,
+         q.updated_at
+       FROM quotes q
+       LEFT JOIN shop_profiles sp ON q.user_id::text = sp.user_id::text
+       WHERE (q.user_id::text = $1::text OR q.user_id = 'default-user' OR $1 = 'default-user')
+         AND q.status ILIKE 'Accepted'
+     ) cursor_orders
+     WHERE (
+       $2::text IS NULL
+       OR COALESCE(order_number, '') ILIKE $2
+       OR COALESCE(quote_number, '') ILIKE $2
+       OR COALESCE(customer_name, '') ILIKE $2
+       OR COALESCE(customer_email, '') ILIKE $2
+     )
+       AND (created_at, id) < ($3::timestamptz, $4::int)
+     ORDER BY created_at DESC, id DESC
+     LIMIT $5`,
+    [userId, searchPattern, cursor.created_at, Number.parseInt(cursor.id, 10), limit + 1]
   )
   const hasNextPage = rows.length > limit
   if (hasNextPage) rows.pop()
@@ -126,19 +120,7 @@ router.get('/', async (req, res) => {
   const { page, limit, offset, cursor } = parsePaginationParams(req.query, 20)
   const { search, _t } = req.query
   const cacheKey = (!search && !cursor && !_t) ? `orders:${userId}:list:${page}:${limit}` : null
-
-  const params = [userId]
-  const conditions = []
-
-  if (search?.trim()) {
-    params.push(`%${search.trim()}%`)
-    conditions.push(`(
-      COALESCE(order_number, '') ILIKE $${params.length}
-      OR COALESCE(quote_number, '') ILIKE $${params.length}
-      OR COALESCE(customer_name, '') ILIKE $${params.length}
-      OR COALESCE(customer_email, '') ILIKE $${params.length}
-    )`)
-  }
+  const searchPattern = search?.trim() ? `%${search.trim()}%` : null
 
   try {
     if (cacheKey) {
@@ -147,19 +129,57 @@ router.get('/', async (req, res) => {
     }
 
     if (cursor?.created_at && cursor?.id) {
-      return await fetchOrdersWithCursor(res, { conditions, params, limit, cursor })
+      return await fetchOrdersWithCursor(res, { userId, searchPattern, limit, cursor })
     }
 
-    const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : ''
-    const countRes = await query(`SELECT COUNT(*) FROM (${ordersUnion(where)}) counted_orders`, params)
-    const total = Number.parseInt(countRes.rows[0].count, 10) || 0
-    const totalPages = Math.ceil(total / limit) || 1
-
-    params.push(limit, offset)
-    const { rows } = await query(
-      `${ordersUnion(where)} ORDER BY created_at DESC, id DESC LIMIT $${params.length - 1} OFFSET $${params.length}`,
-      params
+    const { rows: rawRows } = await query(
+      `SELECT *, COUNT(*) OVER() AS _total_count FROM (
+         SELECT
+           q.id,
+           'quote' AS source,
+           COALESCE(NULLIF(q.order_number, ''), 'ORD-' || REPLACE(q.quote_number, 'QT-', ''), 'ORD-' || q.id::text) AS order_number,
+           q.quote_number,
+           q.customer_name,
+           q.customer_phone,
+           q.customer_email,
+           q.customer_company,
+           q.total_amount,
+           q.status,
+           q.issue_date,
+           q.valid_until,
+           q.line_items::text AS line_items,
+           q.notes,
+           q.user_id,
+           COALESCE(
+             NULLIF(TRIM(q.created_by_name), 'Admin'),
+             NULLIF(TRIM(CONCAT(sp.first_name, ' ', sp.last_name)), ''),
+             sp.shop_name,
+             'Admin'
+           ) AS created_by_name,
+           COALESCE(q.created_by_email, '') AS created_by_email,
+           CASE WHEN q.created_by_role ILIKE 'member' THEN 'Member' ELSE 'Admin' END AS created_by_role,
+           q.created_at,
+           q.updated_at
+         FROM quotes q
+         LEFT JOIN shop_profiles sp ON q.user_id::text = sp.user_id::text
+         WHERE (q.user_id::text = $1::text OR q.user_id = 'default-user' OR $1 = 'default-user')
+           AND q.status ILIKE 'Accepted'
+       ) paged_orders
+       WHERE (
+         $2::text IS NULL
+         OR COALESCE(order_number, '') ILIKE $2
+         OR COALESCE(quote_number, '') ILIKE $2
+         OR COALESCE(customer_name, '') ILIKE $2
+         OR COALESCE(customer_email, '') ILIKE $2
+       )
+       ORDER BY created_at DESC, id DESC
+       LIMIT $3 OFFSET $4`,
+      [userId, searchPattern, limit, offset]
     )
+
+    const total = rawRows.length > 0 ? Number.parseInt(rawRows[0]._total_count, 10) : 0
+    const rows = rawRows.map(r => { const { _total_count, ...rest } = r; return rest })
+    const totalPages = Math.ceil(total / limit) || 1
 
     const hasNextPage = page < totalPages
     const lastRow = rows.length > 0 ? rows[rows.length - 1] : null
@@ -189,7 +209,12 @@ router.get('/summary', async (req, res) => {
 
     const { rows } = await query(
       `SELECT status, COUNT(*) AS count, COALESCE(SUM(total_amount), 0) AS total
-       FROM (${ordersUnion()}) order_summary
+       FROM (
+         SELECT status, total_amount
+         FROM quotes
+         WHERE (user_id::text = $1::text OR user_id = 'default-user' OR $1 = 'default-user')
+           AND status ILIKE 'Accepted'
+       ) order_summary
        GROUP BY status`,
       [userId]
     )
@@ -211,10 +236,44 @@ router.get('/:id', async (req, res) => {
     const cached = await getCached(redis, cacheKey, 200)
     if (cached) return res.json(cached)
 
-    const params = [userId, req.params.id]
-    const conditions = ['id::text = $2::text']
-
-    const { rows } = await query(ordersUnion(`WHERE ${conditions.join(' AND ')}`), params)
+    const { rows } = await query(
+      `SELECT
+         q.id,
+         'quote' AS source,
+         COALESCE(NULLIF(q.order_number, ''), 'ORD-' || REPLACE(q.quote_number, 'QT-', ''), 'ORD-' || q.id::text) AS order_number,
+         NULL::text AS bill_number,
+         q.quote_number,
+         NULL::integer AS customer_id,
+         q.customer_company,
+         q.customer_name,
+         q.customer_phone,
+         q.customer_email,
+         q.total_amount,
+         q.tax_amount,
+         q.status,
+         NULL::date AS due_date,
+         q.issue_date,
+         q.valid_until,
+         q.line_items::text AS line_items,
+         q.notes,
+         q.user_id,
+         COALESCE(
+           NULLIF(TRIM(q.created_by_name), 'Admin'),
+           NULLIF(TRIM(CONCAT(sp.first_name, ' ', sp.last_name)), ''),
+           sp.shop_name,
+           'Admin'
+         ) AS created_by_name,
+         COALESCE(q.created_by_email, '') AS created_by_email,
+         CASE WHEN q.created_by_role ILIKE 'member' THEN 'Member' ELSE 'Admin' END AS created_by_role,
+         q.created_at,
+         q.updated_at
+       FROM quotes q
+       LEFT JOIN shop_profiles sp ON q.user_id::text = sp.user_id::text
+       WHERE (q.user_id::text = $1::text OR q.user_id = 'default-user' OR $1 = 'default-user')
+         AND q.status ILIKE 'Accepted'
+         AND q.id::text = $2::text`,
+      [userId, req.params.id]
+    )
     if (!rows.length) return res.status(404).json({ error: 'Order not found' })
 
     void setCached(redis, cacheKey, rows[0], 60)

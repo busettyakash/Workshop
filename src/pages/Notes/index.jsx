@@ -8,6 +8,7 @@ import { FileText, Plus, Search, Trash2, Edit3, Loader2, StickyNote, Paperclip, 
 import api from '../../api/client'
 import { hasModulePermission, getFirstAccessibleRoute } from '../../utils/permissionUtils'
 import PageLoader from '../../components/ui/PageLoader'
+import { isRequestCanceled } from '../../hooks/useDebouncedValue'
 import '../Dashboard/Dashboard.css'
 
 function timeAgo(dateStr) {
@@ -57,21 +58,26 @@ export default function Notes() {
   const [newAttachData, setNewAttachData] = useState(null)
   const [creating, setCreating] = useState(false)
   const fetchRequestRef = useRef(0)
+  const abortControllerRef = useRef(null)
 
   useEffect(() => {
     dispatch(setActiveNav('Notes'))
     if (hasModulePermission('notes')) {
       fetchNotes()
     }
+    return () => abortControllerRef.current?.abort()
   }, [dispatch])
 
   const fetchNotes = async (q = '') => {
     const requestId = fetchRequestRef.current + 1
     fetchRequestRef.current = requestId
+    const controller = new AbortController()
+    abortControllerRef.current?.abort()
+    abortControllerRef.current = controller
     setLoading(true)
     try {
       const searchParam = q ? `?search=${encodeURIComponent(q)}` : ''
-      const res = await api.get(`/notes${searchParam}`)
+      const res = await api.get(`/notes${searchParam}`, { signal: controller.signal })
       if (requestId !== fetchRequestRef.current) return
       const data = res.data?.data || []
       setNotes(data)
@@ -82,8 +88,8 @@ export default function Notes() {
       } else {
         setSelected(data[0] || null)
       }
-    } catch {
-      if (requestId !== fetchRequestRef.current) return
+    } catch (err) {
+      if (requestId !== fetchRequestRef.current || isRequestCanceled(err)) return
       dispatch(addToast({ message: 'Failed to load notes', type: 'error' }))
     } finally {
       if (requestId === fetchRequestRef.current) setLoading(false)
@@ -252,9 +258,9 @@ export default function Notes() {
             background: '#fff', height: '100%', overflow: 'hidden'
           }}>
             {/* Header */}
-            <div style={{ padding: '10px 14px 10px', borderBottom: '1px solid #f3f4f6' }}>
+            <div style={{ padding: '10px 16px', borderBottom: '1px solid #f3f4f6' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-                <h1 style={{ fontSize: '1.05rem', fontWeight: 600, color: '#0f172a', margin: 0, paddingLeft: 14 }}>Notes</h1>
+                <h1 style={{ fontSize: '1.05rem', fontWeight: 600, color: '#0f172a', margin: 0, paddingLeft: 0 }}>Notes</h1>
                 <button
                   onClick={() => { setShowNew(true); setEditing(false) }}
                   className="attio-btn attio-btn-primary"

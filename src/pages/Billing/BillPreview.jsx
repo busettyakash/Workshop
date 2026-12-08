@@ -291,7 +291,7 @@ export default function BillPreview({ bill, quote, type, shopName, shopGstin, sh
     const content = printRef.current.innerHTML
     const win = window.open('', '_blank', 'width=850,height=950')
     if (!win) return
-    win.document.documentElement.innerHTML = `<head><meta charset="UTF-8"/><title>${docId}</title>
+    win.document.documentElement.innerHTML = `<head><meta charset="UTF-8"/>
     <style>
       @page { margin: 0; }
       *{margin:0;padding:0;box-sizing:border-box;-webkit-print-color-adjust:exact!important;print-color-adjust:exact!important;color-adjust:exact!important}
@@ -337,6 +337,7 @@ export default function BillPreview({ bill, quote, type, shopName, shopGstin, sh
         .totals-summary-grid .summary-cell:last-child{background:#0f172a!important;color:#ffffff!important;-webkit-print-color-adjust:exact!important}
       }
     </style></head><body><div class="bill-preview-page">${content}</div></body>`
+    win.document.title = String(docId || 'Document')
     setTimeout(() => { win.focus(); win.print() }, 300)
   }
 

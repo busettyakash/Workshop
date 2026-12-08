@@ -4,6 +4,28 @@ import react from '@vitejs/plugin-react'
 // https://vite.dev/config/
 export default defineConfig({
   plugins: [react()],
+  build: {
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [
+            {
+              name: 'react-vendor',
+              test: /[\\/]node_modules[\\/](react|react-dom|scheduler)[\\/]/,
+            },
+            {
+              name: 'router-state-vendor',
+              test: /[\\/]node_modules[\\/](react-router|@reduxjs\/toolkit|react-redux|redux|redux-thunk|immer|reselect)[\\/]/,
+            },
+            {
+              name: 'net-sanitize-vendor',
+              test: /[\\/]node_modules[\\/](axios|dompurify)[\\/]/,
+            },
+          ],
+        },
+      },
+    },
+  },
   server: {
     port: 5173,
     proxy: {

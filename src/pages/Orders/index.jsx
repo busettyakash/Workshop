@@ -10,6 +10,8 @@ import { ArrowUpDown, Eye, Search, ArrowLeftRight, X } from 'lucide-react'
 import { getAvatarColor, getSingleLetter } from '../../utils/tableHelpers'
 import { useNavigate } from 'react-router'
 import { usePermissions, getFirstAccessibleRoute } from '../../utils/permissionUtils'
+import { useColumnReorder } from '../../hooks/useColumnReorder'
+import { isRequestCanceled } from '../../hooks/useDebouncedValue'
 import QuotePreviewModal from '../Quotes/QuotePreviewModal'
 import '../Dashboard/Dashboard.css'
 import '../Products/Products.css'
@@ -331,6 +333,17 @@ export default function Orders() {
 
   const { canRead } = usePermissions('orders')
 
+  const orderColumns = useMemo(() => [
+    { key: 'order_number', label: 'ORDER #', dragLabel: 'Order #' },
+    { key: 'customer', label: 'CUSTOMER', dragLabel: 'Customer' },
+    { key: 'quote', label: 'QUOTE', dragLabel: 'Quote' },
+    { key: 'created_by', label: 'CREATED BY', dragLabel: 'Created By' },
+    { key: 'order_date', label: 'ORDER DATE', dragLabel: 'Order Date' },
+    { key: 'valid_until', label: 'VALID UNTIL', dragLabel: 'Valid Until' },
+    { key: 'total_amount', label: 'TOTAL AMOUNT', dragLabel: 'Total Amount', headerStyle: { textAlign: 'right' } },
+  ], [])
+  const { orderedColumns: orderedOrderCols, getHeaderDragProps } = useColumnReorder('orders', orderColumns)
+
   const [orders, setOrders] = useState([])
   const [loading, setLoading] = useState(true)
   const [search, setSearch] = useState('')
@@ -344,7 +357,7 @@ export default function Orders() {
   const [showCompareModal, setShowCompareModal] = useState(false)
   const fetchRequestRef = useRef(0)
 
-  const fetchOrders = async () => {
+  const fetchOrders = async (signal) => {
     const requestId = fetchRequestRef.current + 1
     fetchRequestRef.current = requestId
     setLoading(true)
@@ -355,13 +368,14 @@ export default function Orders() {
           limit,
           search: search.trim() || undefined,
         },
+        ...(signal ? { signal } : {}),
       })
       if (requestId !== fetchRequestRef.current) return
       setOrders(res.data?.data || [])
       setTotal(res.data?.total || 0)
       setTotalPages(res.data?.totalPages || 1)
     } catch (err) {
-      if (requestId !== fetchRequestRef.current) return
+      if (isRequestCanceled(err) || requestId !== fetchRequestRef.current) return
       dispatch(addToast({ message: err.response?.data?.error || 'Failed to load orders', type: 'error' }))
       setOrders([])
       setTotal(0)
@@ -380,8 +394,15 @@ export default function Orders() {
   }, [dispatch, canRead])
 
   useEffect(() => {
-    const timer = setTimeout(fetchOrders, 250)
-    return () => clearTimeout(timer)
+    let controller = null
+    const timer = setTimeout(() => {
+      controller = new AbortController()
+      void fetchOrders(controller.signal)
+    }, search ? 250 : 0)
+    return () => {
+      clearTimeout(timer)
+      controller?.abort()
+    }
   }, [page, search])
 
   const sortedOrders = useMemo(() => {
@@ -504,13 +525,9 @@ export default function Orders() {
                             title="Select all on this page"
                           />
                         </th>
-                        <th>ORDER #</th>
-                        <th>CUSTOMER</th>
-                        <th>QUOTE</th>
-                        <th>CREATED BY</th>
-                        <th>ORDER DATE</th>
-                        <th>VALID UNTIL</th>
-                        <th style={{ textAlign: 'right' }}>TOTAL AMOUNT</th>
+                        {orderedOrderCols.map(col => (
+                          <th key={col.key} {...getHeaderDragProps(col)}>{col.label}</th>
+                        ))}
                         <th style={{ textAlign: 'right' }}>ACTIONS</th>
                       </tr>
                     </thead>
@@ -518,6 +535,109 @@ export default function Orders() {
                       {sortedOrders.map(row => {
                         const customerName = row.customer_name || 'General Customer'
                         const isSelected = selectedOrders.some(so => so.id === row.id)
+
+                        const renderOrderCell = (colKey) => {
+                          switch (colKey) {
+                            case 'order_number':
+                              return (
+                                <td key={colKey}>
+                                  <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                                    <span style={{ fontFamily: 'monospace', fontWeight: 700, color: '#1e293b', fontSize: '0.85rem' }}>
+                                      {formatOrderNumber(row)}
+                                    </span>
+                                    {row.quote_number && (
+                                      <span style={{ fontSize: '0.72rem', fontWeight: 700, color: '#2563eb' }}>
+                                        {row.quote_number}
+                                      </span>
+                                    )}
+                                  </div>
+                                </td>
+                              )
+                            case 'customer':
+                              return (
+                                <td key={colKey}>
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                                    <div className="attio-avatar" style={{ background: getAvatarColor(customerName) }}>
+                                      {getSingleLetter(customerName)}
+                                    </div>
+                                    <div>
+                                      <div style={{ fontWeight: 600, color: '#1e293b', fontSize: '0.85rem' }}>
+                                        {customerName}
+                                      </div>
+                                      {(row.customer_phone || row.customer_email) && (
+                                        <div style={{ fontSize: '0.72rem', color: '#64748b' }}>
+                                          {row.customer_phone || row.customer_email}
+                                        </div>
+                                      )}
+                                    </div>
+                                  </div>
+                                </td>
+                              )
+                            case 'quote':
+                              return (
+                                <td key={colKey}>
+                                  <span className="attio-category-tag" style={{
+                                    background: '#eff6ff',
+                                    color: '#1e40af',
+                                    border: '1px solid #bfdbfe',
+                                    borderRadius: 6,
+                                    padding: '3px 10px',
+                                    fontSize: '0.75rem',
+                                    fontWeight: 600,
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                  }}>
+                                    {row.quote_number || `QT-${row.id}`}
+                                  </span>
+                                </td>
+                              )
+                            case 'created_by':
+                              return (
+                                <td key={colKey}>
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, whiteSpace: 'nowrap' }}>
+                                    <span style={{ fontWeight: 600, fontSize: '0.80rem', color: '#1e293b' }}>
+                                      {row.created_by_name || 'Admin'}
+                                    </span>
+                                    {(row.created_by_name || 'Admin').toLowerCase().trim() !== (row.created_by_role || 'Admin').toLowerCase().trim() && (
+                                      <span style={{
+                                        fontSize: '0.70rem',
+                                        fontWeight: 500,
+                                        color: (row.created_by_role || 'Admin').toLowerCase() === 'member' ? '#2563eb' : '#64748b'
+                                      }}>
+                                        ({(row.created_by_role || '').toLowerCase() === 'member' ? 'Member' : 'Admin'})
+                                      </span>
+                                    )}
+                                  </div>
+                                </td>
+                              )
+                            case 'order_date':
+                              return (
+                                <td key={colKey}>
+                                  <span style={{ fontSize: '0.8125rem', color: '#475467' }}>
+                                    {formatDate(row.created_at)}
+                                  </span>
+                                </td>
+                              )
+                            case 'valid_until':
+                              return (
+                                <td key={colKey}>
+                                  <span style={{ fontSize: '0.8125rem', color: '#475467' }}>
+                                    {formatDate(row.valid_until)}
+                                  </span>
+                                </td>
+                              )
+                            case 'total_amount':
+                              return (
+                                <td key={colKey} style={{ textAlign: 'right' }}>
+                                  <span style={{ fontWeight: 700, color: '#0f172a', fontSize: '0.85rem' }}>
+                                    {formatCurrency(row.total_amount)}
+                                  </span>
+                                </td>
+                              )
+                            default:
+                              return null
+                          }
+                        }
 
                         return (
                           <tr key={`${row.source}-${row.id}`} style={{ background: isSelected ? '#f0f5ff' : undefined }}>
@@ -530,81 +650,7 @@ export default function Orders() {
                                 title="Select order"
                               />
                             </td>
-                            <td>
-                              <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-                                <span style={{ fontFamily: 'monospace', fontWeight: 700, color: '#1e293b', fontSize: '0.85rem' }}>
-                                  {formatOrderNumber(row)}
-                                </span>
-                                {row.quote_number && (
-                                  <span style={{ fontSize: '0.72rem', fontWeight: 700, color: '#2563eb' }}>
-                                    {row.quote_number}
-                                  </span>
-                                )}
-                              </div>
-                            </td>
-                            <td>
-                              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                                <div className="attio-avatar" style={{ background: getAvatarColor(customerName) }}>
-                                  {getSingleLetter(customerName)}
-                                </div>
-                                <div>
-                                  <div style={{ fontWeight: 600, color: '#1e293b', fontSize: '0.85rem' }}>
-                                    {customerName}
-                                  </div>
-                                  {(row.customer_phone || row.customer_email) && (
-                                    <div style={{ fontSize: '0.72rem', color: '#64748b' }}>
-                                      {row.customer_phone || row.customer_email}
-                                    </div>
-                                  )}
-                                </div>
-                              </div>
-                            </td>
-                            <td>
-                              <span className="attio-category-tag" style={{
-                                background: '#eff6ff',
-                                color: '#1e40af',
-                                border: '1px solid #bfdbfe',
-                                borderRadius: 6,
-                                padding: '3px 10px',
-                                fontSize: '0.75rem',
-                                fontWeight: 600,
-                                display: 'inline-flex',
-                                alignItems: 'center',
-                              }}>
-                                {row.quote_number || `QT-${row.id}`}
-                              </span>
-                            </td>
-                            <td>
-                              <div style={{ display: 'flex', alignItems: 'center', gap: 6, whiteSpace: 'nowrap' }}>
-                                <span style={{ fontWeight: 600, fontSize: '0.80rem', color: '#1e293b' }}>
-                                  {row.created_by_name || 'Admin'}
-                                </span>
-                                {(row.created_by_name || 'Admin').toLowerCase().trim() !== (row.created_by_role || 'Admin').toLowerCase().trim() && (
-                                  <span style={{
-                                    fontSize: '0.70rem',
-                                    fontWeight: 500,
-                                    color: (row.created_by_role || 'Admin').toLowerCase() === 'member' ? '#2563eb' : '#64748b'
-                                  }}>
-                                    ({(row.created_by_role || '').toLowerCase() === 'member' ? 'Member' : 'Admin'})
-                                  </span>
-                                )}
-                              </div>
-                            </td>
-                            <td>
-                              <span style={{ fontSize: '0.8125rem', color: '#475467' }}>
-                                {formatDate(row.created_at)}
-                              </span>
-                            </td>
-                            <td>
-                              <span style={{ fontSize: '0.8125rem', color: '#475467' }}>
-                                {formatDate(row.valid_until)}
-                              </span>
-                            </td>
-                            <td style={{ textAlign: 'right' }}>
-                              <span style={{ fontWeight: 700, color: '#0f172a', fontSize: '0.85rem' }}>
-                                {formatCurrency(row.total_amount)}
-                              </span>
-                            </td>
+                            {orderedOrderCols.map(col => renderOrderCell(col.key))}
                             <td>
                               <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: 6 }}>
                                 <button

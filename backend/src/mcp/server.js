@@ -1,16 +1,18 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
 import { executeWorkshopTool, queryBusinessData } from '../services/workshopTools.js'
+import { formatMcpToolText } from './formatResult.js'
 
-function formatToolResponse(result) {
+function formatToolResponse(toolName, result, args = {}) {
+  const text = formatMcpToolText(toolName, result, args)
   if (result?.error) {
     return {
       isError: true,
-      content: [{ type: 'text', text: JSON.stringify(result, null, 2) }]
+      content: [{ type: 'text', text }]
     }
   }
   return {
-    content: [{ type: 'text', text: JSON.stringify(result, null, 2) }]
+    content: [{ type: 'text', text }]
   }
 }
 
@@ -87,24 +89,56 @@ function registerDataAndStockTools(server, invokeTool) {
   )
 
   server.registerTool(
+    'list_uoms',
+    {
+      title: 'List Workspace UOMs',
+      description: 'List all Units of Measure (UOMs) configured in the workspace (code, name, category, is_bulk, presets). Always call this during Step 2 of Add New Stock before asking for unit/pack weight.',
+      annotations: { readOnlyHint: true }
+    },
+    () => invokeTool('list_uoms', {})
+  )
+
+  server.registerTool(
+    'create_uom',
+    {
+      title: 'Create Unit of Measure (UOM)',
+      description: 'Create a new Unit of Measure (UOM) in the workspace if the user needs a unit that is not in list_uoms.',
+      inputSchema: {
+        code: z.string().min(1).describe('Short lowercase UOM code, e.g. bag, kg, crate, box, ltr'),
+        name: z.string().min(1).describe('Display name, e.g. Bags, Kilograms, Crates'),
+        category: z.enum(['Count', 'Weight', 'Volume', 'Length', 'Bulk']).optional().describe('UOM category (default Count)'),
+        is_bulk: z.boolean().optional().describe('Set true if each unit holds a bulk weight/pack size (like 25kg/50kg bags)'),
+        presets: z.string().optional().describe('Comma-separated default pack sizes/presets, e.g. "1" or "25,50"')
+      }
+    },
+    (args) => invokeTool('create_uom', args)
+  )
+
+  server.registerTool(
     'add_to_import_stock',
     {
       title: 'Add Import Stock',
-      description: 'Add a product batch to staged import stock (or update matching existing entry).',
+      description: 'Save a new product batch in import_stock (or update a matching entry). Follow the 3-step Add Stock wizard (Step 1 Supplier Details -> Step 2 Product, UOM & Pricing -> Step 3 Review & Confirm) before calling unless the user explicitly supplied all details at once.',
       inputSchema: {
-        name: z.string().min(1).describe('Product name'),
+        name: z.string().min(1).describe('Product name (required)'),
+        selling_price: z.number().positive().optional().describe('Selling/retail price per pack/unit in INR (required)'),
+        price: z.number().positive().optional().describe('Fallback selling price'),
+        buying_price: z.number().nonnegative().optional().describe('Buying/supplier cost price in INR'),
+        price_covers: z.number().positive().optional().describe('Quantity/weight that the buying/selling price covers (e.g. 100 for per-100kg, or 1 per unit)'),
+        updated_price: z.number().nonnegative().optional().describe('Updated market/selling price'),
+        stock: z.number().nonnegative().optional().describe('Opening stock quantity'),
+        unit: z.string().optional().describe('UOM code (from list_uoms or newly created via create_uom)'),
+        bag_weight: z.number().positive().optional().describe('Pack weight / size per unit (required for bulk UOMs)'),
         sku: z.string().optional().describe('SKU or barcode'),
+        hsn_code: z.string().optional().describe('HSN / SAC tax code'),
         category: z.string().optional().describe('Product category'),
-        buying_price: z.number().optional().describe('Buying/supplier price per unit'),
-        selling_price: z.number().optional().describe('Selling/retail price per unit'),
-        price: z.number().optional().describe('Fallback selling price'),
-        stock: z.number().optional().describe('Quantity in stock'),
-        unit: z.string().optional().describe('Unit such as Bags, pcs, Kg'),
-        bag_weight: z.number().optional().describe('Weight/size per unit'),
-        buyer_name: z.string().optional().describe('Supplier/buyer name'),
-        buyer_phone: z.string().optional().describe('Supplier/buyer phone'),
-        status: z.enum(['active', 'pending', 'added']).optional().describe('Stock status'),
-        description: z.string().optional().describe('Optional description')
+        buyer_name: z.string().optional().describe('Step 1: Supplier / buyer name'),
+        buyer_phone: z.string().optional().describe('Step 1: Supplier / buyer phone (7-15 digits)'),
+        buyer_city: z.string().optional().describe('Step 1: Supplier city'),
+        buyer_state: z.string().optional().describe('Step 1: Supplier state'),
+        status: z.enum(['pending', 'active', 'added']).optional().describe('Stock status (default pending)'),
+        description: z.string().optional().describe('Optional product description'),
+        note: z.string().optional().describe('Optional review summary note')
       }
     },
     (args) => invokeTool('add_to_import_stock', args)
@@ -119,17 +153,23 @@ function registerDataAndStockTools(server, invokeTool) {
         id: z.number().optional().describe('Import stock item ID'),
         name: z.string().optional().describe('Product name'),
         sku: z.string().optional().describe('SKU or barcode'),
+        hsn_code: z.string().optional().describe('Updated HSN code'),
         category: z.string().optional().describe('Updated category'),
         buying_price: z.number().optional().describe('Updated supplier/buying price'),
         selling_price: z.number().optional().describe('Updated selling price'),
         price: z.number().optional().describe('Fallback selling price'),
+        price_covers: z.number().positive().optional().describe('Updated price coverage quantity'),
+        updated_price: z.number().nonnegative().optional().describe('Updated market price'),
         stock: z.number().optional().describe('Updated stock quantity'),
-        unit: z.string().optional().describe('Updated unit'),
-        bag_weight: z.number().optional().describe('Updated bag weight'),
+        unit: z.string().optional().describe('Updated UOM code'),
+        bag_weight: z.number().optional().describe('Updated bag/pack weight'),
         buyer_name: z.string().optional().describe('Updated supplier/buyer name'),
         buyer_phone: z.string().optional().describe('Updated supplier/buyer phone'),
-        status: z.enum(['active', 'pending', 'added']).optional().describe('Updated status'),
-        description: z.string().optional().describe('Updated description')
+        buyer_city: z.string().optional().describe('Updated supplier city'),
+        buyer_state: z.string().optional().describe('Updated supplier state'),
+        status: z.enum(['pending', 'active', 'added']).optional().describe('Updated status'),
+        description: z.string().optional().describe('Updated description'),
+        note: z.string().optional().describe('Updated review note')
       }
     },
     (args) => invokeTool('update_import_stock', args)
@@ -219,7 +259,7 @@ function registerCrmAndEmailTools(server, invokeTool, context) {
       description: 'Return active Workshop MCP connection status, workspace ID, and authenticated user identity.',
       annotations: { readOnlyHint: true }
     },
-    async () => formatToolResponse({
+    async () => formatToolResponse('get_workspace_info', {
       status: 'ok',
       server: 'workshop-mcp',
       version: '1.0.0',
@@ -229,6 +269,28 @@ function registerCrmAndEmailTools(server, invokeTool, context) {
   )
 }
 
+const WORKSHOP_MCP_INSTRUCTIONS = `You are connected to Workshop MCP.
+Follow these strict workflows when helping the user:
+
+ADD NEW STOCK (3-STEP WIZARD):
+When the user says "add new stock", "add stock", or "import stock" (and hasn't given all required fields yet), guide them interactively ONE STEP AT A TIME matching Workshop's UI:
+- Step 1 — Supplier / Buyer Details:
+  Ask ONLY for Step 1 first: Supplier Name, Phone (7-15 digits if provided), City, and State (tell them optional fields can be skipped). Wait for their reply before moving to Step 2.
+- Step 2 — Product, UOM & Pricing Details:
+  First call "list_uoms" so you can show the workspace's existing Units of Measure (UOMs).
+  Then ask for Step 2 fields:
+  1. Product Name (required)
+  2. Selling Price in ₹ (required, > 0)
+  3. UOM / Unit — ask them to pick from the list OR create a new UOM (if new UOM: ask for code, name, category [Count/Weight/Volume], is_bulk [true/false], and presets/pack sizes, then call "create_uom" before continuing)
+  4. Pack Size / Bag Weight (required if the chosen UOM is bulk) & Price Covers (e.g. price per 1 unit or per 100 kg)
+  5. Buying Price (₹), Opening Stock Quantity, Category, SKU, HSN Code, and Description.
+- Step 3 — Review & Save:
+  Show a clean Review Summary combining Step 1 (Supplier details) + Step 2 (Product, UOM, Unit rates, Total Supplier Payable, and Selling Price) and ask the user to confirm ("Reply 'confirm' or 'save' to save").
+  ONLY call "add_to_import_stock" after the user confirms Step 3!
+
+RESPONSE STYLE:
+Never display raw JSON payloads in your reply; summarize tool results cleanly in plain text or markdown tables.`
+
 /**
  * Creates a configured Workshop MCP server instance scoped to an authenticated workspace.
  */
@@ -236,17 +298,22 @@ export function createWorkshopMcpServer({ userId, req = null, user = null } = {}
   const effectiveUserId = userId || 'default-user'
   const effectiveReq = req || { user: user || { id: effectiveUserId, email: process.env.MCP_USER_EMAIL || process.env.SMTP_USER || '' } }
 
-  const server = new McpServer({
-    name: 'workshop-mcp',
-    version: '1.0.0'
-  })
+  const server = new McpServer(
+    {
+      name: 'workshop-mcp',
+      version: '1.0.0'
+    },
+    {
+      instructions: WORKSHOP_MCP_INSTRUCTIONS
+    }
+  )
 
   const invokeTool = async (toolName, args) => {
     try {
       const result = await executeWorkshopTool(toolName, args, effectiveUserId, effectiveReq)
-      return formatToolResponse(result)
+      return formatToolResponse(toolName, result, args)
     } catch (err) {
-      return formatToolResponse({ error: err?.message || `Failed to execute ${toolName}` })
+      return formatToolResponse(toolName, { error: err?.message || `Failed to execute ${toolName}` }, args)
     }
   }
 
@@ -256,6 +323,25 @@ export function createWorkshopMcpServer({ userId, req = null, user = null } = {}
     userId: effectiveUserId,
     user: effectiveReq.user
   })
+
+  server.registerPrompt(
+    'add-new-stock',
+    {
+      title: 'Add New Stock (3-Step Wizard)',
+      description: 'Interactive 3-step guided workflow: Step 1 Supplier Details -> Step 2 Product, UOM & Pricing -> Step 3 Review & Save.'
+    },
+    () => ({
+      messages: [
+        {
+          role: 'user',
+          content: {
+            type: 'text',
+            text: 'Start the 3-step Add New Stock workflow (Step 1: Supplier Details, Step 2: Product & UOM [calling list_uoms / create_uom if new], Step 3: Review & Save). Begin by asking me for Step 1 now.'
+          }
+        }
+      ]
+    })
+  )
 
   server.registerResource(
     'workspace-summary',

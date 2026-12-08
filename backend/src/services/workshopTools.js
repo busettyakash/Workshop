@@ -1,4 +1,4 @@
-import { hasWorkspacePermission } from '../middleware/auth.js'
+import { hasWorkspacePermission, isWorkspaceOwnerOrAdmin } from '../middleware/auth.js'
 import redis from '../lib/redis.js'
 import { query } from '../lib/db.js'
 import { sendEmail } from '../lib/smtp.js'
@@ -308,6 +308,7 @@ function parseOptionalString(val, fallback) {
 function buildUpdatedStockFields(args, primary) {
   const finalName = args.name ? String(args.name).trim() : primary.name
   const finalSku = args.sku ? String(args.sku).trim() : primary.sku
+  const finalHsn = parseOptionalString(args.hsn_code, primary.hsn_code)
   const finalCategory = parseOptionalString(args.category, primary.category)
 
   let finalSellingPrice = primary.price
@@ -318,15 +319,20 @@ function buildUpdatedStockFields(args, primary) {
   }
 
   const finalBuyingPrice = parseOptionalNumber(args.buying_price, primary.buying_price)
+  const finalPriceCovers = parseOptionalNumber(args.price_covers, primary.price_covers)
+  const finalUpdatedPrice = parseOptionalNumber(args.updated_price, primary.updated_price)
   const finalStock = parseOptionalNumber(args.stock, Number.parseFloat(primary.stock) || 0)
   const finalUnit = args.unit ? String(args.unit).trim() : (primary.unit || 'pcs')
   const finalBagWeight = parseOptionalNumber(args.bag_weight, Number.parseFloat(primary.bag_weight) || 1)
   const finalBuyerName = parseOptionalString(args.buyer_name, primary.buyer_name)
   const finalBuyerPhone = parseOptionalString(args.buyer_phone, primary.buyer_phone)
+  const finalBuyerCity = parseOptionalString(args.buyer_city, primary.buyer_city)
+  const finalBuyerState = parseOptionalString(args.buyer_state, primary.buyer_state)
   const finalStatus = args.status || primary.status || 'active'
   const finalDesc = args.description !== undefined ? args.description : primary.description
+  const finalNote = args.note !== undefined ? args.note : primary.note
 
-  const priceCoversVal = Number.parseFloat(primary.price_covers || 0)
+  const priceCoversVal = Number.parseFloat(finalPriceCovers || 0)
   const buyingPriceVal = finalBuyingPrice !== null && finalBuyingPrice !== undefined ? Number.parseFloat(finalBuyingPrice) : 0
   const rawTotal = priceCoversVal > 0
     ? finalStock * finalBagWeight * (buyingPriceVal / priceCoversVal)
@@ -336,9 +342,10 @@ function buildUpdatedStockFields(args, primary) {
   const balanceDue = Math.max(0, Math.round((totalAmount - paidAmount) * 100) / 100)
 
   return {
-    finalName, finalSku, finalCategory, finalSellingPrice, finalBuyingPrice,
-    finalStock, finalUnit, finalBagWeight, finalBuyerName, finalBuyerPhone,
-    finalStatus, finalDesc, totalAmount, balanceDue
+    finalName, finalSku, finalHsn, finalCategory, finalSellingPrice, finalBuyingPrice,
+    finalPriceCovers, finalUpdatedPrice, finalStock, finalUnit, finalBagWeight,
+    finalBuyerName, finalBuyerPhone, finalBuyerCity, finalBuyerState,
+    finalStatus, finalDesc, finalNote, totalAmount, balanceDue
   }
 }
 
@@ -397,16 +404,18 @@ export async function handleUpdateImportStock(args, userId, reqUser) {
   const f = buildUpdatedStockFields(args || {}, primary)
   const { rows } = await query(
     `UPDATE import_stock 
-     SET name = $1, sku = $2, category = $3, price = $4, buying_price = $5,
-         stock = $6, unit = $7, bag_weight = $8, buyer_name = $9, buyer_phone = $10,
-         status = $11, description = $12, total_amount = $13, balance_due = $14,
+     SET name = $1, sku = $2, hsn_code = $3, category = $4, price = $5, buying_price = $6,
+         price_covers = $7, updated_price = $8, stock = $9, unit = $10, bag_weight = $11,
+         buyer_name = $12, buyer_phone = $13, buyer_city = $14, buyer_state = $15,
+         status = $16, description = $17, note = $18, total_amount = $19, balance_due = $20,
          updated_at = NOW()
-     WHERE id = $15 AND user_id = $16
+     WHERE id = $21 AND user_id = $22
      RETURNING *`,
     [
-      f.finalName, f.finalSku, f.finalCategory, f.finalSellingPrice, f.finalBuyingPrice,
-      f.finalStock, f.finalUnit, f.finalBagWeight, f.finalBuyerName, f.finalBuyerPhone,
-      f.finalStatus, f.finalDesc, f.totalAmount, f.balanceDue,
+      f.finalName, f.finalSku, f.finalHsn, f.finalCategory, f.finalSellingPrice, f.finalBuyingPrice,
+      f.finalPriceCovers, f.finalUpdatedPrice, f.finalStock, f.finalUnit, f.finalBagWeight,
+      f.finalBuyerName, f.finalBuyerPhone, f.finalBuyerCity, f.finalBuyerState,
+      f.finalStatus, f.finalDesc, f.finalNote, f.totalAmount, f.balanceDue,
       primary.id, userId
     ]
   )
@@ -432,17 +441,60 @@ export async function handleUpdateImportStock(args, userId, reqUser) {
   }
 }
 
+function buildReviewImportNote({
+  buyer_name, buyer_phone, buyer_city, buyer_state,
+  name, sku, category, bag_weight, unit, buying_price, price_covers, updated_price, stock
+}) {
+  const bw = Number.parseFloat(bag_weight) || 1
+  const pc = Number.parseFloat(price_covers) || 0
+  const buyP = Number.parseFloat(buying_price || 0)
+  let buyRateValue = buyP
+  if (pc > 0) {
+    buyRateValue = buyP / pc
+  } else if (bw > 0) {
+    buyRateValue = buyP / bw
+  }
+  const buyRate = buyRateValue.toFixed(2)
+  const locationText = [buyer_city, buyer_state].filter(Boolean).join(', ') || 'Not provided'
+  return `=== REVIEW IMPORT STOCK SUMMARY ===
+
+SUPPLIER / BUYER DETAILS:
+Name: ${buyer_name || 'Not provided'}
+Phone: ${buyer_phone || 'Not provided'}
+Location: ${locationText}
+
+PRODUCT SPECIFICATIONS:
+Product Name: ${name}
+SKU / Barcode: ${sku || 'N/A'}
+Category: ${category || 'General'}
+Pack Weight: ${bw} ${unit} per pack
+
+PRICING & UNIT RATE ANALYSIS:
+Buying Price (Supplier): ₹${buyP > 0 ? buyP.toFixed(2) : '—'} (₹${buyRate} / ${unit} cost)
+Updated Market Price: ${updated_price ? `₹${Number.parseFloat(updated_price).toFixed(2)}` : '—'}
+
+TOTAL INVENTORY STOCK:
+Total Quantity: ${stock} ${unit}
+Pack Size: ${bw} ${unit} / pack
+Total Volume / Weight: ${(Number.parseFloat(stock || 0) * bw).toLocaleString('en-IN')} ${unit}`
+}
+
 /**
  * Stages a new product in import_stock or updates a matching existing entry.
  */
 export async function handleAddImportStock(args, userId, reqUser) {
   const {
-    name, sku, category, price, selling_price, buying_price, stock,
-    status, unit, bag_weight, buyer_name, buyer_phone, description
+    name, sku, hsn_code, category, price, selling_price, buying_price, price_covers,
+    updated_price, stock, status, unit, bag_weight,
+    buyer_name, buyer_phone, buyer_city, buyer_state, description, note
   } = args || {}
 
   if (!name) {
     return { error: 'Product name is required' }
+  }
+
+  if (buyer_phone && !/^[0-9+\-\s()]{7,15}$/.test(String(buyer_phone).trim())) {
+    return { error: 'Enter a valid supplier phone number (7-15 digits)' }
   }
 
   const existingCheck = await query(
@@ -462,6 +514,8 @@ export async function handleAddImportStock(args, userId, reqUser) {
 
   let sellingPriceVal = parseOptionalNumber(selling_price, parseOptionalNumber(price, null))
   const buyingPriceVal = parseOptionalNumber(buying_price, null)
+  const priceCoversVal = parseOptionalNumber(price_covers, null)
+  const updatedPriceVal = parseOptionalNumber(updated_price, null)
   if (sellingPriceVal === null && buyingPriceVal !== null) {
     sellingPriceVal = buyingPriceVal
   }
@@ -469,8 +523,20 @@ export async function handleAddImportStock(args, userId, reqUser) {
   const stockQty = Number.parseFloat(stock) || 0
   const bagWeightVal = Number.parseFloat(bag_weight) || 1
   const unitVal = unit ? String(unit).trim() : 'pcs'
-  const statusVal = status || 'active'
-  const totalAmount = buyingPriceVal !== null ? Math.round(stockQty * buyingPriceVal * 100) / 100 : 0
+  const statusVal = status || 'pending'
+
+  let totalAmount = 0
+  if (buyingPriceVal !== null) {
+    totalAmount = priceCoversVal > 0
+      ? Math.round(stockQty * bagWeightVal * (buyingPriceVal / priceCoversVal) * 100) / 100
+      : Math.round(stockQty * buyingPriceVal * 100) / 100
+  }
+  const reviewNote = note || buildReviewImportNote({
+    buyer_name, buyer_phone, buyer_city, buyer_state,
+    name: name.trim(), sku, category, bag_weight: bagWeightVal,
+    unit: unitVal, buying_price: buyingPriceVal, price_covers: priceCoversVal,
+    updated_price: updatedPriceVal, stock: stockQty
+  })
 
   const creatorName = (reqUser?.firstName || reqUser?.first_name)
     ? `${reqUser.firstName || reqUser.first_name} ${reqUser?.lastName || reqUser?.last_name || ''}`.trim()
@@ -480,21 +546,28 @@ export async function handleAddImportStock(args, userId, reqUser) {
 
   const { rows } = await query(
     `INSERT INTO import_stock (
-      name, sku, category, price, buying_price, stock, status, unit, description,
-      bag_weight, buyer_name, buyer_phone, total_amount, balance_due, amount_paid, paid_amount,
+      name, sku, hsn_code, category, price, buying_price, price_covers, updated_price,
+      stock, status, unit, description, bag_weight,
+      buyer_name, buyer_phone, buyer_city, buyer_state, note,
+      total_amount, balance_due, amount_paid, paid_amount,
       created_by_name, created_by_email, created_by_role, user_id, created_at, updated_at
     )
      VALUES (
-      $1, $2, $3, $4, $5, $6, $7, $8, $9,
-      $10, $11, $12, $13, $14, 0, 0,
-      $15, $16, $17, $18, NOW(), NOW()
+      $1, $2, $3, $4, $5, $6, $7, $8,
+      $9, $10, $11, $12, $13,
+      $14, $15, $16, $17, $18,
+      $19, $20, 0, 0,
+      $21, $22, $23, $24, NOW(), NOW()
     ) RETURNING *`,
     [
       name.trim(),
       sku ? sku.trim() : null,
+      hsn_code ? String(hsn_code).trim() : null,
       category ? category.trim() : null,
       sellingPriceVal,
       buyingPriceVal,
+      priceCoversVal,
+      updatedPriceVal,
       stockQty,
       statusVal,
       unitVal,
@@ -502,6 +575,9 @@ export async function handleAddImportStock(args, userId, reqUser) {
       bagWeightVal,
       buyer_name ? buyer_name.trim() : null,
       buyer_phone ? buyer_phone.trim() : null,
+      buyer_city ? buyer_city.trim() : null,
+      buyer_state ? buyer_state.trim() : null,
+      reviewNote,
       totalAmount,
       totalAmount,
       creatorName,
@@ -767,7 +843,72 @@ export async function handleSendQuoteEmail(args, userId, req) {
   }
 }
 
+/**
+ * Lists Units of Measure (UOMs) configured for the workspace.
+ */
+export async function handleListUoms(userId) {
+  const { rows } = await query(
+    `SELECT id, code, name, category, is_bulk, presets, status
+     FROM uoms
+     WHERE user_id::text = $1
+     ORDER BY id ASC`,
+    [String(userId)]
+  ).catch(() => ({ rows: [] }))
+
+  return { success: true, count: rows.length, uoms: rows }
+}
+
+/**
+ * Creates a new Unit of Measure (UOM) for the workspace if it does not already exist.
+ */
+export async function handleCreateUom(args, userId, req) {
+  const canCreate = req
+    ? (isWorkspaceOwnerOrAdmin(req) || hasWorkspacePermission(req, 'import_stock', 'edit'))
+    : true
+  if (!canCreate) {
+    return { error: 'Forbidden: Only workspace owners/admins or stock editors can create UOMs.' }
+  }
+
+  const code = String(args?.code || '').toLowerCase().trim()
+  const name = String(args?.name || '').trim()
+  if (!code || !name) {
+    return { error: 'Both UOM code (e.g. "bag", "kg", "crate") and name (e.g. "Bags", "Kilograms") are required.' }
+  }
+
+  const existing = await query(
+    `SELECT id, code, name, category, is_bulk, presets, status
+     FROM uoms
+     WHERE user_id::text = $1 AND LOWER(code) = LOWER($2)
+     LIMIT 1`,
+    [String(userId), code]
+  ).catch(() => ({ rows: [] }))
+
+  if (existing.rows[0]) {
+    return { success: true, action: 'existing', uom: existing.rows[0] }
+  }
+
+  const { rows } = await query(
+    `INSERT INTO uoms (user_id, code, name, category, is_bulk, presets, status, created_at, updated_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, NOW(), NOW())
+     RETURNING id, code, name, category, is_bulk, presets, status`,
+    [
+      String(userId),
+      code,
+      name,
+      String(args?.category || 'Count').trim() || 'Count',
+      Boolean(args?.is_bulk),
+      String(args?.presets || '1').trim() || '1',
+      String(args?.status || 'Active').trim() || 'Active'
+    ]
+  )
+
+  await deleteCached(redis, `uoms:list:${userId}`).catch(() => { })
+  return { success: true, action: 'created', uom: rows[0] }
+}
+
 const TOOL_HANDLERS = {
+  list_uoms: (_args, userId) => handleListUoms(userId),
+  create_uom: (args, userId, req) => handleCreateUom(args, userId, req),
   add_to_import_stock: (args, userId, req) => handleAddImportStock(args, userId, req?.user),
   update_import_stock: (args, userId, req) => handleUpdateImportStock(args, userId, req?.user),
   delete_import_stock: (args, userId, req) => handleDeleteImportStock(args, userId, req),

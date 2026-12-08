@@ -10,9 +10,10 @@ process.env.MCP_API_KEY = 'test-mcp-secret-key'
 process.env.MCP_WORKSPACE_USER_ID = 'ws-test-123'
 process.env.MCP_USER_EMAIL = 'test@workshop.local'
 
-const [{ createWorkshopMcpServer }, { default: mcpRouter }] = await Promise.all([
+const [{ createWorkshopMcpServer }, { default: mcpRouter }, { formatMcpToolText }] = await Promise.all([
   import('../src/mcp/server.js'),
-  import('../src/routes/mcp.js')
+  import('../src/routes/mcp.js'),
+  import('../src/mcp/formatResult.js')
 ])
 
 function invokeRouter(router, { method = 'POST', url = '/', headers = {}, body = undefined }) {
@@ -156,8 +157,10 @@ test('Workshop MCP server lists all 11 tools, resources, and invokes get_workspa
       'add_to_import_stock',
       'create_person',
       'create_quote',
+      'create_uom',
       'delete_import_stock',
       'get_workspace_info',
+      'list_uoms',
       'query_business_data',
       'read_emails',
       'send_email',
@@ -165,18 +168,74 @@ test('Workshop MCP server lists all 11 tools, resources, and invokes get_workspa
       'update_import_stock'
     ])
 
+    const promptsRes = await client.listPrompts()
+    assert.ok(promptsRes.prompts.some((p) => p.name === 'add-new-stock'))
+    assert.match(client.getInstructions() || '', /Step 1/)
+    assert.match(client.getInstructions() || '', /Step 2/)
+    assert.match(client.getInstructions() || '', /Step 3/)
+
     const resourcesRes = await client.listResources()
     assert.ok(resourcesRes.resources.some((r) => r.uri === 'workshop://workspace/summary'))
 
     const infoCall = await client.callTool({ name: 'get_workspace_info', arguments: {} })
     assert.equal(infoCall.isError, undefined)
-    const parsed = JSON.parse(infoCall.content[0].text)
-    assert.equal(parsed.status, 'ok')
-    assert.equal(parsed.server, 'workshop-mcp')
-    assert.equal(parsed.workspaceId, 'ws-test-123')
-    assert.equal(parsed.userEmail, 'test@workshop.local')
+    const infoText = infoCall.content[0].text
+    assert.equal(
+      infoText,
+      'Workshop MCP connected (v1.0.0) — Workspace: ws-test-123, User: test@workshop.local'
+    )
   } finally {
     await clientTransport.close()
     await serverTransport.close()
   }
+})
+
+test('formatMcpToolText formats business datasets, quotes, and errors as clean readable text', () => {
+  const productsText = formatMcpToolText(
+    'query_business_data',
+    {
+      success: true,
+      count: 1,
+      data: [{ name: 'Rice Bag - Best', sku: '31347668', price: '1500.00', stock: 100, unit: 'kgs', status: 'active' }]
+    },
+    { dataset: 'products', limit: 50 }
+  )
+  assert.match(productsText, /Found 1 products record\(s\):/)
+  assert.match(productsText, /\| Name \| Sku \| Price \| Stock \| Unit \| Status \|/)
+  assert.match(productsText, /\| Rice Bag - Best \| 31347668 \| 1500\.00 \| 100 \| kgs \| active \|/)
+  assert.doesNotMatch(productsText, /"success":/)
+
+  const quoteText = formatMcpToolText('create_quote', {
+    success: true,
+    quote: {
+      quote_number: 'QT-123456',
+      status: 'Draft',
+      customer_name: 'Akash',
+      customer_email: 'akash@example.com',
+      line_items: [{ name: 'Pasalu', quantity: 5, unit: 'Bags', rate: 3000, amount: 15000 }],
+      total_amount: 15000,
+      tax_rate: 0,
+      tax_amount: 0,
+      valid_until: '2027-01-07'
+    }
+  })
+  assert.match(quoteText, /Quote Created: QT-123456 \(Draft\)/)
+  assert.match(quoteText, /Pasalu \(5 Bags x ₹3000 = ₹15000\)/)
+
+  assert.equal(formatMcpToolText('query_business_data', { error: 'Forbidden' }), 'Error: Forbidden')
+
+  const uomListText = formatMcpToolText('list_uoms', {
+    success: true,
+    count: 1,
+    uoms: [{ code: 'bag', name: 'Bags', category: 'Count', is_bulk: true, presets: '25,50', status: 'Active' }]
+  })
+  assert.match(uomListText, /Available UOMs \(1\):/)
+  assert.match(uomListText, /\| bag \| Bags \| Count \| Yes \| 25,50 \| Active \|/)
+
+  const createdUomText = formatMcpToolText('create_uom', {
+    success: true,
+    action: 'created',
+    uom: { code: 'crate', name: 'Crates', category: 'Count', is_bulk: true, presets: '10,20' }
+  })
+  assert.match(createdUomText, /Created UOM: Crates \(crate\)/)
 })

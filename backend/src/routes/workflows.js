@@ -67,6 +67,19 @@ function resolveBranchSteps(nodes, isDeclinedBranch) {
   return []
 }
 
+function extractQuoteCode(text) {
+  const str = String(text || '')
+  const idx = str.toUpperCase().indexOf('QT-')
+  if (idx === -1) return null
+  let end = idx + 3
+  while (end < str.length && /\w/.test(str[end])) {
+    end++
+  }
+  if (end === idx + 3) return null
+  const code = str.slice(idx, end)
+  return { code, digits: code.replaceAll(/\D/g, '') }
+}
+
 async function resolveWorkflowQuote(run, companyName) {
   const wsUserId = run?.user_id
   let quote = null
@@ -87,12 +100,11 @@ async function resolveWorkflowQuote(run, companyName) {
       quote = qRes.rows[0]
     }
     if (!quote && companyName) {
-      const qtRegex = /QT-\w+/i
-      const qNumMatch = String(companyName).match(qtRegex) || String(run.test_company || '').match(qtRegex)
+      const qNumMatch = extractQuoteCode(companyName) || extractQuoteCode(run.test_company)
       if (qNumMatch) {
         const qRes = await query(
           'SELECT * FROM quotes WHERE (quote_number ILIKE $1 OR id::text = $2) AND user_id::text = $3::text LIMIT 1',
-          [`%${qNumMatch[0]}%`, qNumMatch[0].replace(/\D/g, ''), String(wsUserId)]
+          [`%${qNumMatch.code}%`, qNumMatch.digits, String(wsUserId)]
         ).catch(() => ({ rows: [] }))
         quote = qRes.rows[0]
       }
@@ -708,6 +720,44 @@ router.use(requireAuth)
 /**
  * Recover stalled 'Executing' workflow runs by resuming remaining steps instead of falsely marking them Completed.
  */
+async function recoverSingleStalledRun(run) {
+  if (recoveringRunLocks.has(run.id)) return 0
+  recoveringRunLocks.add(run.id)
+
+  try {
+    let nodes = run.nodes
+    if (typeof nodes === 'string') {
+      try { nodes = JSON.parse(nodes) } catch { nodes = null }
+    }
+    const isDeclinedBranch = Boolean(run.test_company && String(run.test_company).toLowerCase().includes('declined'))
+    const branchSteps = resolveBranchSteps(nodes, isDeclinedBranch)
+    const totalSteps = branchSteps.length + 1
+    const completedStep = Number(run.current_step || 0)
+
+    if (completedStep >= totalSteps) {
+      await query(
+        `UPDATE workflow_runs SET status = 'Completed', duration = COALESCE(duration, $2) WHERE id = $1`,
+        [run.id, formatWorkflowDuration(run.created_at)]
+      )
+      return 0
+    }
+
+    const nextStep = Math.max(1, completedStep + 1)
+    console.log(`[WORKFLOW RECOVERY] Resuming stalled run #${run.id} (${run.test_company}) from step ${nextStep}/${totalSteps}...`)
+    await executeWorkflowPipeline({
+      runId: run.id,
+      startStep: nextStep,
+      branch: isDeclinedBranch ? 'declined' : 'accepted'
+    })
+    return 1
+  } catch (runErr) {
+    console.error(`[WORKFLOW RECOVERY] Run #${run.id} retry deferred:`, runErr.message)
+    return 0
+  } finally {
+    recoveringRunLocks.delete(run.id)
+  }
+}
+
 export async function recoverStalledWorkflowRuns() {
   try {
     const { rows } = await query(
@@ -720,43 +770,8 @@ export async function recoverStalledWorkflowRuns() {
     )
     if (!rows.length) return 0
 
-    let recoveredCount = 0
-    for (const run of rows) {
-      if (recoveringRunLocks.has(run.id)) continue
-      recoveringRunLocks.add(run.id)
-
-      try {
-        let nodes = run.nodes
-        if (typeof nodes === 'string') {
-          try { nodes = JSON.parse(nodes) } catch { nodes = null }
-        }
-        const isDeclinedBranch = Boolean(run.test_company && String(run.test_company).toLowerCase().includes('declined'))
-        const branchSteps = resolveBranchSteps(nodes, isDeclinedBranch)
-        const totalSteps = branchSteps.length + 1
-        const completedStep = Number(run.current_step || 0)
-
-        if (completedStep >= totalSteps) {
-          await query(
-            `UPDATE workflow_runs SET status = 'Completed', duration = COALESCE(duration, $2) WHERE id = $1`,
-            [run.id, formatWorkflowDuration(run.created_at)]
-          )
-        } else {
-          const nextStep = Math.max(1, completedStep + 1)
-          console.log(`[WORKFLOW RECOVERY] Resuming stalled run #${run.id} (${run.test_company}) from step ${nextStep}/${totalSteps}...`)
-          await executeWorkflowPipeline({
-            runId: run.id,
-            startStep: nextStep,
-            branch: isDeclinedBranch ? 'declined' : 'accepted'
-          })
-          recoveredCount++
-        }
-      } catch (runErr) {
-        console.error(`[WORKFLOW RECOVERY] Run #${run.id} retry deferred:`, runErr.message)
-      } finally {
-        recoveringRunLocks.delete(run.id)
-      }
-    }
-    return recoveredCount
+    const counts = await Promise.all(rows.map(recoverSingleStalledRun))
+    return counts.reduce((sum, val) => sum + val, 0)
   } catch (err) {
     console.error('[WORKFLOW HEALER ERROR]', err.message)
     return 0

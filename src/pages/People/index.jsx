@@ -62,7 +62,7 @@ export default function People() {
   }
 
   const handleSelectRow = (id) => {
-    setSelectedIds(prev => 
+    setSelectedIds(prev =>
       prev.includes(id) ? prev.filter(item => item !== id) : [...prev, id]
     )
   }
@@ -91,355 +91,355 @@ export default function People() {
     }
     dispatch(setActiveNav('People'))
     const controller = new AbortController()
-    fetchPeople(page, debouncedSearch, controller.signal)
+    void fetchPeople(page, debouncedSearch, controller.signal)
     return () => controller.abort()
   }, [dispatch, page, debouncedSearch, sort, filterPersona, filterStatus, location.key, canRead])
 
-  const fetchPeople = async (currentPage = page, searchQuery = debouncedSearch, signal) => {
-    const requestId = fetchRequestRef.current + 1
-    fetchRequestRef.current = requestId
-    setLoading(true)
-    try {
-      const res = await api.get(
-        `/people?page=${currentPage}&limit=${limit}&search=${encodeURIComponent(searchQuery)}&sort=${sort}&persona=${filterPersona}&status=${filterStatus}`,
-        signal ? { signal } : {}
-      )
-      if (requestId !== fetchRequestRef.current) return
-      setPeople(res.data?.data || [])
-      setTotal(res.data?.total || 0)
-    } catch (err) {
-      if (isRequestCanceled(err) || requestId !== fetchRequestRef.current) return
-      dispatch(addToast({ message: 'Failed to load people', type: 'error' }))
-    } finally {
-      if (requestId === fetchRequestRef.current) setLoading(false)
+    const fetchPeople = async (currentPage = page, searchQuery = debouncedSearch, signal = null) => {
+      const requestId = fetchRequestRef.current + 1
+      fetchRequestRef.current = requestId
+      setLoading(true)
+      try {
+        const res = await api.get(
+          `/people?page=${currentPage}&limit=${limit}&search=${encodeURIComponent(searchQuery)}&sort=${sort}&persona=${filterPersona}&status=${filterStatus}`,
+          signal ? { signal } : {}
+        )
+        if (requestId !== fetchRequestRef.current) return
+        setPeople(res.data?.data || [])
+        setTotal(res.data?.total || 0)
+      } catch (err) {
+        if (isRequestCanceled(err) || requestId !== fetchRequestRef.current) return
+        dispatch(addToast({ message: 'Failed to load people', type: 'error' }))
+      } finally {
+        if (requestId === fetchRequestRef.current) setLoading(false)
+      }
     }
-  }
 
-  const handleConfirmDelete = async () => {
-    const { id } = confirmDelete
-    setConfirmDelete({ isOpen: false, id: null, name: '' })
-    try {
-      await api.delete(`/people/${id}`)
-      setPeople(prev => prev.filter(p => p.id !== id))
-      dispatch(addToast({ message: 'Person deleted', type: 'success' }))
-    } catch {
-      dispatch(addToast({ message: 'Failed to delete', type: 'error' }))
+    const handleConfirmDelete = async () => {
+      const { id } = confirmDelete
+      setConfirmDelete({ isOpen: false, id: null, name: '' })
+      try {
+        await api.delete(`/people/${id}`)
+        setPeople(prev => prev.filter(p => p.id !== id))
+        dispatch(addToast({ message: 'Person deleted', type: 'success' }))
+      } catch {
+        dispatch(addToast({ message: 'Failed to delete', type: 'error' }))
+      }
     }
-  }
 
-  return (
-    <div className="ws-dash-layout">
-      <Sidebar />
-      <div className={`ws-dash-content ${sidebarOpen ? 'sidebar-open' : 'sidebar-closed'}`}>
-        <Topbar />
-        <main className="ws-dash-body">
-          <div className="attio-products-container">
-            {/* Top Toolbar */}
-            <div className="ws-unified-page-header">
-              <div className="ws-unified-header-left">
-                <span className="ws-unified-header-title">People</span>
-                <span className="ws-unified-header-badge">{total} {total === 1 ? 'person' : 'people'}</span>
-              </div>
-              <div className="ws-unified-header-actions">
-                {/* Search box */}
-                <div className="attio-search-box">
-                  <Search size={14} className="attio-search-icon" />
-                  <input
-                    type="text"
-                    className="attio-input-search"
-                    placeholder="Search people..."
-                    value={search}
-                    onChange={(e) => { setSearch(e.target.value); setPage(1); }}
-                  />
+    return (
+      <div className="ws-dash-layout">
+        <Sidebar />
+        <div className={`ws-dash-content ${sidebarOpen ? 'sidebar-open' : 'sidebar-closed'}`}>
+          <Topbar />
+          <main className="ws-dash-body">
+            <div className="attio-products-container">
+              {/* Top Toolbar */}
+              <div className="ws-unified-page-header">
+                <div className="ws-unified-header-left">
+                  <span className="ws-unified-header-title">People</span>
+                  <span className="ws-unified-header-badge">{total} {total === 1 ? 'person' : 'people'}</span>
                 </div>
+                <div className="ws-unified-header-actions">
+                  {/* Search box */}
+                  <div className="attio-search-box">
+                    <Search size={14} className="attio-search-icon" />
+                    <input
+                      type="text"
+                      className="attio-input-search"
+                      placeholder="Search people..."
+                      value={search}
+                      onChange={(e) => { setSearch(e.target.value); setPage(1); }}
+                    />
+                  </div>
 
-                {/* Sort button */}
-                <button 
-                  className="attio-btn"
-                  onClick={() => {
-                    setSort(prev => prev === 'name_asc' ? 'name_desc' : prev === 'name_desc' ? '' : 'name_asc');
-                    setPage(1);
-                  }}
-                  style={{
-                    background: sort ? '#f1f5f9' : '#ffffff',
-                    borderColor: sort ? '#0f172a' : '#cbd5e1',
-                    fontWeight: sort ? 600 : 500
-                  }}
-                >
-                  <ArrowUpDown size={13} /> 
-                  Sort {sort === 'name_asc' ? 'A-Z' : sort === 'name_desc' ? 'Z-A' : ''}
-                </button>
-
-                {/* Filter button */}
-                <button 
-                  className="attio-btn"
-                  onClick={() => setShowFilterBar(prev => !prev)}
-                  style={{
-                    background: showFilterBar || filterPersona !== 'all' || filterStatus !== 'all' ? '#f1f5f9' : '#ffffff',
-                    borderColor: showFilterBar || filterPersona !== 'all' || filterStatus !== 'all' ? '#0f172a' : '#cbd5e1',
-                    fontWeight: showFilterBar || filterPersona !== 'all' || filterStatus !== 'all' ? 600 : 500
-                  }}
-                >
-                  <Filter size={13} /> Filter
-                </button>
-
-                {canCreate && (
-                  <button className="attio-btn attio-btn-primary" onClick={() => navigate('/people/add')}>
-                    <Plus size={13} style={{ marginRight: '4px' }} /> New Person
+                  {/* Sort button */}
+                  <button
+                    className="attio-btn"
+                    onClick={() => {
+                      setSort(prev => prev === 'name_asc' ? 'name_desc' : prev === 'name_desc' ? '' : 'name_asc');
+                      setPage(1);
+                    }}
+                    style={{
+                      background: sort ? '#f1f5f9' : '#ffffff',
+                      borderColor: sort ? '#0f172a' : '#cbd5e1',
+                      fontWeight: sort ? 600 : 500
+                    }}
+                  >
+                    <ArrowUpDown size={13} />
+                    Sort {sort === 'name_asc' ? 'A-Z' : sort === 'name_desc' ? 'Z-A' : ''}
                   </button>
-                )}
-              </div>
-            </div>
 
-            {/* Expandable Filter Box */}
-            {showFilterBar && (
-              <div className="attio-filter-box">
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.8125rem', color: '#475467' }}>
-                  <span>Persona:</span>
-                  <select
-                    className="attio-select"
-                    value={filterPersona}
-                    onChange={(e) => { setFilterPersona(e.target.value); setPage(1); }}
+                  {/* Filter button */}
+                  <button
+                    className="attio-btn"
+                    onClick={() => setShowFilterBar(prev => !prev)}
+                    style={{
+                      background: showFilterBar || filterPersona !== 'all' || filterStatus !== 'all' ? '#f1f5f9' : '#ffffff',
+                      borderColor: showFilterBar || filterPersona !== 'all' || filterStatus !== 'all' ? '#0f172a' : '#cbd5e1',
+                      fontWeight: showFilterBar || filterPersona !== 'all' || filterStatus !== 'all' ? 600 : 500
+                    }}
                   >
-                    <option value="all">All Persona</option>
-                    <option value="Vendor">Vendor</option>
-                    <option value="Customer">Customer</option>
-                    <option value="Supplier">Supplier</option>
-                    <option value="Partner">Partner</option>
-                  </select>
-                </div>
-
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.8125rem', color: '#475467' }}>
-                  <span>Status:</span>
-                  <select
-                    className="attio-select"
-                    value={filterStatus}
-                    onChange={(e) => { setFilterStatus(e.target.value); setPage(1); }}
-                  >
-                    <option value="all">All Statuses</option>
-                    <option value="active">Active</option>
-                    <option value="inactive">Inactive</option>
-                  </select>
-                </div>
-
-                {(filterPersona !== 'all' || filterStatus !== 'all') && (
-                  <button 
-                    onClick={() => { setFilterPersona('all'); setFilterStatus('all'); setPage(1); }}
-                    style={{ marginLeft: 'auto', background: 'none', border: 'none', color: '#2563eb', fontSize: '0.8125rem', cursor: 'pointer', fontWeight: 500 }}
-                  >
-                    Reset Filters
+                    <Filter size={13} /> Filter
                   </button>
-                )}
-              </div>
-            )}
 
-            {/* Table Card Shell */}
-            <div className="attio-table-card">
-              <div className="attio-table-wrap">
-              {loading && (
-                <PageLoader label="Loading contacts..." />
-              )}
-              {!loading && people.length === 0 && (
-                <div style={{ padding: '48px 20px', textAlign: 'center' }}>
-                  <p style={{ fontSize: '0.88rem', fontWeight: 600, color: 'var(--color-gray-700)', marginBottom: 4 }}>No people yet</p>
-                  <p style={{ fontSize: '0.8rem', color: 'var(--color-gray-400)', marginBottom: 0 }}>Add your first person to get started</p>
+                  {canCreate && (
+                    <button className="attio-btn attio-btn-primary" onClick={() => navigate('/people/add')}>
+                      <Plus size={13} style={{ marginRight: '4px' }} /> New Person
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {/* Expandable Filter Box */}
+              {showFilterBar && (
+                <div className="attio-filter-box">
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.8125rem', color: '#475467' }}>
+                    <span>Persona:</span>
+                    <select
+                      className="attio-select"
+                      value={filterPersona}
+                      onChange={(e) => { setFilterPersona(e.target.value); setPage(1); }}
+                    >
+                      <option value="all">All Persona</option>
+                      <option value="Vendor">Vendor</option>
+                      <option value="Customer">Customer</option>
+                      <option value="Supplier">Supplier</option>
+                      <option value="Partner">Partner</option>
+                    </select>
+                  </div>
+
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.8125rem', color: '#475467' }}>
+                    <span>Status:</span>
+                    <select
+                      className="attio-select"
+                      value={filterStatus}
+                      onChange={(e) => { setFilterStatus(e.target.value); setPage(1); }}
+                    >
+                      <option value="all">All Statuses</option>
+                      <option value="active">Active</option>
+                      <option value="inactive">Inactive</option>
+                    </select>
+                  </div>
+
+                  {(filterPersona !== 'all' || filterStatus !== 'all') && (
+                    <button
+                      onClick={() => { setFilterPersona('all'); setFilterStatus('all'); setPage(1); }}
+                      style={{ marginLeft: 'auto', background: 'none', border: 'none', color: '#2563eb', fontSize: '0.8125rem', cursor: 'pointer', fontWeight: 500 }}
+                    >
+                      Reset Filters
+                    </button>
+                  )}
                 </div>
               )}
-              {!loading && people.length > 0 && (
-                <table className="attio-table ws-people-table">
-                  <thead>
-                    <tr>
-                      <th style={{ width: 28, textAlign: 'left', paddingLeft: 4 }}>
-                        <input 
-                          type="checkbox" 
-                          className="attio-chk" 
-                          checked={isAllSelected}
-                          onChange={handleSelectAll}
-                        />
-                      </th>
-                      {orderedPeopleCols.map(col => (
-                        <th key={col.key} {...getHeaderDragProps(col)}>{col.label}</th>
-                      ))}
-                      {(canEdit || canDelete) && (
-                        <th style={{ width: 80, textAlign: 'right' }}>ACTIONS</th>
-                      )}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {people.map(row => {
-                      const statusStyle  = getPillStyle(row.status)
-                      const personaStyle = getPillStyle(row.persona)
-                      const isRowSelected = selectedIds.includes(row.id)
 
-                      const renderPeopleCell = (colKey) => {
-                        switch (colKey) {
-                          case 'name':
-                            return (
-                              <td key={colKey}>
-                                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                                  <div className="attio-avatar" style={{ background: getAvatarColor(row.name) }}>
-                                    {getSingleLetter(row.name)}
-                                  </div>
-                                  {canEdit ? (
-                                    <button
-                                      type="button"
-                                      className="ws-table-primary-text"
-                                      style={{ background: 'none', border: 'none', padding: 0, textAlign: 'left', fontWeight: 535, fontSize: '0.89rem', color: '#1e293b', cursor: 'pointer' }}
-                                      onClick={() => navigate(`/people/edit/${row.id}`)}
-                                    >
-                                      {row.name}
-                                    </button>
-                                  ) : (
-                                    <span
-                                      className="ws-table-primary-text"
-                                      style={{ fontWeight: 535, fontSize: '0.89rem', color: '#1e293b' }}
-                                    >
-                                      {row.name}
-                                    </span>
-                                  )}
-                                </div>
-                              </td>
-                            )
-                          case 'email':
-                            return (
-                              <td key={colKey}>
-                                <span style={{ fontSize: '0.82rem', color: 'var(--color-gray-600)' }}>{row.email || '—'}</span>
-                              </td>
-                            )
-                          case 'phone':
-                            return (
-                              <td key={colKey}>
-                                <span style={{ fontSize: '0.82rem', color: 'var(--color-gray-600)' }}>{row.phone || '—'}</span>
-                              </td>
-                            )
-                          case 'persona':
-                            return (
-                              <td key={colKey}>
-                                <span
-                                  className="ws-pill-topic"
-                                  style={{
-                                    background: personaStyle.bg,
-                                    color: personaStyle.text,
-                                    borderColor: personaStyle.border,
-                                    padding: '3px 10px',
-                                    height: 24,
-                                    fontWeight: 600,
-                                    borderRadius: 6
-                                  }}
-                                >
-                                  {row.persona || 'Lead'}
-                                </span>
-                              </td>
-                            )
-                          case 'status':
-                            return (
-                              <td key={colKey}>
-                                <span
-                                  className="ws-pill-topic"
-                                  style={{
-                                    background: statusStyle.bg,
-                                    color: statusStyle.text,
-                                    borderColor: statusStyle.border,
-                                    padding: '3px 10px',
-                                    height: 24,
-                                    minWidth: 56,
-                                    borderRadius: 6
-                                  }}
-                                >
-                                  {row.status}
-                                </span>
-                              </td>
-                            )
-                          case 'created_by':
-                            return (
-                              <td key={colKey}>
-                                <div style={{ display: 'flex', alignItems: 'center', gap: 6, whiteSpace: 'nowrap' }}>
-                                  <span style={{ fontWeight: 600, fontSize: '0.80rem', color: '#1e293b' }}>
-                                    {row.created_by_name || 'Admin'}
-                                  </span>
-                                  {(row.created_by_name || 'Admin').toLowerCase().trim() !== (row.created_by_role || 'Admin').toLowerCase().trim() && (
-                                    <span style={{
-                                      fontSize: '0.70rem',
-                                      fontWeight: 500,
-                                      color: (row.created_by_role || 'Admin').toLowerCase() === 'member' ? '#2563eb' : '#64748b'
-                                    }}>
-                                      ({(row.created_by_role || '').toLowerCase() === 'member' ? 'Member' : 'Admin'})
-                                    </span>
-                                  )}
-                                </div>
-                              </td>
-                            )
-                          default:
-                            return null
-                        }
-                      }
-
-                      return (
-                        <tr key={row.id} style={{ background: isRowSelected ? '#f0f5ff' : undefined }}>
-                          <td style={{ textAlign: 'left', paddingLeft: 4 }}>
+              {/* Table Card Shell */}
+              <div className="attio-table-card">
+                <div className="attio-table-wrap">
+                  {loading && (
+                    <PageLoader label="Loading contacts..." />
+                  )}
+                  {!loading && people.length === 0 && (
+                    <div style={{ padding: '48px 20px', textAlign: 'center' }}>
+                      <p style={{ fontSize: '0.88rem', fontWeight: 600, color: 'var(--color-gray-700)', marginBottom: 4 }}>No people yet</p>
+                      <p style={{ fontSize: '0.8rem', color: 'var(--color-gray-400)', marginBottom: 0 }}>Add your first person to get started</p>
+                    </div>
+                  )}
+                  {!loading && people.length > 0 && (
+                    <table className="attio-table ws-people-table">
+                      <thead>
+                        <tr>
+                          <th style={{ width: 28, textAlign: 'left', paddingLeft: 4 }}>
                             <input
                               type="checkbox"
                               className="attio-chk"
-                              checked={isRowSelected}
-                              onChange={() => handleSelectRow(row.id)}
+                              checked={isAllSelected}
+                              onChange={handleSelectAll}
                             />
-                          </td>
-                          {orderedPeopleCols.map(col => renderPeopleCell(col.key))}
+                          </th>
+                          {orderedPeopleCols.map(col => (
+                            <th key={col.key} {...getHeaderDragProps(col)}>{col.label}</th>
+                          ))}
                           {(canEdit || canDelete) && (
-                            <td>
-                              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-                                {canEdit && (
-                                  <button
-                                    className="ws-chat-history-delete-btn"
-                                    style={{ padding: 6 }}
-                                    onClick={() => navigate(`/people/edit/${row.id}`)}
-                                    title="Edit Person"
-                                  >
-                                    <Edit2 size={13} />
-                                  </button>
-                                )}
-                                {canDelete && (
-                                  <button
-                                    className="ws-chat-history-delete-btn"
-                                    style={{ padding: 6 }}
-                                    onClick={() => setConfirmDelete({ isOpen: true, id: row.id, name: row.name })}
-                                    title="Delete"
-                                  >
-                                    <Trash2 size={13} />
-                                  </button>
-                                )}
-                              </div>
-                            </td>
+                            <th style={{ width: 80, textAlign: 'right' }}>ACTIONS</th>
                           )}
                         </tr>
-                      )
-                    })}
-                  </tbody>
-                </table>
-              )}
+                      </thead>
+                      <tbody>
+                        {people.map(row => {
+                          const statusStyle = getPillStyle(row.status)
+                          const personaStyle = getPillStyle(row.persona)
+                          const isRowSelected = selectedIds.includes(row.id)
+
+                          const renderPeopleCell = (colKey) => {
+                            switch (colKey) {
+                              case 'name':
+                                return (
+                                  <td key={colKey}>
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                                      <div className="attio-avatar" style={{ background: getAvatarColor(row.name) }}>
+                                        {getSingleLetter(row.name)}
+                                      </div>
+                                      {canEdit ? (
+                                        <button
+                                          type="button"
+                                          className="ws-table-primary-text"
+                                          style={{ background: 'none', border: 'none', padding: 0, textAlign: 'left', fontWeight: 535, fontSize: '0.89rem', color: '#1e293b', cursor: 'pointer' }}
+                                          onClick={() => navigate(`/people/edit/${row.id}`)}
+                                        >
+                                          {row.name}
+                                        </button>
+                                      ) : (
+                                        <span
+                                          className="ws-table-primary-text"
+                                          style={{ fontWeight: 535, fontSize: '0.89rem', color: '#1e293b' }}
+                                        >
+                                          {row.name}
+                                        </span>
+                                      )}
+                                    </div>
+                                  </td>
+                                )
+                              case 'email':
+                                return (
+                                  <td key={colKey}>
+                                    <span style={{ fontSize: '0.82rem', color: 'var(--color-gray-600)' }}>{row.email || '—'}</span>
+                                  </td>
+                                )
+                              case 'phone':
+                                return (
+                                  <td key={colKey}>
+                                    <span style={{ fontSize: '0.82rem', color: 'var(--color-gray-600)' }}>{row.phone || '—'}</span>
+                                  </td>
+                                )
+                              case 'persona':
+                                return (
+                                  <td key={colKey}>
+                                    <span
+                                      className="ws-pill-topic"
+                                      style={{
+                                        background: personaStyle.bg,
+                                        color: personaStyle.text,
+                                        borderColor: personaStyle.border,
+                                        padding: '3px 10px',
+                                        height: 24,
+                                        fontWeight: 600,
+                                        borderRadius: 6
+                                      }}
+                                    >
+                                      {row.persona || 'Lead'}
+                                    </span>
+                                  </td>
+                                )
+                              case 'status':
+                                return (
+                                  <td key={colKey}>
+                                    <span
+                                      className="ws-pill-topic"
+                                      style={{
+                                        background: statusStyle.bg,
+                                        color: statusStyle.text,
+                                        borderColor: statusStyle.border,
+                                        padding: '3px 10px',
+                                        height: 24,
+                                        minWidth: 56,
+                                        borderRadius: 6
+                                      }}
+                                    >
+                                      {row.status}
+                                    </span>
+                                  </td>
+                                )
+                              case 'created_by':
+                                return (
+                                  <td key={colKey}>
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, whiteSpace: 'nowrap' }}>
+                                      <span style={{ fontWeight: 600, fontSize: '0.80rem', color: '#1e293b' }}>
+                                        {row.created_by_name || 'Admin'}
+                                      </span>
+                                      {(row.created_by_name || 'Admin').toLowerCase().trim() !== (row.created_by_role || 'Admin').toLowerCase().trim() && (
+                                        <span style={{
+                                          fontSize: '0.70rem',
+                                          fontWeight: 500,
+                                          color: (row.created_by_role || 'Admin').toLowerCase() === 'member' ? '#2563eb' : '#64748b'
+                                        }}>
+                                          ({(row.created_by_role || '').toLowerCase() === 'member' ? 'Member' : 'Admin'})
+                                        </span>
+                                      )}
+                                    </div>
+                                  </td>
+                                )
+                              default:
+                                return null
+                            }
+                          }
+
+                          return (
+                            <tr key={row.id} style={{ background: isRowSelected ? '#f0f5ff' : undefined }}>
+                              <td style={{ textAlign: 'left', paddingLeft: 4 }}>
+                                <input
+                                  type="checkbox"
+                                  className="attio-chk"
+                                  checked={isRowSelected}
+                                  onChange={() => handleSelectRow(row.id)}
+                                />
+                              </td>
+                              {orderedPeopleCols.map(col => renderPeopleCell(col.key))}
+                              {(canEdit || canDelete) && (
+                                <td>
+                                  <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+                                    {canEdit && (
+                                      <button
+                                        className="ws-chat-history-delete-btn"
+                                        style={{ padding: 6 }}
+                                        onClick={() => navigate(`/people/edit/${row.id}`)}
+                                        title="Edit Person"
+                                      >
+                                        <Edit2 size={13} />
+                                      </button>
+                                    )}
+                                    {canDelete && (
+                                      <button
+                                        className="ws-chat-history-delete-btn"
+                                        style={{ padding: 6 }}
+                                        onClick={() => setConfirmDelete({ isOpen: true, id: row.id, name: row.name })}
+                                        title="Delete"
+                                      >
+                                        <Trash2 size={13} />
+                                      </button>
+                                    )}
+                                  </div>
+                                </td>
+                              )}
+                            </tr>
+                          )
+                        })}
+                      </tbody>
+                    </table>
+                  )}
+                </div>
+
+                {/* Pagination component */}
+                <TablePagination
+                  page={page}
+                  setPage={setPage}
+                  total={total}
+                  limit={limit}
+                  getPageNumbers={getPageNumbers}
+                  totalPages={totalPages}
+                />
+              </div>
             </div>
-
-            {/* Pagination component */}
-            <TablePagination
-              page={page}
-              setPage={setPage}
-              total={total}
-              limit={limit}
-              getPageNumbers={getPageNumbers}
-              totalPages={totalPages}
-            />
-          </div>
+          </main>
         </div>
-      </main>
-      </div>
 
-      <ConfirmModal
-        isOpen={confirmDelete.isOpen}
-        title="Delete Person"
-        message={`Are you sure you want to delete "${confirmDelete.name}"?`}
-        onConfirm={handleConfirmDelete}
-        onCancel={() => setConfirmDelete({ isOpen: false, id: null, name: '' })}
-      />
-    </div>
-  )
-}
+        <ConfirmModal
+          isOpen={confirmDelete.isOpen}
+          title="Delete Person"
+          message={`Are you sure you want to delete "${confirmDelete.name}"?`}
+          onConfirm={handleConfirmDelete}
+          onCancel={() => setConfirmDelete({ isOpen: false, id: null, name: '' })}
+        />
+      </div>
+    )
+  }

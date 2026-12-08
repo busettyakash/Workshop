@@ -1,10 +1,12 @@
 import { Router } from 'express'
 import { query } from '../lib/db.js'
 import { requireAuth, requirePermission } from '../middleware/auth.js'
+import { apiLimiter } from '../middleware/rateLimit.js'
 import redis from '../lib/redis.js'
 import { getCached, setCached } from '../lib/fastCache.js'
 
 const router = Router()
+router.use(apiLimiter)
 router.use(requireAuth)
 router.get('/sales', async (req, res) => {
   const userId = req.workspaceId

@@ -1550,580 +1550,580 @@ export default function Quotes() {
     return pages
   }
 
-  const fetchQuotes = async (currentPage = page, isBackground = false, searchQuery = debouncedSearch, signal) => {
-    const requestId = fetchRequestRef.current + 1
-    fetchRequestRef.current = requestId
-    if (!isBackground) setLoading(true)
-    try {
-      const cacheBuster = isBackground ? `&_t=${Date.now()}` : ''
-      const res = await api.get(
-        `/quotes?page=${currentPage}&limit=${limit}&search=${encodeURIComponent(searchQuery)}&status=${filterStatus}${cacheBuster}`,
-        signal ? { signal } : {}
-      )
-      if (requestId !== fetchRequestRef.current) return
-      setQuotes(res.data?.data || [])
-      setTotal(res.data?.total || 0)
-    } catch (err) {
-      if (isRequestCanceled(err) || requestId !== fetchRequestRef.current) return
-      console.error(err)
-      if (!isBackground) {
-        dispatch(addToast({ message: 'Failed to load quotes', type: 'error' }))
-      }
-    } finally {
-      if (requestId === fetchRequestRef.current && !isBackground) setLoading(false)
-    }
-  }
-
-  useEffect(() => {
-    if (!canRead) {
-      navigate(getFirstAccessibleRoute(), { replace: true })
-      return undefined
-    }
-    dispatch(setActiveNav('Quotes'))
-    dispatch(setSidebarOpen(true))
-    const controller = new AbortController()
-    void fetchQuotes(page, false, debouncedSearch, controller.signal)
-
-    // Poll for quote acceptance/rejection from customer emails (only when tab is visible)
-    const pollTimer = setInterval(() => {
-      if (!document.hidden) {
-        void fetchQuotes(page, true, debouncedSearch)
-      }
-    }, 5000)
-
-    const handleVisibilityChange = () => {
-      if (document.visibilityState === 'visible') {
-        void fetchQuotes(page, true, debouncedSearch)
+    const fetchQuotes = async (currentPage = page, isBackground = false, searchQuery = debouncedSearch, signal = null) => {
+      const requestId = fetchRequestRef.current + 1
+      fetchRequestRef.current = requestId
+      if (!isBackground) setLoading(true)
+      try {
+        const cacheBuster = isBackground ? `&_t=${Date.now()}` : ''
+        const res = await api.get(
+          `/quotes?page=${currentPage}&limit=${limit}&search=${encodeURIComponent(searchQuery)}&status=${filterStatus}${cacheBuster}`,
+          signal ? { signal } : {}
+        )
+        if (requestId !== fetchRequestRef.current) return
+        setQuotes(res.data?.data || [])
+        setTotal(res.data?.total || 0)
+      } catch (err) {
+        if (isRequestCanceled(err) || requestId !== fetchRequestRef.current) return
+        console.error(err)
+        if (!isBackground) {
+          dispatch(addToast({ message: 'Failed to load quotes', type: 'error' }))
+        }
+      } finally {
+        if (requestId === fetchRequestRef.current && !isBackground) setLoading(false)
       }
     }
-    const handleFocus = () => {
-      if (!document.hidden) void fetchQuotes(page, true, debouncedSearch)
-    }
-    window.addEventListener('focus', handleFocus)
-    document.addEventListener('visibilitychange', handleVisibilityChange)
 
-    return () => {
-      controller.abort()
-      clearInterval(pollTimer)
-      window.removeEventListener('focus', handleFocus)
-      document.removeEventListener('visibilitychange', handleVisibilityChange)
-    }
-  }, [dispatch, page, debouncedSearch, filterStatus, canRead])
+    useEffect(() => {
+      if (!canRead) {
+        navigate(getFirstAccessibleRoute(), { replace: true })
+        return undefined
+      }
+      dispatch(setActiveNav('Quotes'))
+      dispatch(setSidebarOpen(true))
+      const controller = new AbortController()
+      void fetchQuotes(page, false, debouncedSearch, controller.signal)
 
-  const handleUpdateStatus = async (quoteId, newStatus) => {
-    const prevQuotes = quotes
-    const prevViewingQuote = viewingQuote
-    // Optimistic UI state update
-    setQuotes(prev => prev.map(q => q.id === quoteId ? { ...q, status: newStatus } : q))
-    if (viewingQuote && viewingQuote.id === quoteId) {
-      setViewingQuote(prev => prev ? { ...prev, status: newStatus } : null)
+      // Poll for quote acceptance/rejection from customer emails (only when tab is visible)
+      const pollTimer = setInterval(() => {
+        if (!document.hidden) {
+          void fetchQuotes(page, true, debouncedSearch)
+        }
+      }, 5000)
+
+      const handleVisibilityChange = () => {
+        if (document.visibilityState === 'visible') {
+          void fetchQuotes(page, true, debouncedSearch)
+        }
+      }
+      const handleFocus = () => {
+        if (!document.hidden) void fetchQuotes(page, true, debouncedSearch)
+      }
+      window.addEventListener('focus', handleFocus)
+      document.addEventListener('visibilitychange', handleVisibilityChange)
+
+      return () => {
+        controller.abort()
+        clearInterval(pollTimer)
+        window.removeEventListener('focus', handleFocus)
+        document.removeEventListener('visibilitychange', handleVisibilityChange)
+      }
+    }, [dispatch, page, debouncedSearch, filterStatus, canRead])
+
+    const handleUpdateStatus = async (quoteId, newStatus) => {
+      const prevQuotes = quotes
+      const prevViewingQuote = viewingQuote
+      // Optimistic UI state update
+      setQuotes(prev => prev.map(q => q.id === quoteId ? { ...q, status: newStatus } : q))
+      if (viewingQuote && viewingQuote.id === quoteId) {
+        setViewingQuote(prev => prev ? { ...prev, status: newStatus } : null)
+      }
+      try {
+        await api.patch(`/quotes/${quoteId}/status`, { status: newStatus })
+        dispatch(addToast({ message: `Quote #${quoteId} marked as ${newStatus}`, type: 'success' }))
+        void fetchQuotes(page, true)
+      } catch (err) {
+        console.error(err)
+        setQuotes(prevQuotes)
+        setViewingQuote(prevViewingQuote)
+        dispatch(addToast({ message: 'Failed to update quote status', type: 'error' }))
+        void fetchQuotes(page)
+      }
     }
-    try {
-      await api.patch(`/quotes/${quoteId}/status`, { status: newStatus })
-      dispatch(addToast({ message: `Quote #${quoteId} marked as ${newStatus}`, type: 'success' }))
-      void fetchQuotes(page, true)
-    } catch (err) {
-      console.error(err)
-      setQuotes(prevQuotes)
-      setViewingQuote(prevViewingQuote)
-      dispatch(addToast({ message: 'Failed to update quote status', type: 'error' }))
+
+    const handleSaveQuote = (_savedQuote) => {
+      setIsFormOpen(false)
+      setEditingQuote(null)
       void fetchQuotes(page)
     }
-  }
 
-  const handleSaveQuote = (_savedQuote) => {
-    setIsFormOpen(false)
-    setEditingQuote(null)
-    void fetchQuotes(page)
-  }
-
-  const handleDelete = async () => {
-    const { id, number } = confirmDelete
-    setConfirmDelete({ isOpen: false, id: null, number: '' })
-    try {
-      await api.delete(`/quotes/${id}`)
-      dispatch(addToast({ message: `Quote ${number} deleted`, type: 'success' }))
-      void fetchQuotes(page)
-    } catch (err) {
-      console.error(err)
-      dispatch(addToast({ message: 'Failed to delete quote', type: 'error' }))
+    const handleDelete = async () => {
+      const { id, number } = confirmDelete
+      setConfirmDelete({ isOpen: false, id: null, number: '' })
+      try {
+        await api.delete(`/quotes/${id}`)
+        dispatch(addToast({ message: `Quote ${number} deleted`, type: 'success' }))
+        void fetchQuotes(page)
+      } catch (err) {
+        console.error(err)
+        dispatch(addToast({ message: 'Failed to delete quote', type: 'error' }))
+      }
     }
-  }
 
-  const getStatusBadge = (status = 'Draft') => {
-    const st = status.toLowerCase()
-    if (st === 'accepted') {
-      return { bg: '#dcfce7', text: '#15803d', border: '#bbf7d0', label: 'Accepted' }
+    const getStatusBadge = (status = 'Draft') => {
+      const st = status.toLowerCase()
+      if (st === 'accepted') {
+        return { bg: '#dcfce7', text: '#15803d', border: '#bbf7d0', label: 'Accepted' }
+      }
+      if (st === 'sent') {
+        return { bg: '#dbeafe', text: '#1e40af', border: '#bfdbfe', label: 'Sent' }
+      }
+      if (st === 'declined') {
+        return { bg: '#fee2e2', text: '#b91c1c', border: '#fecaca', label: 'Declined' }
+      }
+      return { bg: '#f1f5f9', text: '#475467', border: '#cbd5e1', label: 'Draft' }
     }
-    if (st === 'sent') {
-      return { bg: '#dbeafe', text: '#1e40af', border: '#bfdbfe', label: 'Sent' }
-    }
-    if (st === 'declined') {
-      return { bg: '#fee2e2', text: '#b91c1c', border: '#fecaca', label: 'Declined' }
-    }
-    return { bg: '#f1f5f9', text: '#475467', border: '#cbd5e1', label: 'Draft' }
-  }
 
-  const allSelectedOnPage = quotes.length > 0 && quotes.every(q => selectedQuotes.some(sq => sq.id === q.id))
+    const allSelectedOnPage = quotes.length > 0 && quotes.every(q => selectedQuotes.some(sq => sq.id === q.id))
 
-  const handleToggleSelectAll = () => {
-    if (allSelectedOnPage) {
-      const pageIds = new Set(quotes.map(q => q.id))
-      setSelectedQuotes(prev => prev.filter(q => !pageIds.has(q.id)))
-    } else {
+    const handleToggleSelectAll = () => {
+      if (allSelectedOnPage) {
+        const pageIds = new Set(quotes.map(q => q.id))
+        setSelectedQuotes(prev => prev.filter(q => !pageIds.has(q.id)))
+      } else {
+        setSelectedQuotes(prev => {
+          const map = new Map(prev.map(q => [q.id, q]))
+          quotes.forEach(q => map.set(q.id, q))
+          return Array.from(map.values())
+        })
+      }
+    }
+
+    const handleToggleSelectRow = (quote) => {
       setSelectedQuotes(prev => {
-        const map = new Map(prev.map(q => [q.id, q]))
-        quotes.forEach(q => map.set(q.id, q))
-        return Array.from(map.values())
+        const exists = prev.some(q => q.id === quote.id)
+        if (exists) return prev.filter(q => q.id !== quote.id)
+        return [...prev, quote]
       })
     }
-  }
 
-  const handleToggleSelectRow = (quote) => {
-    setSelectedQuotes(prev => {
-      const exists = prev.some(q => q.id === quote.id)
-      if (exists) return prev.filter(q => q.id !== quote.id)
-      return [...prev, quote]
-    })
-  }
+    const handleRemoveFromCompare = (quoteId) => {
+      setSelectedQuotes(prev => prev.filter(q => q.id !== quoteId))
+    }
 
-  const handleRemoveFromCompare = (quoteId) => {
-    setSelectedQuotes(prev => prev.filter(q => q.id !== quoteId))
-  }
+    const handleClearSelection = () => {
+      setSelectedQuotes([])
+    }
 
-  const handleClearSelection = () => {
-    setSelectedQuotes([])
-  }
-
-  return (
-    <div className="ws-dash-layout">
-      <Sidebar />
-      <div className={`ws-dash-content ${sidebarOpen ? 'sidebar-open' : 'sidebar-closed'}`}>
-        <Topbar />
-        <main className="ws-dash-body">
-          <div className="attio-products-container">
-            {isFormOpen || editingQuote ? (
-              <FullPageQuoteStepper
-                quote={editingQuote}
-                onBack={() => { setIsFormOpen(false); setEditingQuote(null); }}
-                onSaved={handleSaveQuote}
-              />
-            ) : (
-              <>
-                {/* Top Toolbar */}
-                <div className="ws-unified-page-header">
-                  <div className="ws-unified-header-left">
-                    <span className="ws-unified-header-title">Quotes</span>
-                    <span className="ws-unified-header-badge">{total} quotes</span>
-                  </div>
-                  <div className="ws-unified-header-actions">
-                    {/* Search box */}
-                    <div className="attio-search-box">
-                      <Search size={14} className="attio-search-icon" />
-                      <input
-                        type="text"
-                        className="attio-input-search"
-                        placeholder="Search quote # or customer..."
-                        value={search}
-                        onChange={(e) => { setSearch(e.target.value); setPage(1); }}
-                      />
+    return (
+      <div className="ws-dash-layout">
+        <Sidebar />
+        <div className={`ws-dash-content ${sidebarOpen ? 'sidebar-open' : 'sidebar-closed'}`}>
+          <Topbar />
+          <main className="ws-dash-body">
+            <div className="attio-products-container">
+              {isFormOpen || editingQuote ? (
+                <FullPageQuoteStepper
+                  quote={editingQuote}
+                  onBack={() => { setIsFormOpen(false); setEditingQuote(null); }}
+                  onSaved={handleSaveQuote}
+                />
+              ) : (
+                <>
+                  {/* Top Toolbar */}
+                  <div className="ws-unified-page-header">
+                    <div className="ws-unified-header-left">
+                      <span className="ws-unified-header-title">Quotes</span>
+                      <span className="ws-unified-header-badge">{total} quotes</span>
                     </div>
-
-                    {/* Filter button */}
-                    <button
-                      className="attio-btn"
-                      onClick={() => setShowFilterBar(prev => !prev)}
-                      style={{
-                        background: showFilterBar || filterStatus ? '#f1f5f9' : '#ffffff',
-                        borderColor: showFilterBar || filterStatus ? '#0f172a' : '#cbd5e1',
-                        fontWeight: showFilterBar || filterStatus ? 600 : 500
-                      }}
-                    >
-                      <Filter size={13} /> Filter
-                    </button>
-
-                    {canCreate && (
-                      <button
-                        className="attio-btn attio-btn-primary"
-                        onClick={() => setIsFormOpen(true)}
-                      >
-                        <Plus size={14} /> Create Quote
-                      </button>
-                    )}
-                  </div>
-                </div>
-
-                {/* Expandable Filter Box */}
-                {showFilterBar && (
-                  <div className="attio-filter-box">
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.8125rem', color: '#475467' }}>
-                      <span>Status:</span>
-                      <select
-                        className="attio-select"
-                        value={filterStatus}
-                        onChange={(e) => { setFilterStatus(e.target.value); setPage(1); }}
-                      >
-                        <option value="">All Statuses</option>
-                        <option value="Draft">Draft</option>
-                        <option value="Sent">Sent</option>
-                        <option value="Accepted">Accepted</option>
-                        <option value="Declined">Declined</option>
-                      </select>
-                    </div>
-
-                    {filterStatus && (
-                      <button
-                        onClick={() => { setFilterStatus(''); setPage(1); }}
-                        style={{ marginLeft: 'auto', background: 'none', border: 'none', color: '#2563eb', fontSize: '0.8125rem', cursor: 'pointer', fontWeight: 500 }}
-                      >
-                        Reset Filters
-                      </button>
-                    )}
-                  </div>
-                )}
-
-                {/* CRM Table Card Box */}
-                <div className="attio-table-card">
-                  <div className="attio-table-wrap">
-                    {loading && (
-                      <PageLoader label="Loading quotes..." />
-                    )}
-                    {!loading && quotes.length === 0 && (
-                      <div style={{ padding: 50, textAlign: 'center', color: '#9ca3af' }}>
-                        No quotes found. Click "+ Create Quote" to create your first quote.
+                    <div className="ws-unified-header-actions">
+                      {/* Search box */}
+                      <div className="attio-search-box">
+                        <Search size={14} className="attio-search-icon" />
+                        <input
+                          type="text"
+                          className="attio-input-search"
+                          placeholder="Search quote # or customer..."
+                          value={search}
+                          onChange={(e) => { setSearch(e.target.value); setPage(1); }}
+                        />
                       </div>
-                    )}
-                    {!loading && quotes.length > 0 && (
-                      <table className="attio-table">
-                        <thead>
-                          <tr>
-                            <th style={{ width: 28, textAlign: 'left', paddingLeft: 4 }}>
-                              <input
-                                type="checkbox"
-                                className="attio-chk"
-                                checked={allSelectedOnPage}
-                                onChange={handleToggleSelectAll}
-                                title="Select all on this page"
-                              />
-                            </th>
-                            {orderedQuoteCols.map(col => (
-                              <th key={col.key} {...getHeaderDragProps(col)}>{col.label}</th>
-                            ))}
-                            <th style={{ textAlign: 'right' }}>ACTIONS</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {quotes.map(row => {
-                            const stBadge = getStatusBadge(row.status)
-                            const issueStr = row.issue_date ? String(row.issue_date).split('T')[0] : '—'
-                            const validStr = row.valid_until ? String(row.valid_until).split('T')[0] : '—'
-                            const isClosed = row.status === 'Accepted' || row.status === 'Declined' || row.status === 'Rejected'
-                            const isSelected = selectedQuotes.some(sq => sq.id === row.id)
 
-                            const renderQuoteCell = (colKey) => {
-                              switch (colKey) {
-                                case 'quote_number':
-                                  return (
-                                    <td key={colKey}>
-                                      <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-                                        <span style={{ fontFamily: 'monospace', fontWeight: 700, color: '#1e293b', fontSize: '0.85rem' }}>
-                                          {row.quote_number}
-                                        </span>
-                                        {row.status === 'Accepted' && (
-                                          <span style={{ fontSize: '0.72rem', fontWeight: 700, color: '#2563eb' }}>
-                                            {row.order_number || `ORD-${row.quote_number ? row.quote_number.replace(/^QT-?/i, '') : row.id}`}
+                      {/* Filter button */}
+                      <button
+                        className="attio-btn"
+                        onClick={() => setShowFilterBar(prev => !prev)}
+                        style={{
+                          background: showFilterBar || filterStatus ? '#f1f5f9' : '#ffffff',
+                          borderColor: showFilterBar || filterStatus ? '#0f172a' : '#cbd5e1',
+                          fontWeight: showFilterBar || filterStatus ? 600 : 500
+                        }}
+                      >
+                        <Filter size={13} /> Filter
+                      </button>
+
+                      {canCreate && (
+                        <button
+                          className="attio-btn attio-btn-primary"
+                          onClick={() => setIsFormOpen(true)}
+                        >
+                          <Plus size={14} /> Create Quote
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Expandable Filter Box */}
+                  {showFilterBar && (
+                    <div className="attio-filter-box">
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.8125rem', color: '#475467' }}>
+                        <span>Status:</span>
+                        <select
+                          className="attio-select"
+                          value={filterStatus}
+                          onChange={(e) => { setFilterStatus(e.target.value); setPage(1); }}
+                        >
+                          <option value="">All Statuses</option>
+                          <option value="Draft">Draft</option>
+                          <option value="Sent">Sent</option>
+                          <option value="Accepted">Accepted</option>
+                          <option value="Declined">Declined</option>
+                        </select>
+                      </div>
+
+                      {filterStatus && (
+                        <button
+                          onClick={() => { setFilterStatus(''); setPage(1); }}
+                          style={{ marginLeft: 'auto', background: 'none', border: 'none', color: '#2563eb', fontSize: '0.8125rem', cursor: 'pointer', fontWeight: 500 }}
+                        >
+                          Reset Filters
+                        </button>
+                      )}
+                    </div>
+                  )}
+
+                  {/* CRM Table Card Box */}
+                  <div className="attio-table-card">
+                    <div className="attio-table-wrap">
+                      {loading && (
+                        <PageLoader label="Loading quotes..." />
+                      )}
+                      {!loading && quotes.length === 0 && (
+                        <div style={{ padding: 50, textAlign: 'center', color: '#9ca3af' }}>
+                          No quotes found. Click "+ Create Quote" to create your first quote.
+                        </div>
+                      )}
+                      {!loading && quotes.length > 0 && (
+                        <table className="attio-table">
+                          <thead>
+                            <tr>
+                              <th style={{ width: 28, textAlign: 'left', paddingLeft: 4 }}>
+                                <input
+                                  type="checkbox"
+                                  className="attio-chk"
+                                  checked={allSelectedOnPage}
+                                  onChange={handleToggleSelectAll}
+                                  title="Select all on this page"
+                                />
+                              </th>
+                              {orderedQuoteCols.map(col => (
+                                <th key={col.key} {...getHeaderDragProps(col)}>{col.label}</th>
+                              ))}
+                              <th style={{ textAlign: 'right' }}>ACTIONS</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {quotes.map(row => {
+                              const stBadge = getStatusBadge(row.status)
+                              const issueStr = row.issue_date ? String(row.issue_date).split('T')[0] : '—'
+                              const validStr = row.valid_until ? String(row.valid_until).split('T')[0] : '—'
+                              const isClosed = row.status === 'Accepted' || row.status === 'Declined' || row.status === 'Rejected'
+                              const isSelected = selectedQuotes.some(sq => sq.id === row.id)
+
+                              const renderQuoteCell = (colKey) => {
+                                switch (colKey) {
+                                  case 'quote_number':
+                                    return (
+                                      <td key={colKey}>
+                                        <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                                          <span style={{ fontFamily: 'monospace', fontWeight: 700, color: '#1e293b', fontSize: '0.85rem' }}>
+                                            {row.quote_number}
                                           </span>
-                                        )}
-                                      </div>
-                                    </td>
-                                  )
-                                case 'customer':
-                                  return (
-                                    <td key={colKey}>
-                                      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                                        <div className="attio-avatar" style={{ background: getAvatarColor(row.customer_name) }}>
-                                          {getSingleLetter(row.customer_name)}
+                                          {row.status === 'Accepted' && (
+                                            <span style={{ fontSize: '0.72rem', fontWeight: 700, color: '#2563eb' }}>
+                                              {row.order_number || `ORD-${row.quote_number ? row.quote_number.replace(/^QT-?/i, '') : row.id}`}
+                                            </span>
+                                          )}
                                         </div>
-                                        <div>
-                                          <div style={{ fontWeight: 600, color: '#1e293b' }}>{row.customer_name}</div>
-                                          {row.customer_phone && <div style={{ fontSize: '0.72rem', color: '#64748b' }}>{row.customer_phone}</div>}
+                                      </td>
+                                    )
+                                  case 'customer':
+                                    return (
+                                      <td key={colKey}>
+                                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                                          <div className="attio-avatar" style={{ background: getAvatarColor(row.customer_name) }}>
+                                            {getSingleLetter(row.customer_name)}
+                                          </div>
+                                          <div>
+                                            <div style={{ fontWeight: 600, color: '#1e293b' }}>{row.customer_name}</div>
+                                            {row.customer_phone && <div style={{ fontSize: '0.72rem', color: '#64748b' }}>{row.customer_phone}</div>}
+                                          </div>
                                         </div>
-                                      </div>
-                                    </td>
-                                  )
-                                case 'shop_company':
-                                  return (
-                                    <td key={colKey}>
-                                      <div style={{ fontSize: '0.8125rem' }}>
-                                        <div style={{ fontWeight: 600, color: '#1e40af' }}>
-                                          From: {row.shop_name || 'Workshop Store'}
+                                      </td>
+                                    )
+                                  case 'shop_company':
+                                    return (
+                                      <td key={colKey}>
+                                        <div style={{ fontSize: '0.8125rem' }}>
+                                          <div style={{ fontWeight: 600, color: '#1e40af' }}>
+                                            From: {row.shop_name || 'Workshop Store'}
+                                          </div>
+                                          <div style={{ fontSize: '0.75rem', color: '#475467' }}>
+                                            To: {row.customer_company || row.customer_name}
+                                          </div>
                                         </div>
-                                        <div style={{ fontSize: '0.75rem', color: '#475467' }}>
-                                          To: {row.customer_company || row.customer_name}
-                                        </div>
-                                      </div>
-                                    </td>
-                                  )
-                                case 'total_amount':
-                                  return (
-                                    <td key={colKey}>
-                                      <span style={{ fontWeight: 700, color: '#0f172a' }}>
-                                        ₹{Number.parseFloat(row.total_amount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                                      </span>
-                                    </td>
-                                  )
-                                case 'created_by':
-                                  return (
-                                    <td key={colKey}>
-                                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, whiteSpace: 'nowrap' }}>
-                                        <span style={{ fontWeight: 600, fontSize: '0.80rem', color: '#1e293b' }}>
-                                          {row.created_by_name || 'Admin'}
+                                      </td>
+                                    )
+                                  case 'total_amount':
+                                    return (
+                                      <td key={colKey}>
+                                        <span style={{ fontWeight: 700, color: '#0f172a' }}>
+                                          ₹{Number.parseFloat(row.total_amount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                                         </span>
-                                        {(row.created_by_name || 'Admin').toLowerCase().trim() !== (row.created_by_role || 'Admin').toLowerCase().trim() && (
-                                          <span style={{
-                                            fontSize: '0.70rem',
-                                            fontWeight: 500,
-                                            color: (row.created_by_role || 'Admin').toLowerCase() === 'member' ? '#2563eb' : '#64748b'
-                                          }}>
-                                            ({(row.created_by_role || '').toLowerCase() === 'member' ? 'Member' : 'Admin'})
+                                      </td>
+                                    )
+                                  case 'created_by':
+                                    return (
+                                      <td key={colKey}>
+                                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, whiteSpace: 'nowrap' }}>
+                                          <span style={{ fontWeight: 600, fontSize: '0.80rem', color: '#1e293b' }}>
+                                            {row.created_by_name || 'Admin'}
                                           </span>
-                                        )}
-                                      </div>
-                                    </td>
-                                  )
-                                case 'issue_date':
-                                  return (
-                                    <td key={colKey}>
-                                      <span style={{ fontSize: '0.8125rem', color: '#475467' }}>
-                                        {issueStr}
-                                      </span>
-                                    </td>
-                                  )
-                                case 'valid_until':
-                                  return (
-                                    <td key={colKey}>
-                                      <span style={{ fontSize: '0.8125rem', color: '#475467' }}>
-                                        {validStr}
-                                      </span>
-                                    </td>
-                                  )
-                                case 'status':
-                                  return (
-                                    <td key={colKey}>
-                                      <span style={{
-                                        background: stBadge.bg,
-                                        color: stBadge.text,
-                                        border: `1px solid ${stBadge.border}`,
-                                        padding: '3px 10px',
-                                        borderRadius: '6px',
-                                        fontSize: '0.75rem',
-                                        fontWeight: 600,
-                                        display: 'inline-block'
-                                      }}>
-                                        {stBadge.label}
-                                      </span>
-                                    </td>
-                                  )
-                                case 'deal_closed':
-                                  return (
-                                    <td key={colKey}>
-                                      {isClosed ? (
+                                          {(row.created_by_name || 'Admin').toLowerCase().trim() !== (row.created_by_role || 'Admin').toLowerCase().trim() && (
+                                            <span style={{
+                                              fontSize: '0.70rem',
+                                              fontWeight: 500,
+                                              color: (row.created_by_role || 'Admin').toLowerCase() === 'member' ? '#2563eb' : '#64748b'
+                                            }}>
+                                              ({(row.created_by_role || '').toLowerCase() === 'member' ? 'Member' : 'Admin'})
+                                            </span>
+                                          )}
+                                        </div>
+                                      </td>
+                                    )
+                                  case 'issue_date':
+                                    return (
+                                      <td key={colKey}>
+                                        <span style={{ fontSize: '0.8125rem', color: '#475467' }}>
+                                          {issueStr}
+                                        </span>
+                                      </td>
+                                    )
+                                  case 'valid_until':
+                                    return (
+                                      <td key={colKey}>
+                                        <span style={{ fontSize: '0.8125rem', color: '#475467' }}>
+                                          {validStr}
+                                        </span>
+                                      </td>
+                                    )
+                                  case 'status':
+                                    return (
+                                      <td key={colKey}>
                                         <span style={{
-                                          background: '#fee2e2',
-                                          color: '#dc2626',
-                                          border: '1px solid #fecaca',
+                                          background: stBadge.bg,
+                                          color: stBadge.text,
+                                          border: `1px solid ${stBadge.border}`,
                                           padding: '3px 10px',
                                           borderRadius: '6px',
                                           fontSize: '0.75rem',
-                                          fontWeight: 700,
-                                          display: 'inline-flex',
-                                          alignItems: 'center',
-                                          gap: 4
+                                          fontWeight: 600,
+                                          display: 'inline-block'
                                         }}>
-                                          ✓ Deal Closed
+                                          {stBadge.label}
                                         </span>
-                                      ) : (
-                                        <span style={{ color: '#94a3b8', fontSize: '0.78rem', fontWeight: 500 }}>
-                                          Open
-                                        </span>
-                                      )}
-                                    </td>
-                                  )
-                                default:
-                                  return null
+                                      </td>
+                                    )
+                                  case 'deal_closed':
+                                    return (
+                                      <td key={colKey}>
+                                        {isClosed ? (
+                                          <span style={{
+                                            background: '#fee2e2',
+                                            color: '#dc2626',
+                                            border: '1px solid #fecaca',
+                                            padding: '3px 10px',
+                                            borderRadius: '6px',
+                                            fontSize: '0.75rem',
+                                            fontWeight: 700,
+                                            display: 'inline-flex',
+                                            alignItems: 'center',
+                                            gap: 4
+                                          }}>
+                                            ✓ Deal Closed
+                                          </span>
+                                        ) : (
+                                          <span style={{ color: '#94a3b8', fontSize: '0.78rem', fontWeight: 500 }}>
+                                            Open
+                                          </span>
+                                        )}
+                                      </td>
+                                    )
+                                  default:
+                                    return null
+                                }
                               }
-                            }
 
-                            return (
-                              <tr key={row.id} style={{ background: isSelected ? '#f0f5ff' : undefined }}>
-                                <td style={{ textAlign: 'left', paddingLeft: 4 }}>
-                                  <input
-                                    type="checkbox"
-                                    className="attio-chk"
-                                    checked={isSelected}
-                                    onChange={() => handleToggleSelectRow(row)}
-                                    title="Select quote"
-                                  />
-                                </td>
-                                {orderedQuoteCols.map(col => renderQuoteCell(col.key))}
-                                <td style={{ textAlign: 'right' }}>
-                                  <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                              return (
+                                <tr key={row.id} style={{ background: isSelected ? '#f0f5ff' : undefined }}>
+                                  <td style={{ textAlign: 'left', paddingLeft: 4 }}>
+                                    <input
+                                      type="checkbox"
+                                      className="attio-chk"
+                                      checked={isSelected}
+                                      onChange={() => handleToggleSelectRow(row)}
+                                      title="Select quote"
+                                    />
+                                  </td>
+                                  {orderedQuoteCols.map(col => renderQuoteCell(col.key))}
+                                  <td style={{ textAlign: 'right' }}>
+                                    <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
 
-                                    <button
-                                      className="ws-table-btn ws-table-btn--secondary"
-                                      style={{ padding: '3px 8px', gap: 4, display: 'inline-flex', alignItems: 'center' }}
-                                      onClick={() => setViewingQuote(row)}
-                                      title="View Quote Details"
-                                    >
-                                      <Eye size={12} /> View
-                                    </button>
-                                    {canEdit && row.status !== 'Accepted' && (
                                       <button
                                         className="ws-table-btn ws-table-btn--secondary"
                                         style={{ padding: '3px 8px', gap: 4, display: 'inline-flex', alignItems: 'center' }}
-                                        onClick={() => setEditingQuote(row)}
-                                        title="Edit & Resend Quote"
+                                        onClick={() => setViewingQuote(row)}
+                                        title="View Quote Details"
                                       >
-                                        <Edit2 size={12} /> Edit
+                                        <Eye size={12} /> View
                                       </button>
-                                    )}
-                                    {canDelete && (
-                                      <button
-                                        className="ws-table-btn ws-table-btn--danger"
-                                        style={{ padding: '3px 8px', color: '#dc2626' }}
-                                        onClick={() => setConfirmDelete({ isOpen: true, id: row.id, number: row.quote_number })}
-                                        title="Delete Quote"
-                                      >
-                                        <Trash2 size={12} />
-                                      </button>
-                                    )}
-                                  </div>
-                                </td>
-                              </tr>
-                            )
-                          })}
-                        </tbody>
-                      </table>
-                    )}
+                                      {canEdit && row.status !== 'Accepted' && (
+                                        <button
+                                          className="ws-table-btn ws-table-btn--secondary"
+                                          style={{ padding: '3px 8px', gap: 4, display: 'inline-flex', alignItems: 'center' }}
+                                          onClick={() => setEditingQuote(row)}
+                                          title="Edit & Resend Quote"
+                                        >
+                                          <Edit2 size={12} /> Edit
+                                        </button>
+                                      )}
+                                      {canDelete && (
+                                        <button
+                                          className="ws-table-btn ws-table-btn--danger"
+                                          style={{ padding: '3px 8px', color: '#dc2626' }}
+                                          onClick={() => setConfirmDelete({ isOpen: true, id: row.id, number: row.quote_number })}
+                                          title="Delete Quote"
+                                        >
+                                          <Trash2 size={12} />
+                                        </button>
+                                      )}
+                                    </div>
+                                  </td>
+                                </tr>
+                              )
+                            })}
+                          </tbody>
+                        </table>
+                      )}
+                    </div>
+
+                    {/* Table Footer */}
+                    <TablePagination
+                      page={page}
+                      setPage={setPage}
+                      total={total}
+                      limit={limit}
+                      getPageNumbers={getPageNumbers}
+                      totalPages={totalPages}
+                    />
                   </div>
+                </>
+              )}
+            </div>
+          </main>
+        </div>
 
-                  {/* Table Footer */}
-                  <TablePagination
-                    page={page}
-                    setPage={setPage}
-                    total={total}
-                    limit={limit}
-                    getPageNumbers={getPageNumbers}
-                    totalPages={totalPages}
-                  />
-                </div>
-              </>
-            )}
-          </div>
-        </main>
-      </div>
+        {/* View Quote Modal — Dedicated Quotation Summary */}
+        {viewingQuote && (
+          <QuotePreviewModal
+            quote={viewingQuote}
+            onClose={() => setViewingQuote(null)}
+            onEdit={canEdit ? () => {
+              const q = viewingQuote
+              setViewingQuote(null)
+              setEditingQuote(q)
+            } : undefined}
+            onStatusChange={canEdit ? handleUpdateStatus : undefined}
+          />
+        )}
 
-      {/* View Quote Modal — Dedicated Quotation Summary */}
-      {viewingQuote && (
-        <QuotePreviewModal
-          quote={viewingQuote}
-          onClose={() => setViewingQuote(null)}
-          onEdit={canEdit ? () => {
-            const q = viewingQuote
-            setViewingQuote(null)
-            setEditingQuote(q)
-          } : undefined}
-          onStatusChange={canEdit ? handleUpdateStatus : undefined}
-        />
-      )}
+        {showCompareModal && (
+          <QuoteComparisonModal
+            quotes={selectedQuotes}
+            onClose={() => setShowCompareModal(false)}
+            onRemoveQuote={handleRemoveFromCompare}
+            onClearAll={handleClearSelection}
+          />
+        )}
 
-      {showCompareModal && (
-        <QuoteComparisonModal
-          quotes={selectedQuotes}
-          onClose={() => setShowCompareModal(false)}
-          onRemoveQuote={handleRemoveFromCompare}
-          onClearAll={handleClearSelection}
-        />
-      )}
-
-      {/* Floating Action Pill when quotes are selected */}
-      {selectedQuotes.length > 0 && (
-        <div className="product-compare-floating-bar">
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <span style={{
-              background: '#2563eb',
-              color: '#ffffff',
-              borderRadius: '50%',
-              width: 22,
-              height: 22,
-              display: 'inline-flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              fontSize: '0.75rem',
-              fontWeight: 700
-            }}>
-              {selectedQuotes.length}
-            </span>
-            <span style={{ fontWeight: 500 }}>
-              quote{selectedQuotes.length > 1 ? 's' : ''} selected
-            </span>
-          </div>
-
-          <div style={{ width: 1, height: 18, background: '#334155' }} />
-
-          {selectedQuotes.length >= 2 ? (
-            <button
-              onClick={() => setShowCompareModal(true)}
-              style={{
+        {/* Floating Action Pill when quotes are selected */}
+        {selectedQuotes.length > 0 && (
+          <div className="product-compare-floating-bar">
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <span style={{
                 background: '#2563eb',
                 color: '#ffffff',
-                border: 'none',
-                padding: '6px 16px',
-                borderRadius: 20,
-                fontWeight: 600,
-                fontSize: '0.82rem',
-                cursor: 'pointer',
+                borderRadius: '50%',
+                width: 22,
+                height: 22,
                 display: 'inline-flex',
                 alignItems: 'center',
-                gap: 6,
-                boxShadow: '0 2px 6px rgba(37, 99, 235, 0.4)',
-                transition: 'all 0.15s'
+                justifyContent: 'center',
+                fontSize: '0.75rem',
+                fontWeight: 700
+              }}>
+                {selectedQuotes.length}
+              </span>
+              <span style={{ fontWeight: 500 }}>
+                quote{selectedQuotes.length > 1 ? 's' : ''} selected
+              </span>
+            </div>
+
+            <div style={{ width: 1, height: 18, background: '#334155' }} />
+
+            {selectedQuotes.length >= 2 ? (
+              <button
+                onClick={() => setShowCompareModal(true)}
+                style={{
+                  background: '#2563eb',
+                  color: '#ffffff',
+                  border: 'none',
+                  padding: '6px 16px',
+                  borderRadius: 20,
+                  fontWeight: 600,
+                  fontSize: '0.82rem',
+                  cursor: 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 6,
+                  boxShadow: '0 2px 6px rgba(37, 99, 235, 0.4)',
+                  transition: 'all 0.15s'
+                }}
+              >
+                <ArrowLeftRight size={14} /> Compare Quotes
+              </button>
+            ) : (
+              <span style={{ color: '#94a3b8', fontSize: '0.8rem' }}>
+                Select 1 more quote to compare
+              </span>
+            )}
+
+            <button
+              onClick={handleClearSelection}
+              style={{
+                background: 'transparent',
+                border: 'none',
+                color: '#94a3b8',
+                fontSize: '0.8rem',
+                cursor: 'pointer',
+                padding: '2px 6px',
+                textDecoration: 'underline'
               }}
+              onMouseEnter={(e) => { e.currentTarget.style.color = '#ffffff' }}
+              onMouseLeave={(e) => { e.currentTarget.style.color = '#94a3b8' }}
             >
-              <ArrowLeftRight size={14} /> Compare Quotes
+              Deselect all
             </button>
-          ) : (
-            <span style={{ color: '#94a3b8', fontSize: '0.8rem' }}>
-              Select 1 more quote to compare
-            </span>
-          )}
+          </div>
+        )}
 
-          <button
-            onClick={handleClearSelection}
-            style={{
-              background: 'transparent',
-              border: 'none',
-              color: '#94a3b8',
-              fontSize: '0.8rem',
-              cursor: 'pointer',
-              padding: '2px 6px',
-              textDecoration: 'underline'
-            }}
-            onMouseEnter={(e) => { e.currentTarget.style.color = '#ffffff' }}
-            onMouseLeave={(e) => { e.currentTarget.style.color = '#94a3b8' }}
-          >
-            Deselect all
-          </button>
-        </div>
-      )}
-
-      <ConfirmModal
-        isOpen={confirmDelete.isOpen}
-        title="Delete Quote"
-        message={`Are you sure you want to delete quote ${confirmDelete.number}? This action cannot be undone.`}
-        onConfirm={handleDelete}
-        onCancel={() => setConfirmDelete({ isOpen: false, id: null, number: '' })}
-      />
-    </div>
-  )
-}
+        <ConfirmModal
+          isOpen={confirmDelete.isOpen}
+          title="Delete Quote"
+          message={`Are you sure you want to delete quote ${confirmDelete.number}? This action cannot be undone.`}
+          onConfirm={handleDelete}
+          onCancel={() => setConfirmDelete({ isOpen: false, id: null, number: '' })}
+        />
+      </div>
+    )
+  }

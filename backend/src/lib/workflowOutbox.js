@@ -177,9 +177,7 @@ export async function processPendingOutboxBatch(limit = 5) {
   if (typeof outboxExecutor !== 'function') return 0
   try {
     const jobs = await claimOutboxBatch(limit)
-    for (const job of jobs) {
-      await processClaimedOutboxJob(job)
-    }
+    await jobs.reduce((chain, job) => chain.then(() => processClaimedOutboxJob(job)), Promise.resolve())
     return jobs.length
   } catch (err) {
     console.error('[Workflow Outbox Batch Error]', err.message)

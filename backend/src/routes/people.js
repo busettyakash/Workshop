@@ -1,10 +1,12 @@
 import { Router } from 'express'
 import { query } from '../lib/db.js'
 import { requireAuth } from '../middleware/auth.js'
+import { apiLimiter } from '../middleware/rateLimit.js'
 import redis from '../lib/redis.js'
 import { getCached, setCached, deleteCachedPattern, clearMemoryCachePrefix } from '../lib/fastCache.js'
 
 const router = Router()
+router.use(apiLimiter)
 router.use(requireAuth)
 
 import { parsePaginationParams, encodeCursor } from '../utils/pagination.js'

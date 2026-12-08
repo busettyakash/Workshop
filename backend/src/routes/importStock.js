@@ -1,12 +1,14 @@
 import { Router } from 'express'
 import { query, querySerial } from '../lib/db.js'
 import { requireAuth, requirePermission } from '../middleware/auth.js'
+import { apiLimiter } from '../middleware/rateLimit.js'
 import redis from '../lib/redis.js'
 import { getCached, setCached, deleteCached, deleteCachedPattern, clearMemoryCachePrefix } from '../lib/fastCache.js'
 import { clearProductsCache } from './products.js'
 import { clearProductHsnCache } from '../lib/productCache.js'
 
 const router = Router()
+router.use(apiLimiter)
 router.use(requireAuth)
 
 const LOG_PREFIX = '[ImportStock]'

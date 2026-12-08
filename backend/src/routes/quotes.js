@@ -18,6 +18,7 @@ import { clearOrdersCache } from './orders.js'
 import { clearPeopleCache } from './people.js'
 
 const router = express.Router()
+router.use(apiLimiter)
 
 // One-time schema migration — runs in parallel only once per server start
 let _initSchemaPromise = null
@@ -112,7 +113,7 @@ router.get('/respond', emailLimiter, async (req, res) => {
     const tokenStr = typeof token === 'string' ? token : ''
     const tokenValid = Boolean(
       QUOTE_SIGNING_SECRET &&
-      expectedToken &&
+      expectedToken?.length &&
       tokenStr.length === expectedToken.length &&
       crypto.timingSafeEqual(Buffer.from(tokenStr), Buffer.from(expectedToken))
     )
@@ -186,7 +187,6 @@ router.get('/respond', emailLimiter, async (req, res) => {
   }
 })
 
-router.use(apiLimiter)
 router.use(requireAuth)
 
 const getUserId = (req) => req.workspaceId || req.user?.id || 'default-user'

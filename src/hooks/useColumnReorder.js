@@ -121,7 +121,7 @@ function measureHeaderBounds(headerRow) {
   return Array.from(headerRow.querySelectorAll('th[data-col-key]')).map((cell) => {
     const rect = cell.getBoundingClientRect()
     return {
-      key: cell.getAttribute('data-col-key'),
+      key: cell.dataset.colKey,
       left: rect.left,
       right: rect.right,
       center: (rect.left + rect.right) / 2,

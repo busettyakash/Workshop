@@ -421,6 +421,13 @@ Total Volume / Weight: ${(Number.parseFloat(form.stock || 0) * bw).toLocaleStrin
     }
   }
 
+  let secondaryAction
+  if (step === 2) {
+    secondaryAction = { label: 'Next: Review & Save →', onClick: handleNextStep2 }
+  } else if (step === 3) {
+    secondaryAction = { label: '← Back to Pricing', onClick: () => setStep(2) }
+  }
+
   return (
     <div className="ws-dash-layout">
       <Sidebar />
@@ -488,19 +495,7 @@ Total Volume / Weight: ${(Number.parseFloat(form.stock || 0) * bw).toLocaleStrin
               onClick: handleSubmit,
               disabled: saving
             }}
-            secondaryAction={
-              step === 2
-                ? {
-                    label: 'Next: Review & Save →',
-                    onClick: handleNextStep2
-                  }
-                : step === 3
-                  ? {
-                      label: '← Back to Pricing',
-                      onClick: () => setStep(2)
-                    }
-                  : undefined
-            }
+            secondaryAction={secondaryAction}
             onBack={() => navigate('/import-stock')}
             backLabel="Back to Import Stock"
           />

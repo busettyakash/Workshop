@@ -2,6 +2,7 @@ import { Router } from 'express'
 import crypto from 'node:crypto'
 import pool, { query } from '../lib/db.js'
 import { requireAuth } from '../middleware/auth.js'
+import { apiLimiter } from '../middleware/rateLimit.js'
 import redis from '../lib/redis.js'
 import { getCached, setCached, deleteCachedPattern, clearMemoryCachePrefix } from '../lib/fastCache.js'
 import { getProductHsnMap, enrichItemsWithCache } from '../lib/productCache.js'
@@ -44,6 +45,7 @@ export async function clearBillingCache(userId) {
 
 
 const router = Router()
+router.use(apiLimiter)
 router.use(requireAuth)
 
 let ensureBillingSchemaPromise

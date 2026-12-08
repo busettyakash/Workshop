@@ -1,5 +1,6 @@
 import { Router } from 'express'
 import { requireAuth, hasWorkspacePermission } from '../middleware/auth.js'
+import { apiLimiter } from '../middleware/rateLimit.js'
 import redis from '../lib/redis.js'
 import { query } from '../lib/db.js'
 import crypto from 'crypto'
@@ -10,6 +11,7 @@ import { clearProductsCache } from './products.js'
 import { clearProductHsnCache } from '../lib/productCache.js'
 
 const router = Router()
+router.use(apiLimiter)
 router.use(requireAuth)
 
 function getOpenRouterApiKey() {

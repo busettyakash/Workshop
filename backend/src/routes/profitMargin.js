@@ -1,11 +1,13 @@
 import express from 'express'
 import { query } from '../lib/db.js'
 import { requireAuth } from '../middleware/auth.js'
+import { apiLimiter } from '../middleware/rateLimit.js'
 import redis from '../lib/redis.js'
 import { getCached, setCached } from '../lib/fastCache.js'
 
 const router = express.Router()
 
+router.use(apiLimiter)
 router.use(requireAuth)
 
 function calculateBuyRatePerUnit(buyerPrice, pc, bw) {

@@ -175,7 +175,7 @@ function NavItem({ item, active, onClick, favorites, onToggleFav }) {
         className="ws-sb-nav-item-btn"
         onMouseEnter={() => preloadRoute(item.path)}
         onFocus={() => preloadRoute(item.path)}
-        onClick={() => onClick(item.label)}
+        onClick={() => onClick()}
         style={{ textDecoration: 'none' }}
       >
         {ICON_MAP[item.icon]}
@@ -940,7 +940,7 @@ export default function Sidebar() {
     setSearchModalOpen(false)
     setSearchQuery('')
     if (item.path) {
-      handleNav(item.label)
+      handleNav()
       navigate(item.path)
     } else if (item.action === 'invite') {
       navigate('/settings?tab=members&invite=true')
@@ -1319,7 +1319,7 @@ export default function Sidebar() {
     setChatsOpen(true)
     sessionStorage.setItem('ws_chats_open', 'true')
     setShowAllChatsPanel(false)
-    handleNav('Home')
+    handleNav()
     navigate(`/dashboard?chat=true&new=${Date.now()}`)
   }
 
@@ -1521,7 +1521,7 @@ export default function Sidebar() {
                       style={{ textDecoration: 'none' }}
                       onMouseEnter={() => preloadRoute('/workflows')}
                       onFocus={() => preloadRoute('/workflows')}
-                      onClick={() => handleNav('Workflows')}
+                      onClick={handleNav}
                     >
                       <div className={`ws-sb-subitem ${activeNav === 'Workflows' ? 'active' : ''}`}>
                         {ICON_MAP.Workflows}
@@ -1565,7 +1565,7 @@ export default function Sidebar() {
                         style={{ textDecoration: 'none' }}
                         onMouseEnter={() => preloadRoute(details.path)}
                         onFocus={() => preloadRoute(details.path)}
-                        onClick={() => handleNav(favLabel)}
+                        onClick={handleNav}
                       >
                         <div className={`ws-sb-subitem ${activeNav === favLabel ? 'active' : ''}`}>
                           {ICON_MAP[details.icon]}
@@ -1614,7 +1614,7 @@ export default function Sidebar() {
                       style={{ textDecoration: 'none' }}
                       onMouseEnter={() => preloadRoute(item.path)}
                       onFocus={() => preloadRoute(item.path)}
-                      onClick={() => handleNav(item.label)}
+                      onClick={handleNav}
                     >
                       <div className={`ws-sb-subitem ${activeNav === item.label ? 'active' : ''}`}>
                         {ICON_MAP[item.icon]}
@@ -1662,7 +1662,7 @@ export default function Sidebar() {
                       style={{ textDecoration: 'none' }}
                       onMouseEnter={() => preloadRoute(item.path)}
                       onFocus={() => preloadRoute(item.path)}
-                      onClick={() => handleNav(item.label)}
+                      onClick={handleNav}
                     >
                       <div className={`ws-sb-subitem ${activeNav === item.label ? 'active' : ''}`}>
                         {ICON_MAP[item.icon]}
@@ -1833,7 +1833,7 @@ export default function Sidebar() {
                         type="button"
                         onClick={() => {
                           setShowAllChatsPanel(false)
-                          handleNav('Home')
+                          handleNav()
                           navigate(`/dashboard?session=${chat.id}`)
                         }}
                         style={{

@@ -138,6 +138,12 @@ export default function QuotePreviewModal({ quote, products: initialProducts, on
             } else if (!isSent && !isAccepted && !isDeclined) {
               sentStateLabel = 'Awaiting send'
             }
+            let responseStateLabel
+            if (isDeclined) {
+              responseStateLabel = 'Declined by customer'
+            } else if (isSent) {
+              responseStateLabel = 'Awaiting reply'
+            }
             return (
               <WorkflowJourneyHeader
                 compact
@@ -155,7 +161,7 @@ export default function QuotePreviewModal({ quote, products: initialProducts, on
                 milestones={[
                   { id: 'draft', label: 'Draft Created', done: true, current: false },
                   { id: 'sent', label: 'Sent to Customer', done: isSent || isAccepted || isDeclined, error: isSendFailed, current: !isSent && !isAccepted && !isDeclined && !isSendFailed, stateLabel: sentStateLabel },
-                  { id: 'response', label: isDeclined ? 'Declined' : 'Customer Accepted', done: isAccepted, error: isDeclined, current: isSent, stateLabel: isDeclined ? 'Declined by customer' : (isSent ? 'Awaiting reply' : undefined) },
+                  { id: 'response', label: isDeclined ? 'Declined' : 'Customer Accepted', done: isAccepted, error: isDeclined, current: isSent, stateLabel: responseStateLabel },
                   { id: 'billed', label: 'Order & Bill Ready', done: isAccepted, current: false }
                 ]}
               />

@@ -1,5 +1,6 @@
 import { Client, Receiver } from '@upstash/qstash'
 import dotenv from 'dotenv'
+import { resolveBackendOrigin } from './backendUrl.js'
 
 dotenv.config()
 
@@ -76,18 +77,9 @@ function resolveTargetUrl(optionsUrl) {
   if (optionsUrl) return optionsUrl
   if (process.env.QSTASH_WEBHOOK_URL) return process.env.QSTASH_WEBHOOK_URL
 
-  let base = process.env.BACKEND_URL
-  if (!base) {
-    const vercelHost = process.env.VERCEL_PROJECT_PRODUCTION_URL || process.env.VERCEL_URL
-    if (vercelHost) {
-      base = vercelHost.startsWith('http') ? vercelHost : `https://${vercelHost}`
-    }
-  }
-  if (!base) {
-    base = 'http://localhost:5000'
-  }
-  const cleanBase = base.endsWith('/') ? base.slice(0, -1) : base
-  return `${cleanBase}/api/workflows/qstash-callback`
+  const { origin } = resolveBackendOrigin()
+  const base = origin || `http://localhost:${process.env.PORT || 5000}`
+  return `${base}/api/workflows/qstash-callback`
 }
 
 function isLocalEndpoint(url) {

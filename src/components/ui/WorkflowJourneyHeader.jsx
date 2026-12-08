@@ -1,12 +1,12 @@
 import React, { useState } from 'react'
-import { Check, ArrowLeft, ChevronUp, ChevronDown } from 'lucide-react'
+import { Check, X, ArrowLeft, ChevronUp, ChevronDown } from 'lucide-react'
 import './WorkflowJourneyHeader.css'
 
 function getStatusPillClass(status) {
   const s = String(status || '').toLowerCase()
   if (s === 'accepted' || s === 'active' || s === 'completed') return 'green'
   if (s === 'sent' || s === 'in progress') return 'blue'
-  if (s === 'declined' || s === 'rejected' || s === 'cancelled') return 'red'
+  if (s === 'declined' || s === 'rejected' || s === 'cancelled' || s === 'send failed' || s === 'failed' || s === 'error') return 'red'
   if (s === 'pending') return 'amber'
   return ''
 }
@@ -121,21 +121,30 @@ export default function WorkflowJourneyHeader({
                 {milestones.map((m, idx) => {
                   const isFirst = idx === 0
                   const isLast = idx === milestones.length - 1
-                  const isDone = Boolean(m.done)
-                  const isCurrent = Boolean(m.current)
+                  const isError = Boolean(m.error)
+                  const isDone = !isError && Boolean(m.done)
+                  const isCurrent = !isError && !isDone && Boolean(m.current)
                   const prevMilestone = idx > 0 ? milestones[idx - 1] : null
                   const nextMilestone = idx < milestones.length - 1 ? milestones[idx + 1] : null
-                  const leftDone = !isFirst && (isDone || isCurrent || Boolean(prevMilestone?.done))
-                  const rightDone = !isLast && (isDone || Boolean(nextMilestone?.done) || Boolean(nextMilestone?.current))
+                  const leftDone = !isFirst && !isError && (isDone || isCurrent || Boolean(prevMilestone?.done))
+                  const leftError = !isFirst && isError
+                  const rightDone = !isLast && isDone && (Boolean(nextMilestone?.done) || Boolean(nextMilestone?.current))
                   let stateClass = 'upcoming'
                   let stateText = 'Upcoming'
-                  if (isDone) {
+                  if (isError) {
+                    stateClass = 'error'
+                    stateText = 'Failed'
+                  } else if (isDone) {
                     stateClass = 'done'
                     stateText = 'Completed'
                   } else if (isCurrent) {
                     stateClass = 'current'
                     stateText = 'Current step'
                   }
+
+                  let leftLineClass = ''
+                  if (leftError) leftLineClass = 'error'
+                  else if (leftDone) leftLineClass = 'done'
 
                   return (
                     <button
@@ -146,8 +155,9 @@ export default function WorkflowJourneyHeader({
                       onClick={() => { if (m.stepNumber) onStepSelect?.(m.stepNumber) }}
                     >
                       <div className="ws-wjh-step-node-row">
-                        {!isFirst && <span className={`ws-wjh-line-left ${leftDone ? 'done' : ''}`} />}
+                        {!isFirst && <span className={`ws-wjh-line-left ${leftLineClass}`} />}
                         <span className={`ws-wjh-node ${stateClass}`}>
+                          {isError && <X size={9} strokeWidth={3} aria-hidden="true" />}
                           {isDone && <Check size={9} strokeWidth={3} aria-hidden="true" />}
                         </span>
                         {!isLast && <span className={`ws-wjh-line-right ${rightDone ? 'done' : ''}`} />}

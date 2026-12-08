@@ -318,6 +318,10 @@
   background: #60a5fa;
 }
 
+.ws-wjh-line-left.error {
+  background: #fca5a5;
+}
+
 .ws-wjh-node {
   position: relative;
   z-index: 2;
@@ -352,6 +356,13 @@
   color: #ffffff;
 }
 
+.ws-wjh-node.error {
+  border-color: #dc2626;
+  background: #dc2626;
+  color: #ffffff;
+  box-shadow: 0 0 0 3px rgba(220, 38, 38, 0.14);
+}
+
 .ws-wjh-step-label {
   font-size: 0.78rem;
   font-weight: 600;
@@ -365,6 +376,10 @@
   font-weight: 500;
 }
 
+.ws-wjh-step-btn.error .ws-wjh-step-label {
+  color: #991b1b;
+}
+
 .ws-wjh-step-state {
   font-size: 0.70rem;
   color: #64748b;
@@ -373,6 +388,11 @@
 
 .ws-wjh-step-btn.current .ws-wjh-step-state {
   color: #2563eb;
+  font-weight: 600;
+}
+
+.ws-wjh-step-btn.error .ws-wjh-step-state {
+  color: #dc2626;
   font-weight: 600;
 }
 

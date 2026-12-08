@@ -4,7 +4,7 @@ import Sidebar from '../../components/layout/Sidebar'
 import Topbar from '../../components/layout/Topbar'
 import { useAppDispatch, useAppSelector } from '../../redux/hooks'
 import { setActiveNav, selectSidebarOpen, addToast, setSidebarOpen } from '../../redux/slices/uiSlice'
-import { Plus, Filter, X, Trash2, Loader2, Search, Eye, Edit2, CheckCircle2, Send, ArrowRight, ArrowLeftRight } from 'lucide-react'
+import { Plus, Filter, X, Trash2, Loader2, Search, Eye, Edit2, CheckCircle2, AlertCircle, Send, ArrowRight, ArrowLeftRight } from 'lucide-react'
 import WorkflowJourneyHeader from '../../components/ui/WorkflowJourneyHeader'
 import { getAvatarColor, getSingleLetter } from '../../utils/tableHelpers'
 import { getBulkUnitDetails, formatStockDisplay } from '../../utils/unitHelpers'
@@ -309,6 +309,82 @@ function FullPageQuoteStepper({ quote, onBack, onSaved }) {
   const [products, setProducts] = useState([])
   const [submitting, setSubmitting] = useState(false)
   const [sendingEmail, setSendingEmail] = useState(false)
+  const [sendError, setSendError] = useState(() => (
+    String(quote?.status || '').trim().toLowerCase() === 'send failed'
+      ? 'Previous email delivery failed. Please retry sending.'
+      : null
+  ))
+  const statusRef = useRef(formData.status)
+
+  useEffect(() => {
+    statusRef.current = formData.status
+  }, [formData.status])
+
+  useEffect(() => {
+    if (!quote?.id) return
+    setCurrentQuoteId(quote.id)
+    if (quote.status && quote.status !== statusRef.current) {
+      setFormData(prev => ({
+        ...prev,
+        status: quote.status,
+        order_number: quote.order_number || prev.order_number
+      }))
+      if (String(quote.status).trim().toLowerCase() !== 'send failed') {
+        setSendError(null)
+      }
+    }
+  }, [quote?.id, quote?.status, quote?.order_number])
+
+  useEffect(() => {
+    if (!currentQuoteId) return undefined
+    const currentNorm = String(statusRef.current || '').trim().toLowerCase()
+    if (currentNorm === 'accepted') return undefined
+
+    let active = true
+    const syncLatestQuote = async () => {
+      if (!active || document.hidden) return
+      try {
+        const res = await api.get(`/quotes/${currentQuoteId}?_t=${Date.now()}`)
+        if (!active || !res.data) return
+        const latest = res.data
+        const latestStatus = latest.status || 'Draft'
+        const prevNorm = String(statusRef.current || '').trim().toLowerCase()
+        const nextNorm = String(latestStatus).trim().toLowerCase()
+        if (nextNorm !== prevNorm) {
+          setFormData(prev => ({
+            ...prev,
+            status: latestStatus,
+            order_number: latest.order_number || prev.order_number
+          }))
+          if (nextNorm !== 'send failed') {
+            setSendError(null)
+          }
+          if (nextNorm === 'accepted') {
+            dispatch(addToast({ message: `Quotation #${latest.quote_number || formData.quote_number} was Accepted by customer!`, type: 'success' }))
+          } else if (nextNorm === 'declined') {
+            dispatch(addToast({ message: `Quotation #${latest.quote_number || formData.quote_number} was Declined by customer.`, type: 'info' }))
+          }
+        }
+      } catch {
+        // Ignore transient background poll errors
+      }
+    }
+
+    void syncLatestQuote()
+    const timer = setInterval(syncLatestQuote, 5000)
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') void syncLatestQuote()
+    }
+    window.addEventListener('focus', syncLatestQuote)
+    document.addEventListener('visibilitychange', handleVisibility)
+
+    return () => {
+      active = false
+      clearInterval(timer)
+      window.removeEventListener('focus', syncLatestQuote)
+      document.removeEventListener('visibilitychange', handleVisibility)
+    }
+  }, [currentQuoteId, dispatch, formData.quote_number])
 
   useEffect(() => {
     api.get('/people?limit=200')
@@ -558,7 +634,8 @@ function FullPageQuoteStepper({ quote, onBack, onSaved }) {
   const handleSaveDraft = async () => {
     setSubmitting(true)
     try {
-      const saved = await saveQuoteAsync('Draft')
+      const targetStatus = isEdit ? (formData.status || 'Draft') : 'Draft'
+      const saved = await saveQuoteAsync(targetStatus)
       onSaved(saved)
     } catch {
       dispatch(addToast({ message: 'Failed to save quote', type: 'error' }))
@@ -574,13 +651,25 @@ function FullPageQuoteStepper({ quote, onBack, onSaved }) {
       return
     }
     setSendingEmail(true)
+    setSendError(null)
     try {
-      const saved = await saveQuoteAsync('Sent')
+      const preSendStatus = (formData.status === 'Accepted' || formData.status === 'Declined')
+        ? formData.status
+        : 'Draft'
+      const saved = await saveQuoteAsync(preSendStatus)
       await api.post(`/quotes/${saved.id}/send-email`)
+      const sentQuote = { ...saved, status: 'Sent' }
+      setFormData(prev => ({ ...prev, status: 'Sent' }))
+      setSendError(null)
       dispatch(addToast({ message: `Quotation email sent to ${formData.customer_email} with Accept/Reject links!`, type: 'success' }))
-      onSaved(saved)
+      onSaved(sentQuote)
     } catch (err) {
-      dispatch(addToast({ message: err.response?.data?.error || 'Failed to send email', type: 'error' }))
+      const errMsg = err.response?.data?.error || err.response?.data?.message || 'Failed to send email'
+      setSendError(errMsg)
+      if (formData.status !== 'Accepted' && formData.status !== 'Declined') {
+        setFormData(prev => ({ ...prev, status: 'Send Failed' }))
+      }
+      dispatch(addToast({ message: errMsg, type: 'error' }))
     } finally {
       setSendingEmail(false)
     }
@@ -601,7 +690,13 @@ function FullPageQuoteStepper({ quote, onBack, onSaved }) {
     onBack()
   }
 
-  const isQuoteSentOrAccepted = formData.status === 'Sent' || formData.status === 'Accepted'
+  const normalizedStatus = String(formData.status || 'Draft').trim().toLowerCase()
+  const isQuoteSendFailed = Boolean(sendError) || normalizedStatus === 'send failed' || normalizedStatus === 'failed'
+  const isQuoteSent = normalizedStatus === 'sent' && !isQuoteSendFailed
+  const isQuoteAccepted = normalizedStatus === 'accepted'
+  const isQuoteDeclined = normalizedStatus === 'declined' || normalizedStatus === 'rejected'
+  const isQuoteSentOrAccepted = isQuoteSent || isQuoteAccepted || isQuoteDeclined
+  const areDraftStepsDone = isQuoteSentOrAccepted || isQuoteSendFailed
   const draftOrEditLabel = isEdit ? 'Save Changes' : 'Save Draft'
   const quoteSaveLabel = submitting ? 'Saving…' : draftOrEditLabel
   const todayFormatted = new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
@@ -630,34 +725,42 @@ function FullPageQuoteStepper({ quote, onBack, onSaved }) {
             id: 'customer',
             stepNumber: 1,
             label: 'Customer Details',
-            done: step > 1 || isQuoteSentOrAccepted,
-            current: step === 1 && !isQuoteSentOrAccepted
+            done: step > 1 || areDraftStepsDone,
+            current: step === 1 && !areDraftStepsDone
           },
           {
             id: 'items',
             stepNumber: 2,
             label: 'Products & Items',
-            done: step > 2 || isQuoteSentOrAccepted,
-            current: step === 2 && !isQuoteSentOrAccepted
+            done: step > 2 || areDraftStepsDone,
+            current: step === 2 && !areDraftStepsDone
           },
           {
             id: 'review',
             stepNumber: 3,
             label: 'Review & Pricing',
-            done: isQuoteSentOrAccepted,
-            current: step === 3 && !isQuoteSentOrAccepted
+            done: areDraftStepsDone,
+            current: step === 3 && !areDraftStepsDone
           },
           {
             id: 'sent',
             label: 'Sent to Customer',
-            done: formData.status === 'Sent' || formData.status === 'Accepted',
-            current: formData.status === 'Sent'
+            done: isQuoteSent || isQuoteAccepted || isQuoteDeclined,
+            error: isQuoteSendFailed,
+            current: false,
+            stateLabel: isQuoteSendFailed ? 'Failed · Not sent' : undefined
           },
           {
             id: 'accepted',
-            label: 'Accepted & Billed',
-            done: formData.status === 'Accepted',
-            current: false
+            label: isQuoteDeclined ? 'Declined' : 'Accepted & Billed',
+            done: isQuoteAccepted,
+            error: isQuoteDeclined,
+            current: isQuoteSent,
+            stateLabel: (() => {
+              if (isQuoteDeclined) return 'Declined by customer'
+              if (isQuoteSent) return 'Awaiting reply'
+              return undefined
+            })()
           }
         ]}
         tabs={[
@@ -665,7 +768,7 @@ function FullPageQuoteStepper({ quote, onBack, onSaved }) {
           { stepNumber: 2, label: 'Products & Line Items' },
           { stepNumber: 3, label: 'Review & Pricing' }
         ]}
-        primaryAction={{
+        primaryAction={isQuoteAccepted ? undefined : {
           label: quoteSaveLabel,
           onClick: handleSaveDraft,
           disabled: submitting || sendingEmail
@@ -786,11 +889,17 @@ function FullPageQuoteStepper({ quote, onBack, onSaved }) {
               <label style={{ display: 'block', fontSize: '0.72rem', fontWeight: 600, color: '#475569', marginBottom: 3 }}>Quote Status</label>
               <select
                 value={formData.status}
-                onChange={(e) => setFormData(p => ({ ...p, status: e.target.value }))}
-                style={{ width: '100%', height: 32, padding: '0 8px', borderRadius: 5, border: '1px solid #cbd5e1', fontSize: '0.78rem', background: '#fff' }}
+                disabled={isQuoteAccepted}
+                onChange={(e) => {
+                  const val = e.target.value
+                  if (val !== 'Send Failed') setSendError(null)
+                  setFormData(p => ({ ...p, status: val }))
+                }}
+                style={{ width: '100%', height: 32, padding: '0 8px', borderRadius: 5, border: '1px solid #cbd5e1', fontSize: '0.78rem', background: isQuoteAccepted ? '#f8fafc' : '#fff', cursor: isQuoteAccepted ? 'not-allowed' : 'pointer' }}
               >
                 <option value="Draft">Draft</option>
                 <option value="Sent">Sent</option>
+                <option value="Send Failed">Send Failed</option>
                 <option value="Accepted">Accepted</option>
                 <option value="Declined">Declined</option>
               </select>
@@ -1098,8 +1207,17 @@ function FullPageQuoteStepper({ quote, onBack, onSaved }) {
           <div style={{ padding: 16, borderRadius: 10, background: '#faf5ff', border: '1px solid #e9d5ff' }}>
             <h4 style={{ margin: '0 0 6px', fontSize: '0.9rem', fontWeight: 700, color: '#6b21a8' }}>Quotation Workflow & Billing Automation</h4>
 
-            {/* Status Banner — shown after email response */}
-            {formData.status === 'Accepted' && (
+            {/* Status Banner — shown after email action or customer response */}
+            {isQuoteSendFailed && (
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 14px', borderRadius: 8, marginBottom: 14, background: '#fee2e2', border: '1px solid #fca5a5', color: '#991b1b' }}>
+                <AlertCircle size={16} style={{ flexShrink: 0 }} />
+                <span style={{ fontSize: '0.82rem', fontWeight: 600 }}>
+                  Email delivery failed — quotation was <strong>not sent</strong> to {formData.customer_email || 'customer'}.
+                  {sendError ? ` (${sendError})` : ''}
+                </span>
+              </div>
+            )}
+            {isQuoteAccepted && (
               <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 14px', borderRadius: 8, marginBottom: 14, background: '#dcfce7', border: '1px solid #86efac', color: '#166534' }}>
                 <CheckCircle2 size={16} />
                 <span style={{ fontSize: '0.82rem', fontWeight: 600 }}>
@@ -1107,7 +1225,7 @@ function FullPageQuoteStepper({ quote, onBack, onSaved }) {
                 </span>
               </div>
             )}
-            {formData.status === 'Declined' && (
+            {isQuoteDeclined && (
               <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 14px', borderRadius: 8, marginBottom: 14, background: '#fee2e2', border: '1px solid #fca5a5', color: '#991b1b' }}>
                 <X size={16} />
                 <span style={{ fontSize: '0.82rem', fontWeight: 600 }}>
@@ -1115,7 +1233,7 @@ function FullPageQuoteStepper({ quote, onBack, onSaved }) {
                 </span>
               </div>
             )}
-            {formData.status === 'Sent' && (
+            {isQuoteSent && (
               <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 14px', borderRadius: 8, marginBottom: 14, background: '#eff6ff', border: '1px solid #bfdbfe', color: '#1e40af' }}>
                 <Send size={15} />
                 <span style={{ fontSize: '0.82rem', fontWeight: 600 }}>
@@ -1124,12 +1242,13 @@ function FullPageQuoteStepper({ quote, onBack, onSaved }) {
               </div>
             )}
 
-            {formData.status !== 'Accepted' && formData.status !== 'Declined' && (
+            {!isQuoteAccepted && !isQuoteDeclined && (
               <p style={{ margin: '0 0 14px', fontSize: '0.78rem', color: '#7e22ce', lineHeight: 1.5 }}>
                 Send this quotation to <strong>{formData.customer_email || 'customer'}</strong> via email. The customer will receive Accept / Reject links. When they <strong>Accept</strong>, the system automatically updates the status and generates a billing invoice — no manual action needed.
               </p>
             )}
 
+            {!isQuoteAccepted && (
             <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', justifyContent: 'flex-end', alignItems: 'center' }}>
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
                 {/* Save Draft / Save Quote */}
@@ -1144,7 +1263,9 @@ function FullPageQuoteStepper({ quote, onBack, onSaved }) {
                   let sendButtonLabel = 'Save & Send Email'
                   if (sendingEmail) {
                     sendButtonLabel = 'Sending…'
-                  } else if (isEdit || formData.status === 'Sent' || formData.status === 'Declined') {
+                  } else if (isQuoteSendFailed) {
+                    sendButtonLabel = 'Retry Send Email'
+                  } else if (isEdit || isQuoteSent || isQuoteDeclined) {
                     sendButtonLabel = 'Resend Quotation to Customer'
                   }
 
@@ -1187,6 +1308,7 @@ function FullPageQuoteStepper({ quote, onBack, onSaved }) {
 
               </div>
             </div>
+            )}
           </div>
         </div>
       )}
@@ -1335,7 +1457,7 @@ function QuoteComparisonModal({ quotes, onClose, onRemoveQuote, onClearAll }) {
                           const st = (q.status || 'Draft').toLowerCase()
                           let bg = '#f1f5f9', color = '#475569', border = '#e2e8f0'
                           if (st === 'accepted') { bg = '#dcfce7'; color = '#15803d'; border = '#bbf7d0' }
-                          else if (st === 'declined' || st === 'rejected') { bg = '#fee2e2'; color = '#b91c1c'; border = '#fecaca' }
+                          else if (st === 'declined' || st === 'rejected' || st === 'send failed' || st === 'failed') { bg = '#fee2e2'; color = '#b91c1c'; border = '#fecaca' }
                           else if (st === 'sent' || st === 'pending') { bg = '#eff6ff'; color = '#2563eb'; border = '#bfdbfe' }
                           return (
                             <span style={{ background: bg, color, border: `1px solid ${border}`, borderRadius: 5, padding: '2px 8px', fontSize: '0.7rem', fontWeight: 600, display: 'inline-block' }}>
@@ -1561,8 +1683,11 @@ export default function Quotes() {
           signal ? { signal } : {}
         )
         if (requestId !== fetchRequestRef.current) return
-        setQuotes(res.data?.data || [])
+        const rows = res.data?.data || []
+        setQuotes(rows)
         setTotal(res.data?.total || 0)
+        setEditingQuote(prev => (prev ? (rows.find(r => r.id === prev.id) || prev) : prev))
+        setViewingQuote(prev => (prev ? (rows.find(r => r.id === prev.id) || prev) : prev))
       } catch (err) {
         if (isRequestCanceled(err) || requestId !== fetchRequestRef.current) return
         console.error(err)
@@ -1661,6 +1786,9 @@ export default function Quotes() {
       if (st === 'declined') {
         return { bg: '#fee2e2', text: '#b91c1c', border: '#fecaca', label: 'Declined' }
       }
+      if (st === 'send failed' || st === 'failed') {
+        return { bg: '#fee2e2', text: '#b91c1c', border: '#fecaca', label: 'Send Failed' }
+      }
       return { bg: '#f1f5f9', text: '#475467', border: '#cbd5e1', label: 'Draft' }
     }
 
@@ -1705,7 +1833,7 @@ export default function Quotes() {
               {isFormOpen || editingQuote ? (
                 <FullPageQuoteStepper
                   quote={editingQuote}
-                  onBack={() => { setIsFormOpen(false); setEditingQuote(null); }}
+                  onBack={() => { setIsFormOpen(false); setEditingQuote(null); void fetchQuotes(page, true) }}
                   onSaved={handleSaveQuote}
                 />
               ) : (
@@ -1766,6 +1894,7 @@ export default function Quotes() {
                           <option value="">All Statuses</option>
                           <option value="Draft">Draft</option>
                           <option value="Sent">Sent</option>
+                          <option value="Send Failed">Send Failed</option>
                           <option value="Accepted">Accepted</option>
                           <option value="Declined">Declined</option>
                         </select>

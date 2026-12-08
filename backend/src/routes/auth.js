@@ -75,6 +75,21 @@ const router = Router()
 // ─────────────────────────────────────────────
 
 async function ensureWorkspaceTable() {
+  const checkRes = await query(`
+    SELECT
+      (SELECT COUNT(*) FROM information_schema.columns
+       WHERE table_schema = 'public' AND table_name = 'workspace_members'
+         AND column_name = 'permissions') AS wm_col,
+      (SELECT COUNT(*) FROM information_schema.columns
+       WHERE table_schema = 'public' AND table_name = 'shop_profiles'
+         AND column_name IN ('password','first_name','last_name','phone','gstin','address','logo_url','avatar_url')) AS sp_cols
+  `).catch(() => ({ rows: [] }))
+
+  const row = checkRes.rows[0]
+  if (Number(row?.wm_col) === 1 && Number(row?.sp_cols) === 8) {
+    return
+  }
+
   // Batch all table creation, column alters, and index checks into a single query (1 connection & 1 round-trip)
   await query(`
     CREATE TABLE IF NOT EXISTS workspace_members (
@@ -1088,6 +1103,61 @@ router.post('/register', async (req, res) => {
   }
 })
 
+async function fetchLoginBundle(email) {
+  const { rows } = await query(
+    `WITH sp AS (
+       SELECT user_id, shop_name, first_name, last_name, phone, gstin, password
+       FROM shop_profiles
+       WHERE LOWER(email) = LOWER($1)
+       LIMIT 1
+     ),
+     inv AS (
+       SELECT m.workspace_owner_id, m.role, m.permissions, p.shop_name, p.email AS owner_email
+       FROM workspace_members m
+       LEFT JOIN shop_profiles p
+         ON (p.user_id::text = m.workspace_owner_id OR LOWER(p.email) = LOWER(m.workspace_owner_id))
+       WHERE LOWER(m.member_email) = LOWER($1)
+       ORDER BY m.created_at ASC
+       LIMIT 1
+     )
+     SELECT
+       (SELECT row_to_json(sp) FROM sp) AS profile,
+       (SELECT row_to_json(inv) FROM inv) AS invited_workspace,
+       EXISTS (
+         SELECT 1 FROM sp WHERE
+           EXISTS (SELECT 1 FROM products pr WHERE pr.user_id::text = sp.user_id::text LIMIT 1)
+           OR EXISTS (SELECT 1 FROM bills b WHERE b.user_id::text = sp.user_id::text LIMIT 1)
+       ) AS has_own_data`,
+    [email]
+  ).catch(() => ({ rows: [] }))
+
+  const row = rows[0] || {}
+  return {
+    dbProf: row.profile || null,
+    invitedRow: row.invited_workspace || null,
+    hasOwnData: Boolean(row.has_own_data),
+  }
+}
+
+function formatInvitedWorkspaceRow(row) {
+  if (!row) return null
+  let mPerms = row.permissions
+  if (typeof mPerms === 'string') {
+    try { mPerms = JSON.parse(mPerms) } catch { mPerms = {} }
+  }
+  const rawShop = row.shop_name
+  const activeWorkspaceName = (rawShop && String(rawShop).trim() !== 'null' && String(rawShop).trim() !== '')
+    ? rawShop
+    : `${row.owner_email || 'Owner'}'s Shop`
+
+  return {
+    activeRole: row.role || 'Member',
+    activePermissions: (mPerms && Object.keys(mPerms).length > 0) ? mPerms : DEFAULT_MEMBER_PERMISSIONS,
+    activeWorkspaceId: row.workspace_owner_id,
+    activeWorkspaceName
+  }
+}
+
 /* POST /api/auth/login — Authenticate and return a session token */
 router.post('/login', async (req, res) => {
   const email    = normalizeEmail(req.body?.email)
@@ -1096,19 +1166,11 @@ router.post('/login', async (req, res) => {
 
   try {
     const profileCacheKey = `user_auth_prof:${email}`
-    let prof = getMemoryCache(profileCacheKey)
-    if (!prof) {
-      prof = await getCached(redis, profileCacheKey, 80)
-    }
+    const { dbProf, invitedRow, hasOwnData } = await fetchLoginBundle(email)
 
-    // Fetch authoritative password hash from DB (never store password hashes in Redis)
-    const credRes = await query(
-      'SELECT user_id, shop_name, first_name, last_name, phone, gstin, password FROM shop_profiles WHERE LOWER(email) = LOWER($1)',
-      [email]
-    ).catch(() => ({ rows: [] }))
-    const dbProf = credRes.rows[0] || null
+    let prof = null
     if (dbProf) {
-      const safeProf = {
+      prof = {
         user_id: dbProf.user_id,
         shop_name: dbProf.shop_name,
         first_name: dbProf.first_name,
@@ -1116,9 +1178,8 @@ router.post('/login', async (req, res) => {
         phone: dbProf.phone,
         gstin: dbProf.gstin,
       }
-      prof = safeProf
-      setMemoryCache(profileCacheKey, safeProf, 1800)
-      void setCached(redis, profileCacheKey, safeProf, 1800)
+      setMemoryCache(profileCacheKey, prof, 1800)
+      void setCached(redis, profileCacheKey, prof, 1800)
     }
 
     let userId         = prof?.user_id || null
@@ -1129,6 +1190,7 @@ router.post('/login', async (req, res) => {
     const gstinVal     = prof?.gstin       || ''
     const storedPassword = dbProf?.password || null
     let token          = null
+    let usedInsforge   = false
 
     // ── Fast path: local password check with secure hash verification ──
     const isPasswordValid = prof && verifyPassword(password, storedPassword)
@@ -1144,20 +1206,16 @@ router.post('/login', async (req, res) => {
       // User has registered password in shop_profiles that did not match -> return 401 immediately
       return res.status(401).json({ message: 'Invalid email or password.' })
     } else {
+      usedInsforge = true
+      const isInvitedMember = Boolean(invitedRow)
       // ── Fallback: verify via InsForge auth service (for users created in InsForge without local password) ──
       try {
         const { data, error } = await insforge.auth.signInWithPassword({ email, password })
         if (error) {
-          const isInvitedMember = await query(
-            'SELECT 1 FROM workspace_members WHERE LOWER(member_email) = LOWER($1) LIMIT 1',
-            [email]
-          ).then(r => r.rows.length > 0).catch(() => false)
-
           if (isInvitedMember) {
             return res.status(401).json({ message: 'Invalid email or password.' })
           }
 
-          // Only return "no account" if not in shop_profiles AND not in InsForge
           if (!prof) {
             return res.status(401).json({ message: 'No account found with this email. Please sign up first.' })
           }
@@ -1169,11 +1227,6 @@ router.post('/login', async (req, res) => {
 
         // ── Auto-create shop_profiles for invited members who signed up via InsForge ──
         if (!prof) {
-          const isInvitedMember = await query(
-            'SELECT 1 FROM workspace_members WHERE LOWER(member_email) = LOWER($1) LIMIT 1',
-            [email]
-          ).then(r => r.rows.length > 0).catch(() => false)
-
           if (isInvitedMember) {
             const meta = data.user?.user_metadata || {}
             firstName  = meta.first_name || meta.firstName || meta.full_name?.split(' ')[0] || email.split('@')[0]
@@ -1201,18 +1254,13 @@ router.post('/login', async (req, res) => {
         // Save hashed password in DB (never plaintext, and never in Redis cache)
         if (password) {
           const hashedPassword = hashPassword(password)
-          await query(
+          query(
             'UPDATE shop_profiles SET password = $1 WHERE LOWER(email) = LOWER($2)',
             [hashedPassword, email]
           ).catch(err => console.warn('[Auth Password Hash Notice]', err.message))
         }
       } catch (authErr) {
         console.warn('[InsForge Auth SignIn Notice]', authErr.message)
-        const isInvitedMember = await query(
-          'SELECT 1 FROM workspace_members WHERE LOWER(member_email) = LOWER($1) LIMIT 1',
-          [email]
-        ).then(r => r.rows.length > 0).catch(() => false)
-
         if (isInvitedMember) {
           return res.status(401).json({ message: 'Invalid email or password.' })
         }
@@ -1234,9 +1282,26 @@ router.post('/login', async (req, res) => {
     void redis.del(`revoked_user:${email.toLowerCase()}`).catch(() => {})
     void deleteCached(redis, `user_exists:${email.toLowerCase()}`)
 
-    // ── Resolve workspace role/permissions in parallel with no extra wait ──
-    const { activeRole, activePermissions, activeWorkspaceId, activeWorkspaceName } =
-      await resolveLoginWorkspace(email, userId, shopName, prof)
+    // ── Resolve workspace role/permissions without extra DB queries on standard login ──
+    let workspaceInfo
+    if (!usedInsforge || prof) {
+      const safeShopName = (shopName && String(shopName).trim() !== 'null' && String(shopName).trim() !== '')
+        ? shopName
+        : `${email.split('@')[0]}'s Workshop`
+      const invitedWorkspace = formatInvitedWorkspaceRow(invitedRow)
+      workspaceInfo = (hasOwnData || !invitedWorkspace)
+        ? {
+            activeRole: 'Owner',
+            activePermissions: null,
+            activeWorkspaceId: prof?.user_id || userId,
+            activeWorkspaceName: prof?.shop_name || safeShopName,
+          }
+        : invitedWorkspace
+    } else {
+      workspaceInfo = await resolveLoginWorkspace(email, userId, shopName, prof)
+    }
+
+    const { activeRole, activePermissions, activeWorkspaceId, activeWorkspaceName } = workspaceInfo
 
     // Ensure we always have a valid userId and token
     const finalUserId = userId || getLocalUserId(email)

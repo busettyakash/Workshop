@@ -9,13 +9,14 @@ import { getProductHsnMap, enrichItemsWithCache } from '../lib/productCache.js'
 import { clearProductsCache } from './products.js'
 import { deductStockForItemsBatch, insertBillItemsBatch } from '../lib/batchHelpers.js'
 import redis from '../lib/redis.js'
-import { getCached, setCached, deleteCachedPattern, clearMemoryCachePrefix } from '../lib/fastCache.js'
+import { setCached, deleteCachedPattern, clearMemoryCachePrefix, withTimeout } from '../lib/fastCache.js'
 import { generateInvoicePdfBuffer } from '../utils/generateInvoicePdf.js'
 import { executeWorkflowPipeline } from './workflows.js'
 import { dispatchDurableWorkflowEvent, linkOutboxRunId, setOutboxExecutor } from '../lib/workflowOutbox.js'
 import { clearBillingCache } from './billing.js'
 import { clearOrdersCache } from './orders.js'
 import { clearPeopleCache } from './people.js'
+import { resolveBackendOrigin } from '../lib/backendUrl.js'
 
 const router = express.Router()
 router.use(apiLimiter)
@@ -536,8 +537,13 @@ router.get('/', async (req, res) => {
     const cacheKey = (!search && !_t) ? `quotes:${userId}:list:${status || 'all'}:${page}:${limit}` : null
 
     if (cacheKey) {
-      const cached = await getCached(redis, cacheKey, 200)
-      if (cached) return res.json(cached)
+      const rawCached = await withTimeout(redis.get(cacheKey).catch(() => null), 200)
+      if (rawCached !== null && rawCached !== undefined) {
+        const cached = typeof rawCached === 'string'
+          ? (() => { try { return JSON.parse(rawCached) } catch { return rawCached } })()
+          : rawCached
+        if (cached) return res.json(cached)
+      }
     }
 
     const searchPattern = search?.trim() ? `%${search.trim()}%` : null
@@ -1069,12 +1075,21 @@ router.post('/:id/convert-to-bill', requirePermission('quotes', 'edit'), async (
   }
 })
 
+async function markQuoteSendFailed(quoteId, userId, currentStatus) {
+  if (!quoteId || String(currentStatus || '').trim().toLowerCase() === 'accepted') return
+  await pool.query(
+    "UPDATE quotes SET status = 'Send Failed', updated_at = NOW() WHERE id = $1 AND user_id = $2",
+    [quoteId, userId]
+  ).catch((e) => console.warn('[Mark Quote Send Failed Warning]', e.message))
+  void clearQuoteCache(userId)
+}
+
 /* ── POST /api/quotes/:id/send-email ── */
 router.post('/:id/send-email', emailLimiter, async (req, res) => {
+  let quote = null
+  const userId = getUserId(req)
+  const { id } = req.params
   try {
-    const userId = getUserId(req)
-    const { id } = req.params
-
     const [quoteRes, catalogMap] = await Promise.all([
       pool.query('SELECT * FROM quotes WHERE id = $1 AND user_id = $2', [id, userId]),
       getProductHsnMap(userId)
@@ -1083,30 +1098,28 @@ router.post('/:id/send-email', emailLimiter, async (req, res) => {
       return res.status(404).json({ error: 'Quote not found' })
     }
 
-    const quote = quoteRes.rows[0]
+    quote = quoteRes.rows[0]
+    if (String(quote.status || '').trim().toLowerCase() === 'accepted') {
+      return res.status(400).json({ error: 'Cannot resend an already accepted quotation' })
+    }
     if (!quote.customer_email) {
       return res.status(400).json({ error: 'Customer email is missing for this quote' })
     }
 
-    const rawBackendUrl = process.env.BACKEND_URL
-    if (!rawBackendUrl) {
-      return res.status(500).json({ error: 'BACKEND_URL is not configured' })
+    const backendResolution = resolveBackendOrigin(req)
+    if (!backendResolution.origin) {
+      await markQuoteSendFailed(quote.id, userId, quote.status)
+      return res.status(backendResolution.errorStatus || 500).json({
+        error: backendResolution.errorMessage,
+        status: 'Send Failed'
+      })
     }
-    let backendBase
-    try {
-      const parsedBackend = new URL(rawBackendUrl)
-      const isProd = process.env.NODE_ENV === 'production' || Boolean(process.env.VERCEL)
-      if (parsedBackend.protocol !== 'https:' && (isProd || parsedBackend.protocol !== 'http:')) {
-        return res.status(500).json({ error: 'BACKEND_URL must use a valid origin protocol' })
-      }
-      backendBase = parsedBackend.origin
-    } catch {
-      return res.status(500).json({ error: 'BACKEND_URL is invalid' })
-    }
+    const backendBase = backendResolution.origin
 
     const token = computeQuoteToken(quote.id, quote.created_at)
     if (!token) {
-      return res.status(500).json({ error: 'Quote response signing secret is not configured' })
+      await markQuoteSendFailed(quote.id, userId, quote.status)
+      return res.status(500).json({ error: 'Quote response signing secret is not configured', status: 'Send Failed' })
     }
     const acceptUrl = `${backendBase}/api/quotes/respond?id=${quote.id}&token=${token}&action=Accepted`
     const declineUrl = `${backendBase}/api/quotes/respond?id=${quote.id}&token=${token}&action=Declined`
@@ -1144,7 +1157,8 @@ router.post('/:id/send-email', emailLimiter, async (req, res) => {
     })
 
     if (error) {
-      return res.status(500).json({ error: error.message })
+      await markQuoteSendFailed(quote.id, userId, quote.status)
+      return res.status(500).json({ error: error.message, status: 'Send Failed' })
     }
 
     // Save status and log email in parallel
@@ -1164,10 +1178,12 @@ router.post('/:id/send-email', emailLimiter, async (req, res) => {
       ).catch(eErr => console.error('[Quote Email Save Error]', eErr.message))
     ])
 
+    void clearQuoteCache(userId)
     res.json({ message: `Quotation sent successfully to ${quote.customer_email}`, mailId: data?.id })
   } catch (err) {
     console.error('[Send Quote Email Error]', err)
-    res.status(500).json({ error: 'Failed to send quote email' })
+    await markQuoteSendFailed(quote?.id, userId, quote?.status)
+    res.status(500).json({ error: 'Failed to send quote email', status: 'Send Failed' })
   }
 })
 
@@ -1330,9 +1346,17 @@ router.get('/:id', async (req, res, next) => {
   try {
     const userId = getUserId(req)
     const { id } = req.params
-    const cacheKey = `quotes:${userId}:item:${id}`
-    const cached = await getCached(redis, cacheKey, 200)
-    if (cached) return res.json(cached)
+    const _t = req.query._t
+    const cacheKey = !_t ? `quotes:${userId}:item:${id}` : null
+    if (cacheKey) {
+      const rawCached = await withTimeout(redis.get(cacheKey).catch(() => null), 200)
+      if (rawCached !== null && rawCached !== undefined) {
+        const cached = typeof rawCached === 'string'
+          ? (() => { try { return JSON.parse(rawCached) } catch { return rawCached } })()
+          : rawCached
+        if (cached) return res.json(cached)
+      }
+    }
 
     const { rows } = await pool.query(
       `SELECT * FROM quotes 
@@ -1342,7 +1366,7 @@ router.get('/:id', async (req, res, next) => {
       [id, userId]
     )
     if (!rows.length) return res.status(404).json({ error: 'Quote not found' })
-    void setCached(redis, cacheKey, rows[0], 60)
+    if (cacheKey) void setCached(redis, cacheKey, rows[0], 60)
     res.json(rows[0])
   } catch (err) {
     console.error('[Quote GET :id Error]', err)

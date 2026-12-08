@@ -1,36 +1,56 @@
 import React, { Suspense, lazy, useEffect } from 'react'
 import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router'
 
+const CHUNK_RELOAD_KEY = 'ws_chunk_reload_ts'
+
+function lazyWithRetry(importer) {
+  return lazy(() =>
+    importer().catch((err) => {
+      try {
+        const lastReload = Number(sessionStorage.getItem(CHUNK_RELOAD_KEY) || 0)
+        if (!lastReload || Date.now() - lastReload > 15000) {
+          sessionStorage.setItem(CHUNK_RELOAD_KEY, String(Date.now()))
+          window.location.reload()
+          return new Promise(() => {})
+        }
+      } catch {
+        // Ignore storage errors
+      }
+      throw err
+    })
+  )
+}
+
 // Lazy route chunks for faster initial load and automatic transition spinner
-const Landing            = lazy(() => import('./pages/Landing/index'))
-const Login              = lazy(() => import('./pages/Auth/Login'))
-const AiChatDrawer       = lazy(() => import('./components/chat/AiChatDrawer'))
-const Signup             = lazy(() => import('./pages/Auth/Signup'))
-const ForgotPassword     = lazy(() => import('./pages/Auth/ForgotPassword'))
-const PrivacyPolicy      = lazy(() => import('./pages/Legal/PrivacyPolicy'))
-const TermsOfService     = lazy(() => import('./pages/Legal/TermsOfService'))
-const NotFound           = lazy(() => import('./pages/NotFound/index'))
-const Dashboard          = lazy(() => import('./pages/Dashboard/index'))
-const Products           = lazy(() => import('./pages/Products/index'))
-const Billing            = lazy(() => import('./pages/Billing/index'))
-const BillForm           = lazy(() => import('./pages/Billing/BillForm'))
-const Workflows          = lazy(() => import('./pages/Workflows/index'))
-const ReportsPage        = lazy(() => import('./pages/Reports/index'))
-const ImportStock        = lazy(() => import('./pages/ImportStock/index'))
-const ImportStockForm    = lazy(() => import('./pages/ImportStock/ImportStockForm'))
-const ImportStockNote    = lazy(() => import('./pages/ImportStock/ImportStockNote'))
-const ImportStockPricing = lazy(() => import('./pages/ImportStock/ImportStockPricing'))
-const Paid               = lazy(() => import('./pages/Paid/index'))
-const Unpaid             = lazy(() => import('./pages/Unpaid/index'))
-const People             = lazy(() => import('./pages/People/index'))
-const PersonForm         = lazy(() => import('./pages/People/PersonForm'))
-const PriceHistory       = lazy(() => import('./pages/PriceHistory/index'))
-const ProfitMargin       = lazy(() => import('./pages/ProfitMargin/index'))
-const Quotes             = lazy(() => import('./pages/Quotes/index'))
-const Orders             = lazy(() => import('./pages/Orders/index'))
-const Notes              = lazy(() => import('./pages/Notes/index'))
-const Emails             = lazy(() => import('./pages/Emails/index'))
-const Settings           = lazy(() => import('./pages/Settings/index'))
+const Landing            = lazyWithRetry(() => import('./pages/Landing/index'))
+const Login              = lazyWithRetry(() => import('./pages/Auth/Login'))
+const AiChatDrawer       = lazyWithRetry(() => import('./components/chat/AiChatDrawer'))
+const Signup             = lazyWithRetry(() => import('./pages/Auth/Signup'))
+const ForgotPassword     = lazyWithRetry(() => import('./pages/Auth/ForgotPassword'))
+const PrivacyPolicy      = lazyWithRetry(() => import('./pages/Legal/PrivacyPolicy'))
+const TermsOfService     = lazyWithRetry(() => import('./pages/Legal/TermsOfService'))
+const NotFound           = lazyWithRetry(() => import('./pages/NotFound/index'))
+const Dashboard          = lazyWithRetry(() => import('./pages/Dashboard/index'))
+const Products           = lazyWithRetry(() => import('./pages/Products/index'))
+const Billing            = lazyWithRetry(() => import('./pages/Billing/index'))
+const BillForm           = lazyWithRetry(() => import('./pages/Billing/BillForm'))
+const Workflows          = lazyWithRetry(() => import('./pages/Workflows/index'))
+const ReportsPage        = lazyWithRetry(() => import('./pages/Reports/index'))
+const ImportStock        = lazyWithRetry(() => import('./pages/ImportStock/index'))
+const ImportStockForm    = lazyWithRetry(() => import('./pages/ImportStock/ImportStockForm'))
+const ImportStockNote    = lazyWithRetry(() => import('./pages/ImportStock/ImportStockNote'))
+const ImportStockPricing = lazyWithRetry(() => import('./pages/ImportStock/ImportStockPricing'))
+const Paid               = lazyWithRetry(() => import('./pages/Paid/index'))
+const Unpaid             = lazyWithRetry(() => import('./pages/Unpaid/index'))
+const People             = lazyWithRetry(() => import('./pages/People/index'))
+const PersonForm         = lazyWithRetry(() => import('./pages/People/PersonForm'))
+const PriceHistory       = lazyWithRetry(() => import('./pages/PriceHistory/index'))
+const ProfitMargin       = lazyWithRetry(() => import('./pages/ProfitMargin/index'))
+const Quotes             = lazyWithRetry(() => import('./pages/Quotes/index'))
+const Orders             = lazyWithRetry(() => import('./pages/Orders/index'))
+const Notes              = lazyWithRetry(() => import('./pages/Notes/index'))
+const Emails             = lazyWithRetry(() => import('./pages/Emails/index'))
+const Settings           = lazyWithRetry(() => import('./pages/Settings/index'))
 
 // UI
 import ToastContainer from './components/ui/Toast'

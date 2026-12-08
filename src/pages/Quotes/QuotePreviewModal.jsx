@@ -99,7 +99,7 @@ export default function QuotePreviewModal({ quote, products: initialProducts, on
                   bg = '#dcfce7'
                   color = '#15803d'
                   border = '#bbf7d0'
-                } else if (s === 'declined' || s === 'rejected') {
+                } else if (s === 'declined' || s === 'rejected' || s === 'send failed' || s === 'failed') {
                   bg = '#fee2e2'
                   color = '#b91c1c'
                   border = '#fecaca'
@@ -129,8 +129,15 @@ export default function QuotePreviewModal({ quote, products: initialProducts, on
           {(() => {
             const st = String(quote?.status || 'Draft').toLowerCase()
             const isSent = st === 'sent'
+            const isSendFailed = st === 'send failed' || st === 'failed'
             const isAccepted = st === 'accepted'
             const isDeclined = st === 'declined' || st === 'rejected'
+            let sentStateLabel
+            if (isSendFailed) {
+              sentStateLabel = 'Failed · Not sent'
+            } else if (!isSent && !isAccepted && !isDeclined) {
+              sentStateLabel = 'Awaiting send'
+            }
             return (
               <WorkflowJourneyHeader
                 compact
@@ -147,8 +154,8 @@ export default function QuotePreviewModal({ quote, products: initialProducts, on
                 rightDateLabel={`Created by ${quote?.created_by_name || 'Admin'}`}
                 milestones={[
                   { id: 'draft', label: 'Draft Created', done: true, current: false },
-                  { id: 'sent', label: 'Sent to Customer', done: isSent || isAccepted || isDeclined, current: !isSent && !isAccepted && !isDeclined, stateLabel: (!isSent && !isAccepted && !isDeclined) ? 'Awaiting send' : undefined },
-                  { id: 'response', label: isDeclined ? 'Declined' : 'Customer Accepted', done: isAccepted || isDeclined, current: isSent, stateLabel: isSent ? 'Awaiting reply' : undefined },
+                  { id: 'sent', label: 'Sent to Customer', done: isSent || isAccepted || isDeclined, error: isSendFailed, current: !isSent && !isAccepted && !isDeclined && !isSendFailed, stateLabel: sentStateLabel },
+                  { id: 'response', label: isDeclined ? 'Declined' : 'Customer Accepted', done: isAccepted, error: isDeclined, current: isSent, stateLabel: isDeclined ? 'Declined by customer' : (isSent ? 'Awaiting reply' : undefined) },
                   { id: 'billed', label: 'Order & Bill Ready', done: isAccepted, current: false }
                 ]}
               />
@@ -359,24 +366,14 @@ export default function QuotePreviewModal({ quote, products: initialProducts, on
               </button>
             )}
             {onStatusChange && quote?.status !== 'Accepted' && (
-              <>
-                <button
-                  className="attio-btn"
-                  type="button"
-                  style={{ background: '#fee2e2', color: '#b91c1c', border: '1px solid #fecaca' }}
-                  onClick={() => { onStatusChange(quote.id, 'Declined'); onClose(); }}
-                >
-                  Decline
-                </button>
-                <button
-                  className="attio-btn attio-btn-primary"
-                  type="button"
-                  style={{ background: '#15803d', borderColor: '#15803d' }}
-                  onClick={() => { onStatusChange(quote.id, 'Accepted'); onClose(); }}
-                >
-                  Accept Quote
-                </button>
-              </>
+              <button
+                className="attio-btn"
+                type="button"
+                style={{ background: '#fee2e2', color: '#b91c1c', border: '1px solid #fecaca' }}
+                onClick={() => { onStatusChange(quote.id, 'Declined'); onClose(); }}
+              >
+                Decline
+              </button>
             )}
           </div>
           <button className="attio-btn attio-btn-secondary" type="button" onClick={onClose}>Close</button>

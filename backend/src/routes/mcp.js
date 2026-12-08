@@ -59,7 +59,8 @@ async function authenticate(req, res, next) {
   const bearerToken = req.headers.authorization?.startsWith('Bearer ')
     ? req.headers.authorization.slice(7).trim()
     : ''
-  const rawApiKey = String(req.headers['x-api-key'] || bearerToken || '').trim()
+  const xApiKey = String(req.headers['x-api-key'] || '').trim()
+  const rawApiKey = xApiKey || bearerToken
 
   if (configuredKey && rawApiKey && await safeCompareTokens(rawApiKey, configuredKey)) {
     const workspace = await resolveApiKeyWorkspace()
@@ -70,6 +71,11 @@ async function authenticate(req, res, next) {
     }
     req.workspaceId = workspace.userId
     return dbLocalStorage.run(workspace.userId, () => next())
+  }
+
+  if (xApiKey || bearerToken.startsWith('wk_mcp_')) {
+    const message = configuredKey ? 'Invalid MCP API key' : 'MCP_API_KEY is not configured on the server'
+    return res.status(401).json({ error: message })
   }
 
   return requireAuth(req, res, next)

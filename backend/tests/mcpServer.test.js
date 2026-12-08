@@ -94,6 +94,16 @@ test('MCP router rejects unauthenticated requests and 405s GET in stateless mode
   })
   assert.equal(unauthRes.status, 401)
 
+  const wrongKeyRes = await invokeRouter(mcpRouter, {
+    method: 'POST',
+    headers: {
+      authorization: 'Bearer wk_mcp_wrong_key',
+      'content-type': 'application/json'
+    },
+    body: { jsonrpc: '2.0', id: 1, method: 'initialize' }
+  })
+  assert.equal(wrongKeyRes.status, 401)
+
   const getRes = await invokeRouter(mcpRouter, {
     method: 'GET',
     headers: { authorization: 'Bearer test-mcp-secret-key' }

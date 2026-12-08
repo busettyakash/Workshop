@@ -1083,6 +1083,102 @@ async function markQuoteSendFailed(quoteId, userId, currentStatus) {
   void clearQuoteCache(userId)
 }
 
+function formatQuoteEmailDate(d) {
+  if (!d) return '—'
+  try {
+    const dateObj = new Date(d)
+    if (Number.isNaN(dateObj.getTime())) return String(d)
+    return dateObj.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
+  } catch {
+    return String(d)
+  }
+}
+
+export async function dispatchQuoteEmail({ quote, userId, req, catalogMap = null }) {
+  if (!quote) {
+    return { ok: false, statusCode: 404, error: 'Quote not found' }
+  }
+  if (String(quote.status || '').trim().toLowerCase() === 'accepted') {
+    return { ok: false, statusCode: 400, error: 'Cannot resend an already accepted quotation' }
+  }
+  if (!quote.customer_email) {
+    return { ok: false, statusCode: 400, error: 'Customer email is missing for this quote' }
+  }
+
+  const backendResolution = resolveBackendOrigin(req)
+  if (!backendResolution.origin) {
+    await markQuoteSendFailed(quote.id, userId, quote.status)
+    return {
+      ok: false,
+      statusCode: backendResolution.errorStatus || 500,
+      error: backendResolution.errorMessage,
+      status: 'Send Failed'
+    }
+  }
+
+  const token = computeQuoteToken(quote.id, quote.created_at)
+  if (!token) {
+    await markQuoteSendFailed(quote.id, userId, quote.status)
+    return {
+      ok: false,
+      statusCode: 500,
+      error: 'Quote response signing secret is not configured',
+      status: 'Send Failed'
+    }
+  }
+
+  const resolvedCatalog = catalogMap || await getProductHsnMap(userId)
+  const acceptUrl = `${backendResolution.origin}/api/quotes/respond?id=${quote.id}&token=${token}&action=Accepted`
+  const declineUrl = `${backendResolution.origin}/api/quotes/respond?id=${quote.id}&token=${token}&action=Declined`
+
+  const rawItems = parseQuoteLineItems(quote.line_items)
+  const enrichedItems = enrichItemsWithCache(rawItems, resolvedCatalog)
+
+  const emailHtml = getQuoteEmailTemplate({
+    quote: { ...quote, line_items: enrichedItems },
+    acceptUrl,
+    declineUrl,
+    issueDateFmt: formatQuoteEmailDate(quote.issue_date),
+    validUntilFmt: formatQuoteEmailDate(quote.valid_until),
+    catalogMap: resolvedCatalog
+  })
+
+  const { data, error } = await sendEmail({
+    to: quote.customer_email,
+    subject: `Quotation #${quote.quote_number} from Workshop`,
+    html: emailHtml
+  })
+
+  if (error) {
+    await markQuoteSendFailed(quote.id, userId, quote.status)
+    return { ok: false, statusCode: 500, error: error.message, status: 'Send Failed' }
+  }
+
+  await Promise.all([
+    pool.query("UPDATE quotes SET status = 'Sent', updated_at = NOW() WHERE id = $1", [quote.id]),
+    pool.query(
+      `INSERT INTO emails (from_name, from_email, subject, body, preview, direction, user_id, created_at, updated_at)
+       VALUES ($1, $2, $3, $4, $5, 'sent', $6, NOW(), NOW())`,
+      [
+        quote.customer_name || quote.customer_email,
+        quote.customer_email,
+        `Quotation #${quote.quote_number} from Workshop`,
+        emailHtml,
+        `Quotation #${quote.quote_number} for ₹${Number.parseFloat(quote.total_amount || 0).toFixed(2)} sent to ${quote.customer_name}`,
+        userId
+      ]
+    ).catch(eErr => console.error('[Quote Email Save Error]', eErr.message))
+  ])
+
+  void clearQuoteCache(userId)
+  return {
+    ok: true,
+    statusCode: 200,
+    message: `Quotation sent successfully to ${quote.customer_email}`,
+    mailId: data?.id
+  }
+}
+
 /* ── POST /api/quotes/:id/send-email ── */
 router.post('/:id/send-email', emailLimiter, async (req, res) => {
   let quote = null
@@ -1098,87 +1194,14 @@ router.post('/:id/send-email', emailLimiter, async (req, res) => {
     }
 
     quote = quoteRes.rows[0]
-    if (String(quote.status || '').trim().toLowerCase() === 'accepted') {
-      return res.status(400).json({ error: 'Cannot resend an already accepted quotation' })
-    }
-    if (!quote.customer_email) {
-      return res.status(400).json({ error: 'Customer email is missing for this quote' })
-    }
-
-    const backendResolution = resolveBackendOrigin(req)
-    if (!backendResolution.origin) {
-      await markQuoteSendFailed(quote.id, userId, quote.status)
-      return res.status(backendResolution.errorStatus || 500).json({
-        error: backendResolution.errorMessage,
-        status: 'Send Failed'
-      })
-    }
-    const backendBase = backendResolution.origin
-
-    const token = computeQuoteToken(quote.id, quote.created_at)
-    if (!token) {
-      await markQuoteSendFailed(quote.id, userId, quote.status)
-      return res.status(500).json({ error: 'Quote response signing secret is not configured', status: 'Send Failed' })
-    }
-    const acceptUrl = `${backendBase}/api/quotes/respond?id=${quote.id}&token=${token}&action=Accepted`
-    const declineUrl = `${backendBase}/api/quotes/respond?id=${quote.id}&token=${token}&action=Declined`
-
-    function formatPrettyDate(d) {
-      if (!d) return '—'
-      try {
-        const dateObj = new Date(d)
-        if (Number.isNaN(dateObj.getTime())) return String(d)
-        return dateObj.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
-      } catch {
-        return String(d)
-      }
+    const result = await dispatchQuoteEmail({ quote, userId, req, catalogMap })
+    if (!result.ok) {
+      const payload = { error: result.error }
+      if (result.status) payload.status = result.status
+      return res.status(result.statusCode || 500).json(payload)
     }
 
-    const issueDateFmt = formatPrettyDate(quote.issue_date)
-    const validUntilFmt = formatPrettyDate(quote.valid_until)
-
-    let rawItems = []
-    if (Array.isArray(quote.line_items)) {
-      rawItems = quote.line_items
-    } else if (typeof quote.line_items === 'string') {
-      try { rawItems = JSON.parse(quote.line_items) } catch { }
-    }
-    if (!Array.isArray(rawItems)) rawItems = []
-    const enrichedItems = enrichItemsWithCache(rawItems || [], catalogMap)
-
-    const quoteWithEnriched = { ...quote, line_items: enrichedItems }
-    const emailHtml = getQuoteEmailTemplate({ quote: quoteWithEnriched, acceptUrl, declineUrl, issueDateFmt, validUntilFmt, catalogMap })
-
-    const { data, error } = await sendEmail({
-      to: quote.customer_email,
-      subject: `Quotation #${quote.quote_number} from Workshop`,
-      html: emailHtml
-    })
-
-    if (error) {
-      await markQuoteSendFailed(quote.id, userId, quote.status)
-      return res.status(500).json({ error: error.message, status: 'Send Failed' })
-    }
-
-    // Save status and log email in parallel
-    await Promise.all([
-      pool.query("UPDATE quotes SET status = 'Sent', updated_at = NOW() WHERE id = $1", [id]),
-      pool.query(
-        `INSERT INTO emails (from_name, from_email, subject, body, preview, direction, user_id, created_at, updated_at)
-         VALUES ($1, $2, $3, $4, $5, 'sent', $6, NOW(), NOW())`,
-        [
-          quote.customer_name || quote.customer_email,
-          quote.customer_email,
-          `Quotation #${quote.quote_number} from Workshop`,
-          emailHtml,
-          `Quotation #${quote.quote_number} for ₹${Number.parseFloat(quote.total_amount || 0).toFixed(2)} sent to ${quote.customer_name}`,
-          userId
-        ]
-      ).catch(eErr => console.error('[Quote Email Save Error]', eErr.message))
-    ])
-
-    void clearQuoteCache(userId)
-    res.json({ message: `Quotation sent successfully to ${quote.customer_email}`, mailId: data?.id })
+    res.json({ message: result.message, mailId: result.mailId })
   } catch (err) {
     console.error('[Send Quote Email Error]', err)
     await markQuoteSendFailed(quote?.id, userId, quote?.status)

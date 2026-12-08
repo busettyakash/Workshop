@@ -1,14 +1,16 @@
 import { Router } from 'express'
-import { requireAuth, hasWorkspacePermission } from '../middleware/auth.js'
+import { requireAuth } from '../middleware/auth.js'
 import { apiLimiter } from '../middleware/rateLimit.js'
 import redis from '../lib/redis.js'
 import { query } from '../lib/db.js'
 import crypto from 'crypto'
 import insforge from '../lib/insforge.js'
-import { sendEmail } from '../lib/smtp.js'
 import { getCached, setCached, deleteCachedPattern, clearMemoryCachePrefix, deleteCached } from '../lib/fastCache.js'
-import { clearProductsCache } from './products.js'
-import { clearProductHsnCache } from '../lib/productCache.js'
+import {
+  shouldReadChatCache,
+  shouldWriteChatCache
+} from '../lib/chatQuoteHelpers.js'
+import { executeWorkshopTool } from '../services/workshopTools.js'
 
 const router = Router()
 router.use(apiLimiter)
@@ -154,6 +156,59 @@ const tools = [
           id: { type: 'number', description: 'ID of the import stock item' },
           name: { type: 'string', description: 'Name of the item to delete (case-insensitive)' },
           sku: { type: 'string', description: 'SKU of the item to delete' }
+        }
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'create_quote',
+      description: 'Creates and saves a real quotation in the database with an auto-generated QT-XXXXXX quote number. ALWAYS call this tool whenever the user asks to create, generate, make, or draft a quote or quotation, or asks for a quote number. Never claim a quote was created or say you cannot generate a quote number without calling this tool.',
+      parameters: {
+        type: 'object',
+        properties: {
+          customer_name: { type: 'string', description: 'Customer full name or contact name' },
+          customer_email: { type: 'string', description: 'Customer email address (optional; looked up from People if omitted)' },
+          customer_phone: { type: 'string', description: 'Customer phone number (optional; looked up from People if omitted)' },
+          customer_company: { type: 'string', description: 'Customer company name (optional)' },
+          shop_name: { type: 'string', description: 'Customer shop or business name (optional)' },
+          items: {
+            type: 'array',
+            description: 'List of quoted line items/products',
+            items: {
+              type: 'object',
+              properties: {
+                product_id: { type: 'number', description: 'Optional product ID' },
+                name: { type: 'string', description: 'Product or service name' },
+                quantity: { type: 'number', description: 'Quantity requested (default 1)' },
+                unit_price: { type: 'number', description: 'Selling price per unit in INR (optional if product exists in catalog)' },
+                unit: { type: 'string', description: 'Unit label such as Bags, Pieces, Boxes, Kg (optional)' },
+                discount: { type: 'number', description: 'Optional discount percentage (0-100)' }
+              },
+              required: ['name', 'quantity']
+            }
+          },
+          tax_rate: { type: 'number', description: 'Optional GST/tax percentage (default 0 unless user explicitly requests tax/GST)' },
+          notes: { type: 'string', description: 'Optional terms or notes on the quotation' },
+          valid_until: { type: 'string', description: 'Optional expiry date in YYYY-MM-DD format (defaults to 30 days from today)' },
+          send_email: { type: 'boolean', description: 'Set true only if user explicitly asks to email/send the quote right away' }
+        },
+        required: ['customer_name', 'items']
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'send_quote_email',
+      description: 'Emails an existing quotation to its customer and updates the quote status to Sent. Use when the user asks to send or email a created quote.',
+      parameters: {
+        type: 'object',
+        properties: {
+          quote_number: { type: 'string', description: 'Quote number like QT-123456' },
+          quote_id: { type: 'number', description: 'Numeric database ID of the quote (if known)' },
+          customer_email: { type: 'string', description: 'Optional customer email to save and send to' }
         }
       }
     }
@@ -366,566 +421,7 @@ async function parseOpenRouterStream(response, onDelta) {
   return { content, toolCalls }
 }
 
-  const DATASET_HANDLERS = {
-    products: async (userId, searchPattern, status, limit) => {
-      if (searchPattern && status) {
-        return query('SELECT name, sku, hsn_code, category, price, stock, unit, status, description FROM products WHERE (user_id::text = $1::text OR user_id = \'default-user\' OR $1 = \'default-user\') AND status = $2 AND (name ILIKE $3 OR sku ILIKE $3 OR hsn_code ILIKE $3) ORDER BY id DESC LIMIT $4', [userId, status, searchPattern, limit])
-      }
-      if (searchPattern) {
-        return query('SELECT name, sku, hsn_code, category, price, stock, unit, status, description FROM products WHERE (user_id::text = $1::text OR user_id = \'default-user\' OR $1 = \'default-user\') AND (name ILIKE $2 OR sku ILIKE $2 OR hsn_code ILIKE $2) ORDER BY id DESC LIMIT $3', [userId, searchPattern, limit])
-      }
-      if (status) {
-        return query('SELECT name, sku, hsn_code, category, price, stock, unit, status, description FROM products WHERE (user_id::text = $1::text OR user_id = \'default-user\' OR $1 = \'default-user\') AND status = $2 ORDER BY id DESC LIMIT $3', [userId, status, limit])
-      }
-      return query('SELECT name, sku, hsn_code, category, price, stock, unit, status, description FROM products WHERE (user_id::text = $1::text OR user_id = \'default-user\' OR $1 = \'default-user\') ORDER BY id DESC LIMIT $2', [userId, limit])
-    },
-    import_stock: async (userId, searchPattern, _status, limit) => {
-      let sql = `
-      SELECT 
-        i.id,
-        i.name,
-        i.sku,
-        i.category,
-        i.stock,
-        i.unit,
-        i.bag_weight,
-        i.buying_price,
-        i.price_covers,
-        i.buyer_name AS supplier_name,
-        i.buyer_phone,
-        i.buyer_city,
-        i.buyer_state,
-        ROUND(
-          (i.stock::numeric * COALESCE(NULLIF(i.bag_weight::numeric, 0), 1) * (COALESCE(i.buying_price::numeric, 0) / COALESCE(NULLIF(i.price_covers::numeric, 0), 1))),
-          2
-        ) AS total_supplier_cost,
-        COALESCE(isp_tot.paid_amount, 0) AS total_paid_to_supplier,
-        ROUND(
-          (i.stock::numeric * COALESCE(NULLIF(i.bag_weight::numeric, 0), 1) * (COALESCE(i.buying_price::numeric, 0) / COALESCE(NULLIF(i.price_covers::numeric, 0), 1))) - 
-          COALESCE(isp_tot.paid_amount, 0),
-          2
-        ) AS remaining_balance_due,
-        i.status,
-        i.created_at
-      FROM import_stock i
-      LEFT JOIN (
-        SELECT isp.import_stock_id, SUM(isp.amount) AS paid_amount
-        FROM import_stock_payments isp
-        GROUP BY isp.import_stock_id
-      ) isp_tot ON isp_tot.import_stock_id = i.id
-      WHERE (i.user_id::text = $1::text OR i.user_id = 'default-user' OR $1 = 'default-user')
-    `
-      const params = [userId]
-      if (searchPattern) {
-        params.push(searchPattern)
-        sql += ` AND (i.name ILIKE $${params.length} OR i.sku ILIKE $${params.length} OR i.buyer_name ILIKE $${params.length})`
-      }
-      params.push(limit)
-      sql += ` ORDER BY i.id DESC LIMIT $${params.length}`
-      return query(sql, params)
-    },
-    bills: async (userId, searchPattern, status, limit) => {
-      let sql = `SELECT b.id, b.bill_number, b.amount, b.discount, b.status, b.due_date, b.created_at, b.items, p.name AS customer_name 
-               FROM bills b 
-               LEFT JOIN people p ON b.customer_id = p.id 
-               WHERE (b.user_id::text = $1::text OR b.user_id = 'default-user' OR $1 = 'default-user')`
-      const params = [userId]
-      if (status) {
-        params.push(status)
-        sql += ` AND b.status = $${params.length}`
-      }
-      if (searchPattern) {
-        params.push(searchPattern)
-        sql += ` AND (b.bill_number ILIKE $${params.length} OR p.name ILIKE $${params.length} OR b.items::text ILIKE $${params.length})`
-      }
-      params.push(limit)
-      sql += ` ORDER BY b.id DESC LIMIT $${params.length}`
-      return query(sql, params)
-    },
-    quotes: async (userId, searchPattern, status, limit) => {
-      let sql = `SELECT quote_number, customer_name, customer_email, total_amount, status, issue_date, valid_until 
-               FROM quotes 
-               WHERE (user_id::text = $1::text OR user_id = 'default-user' OR $1 = 'default-user')`
-      const params = [userId]
-      if (status) {
-        params.push(status)
-        sql += ` AND status = $${params.length}`
-      }
-      if (searchPattern) {
-        params.push(searchPattern)
-        sql += ` AND (quote_number ILIKE $${params.length} OR customer_name ILIKE $${params.length})`
-      }
-      params.push(limit)
-      sql += ` ORDER BY id DESC LIMIT $${params.length}`
-      return query(sql, params)
-    },
-    people: async (userId, searchPattern, _status, limit) => {
-      if (searchPattern) {
-        return query('SELECT name, email, phone, company, persona, status, notes FROM people WHERE user_id = $1 AND (name ILIKE $2 OR email ILIKE $2 OR company ILIKE $2) ORDER BY id DESC LIMIT $3', [userId, searchPattern, limit])
-      }
-      return query('SELECT name, email, phone, company, persona, status, notes FROM people WHERE user_id = $1 ORDER BY id DESC LIMIT $2', [userId, limit])
-    },
-    notes: async (userId, _sp, _st, limit) => query('SELECT title, content, created_at FROM notes WHERE user_id = $1 ORDER BY id DESC LIMIT $2', [userId, limit]),
-    deals: async (userId, _sp, _st, limit) => query('SELECT title, value, stage, owner, close_date, status FROM deals WHERE user_id = $1 ORDER BY id DESC LIMIT $2', [userId, limit]),
-    revenue_summary: async (userId, _sp, _st, limit) => query(`SELECT (created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date AS day, COUNT(*) AS total_bills, SUM(amount) AS revenue FROM bills WHERE user_id = $1 GROUP BY day ORDER BY day DESC LIMIT $2`, [userId, limit]),
-    top_products: async (userId, _sp, _st, limit) => query('SELECT bi.name, SUM(bi.qty) AS total_qty FROM bill_items bi WHERE bi.user_id = $1 GROUP BY bi.name ORDER BY total_qty DESC LIMIT $2', [userId, limit]),
-    quotes_summary: async (userId) => query('SELECT status, COUNT(*) AS count, SUM(total_amount) AS total_value FROM quotes WHERE user_id = $1 GROUP BY status', [userId]),
-  }
-
-  const DATASET_READ_PERMISSIONS = {
-    products: ['products'],
-    import_stock: ['import_stock'],
-    bills: ['billing', 'paid', 'unpaid'],
-    quotes: ['quotes'],
-    people: ['people'],
-    notes: ['notes'],
-    deals: ['billing', 'quotes'],
-    revenue_summary: ['reports', 'billing'],
-    top_products: ['reports', 'products'],
-    quotes_summary: ['reports', 'quotes'],
-  }
-
-  function hasDatasetReadAccess(req, dataset) {
-    const allowedModules = DATASET_READ_PERMISSIONS[dataset]
-    if (!allowedModules) return false
-    return allowedModules.some((mod) => hasWorkspacePermission(req, mod, 'read'))
-  }
-
-  async function queryBusinessData(args, userId, req) {
-    const { dataset, search, status, limit: rawLimit } = args || {}
-    const limit = Math.min(Math.max(Number.parseInt(rawLimit, 10) || 20, 1), 50)
-    const searchPattern = search ? `%${search.trim()}%` : null
-
-    const handler = DATASET_HANDLERS[dataset]
-    if (!handler) {
-      return { error: `Unsupported dataset: ${dataset}` }
-    }
-    if (req && !hasDatasetReadAccess(req, dataset)) {
-      return { error: `Forbidden: Missing read permission for ${dataset}` }
-    }
-
-    const res = await handler(userId, searchPattern, status, limit)
-    return { success: true, count: res.rows?.length, data: res.rows }
-  }
-
-  async function sendEmailTool(args, userId, reqUser) {
-    const { to, subject, body } = args
-    if (!to || !subject || !body) {
-      return { error: 'to, subject and body are required' }
-    }
-
-    const { rows } = await query(
-      `INSERT INTO emails (from_name, from_email, subject, body, preview, direction, user_id, created_at, updated_at)
-     VALUES ('Me', $1, $2, $3, $4, 'sent', $5, NOW(), NOW()) RETURNING *`,
-      [to.trim(), subject.trim(), body, body.slice(0, 120), userId]
-    )
-
-    try {
-      const keys = await redis.keys(`emails:${userId}:*`).catch(() => [])
-      await Promise.all(keys.map((key) => redis.del(key).catch(() => { })))
-    } catch { }
-
-    try {
-      const recipientEmail = to.toLowerCase().trim()
-      const senderEmail = reqUser?.email || ''
-      let recipientUserId = recipientEmail === senderEmail.toLowerCase().trim() ? userId : null
-
-      if (!recipientUserId) {
-        const recipientRes = await query(
-          'SELECT user_id FROM shop_profiles WHERE LOWER(email) = LOWER($1) LIMIT 1',
-          [recipientEmail]
-        )
-        recipientUserId = recipientRes.rows[0]?.user_id || null
-      }
-
-      if (recipientUserId) {
-        await query(
-          `INSERT INTO emails (from_name, from_email, subject, body, preview, direction, user_id, created_at, updated_at)
-         VALUES ($1, $2, $3, $4, $5, 'inbox', $6, NOW(), NOW())`,
-          [reqUser?.shopName || senderEmail || 'Me', senderEmail || 'Me', subject.trim(), body, body.slice(0, 120), recipientUserId]
-        )
-
-        const recipientKeys = await redis.keys(`emails:${recipientUserId}:*`).catch(() => [])
-        await Promise.all(recipientKeys.map((key) => redis.del(key).catch(() => { })))
-      }
-    } catch (_inboxErr) {
-      console.error('[Emails AI Recipient Inbox Error]:', _inboxErr.message)
-    }
-
-    await sendEmail({
-      to: to.trim(),
-      subject: subject.trim(),
-      html: body.replaceAll('\n', '<br/>')
-    })
-
-    return { success: true, email: rows[0], message: 'Email sent successfully via SMTP' }
-  }
-
-  async function invalidateStockAndProductCaches(userId) {
-    try {
-      clearMemoryCachePrefix(`import_stock:${userId}`)
-      clearMemoryCachePrefix(`import_stock_note:${userId}`)
-      await deleteCached(redis, `profit_margin:${userId}`)
-      await Promise.all([
-        deleteCachedPattern(redis, `import_stock:${userId}*`),
-        deleteCachedPattern(redis, `import_stock_note:${userId}*`),
-        clearProductsCache(userId)
-      ]).catch(() => { })
-    } catch (err) {
-      console.warn('[Chat] Failed to clear stock caches:', err.message)
-    }
-  }
-
-  async function handleUpdateImportStock(args, userId, reqUser) {
-    const {
-      id,
-      name,
-      sku,
-      category,
-      price,
-      selling_price,
-      buying_price,
-      stock,
-      unit,
-      bag_weight,
-      buyer_name,
-      buyer_phone,
-      status,
-      description
-    } = args || {}
-
-    const searchId = id ? Number.parseInt(id, 10) : null
-    const searchSku = sku ? sku.trim() : null
-    const searchName = name ? name.trim() : null
-
-    let existingRes = { rows: [] }
-    if (searchId) {
-      existingRes = await query(
-        `SELECT * FROM import_stock WHERE id = $1 AND user_id = $2`,
-        [searchId, userId]
-      )
-    }
-
-    if (!existingRes.rows.length && (searchSku || searchName)) {
-      existingRes = await query(
-        `SELECT * FROM import_stock 
-         WHERE user_id = $1
-           AND (
-             ($2::text IS NOT NULL AND sku IS NOT NULL AND LOWER(TRIM(sku)) = LOWER(TRIM($2)))
-             OR ($3::text IS NOT NULL AND LOWER(TRIM(name)) = LOWER(TRIM($3)))
-           )
-         ORDER BY (CASE WHEN status = 'added' THEN 1 WHEN status = 'active' THEN 2 ELSE 3 END), id DESC`,
-        [userId, searchSku || null, searchName || null]
-      )
-    }
-
-    // Fallback fuzzy search if still not found
-    if (!existingRes.rows.length && searchName) {
-      existingRes = await query(
-        `SELECT * FROM import_stock 
-       WHERE user_id = $1 AND name ILIKE $2
-       ORDER BY (CASE WHEN status = 'added' THEN 1 WHEN status = 'active' THEN 2 ELSE 3 END), id DESC`,
-        [userId, `%${searchName}%`]
-      )
-    }
-
-    if (!existingRes.rows.length) {
-      // If not found to update, fall back to creating it
-      return await handleAddImportStock(args, userId, reqUser)
-    }
-
-    const primary = existingRes.rows[0]
-
-    // If there are duplicate records (e.g. from previous duplicate additions), clean them up
-    if (existingRes.rows.length > 1) {
-      const duplicateIds = existingRes.rows.slice(1).map(r => r.id)
-      await query(
-        `DELETE FROM import_stock WHERE id = ANY($1) AND user_id = $2`,
-        [duplicateIds, userId]
-      ).catch(() => { })
-    }
-
-    const finalName = searchName || primary.name
-    const finalSku = searchSku || primary.sku
-    let finalCategory = primary.category
-    if (category !== undefined) {
-      finalCategory = category ? category.trim() : null
-    }
-
-    // Resolve selling price (price column) vs buying price (buying_price column)
-    let finalSellingPrice = primary.price
-    if (selling_price !== undefined && selling_price !== null && selling_price !== '') {
-      finalSellingPrice = Number.parseFloat(selling_price)
-    } else if (price !== undefined && price !== null && price !== '') {
-      finalSellingPrice = Number.parseFloat(price)
-    }
-
-    let finalBuyingPrice = primary.buying_price
-    if (buying_price !== undefined && buying_price !== null && buying_price !== '') {
-      finalBuyingPrice = Number.parseFloat(buying_price)
-    }
-
-    const finalStock = stock !== undefined ? Number.parseFloat(stock) : (Number.parseFloat(primary.stock) || 0)
-    const finalUnit = unit ? unit.trim() : (primary.unit || 'pcs')
-    const finalBagWeight = bag_weight !== undefined ? Number.parseFloat(bag_weight) : (Number.parseFloat(primary.bag_weight) || 1)
-    let finalBuyerName = primary.buyer_name
-    if (buyer_name !== undefined) {
-      finalBuyerName = buyer_name ? buyer_name.trim() : null
-    }
-    let finalBuyerPhone = primary.buyer_phone
-    if (buyer_phone !== undefined) {
-      finalBuyerPhone = buyer_phone ? buyer_phone.trim() : null
-    }
-    const finalStatus = status || primary.status || 'active'
-    const finalDesc = description !== undefined ? description : primary.description
-
-    // Recalculate total_amount and balance_due
-    const priceCoversVal = Number.parseFloat(primary.price_covers || 0)
-    const buyingPriceVal = finalBuyingPrice !== null && finalBuyingPrice !== undefined ? Number.parseFloat(finalBuyingPrice) : 0
-
-    let totalAmount = 0
-    if (priceCoversVal > 0) {
-      totalAmount = finalStock * finalBagWeight * (buyingPriceVal / priceCoversVal)
-    } else {
-      totalAmount = finalStock * buyingPriceVal
-    }
-    totalAmount = Math.round(totalAmount * 100) / 100
-
-    const paidAmount = Number.parseFloat(primary.paid_amount || primary.amount_paid || 0)
-    const balanceDue = Math.max(0, Math.round((totalAmount - paidAmount) * 100) / 100)
-
-    const { rows } = await query(
-      `UPDATE import_stock 
-     SET name = $1, sku = $2, category = $3, price = $4, buying_price = $5,
-         stock = $6, unit = $7, bag_weight = $8, buyer_name = $9, buyer_phone = $10,
-         status = $11, description = $12, total_amount = $13, balance_due = $14,
-         updated_at = NOW()
-     WHERE id = $15 AND user_id = $16
-     RETURNING *`,
-      [
-        finalName, finalSku, finalCategory, finalSellingPrice, finalBuyingPrice,
-        finalStock, finalUnit, finalBagWeight, finalBuyerName, finalBuyerPhone,
-        finalStatus, finalDesc, totalAmount, balanceDue,
-        primary.id, userId
-      ]
-    )
-
-    // If already linked in products table, sync products table
-    await query(
-      `UPDATE products 
-     SET name = $1, category = $2, price = $3, stock = $4, unit = $5, bag_weight = $6, updated_at = NOW()
-     WHERE user_id = $7 AND (
-       (sku IS NOT NULL AND sku <> '' AND sku <> 'N/A' AND sku = $8)
-       OR LOWER(TRIM(name)) = LOWER(TRIM($9))
-     )`,
-      [finalName, finalCategory, finalSellingPrice, finalStock, finalUnit, finalBagWeight, userId, finalSku || 'N/A', finalName]
-    ).catch(() => { })
-
-    clearProductHsnCache(userId)
-    await invalidateStockAndProductCaches(userId)
-
-    return {
-      success: true,
-      action: 'updated',
-      product: rows[0],
-      message: `Updated product "${rows[0].name}" successfully: Buying Price=₹${finalBuyingPrice ?? 0}, Selling Price=₹${finalSellingPrice ?? 0}, Category=${finalCategory || 'None'}, Stock=${finalStock} ${finalUnit}, Status=${finalStatus}.`
-    }
-  }
-
-  async function handleAddImportStock(args, userId, reqUser) {
-    const {
-      name,
-      sku,
-      category,
-      price,
-      selling_price,
-      buying_price,
-      stock,
-      status,
-      unit,
-      bag_weight,
-      buyer_name,
-      buyer_phone,
-      description
-    } = args || {}
-
-    if (!name) {
-      return { error: 'Product name is required' }
-    }
-
-    // Deduplication check: if product with same name or SKU already exists, update it!
-    const existingCheck = await query(
-      `SELECT id FROM import_stock 
-     WHERE user_id = $1 AND (
-       LOWER(TRIM(name)) = LOWER(TRIM($2))
-       OR ($3::text IS NOT NULL AND sku IS NOT NULL AND LOWER(TRIM(sku)) = LOWER(TRIM($3)))
-     )
-     ORDER BY (CASE WHEN status = 'added' THEN 1 WHEN status = 'active' THEN 2 ELSE 3 END), id DESC
-     LIMIT 1`,
-      [userId, name.trim(), sku ? sku.trim() : null]
-    )
-
-    if (existingCheck.rows.length > 0) {
-      return await handleUpdateImportStock({ ...args, id: existingCheck.rows[0].id }, userId, reqUser)
-    }
-
-    // Resolve selling price (price column) vs buying price (buying_price column)
-    let sellingPriceVal = null
-    if (selling_price !== undefined && selling_price !== null && selling_price !== '') {
-      sellingPriceVal = Number.parseFloat(selling_price)
-    } else if (price !== undefined && price !== null && price !== '') {
-      sellingPriceVal = Number.parseFloat(price)
-    }
-
-    let buyingPriceVal = null
-    if (buying_price !== undefined && buying_price !== null && buying_price !== '') {
-      buyingPriceVal = Number.parseFloat(buying_price)
-    }
-
-    if (sellingPriceVal === null && buyingPriceVal !== null) {
-      sellingPriceVal = buyingPriceVal
-    }
-
-    const stockQty = Number.parseFloat(stock) || 0
-    const bagWeightVal = Number.parseFloat(bag_weight) || 1
-    const unitVal = unit ? unit.trim() : 'pcs'
-    const statusVal = status || 'active'
-
-    let totalAmount = 0
-    if (buyingPriceVal !== null) {
-      totalAmount = Math.round(stockQty * buyingPriceVal * 100) / 100
-    }
-    const balanceDue = totalAmount
-
-    const creatorName = (reqUser?.firstName || reqUser?.first_name)
-      ? `${reqUser.firstName || reqUser.first_name} ${reqUser?.lastName || reqUser?.last_name || ''}`.trim()
-      : (reqUser?.shopName || reqUser?.email?.split('@')[0] || 'Admin')
-    const creatorEmail = reqUser?.email || ''
-    const creatorRole = reqUser?.role?.toLowerCase() === 'member' ? 'Member' : 'Admin'
-
-    const { rows } = await query(
-      `INSERT INTO import_stock (
-      name, sku, category, price, buying_price, stock, status, unit, description,
-      bag_weight, buyer_name, buyer_phone, total_amount, balance_due, amount_paid, paid_amount,
-      created_by_name, created_by_email, created_by_role, user_id, created_at, updated_at
-    )
-     VALUES (
-      $1, $2, $3, $4, $5, $6, $7, $8, $9,
-      $10, $11, $12, $13, $14, 0, 0,
-      $15, $16, $17, $18, NOW(), NOW()
-    ) RETURNING *`,
-      [
-        name.trim(),
-        sku ? sku.trim() : null,
-        category ? category.trim() : null,
-        sellingPriceVal,
-        buyingPriceVal,
-        stockQty,
-        statusVal,
-        unitVal,
-        description || null,
-        bagWeightVal,
-        buyer_name ? buyer_name.trim() : null,
-        buyer_phone ? buyer_phone.trim() : null,
-        totalAmount,
-        balanceDue,
-        creatorName,
-        creatorEmail,
-        creatorRole,
-        userId
-      ]
-    )
-
-    clearProductHsnCache(userId)
-    await invalidateStockAndProductCaches(userId)
-    return { success: true, action: 'created', product: rows[0] }
-  }
-
-  async function handleDeleteImportStock(args, userId, req) {
-    if (req && !hasWorkspacePermission(req, 'import_stock', 'delete')) {
-      return { error: 'Forbidden: Missing import_stock.delete permission' }
-    }
-    const { id, name, sku } = args || {}
-    const parsedId = id || null
-    const trimmedSku = sku ? sku.trim() : null
-    const trimmedName = name ? name.trim() : null
-
-    if (!parsedId && !trimmedSku && !trimmedName) {
-      return { error: 'id, name, or sku is required to delete' }
-    }
-
-    const { rows } = await query(
-      `DELETE FROM import_stock
-       WHERE user_id = $1
-         AND (
-           ($2::integer IS NOT NULL AND id = $2)
-           OR ($3::text IS NOT NULL AND sku IS NOT NULL AND LOWER(TRIM(sku)) = LOWER(TRIM($3)))
-           OR ($4::text IS NOT NULL AND LOWER(TRIM(name)) = LOWER(TRIM($4)))
-         )
-       RETURNING id, name`,
-      [userId, parsedId, trimmedSku, trimmedName]
-    )
-
-    clearProductHsnCache(userId)
-    await invalidateStockAndProductCaches(userId)
-    return { success: true, deletedCount: rows.length, deletedItems: rows }
-  }
-
-  async function handleAddNote(args, userId) {
-    const { title, body = '' } = args
-    if (!title) return { error: 'title is required' }
-    const { rows } = await query(
-      `INSERT INTO notes (title, body, user_id, created_at, updated_at)
-     VALUES ($1, $2, $3, NOW(), NOW()) RETURNING *`,
-      [title.trim(), body, userId]
-    )
-    try {
-      const keys = await redis.keys(`notes:${userId}:*`).catch(() => [])
-      await Promise.all(keys.map((key) => redis.del(key).catch(() => { })))
-    } catch { }
-    return { success: true, note: rows[0] }
-  }
-
-  async function handleCreatePerson(args, userId) {
-    const { name, email = '', phone = '', company = '', persona = 'Lead', notes = '' } = args
-    if (!name) return { error: 'name is required' }
-    const validPersonas = ['Lead', 'Prospect', 'Customer', 'Partner', 'Vendor', 'Other']
-    const matchedPersona = validPersonas.find(p => p.toLowerCase() === String(persona).toLowerCase()) || persona || 'Lead'
-    const compVal = company?.trim() ? company.trim() : null
-
-    const { rows } = await query(
-      `INSERT INTO people (name, email, phone, company, company_name, persona, notes, user_id, created_at, updated_at)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NOW(), NOW()) RETURNING *`,
-      [name.trim(), email.trim(), phone.trim(), compVal, compVal, matchedPersona, notes, userId]
-    )
-    clearMemoryCachePrefix(`people:${userId}:`)
-    clearMemoryCachePrefix(`reports:dashboard:${userId}`)
-    clearMemoryCachePrefix(`reports:top-customers:${userId}`)
-    await Promise.all([
-      deleteCachedPattern(redis, `people:${userId}:*`),
-      deleteCachedPattern(redis, `reports:dashboard:${userId}*`),
-      deleteCachedPattern(redis, `reports:top-customers:${userId}*`),
-    ]).catch(() => { })
-    return { success: true, person: rows[0] }
-  }
-
-  const TOOL_HANDLERS = {
-    add_to_import_stock: (args, userId, req) => handleAddImportStock(args, userId, req.user),
-    update_import_stock: (args, userId, req) => handleUpdateImportStock(args, userId, req.user),
-    delete_import_stock: (args, userId, req) => handleDeleteImportStock(args, userId, req),
-    query_business_data: (args, userId, req) => queryBusinessData(args, userId, req),
-    send_email: (args, userId, req) => sendEmailTool(args, userId, req.user),
-    add_note: (args, userId) => handleAddNote(args, userId),
-    create_person: (args, userId) => handleCreatePerson(args, userId),
-  }
-
-  async function executeToolCall(toolName, args, userId, req) {
-    const handler = TOOL_HANDLERS[toolName]
-    if (!handler) {
-      return { error: `Unknown tool: ${toolName}` }
-    }
-    return await handler(args, userId, req)
-  }
+  const executeToolCall = executeWorkshopTool
 
   /* POST /api/chat — send a message and get AI response (supports SSE streaming) */
   router.post('/', async (req, res) => {
@@ -951,22 +447,24 @@ async function parseOpenRouterStream(response, onDelta) {
     const userId = req.workspaceId
     const lastMsg = messages.at(-1)?.content || ''
 
-    const cacheKey = `chat_cache:${userId}:${crypto.createHash('sha256').update(lastMsg.toLowerCase().trim()).digest('hex')}`
-    try {
-      const cached = await redis.get(cacheKey)
-      if (cached) {
-        console.log('[REDIS] Chat cache hit')
-        saveSession(userId, conversationId, messages, cached, title).catch(() => { })
-        if (wantsStream) {
-          initSse()
-          res.write(`data: ${JSON.stringify({ delta: cached, cached: true })}\n\n`)
-          res.write(`data: ${JSON.stringify({ done: true, cached: true })}\n\n`)
-          res.write('data: [DONE]\n\n')
-          return res.end()
+    const cacheKey = `chat_cache:v2:${userId}:${crypto.createHash('sha256').update(lastMsg.toLowerCase().trim()).digest('hex')}`
+    if (shouldReadChatCache(messages)) {
+      try {
+        const cached = await redis.get(cacheKey)
+        if (cached) {
+          console.log('[REDIS] Chat cache hit')
+          saveSession(userId, conversationId, messages, cached, title).catch(() => { })
+          if (wantsStream) {
+            initSse()
+            res.write(`data: ${JSON.stringify({ delta: cached, cached: true })}\n\n`)
+            res.write(`data: ${JSON.stringify({ done: true, cached: true })}\n\n`)
+            res.write('data: [DONE]\n\n')
+            return res.end()
+          }
+          return res.json({ content: cached, cached: true })
         }
-        return res.json({ content: cached, cached: true })
-      }
-    } catch { }
+      } catch { }
+    }
 
     const streamController = new AbortController()
     const streamTimeout = setTimeout(() => streamController.abort(new Error('AI timeout')), 50000)
@@ -1017,7 +515,15 @@ CRITICAL STOCK EDITING & DEDUPLICATION RULES:
   * "status" -> maps to "status" ("active", "pending", "added").
 - Always clearly display both Buying Price (₹) and Selling Price (₹) in your confirmation reply so the merchant has complete transparency.
 
-You have access to tools to query business data (products, bills, quotes, people, notes, deals, revenue_summary, import_stock), create contacts, add notes, stage import stock (add_to_import_stock), modify stock (update_import_stock), and remove stock (delete_import_stock).
+CRITICAL QUOTATION CREATION RULES:
+- When the user asks to create, generate, make, or draft a quote/quotation, or asks for a quote number for a quote:
+  NEVER claim a quote has been created or say you cannot generate a quote number! ALWAYS call the "create_quote" tool first.
+- "create_quote" saves the quote in the database and generates an official sequential/unique Quote Number (e.g. "QT-123456").
+- Only pass "tax_rate" if the user explicitly asks for GST/tax; otherwise omit it (defaults to 0%).
+- If the user also asks to email/send an existing quote (or the quote you just created), use "send_quote_email" (or pass "send_email: true" when customer email is available).
+- In your confirmation reply, always show the exact returned Quote Number (QT-XXXXXX), Status, Customer Name, Items breakdown, and Total Amount (₹).
+
+You have access to tools to query business data (products, bills, quotes, people, notes, deals, revenue_summary, import_stock), create quotes (create_quote), email quotes (send_quote_email), create contacts, add notes, stage import stock (add_to_import_stock), modify stock (update_import_stock), and remove stock (delete_import_stock).
 When presenting data tables, format them cleanly with proper columns and values.`
       }
 
@@ -1109,7 +615,9 @@ When presenting data tables, format them cleanly with proper columns and values.
 
       const content = finalContent.trim() || 'Sorry, I could not generate a response.'
 
-      redis.set(cacheKey, content, { ex: 3600 }).catch(() => { })
+      if (shouldWriteChatCache(messages, loopCount)) {
+        redis.set(cacheKey, content, { ex: 3600 }).catch(() => { })
+      }
       saveSession(userId, conversationId, messages, content, title).catch(() => { })
 
       if (wantsStream) {

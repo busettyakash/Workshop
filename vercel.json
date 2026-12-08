@@ -55,6 +55,10 @@
       "continue": true
     },
     {
+      "src": "/mcp",
+      "dest": "backend/src/index.js"
+    },
+    {
       "src": "/api/(.*)",
       "dest": "backend/src/index.js"
     },

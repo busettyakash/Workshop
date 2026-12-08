@@ -7,6 +7,7 @@
   "scripts": {
     "start": "node src/index.js",
     "dev": "node --watch src/index.js",
+    "mcp:stdio": "node src/mcp/stdio.js",
     "build": "echo 'No build step for Node.js'",
     "db:init": "node init-db.js",
     "lint": "eslint .",
@@ -16,6 +17,7 @@
   },
   "dependencies": {
     "@insforge/sdk": "latest",
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "@sparticuz/chromium": "^148.0.0",
     "@upstash/qstash": "^2.11.1",
     "@upstash/redis": "^1.38.0",
@@ -31,7 +33,8 @@
     "pg": "^8.12.0",
     "puppeteer": "^25.4.0",
     "puppeteer-core": "^25.5.0",
-    "resend": "^6.12.3"
+    "resend": "^6.12.3",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "acorn": "^8.19.0",

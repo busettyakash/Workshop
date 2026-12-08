@@ -986,7 +986,7 @@ export default function Sidebar() {
     const next = !recordsOpen
     setRecordsOpen(next)
     if (next) {
-      preloadRoutes(RECORDS_NAV.map(i => i.path))
+      preloadRoutes(RECORDS_NAV.map(i => i.path), { warmData: false })
       setBillingOpen(false)
       setAutomationsOpen(false)
     }
@@ -996,7 +996,7 @@ export default function Sidebar() {
     const next = !billingOpen
     setBillingOpen(next)
     if (next) {
-      preloadRoutes(INVOICES_NAV.map(i => i.path))
+      preloadRoutes(INVOICES_NAV.map(i => i.path), { warmData: false })
       setRecordsOpen(false)
       setAutomationsOpen(false)
     }

@@ -542,7 +542,7 @@ export default function Orders() {
                               return (
                                 <td key={colKey}>
                                   <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-                                    <span style={{ fontFamily: 'monospace', fontWeight: 700, color: '#1e293b', fontSize: '0.85rem' }}>
+                                    <span style={{ fontFamily: 'var(--font-mono)', fontWeight: 600, color: '#1e293b', fontSize: '0.84rem', letterSpacing: '-0.01em' }}>
                                       {formatOrderNumber(row)}
                                     </span>
                                     {row.quote_number && (

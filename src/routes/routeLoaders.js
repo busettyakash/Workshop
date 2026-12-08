@@ -1,7 +1,40 @@
 import { lazy } from 'react'
+import api from '../api/client'
 
 const CHUNK_RELOAD_KEY = 'ws_chunk_reload_ts'
 const preloadedPromises = new Map()
+const warmedDataTs = new Map()
+
+const ROUTE_DATA_WARMERS = {
+  '/products': () => api.get('/products?page=1&limit=20&search=&sort=&category=&status=active'),
+  '/import-stock': () => api.get('/import-stock?page=1&limit=20&search=&sort=&status=all'),
+  '/people': () => api.get('/people?page=1&limit=20&search=&sort=&persona=all&status=all'),
+  '/price-history': () => api.get('/products?page=1&limit=20&search=&sort=&category=&status=active'),
+  '/billing': () => Promise.all([
+    api.get('/billing?page=1&limit=20'),
+    api.get('/billing/summary?'),
+  ]),
+  '/paid': () => api.get('/billing?status=paid&page=1&limit=20&search=&sort='),
+  '/unpaid': () => api.get('/billing?status=unpaid&page=1&limit=20&search=&sort='),
+  '/orders': () => api.get('/orders', { params: { page: 1, limit: 20, search: undefined } }),
+  '/workflows': () => api.get('/workflows'),
+  '/notes': () => api.get('/notes'),
+  '/emails': () => api.get('/emails?direction=inbox'),
+}
+
+function warmRouteData(key) {
+  if (!key || typeof window === 'undefined') return
+  const token = sessionStorage.getItem('ws_token')
+  const warmer = ROUTE_DATA_WARMERS[key]
+  if (!token || !warmer) return
+
+  const lastWarmed = warmedDataTs.get(key) || 0
+  if (Date.now() - lastWarmed < 12000) return
+  warmedDataTs.set(key, Date.now())
+  Promise.resolve(warmer()).catch(() => {
+    warmedDataTs.delete(key)
+  })
+}
 
 function importWithCache(key, importer) {
   const existing = preloadedPromises.get(key)
@@ -113,15 +146,16 @@ function resolveImporterKey(path) {
   return null
 }
 
-export function preloadRoute(path) {
+export function preloadRoute(path, { warmData = true } = {}) {
   const key = resolveImporterKey(path)
   if (!key) return null
+  if (warmData) warmRouteData(key)
   return importWithCache(key, ROUTE_IMPORTERS[key]).catch(() => null)
 }
 
-export function preloadRoutes(paths = []) {
+export function preloadRoutes(paths = [], options = {}) {
   for (const p of paths) {
-    preloadRoute(p)
+    preloadRoute(p, options)
   }
 }
 
@@ -156,9 +190,9 @@ export function scheduleWorkspacePrefetch() {
   const runPrefetch = () => {
     const firstBatch = CORE_WORKSPACE_PATHS.slice(0, 6)
     const secondBatch = CORE_WORKSPACE_PATHS.slice(6)
-    preloadRoutes(firstBatch)
+    preloadRoutes(firstBatch, { warmData: false })
     timerId = setTimeout(() => {
-      preloadRoutes(secondBatch)
+      preloadRoutes(secondBatch, { warmData: false })
     }, 350)
   }
 

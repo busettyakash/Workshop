@@ -1954,7 +1954,7 @@ export default function Quotes() {
                                     return (
                                       <td key={colKey}>
                                         <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-                                          <span style={{ fontFamily: 'monospace', fontWeight: 700, color: '#1e293b', fontSize: '0.85rem' }}>
+                                          <span style={{ fontFamily: 'var(--font-mono)', fontWeight: 600, color: '#1e293b', fontSize: '0.84rem', letterSpacing: '-0.01em' }}>
                                             {row.quote_number}
                                           </span>
                                           {row.status === 'Accepted' && (

@@ -32,13 +32,32 @@ api.get = (url, config = {}) => {
   const urlStr = String(url || '')
   const ttl = getTTLForUrl(urlStr)
   const hasCacheBuster = urlStr.includes('_t=') || Boolean(config?.params?._t)
-  if (ttl > 0 && !hasCacheBuster && !config?.signal) {
+  if (ttl > 0 && !hasCacheBuster) {
     const key = buildCacheKey(urlStr, config?.params || {})
     const inFlight = getInFlight(key)
     if (inFlight) {
-      return inFlight.then((res) => ({ ...res, data: cloneResponseData(res.data) }))
+      return new Promise((resolve, reject) => {
+        if (config?.signal?.aborted) {
+          reject(new axios.CanceledError('canceled'))
+          return
+        }
+        const onAbort = () => reject(new axios.CanceledError('canceled'))
+        config?.signal?.addEventListener('abort', onAbort, { once: true })
+        inFlight.then(
+          (res) => {
+            config?.signal?.removeEventListener('abort', onAbort)
+            resolve({ ...res, data: cloneResponseData(res.data) })
+          },
+          (err) => {
+            config?.signal?.removeEventListener('abort', onAbort)
+            reject(err)
+          }
+        )
+      })
     }
-    const reqPromise = rawGet(url, config)
+    const reqConfig = config?.signal ? { ...config } : config
+    if (reqConfig.signal) delete reqConfig.signal
+    const reqPromise = rawGet(url, reqConfig)
     setInFlight(key, reqPromise)
     return reqPromise.then((res) => ({ ...res, data: cloneResponseData(res.data) }))
   }

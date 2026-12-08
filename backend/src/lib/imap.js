@@ -14,7 +14,7 @@ import { query } from './db.js'
 // ── DNS patch (same as smtp.js) ── Only active in development mode to avoid affecting production
 if (process.env.NODE_ENV === 'development') {
   // eslint-disable-next-line sonarjs/no-hardcoded-ip -- Google public DNS used only in dev to fix local DNS resolution
-  try { dns.setServers(['8.8.8.8', '8.8.4.4']) } catch {}
+  try { dns.setServers(['8.8.8.8', '8.8.4.4']) } catch { }
   const _origLookup = dns.lookup
   dns.lookup = function (hostname, options, callback) {
     if (typeof options === 'function') { callback = options; options = {} }
@@ -193,10 +193,7 @@ export async function syncGmailInbox(ownerUserId, opts = {}) {
   const configuredUser = user.toLowerCase().trim()
 
   if (!ownerEmail || ownerEmail !== configuredUser) {
-    const safeWorkspaceId = String(ownerUserId || '').replace(/[\r\n]/g, '')
-    const safeOwnerEmail = String(ownerEmail || 'unknown').replace(/[\r\n]/g, '')
-    const safeConfiguredUser = String(configuredUser || '').replace(/[\r\n]/g, '')
-    console.log(`[IMAP] Skipping sync: workspace ${safeWorkspaceId} (${safeOwnerEmail}) does not match SMTP_USER (${safeConfiguredUser})`)
+    console.log('[IMAP] Skipping sync: workspace account does not match configured IMAP account')
     return { synced: 0, message: 'IMAP sync is only available for the configured account' }
   }
 
@@ -232,7 +229,7 @@ export async function syncGmailInbox(ownerUserId, opts = {}) {
           const parsed = await simpleParser(msg.source)
           const fromAddress = (parsed.from?.value?.[0]?.address || '').toLowerCase().trim()
           const subjectClean = (parsed.subject || '(No subject)').toLowerCase().trim()
-          const bodyClean    = String(parsed.text || parsed.html || '').toLowerCase()
+          const bodyClean = String(parsed.text || parsed.html || '').toLowerCase()
 
           if (!isEmailWorkshopRelated({ fromAddress, subjectClean, bodyClean, ...meta })) {
             continue

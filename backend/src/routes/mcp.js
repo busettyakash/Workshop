@@ -1,4 +1,5 @@
 import crypto from 'node:crypto'
+import { promisify } from 'node:util'
 import { Router } from 'express'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
 import { requireAuth } from '../middleware/auth.js'
@@ -10,10 +11,16 @@ const router = Router()
 
 let cachedApiKeyWorkspace = null
 
-function safeCompareTokens(provided, expected) {
+const pbkdf2Async = promisify(crypto.pbkdf2)
+const TOKEN_COMPARE_SALT = crypto.randomBytes(16)
+const TOKEN_HASH_ITERATIONS = 310000
+
+async function safeCompareTokens(provided, expected) {
   if (!provided || !expected) return false
-  const digestA = crypto.createHash('sha256').update(String(provided)).digest()
-  const digestB = crypto.createHash('sha256').update(String(expected)).digest()
+  const [digestA, digestB] = await Promise.all([
+    pbkdf2Async(String(provided), TOKEN_COMPARE_SALT, TOKEN_HASH_ITERATIONS, 32, 'sha256'),
+    pbkdf2Async(String(expected), TOKEN_COMPARE_SALT, TOKEN_HASH_ITERATIONS, 32, 'sha256')
+  ])
   return crypto.timingSafeEqual(digestA, digestB)
 }
 
@@ -54,7 +61,7 @@ async function authenticate(req, res, next) {
     : ''
   const rawApiKey = String(req.headers['x-api-key'] || bearerToken || '').trim()
 
-  if (configuredKey && rawApiKey && safeCompareTokens(rawApiKey, configuredKey)) {
+  if (configuredKey && rawApiKey && await safeCompareTokens(rawApiKey, configuredKey)) {
     const workspace = await resolveApiKeyWorkspace()
     req.user = {
       id: workspace.userId,

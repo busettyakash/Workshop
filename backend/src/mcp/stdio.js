@@ -9,8 +9,8 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-console.log = (...args) => console.error(...args)
-console.info = (...args) => console.error(...args)
+console.log = () => {}
+console.info = () => {}
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const backendRoot = path.resolve(__dirname, '../..')
@@ -74,5 +74,5 @@ const server = createWorkshopMcpServer({
 const transport = new StdioServerTransport()
 await dbLocalStorage.run(workspace.userId, async () => {
   await server.connect(transport)
-  console.error(`[Workshop MCP] Stdio server listening (workspace=${workspace.userId})`)
+  console.error('[Workshop MCP] Stdio server listening (workspace=configured)')
 })

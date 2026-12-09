@@ -1,5 +1,6 @@
 import React from 'react'
 import { Link } from 'react-router'
+import { preloadRoute } from '../../routes/routeLoaders'
 import './Landing.css'
 import {
   FileText,
@@ -25,7 +26,14 @@ export default function BuildFastSection() {
             </span>
           </h2>
           <div style={{ marginTop: 20 }}>
-            <Link to="/signup" className="ws-outline-btn">Start for free</Link>
+            <Link
+              to="/signup"
+              className="ws-outline-btn"
+              onMouseEnter={() => preloadRoute('/signup')}
+              onFocus={() => preloadRoute('/signup')}
+            >
+              Start for free
+            </Link>
           </div>
         </div>
 

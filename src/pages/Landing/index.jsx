@@ -1,5 +1,6 @@
-import React from 'react'
+import React, { useEffect } from 'react'
 import { Link } from 'react-router'
+import { preloadRoute, preloadRoutes } from '../../routes/routeLoaders'
 import WorkshopLogo from '../../components/WorkshopLogo'
 import HeroSection from './HeroSection'
 import AutomateSection from './AutomateSection'
@@ -13,6 +14,16 @@ import './Landing.css'
 import './LandingFixes.css'
 
 export default function Landing() {
+  useEffect(() => {
+    const prefetchAuthRoutes = () => preloadRoutes(['/signup', '/login', '/forgot-password'])
+    if (typeof window !== 'undefined' && typeof window.requestIdleCallback === 'function') {
+      const idleId = window.requestIdleCallback(prefetchAuthRoutes, { timeout: 1200 })
+      return () => window.cancelIdleCallback(idleId)
+    }
+    const timerId = setTimeout(prefetchAuthRoutes, 300)
+    return () => clearTimeout(timerId)
+  }, [])
+
   return (
     <div className="ws-landing">
       {/* ── Navbar ── */}
@@ -31,8 +42,22 @@ export default function Landing() {
           </div>
 
           <div className="ws-nav-cta">
-            <Link to="/login" className="ws-nav-signin">Sign in</Link>
-            <Link to="/signup" className="ws-nav-start">Start for free</Link>
+            <Link
+              to="/login"
+              className="ws-nav-signin"
+              onMouseEnter={() => preloadRoute('/login')}
+              onFocus={() => preloadRoute('/login')}
+            >
+              Sign in
+            </Link>
+            <Link
+              to="/signup"
+              className="ws-nav-start"
+              onMouseEnter={() => preloadRoute('/signup')}
+              onFocus={() => preloadRoute('/signup')}
+            >
+              Start for free
+            </Link>
           </div>
         </div>
       </nav>

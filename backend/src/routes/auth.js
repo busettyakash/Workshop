@@ -1123,10 +1123,13 @@ async function fetchLoginBundle(email) {
      SELECT
        (SELECT row_to_json(sp) FROM sp) AS profile,
        (SELECT row_to_json(inv) FROM inv) AS invited_workspace,
-       EXISTS (
-         SELECT 1 FROM sp WHERE
-           EXISTS (SELECT 1 FROM products pr WHERE pr.user_id::text = sp.user_id::text LIMIT 1)
-           OR EXISTS (SELECT 1 FROM bills b WHERE b.user_id::text = sp.user_id::text LIMIT 1)
+       (
+         EXISTS (SELECT 1 FROM inv)
+         AND EXISTS (
+           SELECT 1 FROM sp WHERE
+             EXISTS (SELECT 1 FROM products pr WHERE pr.user_id::text = sp.user_id::text LIMIT 1)
+             OR EXISTS (SELECT 1 FROM bills b WHERE b.user_id::text = sp.user_id::text LIMIT 1)
+         )
        ) AS has_own_data`,
     [email]
   ).catch(() => ({ rows: [] }))
@@ -1278,9 +1281,15 @@ router.post('/login', async (req, res) => {
       token = signLocalJwt({ sub: userId, email, shopName, firstName, lastName })
     }
 
-    // ── Fire background cleanups without blocking the response ──
-    void redis.del(`revoked_user:${email.toLowerCase()}`).catch(() => {})
-    void deleteCached(redis, `user_exists:${email.toLowerCase()}`)
+    // ── Warm auth caches so immediate post-login dashboard calls skip DB auth checks ──
+    const emailLower = email.toLowerCase()
+    const finalUserIdPreview = userId || getLocalUserId(email)
+    setMemoryCache(`revoked_user:${emailLower}`, false, 600)
+    setMemoryCache(`user_exists:${emailLower}`, 'true', 600)
+    setMemoryCache(`user_id_map:${emailLower}`, finalUserIdPreview, 300)
+    void redis.del(`revoked_user:${emailLower}`).catch(() => {})
+    void setCached(redis, `user_exists:${emailLower}`, 'true', 600)
+    void setCached(redis, `user_id_map:${emailLower}`, finalUserIdPreview, 3600)
 
     // ── Resolve workspace role/permissions without extra DB queries on standard login ──
     let workspaceInfo
@@ -1507,9 +1516,9 @@ router.get('/workspaces', apiLimiter, requireAuth, async (req, res) => {
   const cached = getMemoryCache(cacheKey)
   if (cached) return res.json(cached)
 
-  // 2. Redis cache — survives server restarts (120ms timeout to not block)
+  // 2. Redis cache — survives server restarts (350ms timeout to match TLS latency)
   try {
-    const redisCached = await getCached(redis, cacheKey, 120)
+    const redisCached = await getCached(redis, cacheKey, 350)
     if (redisCached) {
       setMemoryCache(cacheKey, redisCached, 120)
       return res.json(redisCached)

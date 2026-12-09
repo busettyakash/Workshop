@@ -165,8 +165,10 @@ const cleanupInbox = async (userId) => {
 router.get('/', async (req, res) => {
   res.set('Cache-Control', 'no-store')
   const userId = req.workspaceId
-  const { search, direction = 'inbox', _t } = req.query
-  const cacheKey = (!search && !_t) ? `emails:${userId}:${direction}:list` : null
+  const { search, direction = 'inbox', summary, _t } = req.query
+  const isSummary = summary === '1' || summary === 'true'
+  const cacheVariant = isSummary ? 'summary' : 'list'
+  const cacheKey = (!search && !_t) ? `emails:${userId}:${direction}:${cacheVariant}` : null
 
   // Perform inbox cleanup in background without blocking response (throttled to once every 5m)
   if (direction === 'inbox') {
@@ -182,9 +184,27 @@ router.get('/', async (req, res) => {
 
   try {
     if (cacheKey) {
-      const cached = await getCached(redis, cacheKey, 200)
+      const cached = await getCached(redis, cacheKey, 350)
       if (cached) return res.json(cached)
     }
+
+    if (isSummary) {
+      const { rows } = await query(
+        `SELECT id, from_name, from_email, to_email, subject, preview, is_read, starred, direction, created_at,
+                COUNT(*) OVER()::int AS _total
+         FROM emails
+         WHERE user_id = $1 AND direction = $2
+         ORDER BY created_at DESC
+         LIMIT 3`,
+        [userId, direction]
+      )
+      const total = rows[0]?._total ?? 0
+      const cleanRows = rows.map(({ _total, ...rest }) => rest)
+      const summaryPayload = { data: cleanRows, total }
+      if (cacheKey) void setCached(redis, cacheKey, summaryPayload, 30)
+      return res.json(summaryPayload)
+    }
+
     const { rows } = await query(
       `SELECT * FROM emails
        WHERE user_id = $1 AND direction = $2

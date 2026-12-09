@@ -97,7 +97,7 @@ async function ensureImportStockSchema() {
     ALTER TABLE import_stock_payments FORCE ROW LEVEL SECURITY;
     DROP POLICY IF EXISTS import_stock_payments_user_policy ON public.import_stock_payments;
     DROP POLICY IF EXISTS user_isolation_policy ON public.import_stock_payments;
-    CREATE POLICY user_isolation_policy ON public.import_stock_payments FOR ALL USING ((user_id = current_setting('app.current_user_id'::text, true)) OR (current_setting('app.bypass_rls'::text, true) = 'on'::text));
+    CREATE POLICY user_isolation_policy ON public.import_stock_payments FOR ALL USING ((user_id = (select current_setting('app.current_user_id'::text, true))) OR ((select current_setting('app.bypass_rls'::text, true)) = 'on'::text));
   `)
 }
 

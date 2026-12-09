@@ -400,23 +400,28 @@ dotenv.config();
         `, [table]);
 
           const cols = colsRes.rows.map(r => r.column_name);
+          // Wrap every STABLE call in a scalar subquery. Postgres then evaluates it
+          // once per query (InitPlan) instead of once per row.
+          const curUser = `(select current_setting('app.current_user_id', true))`;
+          const bypassRls = `(select current_setting('app.bypass_rls', true))`;
+          const uidText = `(select auth.uid())::text`;
           let usingExpr;
           if (cols.includes('user_id')) {
             usingExpr = hasAuthUid
-              ? `(select auth.uid())::text = user_id::text OR user_id::text = current_setting('app.current_user_id', true) OR current_setting('app.bypass_rls', true) = 'on'`
-              : `user_id::text = current_setting('app.current_user_id', true) OR current_setting('app.bypass_rls', true) = 'on'`;
+              ? `${uidText} = user_id::text OR user_id::text = ${curUser} OR ${bypassRls} = 'on'`
+              : `user_id::text = ${curUser} OR ${bypassRls} = 'on'`;
           } else if (cols.includes('workspace_owner_id')) {
             usingExpr = hasAuthUid
-              ? `(select auth.uid())::text = workspace_owner_id::text OR workspace_owner_id::text = current_setting('app.current_user_id', true) OR current_setting('app.bypass_rls', true) = 'on'`
-              : `workspace_owner_id::text = current_setting('app.current_user_id', true) OR current_setting('app.bypass_rls', true) = 'on'`;
+              ? `${uidText} = workspace_owner_id::text OR workspace_owner_id::text = ${curUser} OR ${bypassRls} = 'on'`
+              : `workspace_owner_id::text = ${curUser} OR ${bypassRls} = 'on'`;
           } else if (cols.includes('bill_id')) {
             usingExpr = hasAuthUid
-              ? `EXISTS (SELECT 1 FROM bills WHERE bills.id = ${table}.bill_id AND (bills.user_id::text = (select auth.uid())::text OR bills.user_id::text = current_setting('app.current_user_id', true))) OR current_setting('app.bypass_rls', true) = 'on'`
-              : `EXISTS (SELECT 1 FROM bills WHERE bills.id = ${table}.bill_id AND bills.user_id::text = current_setting('app.current_user_id', true)) OR current_setting('app.bypass_rls', true) = 'on'`;
+              ? `EXISTS (SELECT 1 FROM bills WHERE bills.id = ${table}.bill_id AND (bills.user_id::text = ${uidText} OR bills.user_id::text = ${curUser})) OR ${bypassRls} = 'on'`
+              : `EXISTS (SELECT 1 FROM bills WHERE bills.id = ${table}.bill_id AND bills.user_id::text = ${curUser}) OR ${bypassRls} = 'on'`;
           } else {
             usingExpr = hasAuthUid
-              ? `(select auth.uid()) IS NOT NULL OR current_setting('app.current_user_id', true) IS NOT NULL OR current_setting('app.bypass_rls', true) = 'on'`
-              : `current_setting('app.current_user_id', true) IS NOT NULL OR current_setting('app.bypass_rls', true) = 'on'`;
+              ? `${uidText} IS NOT NULL OR ${curUser} IS NOT NULL OR ${bypassRls} = 'on'`
+              : `${curUser} IS NOT NULL OR ${bypassRls} = 'on'`;
           }
 
           await pool.query(`
@@ -489,6 +494,11 @@ dotenv.config();
         "CREATE INDEX IF NOT EXISTS idx_quotes_status ON quotes(status)",
         "CREATE INDEX IF NOT EXISTS idx_people_user_id ON people(user_id)",
         "CREATE INDEX IF NOT EXISTS idx_import_stock_user_id ON import_stock(user_id)",
+
+        // user_id indexes for RLS policies (avoid a sequential scan per query)
+        "CREATE INDEX IF NOT EXISTS idx_workflow_runs_user_id ON workflow_runs(user_id)",
+        "CREATE INDEX IF NOT EXISTS idx_emails_user_id ON emails(user_id)",
+        "CREATE INDEX IF NOT EXISTS idx_uoms_user_id ON uoms(user_id)",
 
         // shop_profiles & workspace_members
         "CREATE INDEX IF NOT EXISTS idx_shop_profiles_user_id_text ON shop_profiles((user_id::text))",

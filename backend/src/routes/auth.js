@@ -12,7 +12,7 @@ import {
 } from '../utils/emailTemplates.js'
 import jwt            from 'jsonwebtoken'
 import { createHash, randomInt, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto'
-import { requireAuth }  from '../middleware/auth.js'
+import { requireAuth, requireOwnerOrAdmin } from '../middleware/auth.js'
 import { apiLimiter, authLimiter }   from '../middleware/rateLimit.js'
 
 // ─────────────────────────────────────────────
@@ -763,10 +763,12 @@ router.post('/reset-password', async (req, res) => {
   }
 })
 
-function isWorkspaceManager(req) {
-  if (!req.memberRole) return true
-  const role = String(req.memberRole).trim().toLowerCase()
-  return role === 'owner' || role === 'admin'
+function normalizeAssignableRole(rawRole, fallback = 'Member') {
+  if (rawRole === undefined || rawRole === null || rawRole === '') return fallback
+  const normalized = String(rawRole).trim().toLowerCase()
+  if (normalized === 'admin') return 'Admin'
+  if (normalized === 'member') return 'Member'
+  return null
 }
 
 function resolveTrustedInviteFrontendUrl(req) {
@@ -803,7 +805,7 @@ function resolveTrustedInviteFrontendUrl(req) {
 
 const getSignupGrantKey = email => `signup_verified:${email}`
 
-async function issueSignupVerificationGrant(email) {
+export async function issueSignupVerificationGrant(email) {
   const grantToken = randomBytes(24).toString('hex')
   const key = getSignupGrantKey(email)
   try {
@@ -815,7 +817,14 @@ async function issueSignupVerificationGrant(email) {
   return grantToken
 }
 
-async function consumeSignupVerificationGrant(email, providedToken) {
+function safeEqualGrant(provided, expected) {
+  if (!provided || !expected) return false
+  const digestA = createHash('sha256').update(String(provided)).digest()
+  const digestB = createHash('sha256').update(String(expected)).digest()
+  return timingSafeEqual(digestA, digestB)
+}
+
+export async function consumeSignupVerificationGrant(email, providedToken) {
   if (!email || !providedToken) return false
   const key = getSignupGrantKey(email)
   let stored = null
@@ -823,11 +832,25 @@ async function consumeSignupVerificationGrant(email, providedToken) {
     stored = await redis.get(key)
   } catch { /* fallback */ }
   if (!stored) stored = getMemoryValue(key)
-  if (!stored || String(stored) !== String(providedToken)) {
+  if (!safeEqualGrant(providedToken, stored)) {
     return false
   }
   await redis.del(key).catch(() => {})
   memoryStore.delete(key)
+  return true
+}
+
+export async function consumeInviteGrantOnce(inviteToken, decodedInvite) {
+  const tokenId = decodedInvite?.jti || createHash('sha256').update(String(inviteToken)).digest('hex')
+  const usedKey = `invite_used:${tokenId}`
+  if (getMemoryValue(usedKey)) return false
+  try {
+    const alreadyUsed = await redis.get(usedKey)
+    if (alreadyUsed) return false
+  } catch { /* fallback to memoryStore */ }
+  const ttlSeconds = 7 * 24 * 3600
+  setMemoryValue(usedKey, '1', ttlSeconds)
+  await redis.set(usedKey, '1', { ex: ttlSeconds }).catch(() => {})
   return true
 }
 
@@ -945,41 +968,46 @@ router.post('/register', async (req, res) => {
     return res.status(400).json({ message: 'Phone number must be 50 characters or fewer' })
   }
 
-  // Verify email ownership server-side via either signed inviteToken or single-use OTP verification grant
+  const isInviteHint = Boolean(req.body?.inviteToken) || (await checkIsInviteUser(req.body, email))
+  const validationError = validateRegistrationFields(email, password, fields, isInviteHint)
+  if (validationError) {
+    return res.status(400).json({ message: validationError })
+  }
+
+  // Verify email ownership server-side via either single-use signed inviteToken or single-use OTP verification grant
   let verifiedInviteWorkspaceId = null
   if (inviteToken) {
+    let decodedInvite
     try {
-      const decodedInvite = jwt.verify(inviteToken, JWT_SECRET)
-      if (
-        decodedInvite?.purpose !== 'workspace_invite' ||
-        normalizeEmail(decodedInvite.email) !== email
-      ) {
-        return res.status(403).json({ message: 'Invalid workspace invitation token for this email' })
-      }
-      const { rows: invRows } = await query(
-        `SELECT workspace_owner_id FROM workspace_members
-         WHERE workspace_owner_id = $1 AND LOWER(member_email) = LOWER($2)
-         LIMIT 1`,
-        [String(decodedInvite.workspaceId || ''), email]
-      )
-      if (invRows.length === 0) {
-        return res.status(403).json({ message: 'Workspace invitation is no longer active' })
-      }
-      verifiedInviteWorkspaceId = invRows[0].workspace_owner_id
+      decodedInvite = jwt.verify(inviteToken, JWT_SECRET)
     } catch {
       return res.status(403).json({ message: 'Invalid or expired workspace invitation link' })
     }
+    if (
+      decodedInvite?.purpose !== 'workspace_invite' ||
+      normalizeEmail(decodedInvite.email) !== email
+    ) {
+      return res.status(403).json({ message: 'Invalid workspace invitation token for this email' })
+    }
+    const { rows: invRows } = await query(
+      `SELECT workspace_owner_id FROM workspace_members
+       WHERE workspace_owner_id = $1 AND LOWER(member_email) = LOWER($2)
+       LIMIT 1`,
+      [String(decodedInvite.workspaceId || ''), email]
+    )
+    if (invRows.length === 0) {
+      return res.status(403).json({ message: 'Workspace invitation is no longer active' })
+    }
+    const freshInvite = await consumeInviteGrantOnce(inviteToken, decodedInvite)
+    if (!freshInvite) {
+      return res.status(403).json({ message: 'Workspace invitation link has already been used. Please log in or request a new invite.' })
+    }
+    verifiedInviteWorkspaceId = invRows[0].workspace_owner_id
   } else {
     const grantValid = await consumeSignupVerificationGrant(email, verificationToken)
     if (!grantValid) {
       return res.status(403).json({ message: 'Please verify your email OTP before completing registration.' })
     }
-  }
-
-  const isInvite = Boolean(verifiedInviteWorkspaceId) || (await checkIsInviteUser(req.body, email))
-  const validationError = validateRegistrationFields(email, password, fields, isInvite)
-  if (validationError) {
-    return res.status(400).json({ message: validationError })
   }
 
   // Prevent overwriting/hijacking an existing local account via /register
@@ -990,6 +1018,8 @@ router.post('/register', async (req, res) => {
   if (existingLocal.rows[0]?.password) {
     return res.status(409).json({ message: 'An account with this email already exists. Please log in instead.' })
   }
+
+  const isInvite = Boolean(verifiedInviteWorkspaceId) || isInviteHint
 
   const { actualFirstName, actualLastName, actualPhone, actualGstin, actualShopName } = fields
 
@@ -1123,10 +1153,13 @@ async function fetchLoginBundle(email) {
      SELECT
        (SELECT row_to_json(sp) FROM sp) AS profile,
        (SELECT row_to_json(inv) FROM inv) AS invited_workspace,
-       EXISTS (
-         SELECT 1 FROM sp WHERE
-           EXISTS (SELECT 1 FROM products pr WHERE pr.user_id::text = sp.user_id::text LIMIT 1)
-           OR EXISTS (SELECT 1 FROM bills b WHERE b.user_id::text = sp.user_id::text LIMIT 1)
+       (
+         EXISTS (SELECT 1 FROM inv)
+         AND EXISTS (
+           SELECT 1 FROM sp WHERE
+             EXISTS (SELECT 1 FROM products pr WHERE pr.user_id::text = sp.user_id::text LIMIT 1)
+             OR EXISTS (SELECT 1 FROM bills b WHERE b.user_id::text = sp.user_id::text LIMIT 1)
+         )
        ) AS has_own_data`,
     [email]
   ).catch(() => ({ rows: [] }))
@@ -1278,9 +1311,15 @@ router.post('/login', async (req, res) => {
       token = signLocalJwt({ sub: userId, email, shopName, firstName, lastName })
     }
 
-    // ── Fire background cleanups without blocking the response ──
-    void redis.del(`revoked_user:${email.toLowerCase()}`).catch(() => {})
-    void deleteCached(redis, `user_exists:${email.toLowerCase()}`)
+    // ── Warm auth caches so immediate post-login dashboard calls skip DB auth checks ──
+    const emailLower = email.toLowerCase()
+    const finalUserIdPreview = userId || getLocalUserId(email)
+    setMemoryCache(`revoked_user:${emailLower}`, false, 600)
+    setMemoryCache(`user_exists:${emailLower}`, 'true', 600)
+    setMemoryCache(`user_id_map:${emailLower}`, finalUserIdPreview, 300)
+    void redis.del(`revoked_user:${emailLower}`).catch(() => {})
+    void setCached(redis, `user_exists:${emailLower}`, 'true', 600)
+    void setCached(redis, `user_id_map:${emailLower}`, finalUserIdPreview, 3600)
 
     // ── Resolve workspace role/permissions without extra DB queries on standard login ──
     let workspaceInfo
@@ -1388,15 +1427,12 @@ router.get('/me', async (req, res) => {
 })
 
 /* POST /api/auth/invite — Invite a teammate to the current user's workspace */
-router.post('/invite', apiLimiter, requireAuth, async (req, res) => {
-  if (!isWorkspaceManager(req)) {
-    return res.status(403).json({ error: 'Forbidden: Only workspace owners or admins can invite members' })
-  }
-
+router.post('/invite', apiLimiter, requireAuth, requireOwnerOrAdmin, async (req, res) => {
   const email       = normalizeEmail(req.body?.email)
-  const role        = req.body?.role || 'Member'
+  const role        = normalizeAssignableRole(req.body?.role, 'Member')
   const permissions = req.body?.permissions || null
 
+  if (!role) return res.status(400).json({ error: 'Invalid role. Allowed roles: Admin, Member' })
   if (!email) return res.status(400).json({ error: 'Email is required' })
   if (email === normalizeEmail(req.user.email)) {
     return res.status(400).json({ error: 'You cannot invite yourself' })
@@ -1438,7 +1474,7 @@ router.post('/invite', apiLimiter, requireAuth, async (req, res) => {
     const inviteToken = jwt.sign(
       { purpose: 'workspace_invite', email, workspaceId: req.workspaceId },
       JWT_SECRET,
-      { expiresIn: '7d' }
+      { expiresIn: '7d', jwtid: randomBytes(16).toString('hex') }
     )
     const signupLink   = `${frontendUrl}/signup?invite_email=${encodeURIComponent(email)}&email=${encodeURIComponent(email)}&invite_from=${encodeURIComponent(req.user.email)}&workspace=${encodeURIComponent(req.user.shopName || 'Workshop')}&invite_token=${encodeURIComponent(inviteToken)}`
     const subject      = `Invitation to collaborate on ${req.user.shopName || 'Workshop'}`
@@ -1507,9 +1543,9 @@ router.get('/workspaces', apiLimiter, requireAuth, async (req, res) => {
   const cached = getMemoryCache(cacheKey)
   if (cached) return res.json(cached)
 
-  // 2. Redis cache — survives server restarts (120ms timeout to not block)
+  // 2. Redis cache — survives server restarts (350ms timeout to match TLS latency)
   try {
-    const redisCached = await getCached(redis, cacheKey, 120)
+    const redisCached = await getCached(redis, cacheKey, 350)
     if (redisCached) {
       setMemoryCache(cacheKey, redisCached, 120)
       return res.json(redisCached)
@@ -1646,19 +1682,19 @@ router.get('/members', apiLimiter, requireAuth, async (req, res) => {
 })
 
 /* PUT /api/auth/members/:id/permissions — Update a member's role and permissions */
-router.put('/members/:id/permissions', apiLimiter, requireAuth, async (req, res) => {
-  if (!isWorkspaceManager(req)) {
-    return res.status(403).json({ error: 'Forbidden: Only workspace owners or admins can update member permissions' })
-  }
-
+router.put('/members/:id/permissions', apiLimiter, requireAuth, requireOwnerOrAdmin, async (req, res) => {
   const memberId = String(req.params.id || '').trim()
   const { role, permissions } = req.body
+  const safeRole = normalizeAssignableRole(role, null)
+  if (role !== undefined && role !== null && role !== '' && !safeRole) {
+    return res.status(400).json({ error: 'Invalid role. Allowed roles: Admin, Member' })
+  }
 
   if (!memberId) return res.status(400).json({ error: 'Member ID is required' })
 
   try {
-    const resolvedPerms = (role || permissions)
-      ? JSON.stringify(resolvePermissions(role || 'Member', permissions))
+    const resolvedPerms = (safeRole || permissions)
+      ? JSON.stringify(resolvePermissions(safeRole || 'Member', permissions))
       : null
 
     const { rows } = await query(
@@ -1673,7 +1709,7 @@ router.put('/members/:id/permissions', apiLimiter, requireAuth, async (req, res)
          )
        RETURNING id, member_email, role, permissions, created_at`,
       [
-        role || null,
+        safeRole || null,
         resolvedPerms,
         memberId,
         req.workspaceId
@@ -1732,10 +1768,7 @@ router.put('/members/:id/permissions', apiLimiter, requireAuth, async (req, res)
 
 
 /* DELETE /api/auth/members/:id — Remove a member from the current workspace */
-router.delete('/members/:id', apiLimiter, requireAuth, async (req, res) => {
-  if (!isWorkspaceManager(req)) {
-    return res.status(403).json({ error: 'Forbidden: Only workspace owners or admins can remove members' })
-  }
+router.delete('/members/:id', apiLimiter, requireAuth, requireOwnerOrAdmin, async (req, res) => {
 
   const memberId = String(req.params.id || '').trim()
   if (!memberId) return res.status(400).json({ error: 'Member ID or email is required' })
@@ -2012,14 +2045,11 @@ router.put('/profile', apiLimiter, requireAuth, async (req, res) => {
 })
 
 /* PUT /api/auth/workspace — Update workspace / shop details including logo */
-router.put('/workspace', apiLimiter, requireAuth, async (req, res) => {
+router.put('/workspace', apiLimiter, requireAuth, requireOwnerOrAdmin, async (req, res) => {
   try {
     const userEmail = req.user?.email
     const workspaceId = req.workspaceId
     if (!userEmail) return res.status(401).json({ error: 'Unauthorized' })
-    if (!isWorkspaceManager(req)) {
-      return res.status(403).json({ error: 'Forbidden: Only workspace owners or admins can update workspace settings' })
-    }
 
     const { shopName, phone, gstin, address, logoUrl, logo_url } = req.body
     const targetName = shopName !== undefined ? (shopName?.trim() || null) : null

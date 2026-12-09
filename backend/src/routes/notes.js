@@ -59,15 +59,35 @@ router.use((_req, _res, next) => {
 router.get('/', async (req, res) => {
   res.set('Cache-Control', 'no-store')
   const userId = req.workspaceId
-  const { search, _t } = req.query
-  const cacheKey = (!search && !_t) ? `notes:${userId}:list` : null
+  const { search, summary, _t } = req.query
+  const isSummary = summary === '1' || summary === 'true'
+  const cacheVariant = isSummary ? 'summary' : 'list'
+  const cacheKey = (!search && !_t) ? `notes:${userId}:${cacheVariant}` : null
   const searchPattern = search ? `%${search}%` : null
 
   try {
     if (cacheKey) {
-      const cached = await getCached(redis, cacheKey, 200)
+      const cached = await getCached(redis, cacheKey, 350)
       if (cached) return res.json(cached)
     }
+
+    if (isSummary) {
+      const { rows } = await query(
+        `SELECT id, title, LEFT(COALESCE(body, ''), 180) AS body, attachment_name, created_at, updated_at,
+                COUNT(*) OVER()::int AS _total
+         FROM notes
+         WHERE user_id = $1
+         ORDER BY updated_at DESC
+         LIMIT 3`,
+        [userId]
+      )
+      const total = rows[0]?._total ?? 0
+      const cleanRows = rows.map(({ _total, ...rest }) => rest)
+      const summaryPayload = { data: cleanRows, total }
+      if (cacheKey) void setCached(redis, cacheKey, summaryPayload, 60)
+      return res.json(summaryPayload)
+    }
+
     const { rows } = await query(
       `SELECT * FROM notes
        WHERE user_id = $1

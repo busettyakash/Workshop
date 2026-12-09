@@ -1,5 +1,6 @@
 import React from 'react'
 import { Link } from 'react-router'
+import { preloadRoute } from '../../routes/routeLoaders'
 import './Landing.css'
 
 export default function HeroSection() {
@@ -23,7 +24,14 @@ export default function HeroSection() {
 
       {/* CTA Buttons */}
       <div className="ws-hero-cta">
-        <Link to="/signup" className="ws-hero-btn-primary">Start for free</Link>
+        <Link
+          to="/signup"
+          className="ws-hero-btn-primary"
+          onMouseEnter={() => preloadRoute('/signup')}
+          onFocus={() => preloadRoute('/signup')}
+        >
+          Start for free
+        </Link>
         <a href="#sales" className="ws-hero-btn-outline">Talk to sales</a>
       </div>
 

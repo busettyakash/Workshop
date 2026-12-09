@@ -28,6 +28,16 @@ export default defineConfig({
   },
   server: {
     port: 5173,
+    warmup: {
+      clientFiles: [
+        './src/pages/Landing/index.jsx',
+        './src/pages/Auth/Signup.jsx',
+        './src/pages/Auth/Login.jsx',
+        './src/components/layout/AuthLayout.jsx',
+        './src/pages/Dashboard/index.jsx',
+        './src/components/layout/Sidebar.jsx',
+      ],
+    },
     proxy: {
       '/api': {
         target: 'http://127.0.0.1:5000',

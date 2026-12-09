@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { Mail, Lock, Eye, EyeOff } from 'lucide-react'
 import Notification from '../../components/Notification'
@@ -7,6 +7,7 @@ import { useAppDispatch } from '../../redux/hooks'
 import { loginThunk } from '../../redux/slices/authSlice'
 import { addToast } from '../../redux/slices/uiSlice'
 import { getFirstAccessibleRoute } from '../../utils/permissionUtils'
+import { preloadRoutes } from '../../routes/routeLoaders'
 import './Auth.css'
 
 export default function Login() {
@@ -20,6 +21,10 @@ export default function Login() {
 
   const showError = (msg) => setNotification({ message: msg, type: 'error' })
   const clearNotification = () => setNotification(null)
+
+  useEffect(() => {
+    preloadRoutes(['/dashboard', '/chat-drawer'])
+  }, [])
 
   const handleLogin = async (e) => {
     e.preventDefault()

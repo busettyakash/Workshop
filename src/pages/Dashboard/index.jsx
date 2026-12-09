@@ -194,7 +194,7 @@ export default function Dashboard() {
   const fetchRecentNotes = async () => {
     setNotesLoading(true)
     try {
-      const res = await api.get('/notes')
+      const res = await api.get('/notes?summary=1')
       const data = res.data?.data || []
       setRecentNotes(data.slice(0, 3))
       setTotalNotesCount(res.data?.total || data.length)
@@ -206,7 +206,7 @@ export default function Dashboard() {
   const fetchRecentEmails = async () => {
     setEmailsLoading(true)
     try {
-      const res = await api.get('/emails?direction=inbox')
+      const res = await api.get('/emails?direction=inbox&summary=1')
       const data = res.data?.data || []
       setRecentEmails(data.slice(0, 3))
       setTotalEmailsCount(res.data?.total || data.length)

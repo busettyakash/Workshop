@@ -664,7 +664,7 @@ When presenting data tables, format them cleanly with proper columns and values.
        LIMIT 20`,
         [req.workspaceId]
       )
-      if (cacheKey) void setCached(redis, cacheKey, rows, 60)
+      if (cacheKey) void setCached(redis, cacheKey, rows, 120)
       res.json(rows)
     } catch (err) {
       console.error('Sessions list error')
@@ -695,7 +695,7 @@ When presenting data tables, format them cleanly with proper columns and values.
           last_message: rows[0].last_message,
           updated_at: rows[0].updated_at
         }
-        void setCached(redis, cacheKey, payload, 60)
+        void setCached(redis, cacheKey, payload, 120)
         return res.json(payload)
       }
 

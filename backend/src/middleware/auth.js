@@ -56,8 +56,9 @@ const inFlightTokenLookups = new Map()
 async function resolveInsForgeToken(token) {
   const tokenHash = crypto.createHash('sha256').update(token).digest('hex')
   const cacheKey = `insforge_token:${tokenHash}`
-  const cachedUser = getMemoryCache(cacheKey)
+  const cachedUser = getMemoryCache(cacheKey) || await getCached(redis, cacheKey, 350)
   if (cachedUser) {
+    setMemoryCache(cacheKey, cachedUser, 60)
     return { ...cachedUser }
   }
 
@@ -75,13 +76,14 @@ async function resolveInsForgeToken(token) {
     throw Object.assign(new Error('Unauthorized'), { statusCode: 401 })
   }
 
-  let ttlSeconds = 60
+  let ttlSeconds = 300
   const decodedPayload = jwt.decode(token)
   if (decodedPayload?.exp) {
     const remaining = Math.floor(decodedPayload.exp - Date.now() / 1000)
-    if (remaining > 0) ttlSeconds = Math.min(60, remaining)
+    if (remaining > 0) ttlSeconds = Math.min(300, remaining)
   }
   setMemoryCache(cacheKey, data.user, ttlSeconds)
+  void setCached(redis, cacheKey, data.user, ttlSeconds)
   return { ...data.user }
 }
 
@@ -94,7 +96,7 @@ async function mapLocalUserId(user) {
 
   try {
     const cacheKey = `user_id_map:${user.email.toLowerCase()}`
-    let localUserId = getMemoryCache(cacheKey) || await getCached(redis, cacheKey, 100)
+    let localUserId = getMemoryCache(cacheKey) || await getCached(redis, cacheKey, 350)
 
     if (!localUserId) {
       const profileRes = await query(
@@ -133,8 +135,16 @@ async function checkUserRevocation(email) {
     return null // verified active in memory cache
   }
 
-  // 2. Redis revocation blacklist (with 100ms timeout)
-  const isRevoked = await withTimeout(redis.get(`revoked_user:${emailLower}`).catch(() => null), 100)
+  // 2. Redis revocation blacklist & existence cache in parallel (with 350ms timeout)
+  const existsCacheKey = `user_exists:${emailLower}`
+  const memExists = getMemoryCache(existsCacheKey)
+  const [isRevoked, redisExistsFlag] = await Promise.all([
+    withTimeout(redis.get(`revoked_user:${emailLower}`).catch(() => null), 350),
+    (memExists === null || memExists === undefined)
+      ? getCached(redis, existsCacheKey, 350)
+      : Promise.resolve(memExists)
+  ])
+
   if (isRevoked) {
     setMemoryCache(`revoked_user:${emailLower}`, true, 604800)
     return 'Your account has been deleted or removed from the workspace.'
@@ -142,11 +152,7 @@ async function checkUserRevocation(email) {
 
   // 3. Cached DB existence check
   try {
-    const existsCacheKey = `user_exists:${emailLower}`
-    let userExistsFlag = getMemoryCache(existsCacheKey)
-    if (userExistsFlag === null || userExistsFlag === undefined) {
-      userExistsFlag = await getCached(redis, existsCacheKey, 100)
-    }
+    let userExistsFlag = redisExistsFlag
 
     if (userExistsFlag === null || userExistsFlag === undefined) {
       const userCheck = await query(
@@ -186,7 +192,7 @@ async function resolveWorkspaceMembership(req, res, requestedWorkspaceId, user) 
   try {
     // Check process-local cache without extending expiry; verify Redis version on miss or expiry
     const memCached = getMemoryCache(cacheKey)
-    const cached = memCached || await getCached(redis, cacheKey, 100)
+    const cached = memCached || await getCached(redis, cacheKey, 350)
     if (cached) {
       if (cached.granted) {
         req.workspaceId       = cached.resolvedOwnerId
@@ -221,13 +227,13 @@ async function resolveWorkspaceMembership(req, res, requestedWorkspaceId, user) 
         role: rows[0].role || 'Member',
         permissions: rows[0].permissions || {}
       }
-      setMemoryCache(cacheKey, membershipPayload, 15)
-      void setCached(redis, cacheKey, membershipPayload, 60)
+      setMemoryCache(cacheKey, membershipPayload, 60)
+      void setCached(redis, cacheKey, membershipPayload, 300)
       return { granted: true, resolvedOwnerId }
     }
 
-    setMemoryCache(cacheKey, { granted: false }, 15)
-    void setCached(redis, cacheKey, { granted: false }, 30)
+    setMemoryCache(cacheKey, { granted: false }, 30)
+    void setCached(redis, cacheKey, { granted: false }, 60)
     return { granted: false }
   } catch (err) {
     console.error('[Auth Middleware] Workspace check exception:', err.message)
@@ -315,16 +321,14 @@ export async function requireAuth(req, res, next) {
     return res.status(status).json({ error })
   }
 
-  // ── Map to local user ID ──
-  await mapLocalUserId(user)
+  // ── Map to local user ID + check revocation in parallel ──
   req.user = user
-
-  // ── Revocation & deletion check ──
-  if (user?.email) {
-    const revokeReason = await checkUserRevocation(user.email)
-    if (revokeReason) {
-      return res.status(401).json({ error: revokeReason })
-    }
+  const [, revokeReason] = await Promise.all([
+    mapLocalUserId(user),
+    user?.email ? checkUserRevocation(user.email) : Promise.resolve(null)
+  ])
+  if (revokeReason) {
+    return res.status(401).json({ error: revokeReason })
   }
 
   // ── Workspace isolation ──

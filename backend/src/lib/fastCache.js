@@ -38,13 +38,14 @@ export async function withTimeout(promise, timeoutMs = 250) {
   }
 }
 
-export async function getCached(redis, key, timeoutMs = 250) {
-  // 1. Memory cache — short-term burst deduplication (15s max)
+export async function getCached(redis, key, timeoutMs = 400) {
+  // 1. Memory cache — short-term burst deduplication (up to 60s)
   const memoryValue = getMemoryCache(key)
   if (memoryValue !== null) return memoryValue
 
   // 2. Redis cache — distributed across all containers/instances
-  const redisValue = await withTimeout(redis.get(key).catch(() => null), timeoutMs)
+  const effectiveTimeout = Math.max(Number(timeoutMs) || 400, 350)
+  const redisValue = await withTimeout(redis.get(key).catch(() => null), effectiveTimeout)
   if (redisValue !== null && redisValue !== undefined) {
     // Parse JSON if string, store as object in memory with short TTL (15s)
     // to prevent cross-container stale cache divergence while still buffering rapid bursts

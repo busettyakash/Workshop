@@ -146,21 +146,21 @@ const INVOICES_NAV = [
 ]
 
 const SEARCH_ITEMS = [
-  { label: 'Home', path: ROUTES.DASHBOARD, icon: 'Home', category: 'Navigation', keywords: 'dashboard main overview start' },
-  { label: 'Notes', path: ROUTES.NOTES, icon: 'Notes', category: 'Navigation', keywords: 'memo text' },
-  { label: 'Emails', path: ROUTES.EMAILS, icon: 'Emails', category: 'Navigation', keywords: 'messages mail send inbox' },
-  { label: 'Reports', path: ROUTES.REPORTS, icon: 'Reports', category: 'Navigation', keywords: 'analytics stats metrics chart' },
-  { label: 'Products', path: ROUTES.PRODUCTS, icon: 'Products', category: 'Records', keywords: 'inventory item stock goods' },
-  { label: 'People', path: '/people', icon: 'People', category: 'Records', keywords: 'customers contacts client users' },
-  { label: 'Product History', path: '/price-history', icon: 'PriceHistory', category: 'Records', keywords: 'price changes log track history' },
-  { label: 'Quotes', path: '/quotes', icon: 'Quotes', category: 'Records', keywords: 'estimates proposal vendor customer' },
-  { label: 'Orders', path: '/orders', icon: 'Orders', category: 'Records', keywords: 'sales purchases transactions' },
-  { label: 'Import Stock', path: ROUTES.IMPORT_STOCK, icon: 'ImportStock', category: 'Records', keywords: 'upload csv inventory bulk' },
-  { label: 'Profit Margin', path: '/profit-margin', icon: 'ProfitMargin', category: 'Records', keywords: 'profit margin buyer seller rate markup earnings' },
-  { label: 'Billing', path: ROUTES.BILLING, icon: 'Billing', category: 'Invoices & Finance', keywords: 'payment invoices money finance' },
-  { label: 'Paid Invoices', path: ROUTES.PAID, icon: 'Paid', category: 'Invoices & Finance', keywords: 'completed payment settled' },
-  { label: 'Unpaid Invoices', path: ROUTES.UNPAID, icon: 'Unpaid', category: 'Invoices & Finance', keywords: 'pending overdue due bill' },
-  { label: 'Workflows', path: '/workflows', icon: 'Workflows', category: 'Automations', keywords: 'automation triggers sequences flow' },
+  { label: 'Home', path: ROUTES.DASHBOARD, icon: 'Home', module: 'dashboard', category: 'Navigation', keywords: 'dashboard main overview start' },
+  { label: 'Notes', path: ROUTES.NOTES, icon: 'Notes', module: 'notes', category: 'Navigation', keywords: 'memo text' },
+  { label: 'Emails', path: ROUTES.EMAILS, icon: 'Emails', module: 'emails', category: 'Navigation', keywords: 'messages mail send inbox' },
+  { label: 'Reports', path: ROUTES.REPORTS, icon: 'Reports', module: 'reports', category: 'Navigation', keywords: 'analytics stats metrics chart' },
+  { label: 'Products', path: ROUTES.PRODUCTS, icon: 'Products', module: 'products', category: 'Records', keywords: 'inventory item stock goods' },
+  { label: 'People', path: '/people', icon: 'People', module: 'people', category: 'Records', keywords: 'customers contacts client users' },
+  { label: 'Product History', path: '/price-history', icon: 'PriceHistory', module: 'price_history', category: 'Records', keywords: 'price changes log track history' },
+  { label: 'Quotes', path: '/quotes', icon: 'Quotes', module: 'quotes', category: 'Records', keywords: 'estimates proposal vendor customer' },
+  { label: 'Orders', path: '/orders', icon: 'Orders', module: 'orders', category: 'Records', keywords: 'sales purchases transactions' },
+  { label: 'Import Stock', path: ROUTES.IMPORT_STOCK, icon: 'ImportStock', module: 'import_stock', category: 'Records', keywords: 'upload csv inventory bulk' },
+  { label: 'Profit Margin', path: '/profit-margin', icon: 'ProfitMargin', module: 'profit_margin', category: 'Records', keywords: 'profit margin buyer seller rate markup earnings' },
+  { label: 'Billing', path: ROUTES.BILLING, icon: 'Billing', module: 'billing', category: 'Invoices & Finance', keywords: 'payment invoices money finance' },
+  { label: 'Paid Invoices', path: ROUTES.PAID, icon: 'Paid', module: 'paid', category: 'Invoices & Finance', keywords: 'completed payment settled' },
+  { label: 'Unpaid Invoices', path: ROUTES.UNPAID, icon: 'Unpaid', module: 'unpaid', category: 'Invoices & Finance', keywords: 'pending overdue due bill' },
+  { label: 'Workflows', path: '/workflows', icon: 'Workflows', module: 'workflows', category: 'Automations', keywords: 'automation triggers sequences flow' },
   { label: 'Settings', path: '/settings', icon: 'Settings', category: 'Account', keywords: 'preferences config profile workspace' },
   { label: 'Sign Out', action: 'logout', icon: 'LogOut', category: 'Account', keywords: 'exit logout logoff' },
 ]
@@ -924,6 +924,7 @@ export default function Sidebar() {
     const handleGlobalKeyDown = (e) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault()
+        setSelectedIndex(0)
         setSearchModalOpen(prev => !prev)
       } else if ((e.metaKey || e.ctrlKey) && e.key === '.') {
         e.preventDefault()
@@ -934,7 +935,14 @@ export default function Sidebar() {
     return () => window.removeEventListener('keydown', handleGlobalKeyDown)
   }, [dispatch])
 
-  const filteredSearchItems = SEARCH_ITEMS.filter(item => matchesSearchItem(item, searchQuery))
+  const canSearchItem = (item) => {
+    if (!item.module) return true
+    return hasModulePermission(item.module, activePermissions, activeRole)
+  }
+
+  const filteredSearchItems = SEARCH_ITEMS.filter(
+    item => canSearchItem(item) && matchesSearchItem(item, searchQuery)
+  )
 
   const handleExecuteSearchItem = (item) => {
     setSearchModalOpen(false)
@@ -1475,7 +1483,7 @@ export default function Sidebar() {
 
         {/* Search */}
         <div className="ws-sb-search">
-          <button className="ws-sb-searchbox" onClick={() => setSearchModalOpen(true)}>
+          <button className="ws-sb-searchbox" onClick={() => { setSelectedIndex(0); setSearchModalOpen(true) }}>
             <Search size={13} style={{ color: '#64748b', flexShrink: 0 }} />
             <span>Search</span>
             <kbd className="ws-sb-kbd">CTRL K</kbd>

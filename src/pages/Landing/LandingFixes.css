@@ -3,64 +3,13 @@
    ═══════════════════════════════════════ */
 
 /* ── 1. Navbar Mobile Responsiveness ── */
-.ws-nav-hamburger {
-  display: none;
-  flex-direction: column;
-  gap: 5px;
-  background: none;
-  border: none;
-  cursor: pointer;
-  padding: 4px;
-}
-.ws-nav-hamburger span {
-  display: block;
-  width: 20px;
-  height: 2px;
-  background: var(--color-black);
-  transition: 0.2s;
-}
-
-.ws-nav-mobile-menu {
-  display: none;
-  position: absolute;
-  top: 58px;
-  left: 0;
-  right: 0;
-  background: #fff;
-  border-bottom: 1px solid var(--color-border);
-  padding: 16px 24px 24px;
-  flex-direction: column;
-  gap: 16px;
-  box-shadow: 0 10px 20px rgba(0,0,0,0.05);
-}
-
-.ws-nav-mobile-link {
-  font-size: 1rem;
-  color: var(--color-text-primary);
-  text-decoration: none;
-  font-weight: 500;
-}
-
-.ws-nav-mobile-divider {
-  height: 1px;
-  background: var(--color-border);
-  margin: 4px 0;
-}
-
-.ws-nav-mobile-cta {
-  background: #111;
-  color: #fff;
-  text-decoration: none;
-  padding: 12px;
-  border-radius: 8px;
-  text-align: center;
-  font-weight: 600;
-}
-
 @media (max-width: 768px) {
-  .ws-nav-links, .ws-nav-cta { display: none !important; }
-  .ws-nav-hamburger { display: flex; }
-  .ws-nav-mobile-menu { display: flex; }
+  /* Keep the sign in and sign up buttons visible on phones. */
+  .ws-nav-links { display: none !important; }
+  .ws-nav-cta { display: flex !important; gap: 6px !important; }
+  .ws-nav-inner { padding: 0 14px !important; gap: 8px !important; }
+  .ws-nav-signin { padding: 6px 10px !important; font-size: 0.8rem !important; }
+  .ws-nav-start { padding: 6px 12px !important; font-size: 0.8rem !important; }
 }
 
 /* ── 2. Unified Platform Headline ── */

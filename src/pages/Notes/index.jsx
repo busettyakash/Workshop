@@ -4,7 +4,7 @@ import Sidebar from '../../components/layout/Sidebar'
 import Topbar from '../../components/layout/Topbar'
 import { useAppDispatch, useAppSelector } from '../../redux/hooks'
 import { setActiveNav, selectSidebarOpen, addToast } from '../../redux/slices/uiSlice'
-import { FileText, Plus, Search, Trash2, Edit3, Loader2, StickyNote, Paperclip, X } from 'lucide-react'
+import { FileText, Plus, Search, Trash2, Edit3, Loader2, StickyNote, Paperclip, X, ChevronLeft } from 'lucide-react'
 import api from '../../api/client'
 import { hasModulePermission, getFirstAccessibleRoute } from '../../utils/permissionUtils'
 import PageLoader from '../../components/ui/PageLoader'
@@ -41,6 +41,7 @@ export default function Notes() {
   const [loading, setLoading] = useState(true)
   const [search, setSearch] = useState('')
   const [selected, setSelected] = useState(null)
+  const [mobileDetail, setMobileDetail] = useState(false)
 
   // Edit state
   const [editing, setEditing] = useState(false)
@@ -110,6 +111,7 @@ export default function Notes() {
   const handleSelect = (note) => {
     setSelected(note)
     setEditing(false)
+    setMobileDetail(true)
   }
 
   const handleEdit = () => {
@@ -182,6 +184,7 @@ export default function Notes() {
       setNotes(updated)
       setSelected(updated[0] || null)
       setEditing(false)
+      setMobileDetail(false)
       dispatch(addToast({ message: 'Note deleted', type: 'info' }))
     } catch {
       dispatch(addToast({ message: 'Failed to delete note', type: 'error' }))
@@ -251,7 +254,7 @@ export default function Notes() {
         <main className="ws-dash-body ws-dash-body-split" style={{ padding: 0, display: 'flex', overflow: 'hidden', flex: 1, minHeight: 0 }}>
 
           {/* ── Left panel: notes list ── */}
-          <div style={{
+          <div className={`ws-notes-list-pane${mobileDetail ? ' mobile-hidden' : ''}`} style={{
             width: 280, flexShrink: 0,
             borderRight: '1px solid #e5e7eb',
             display: 'flex', flexDirection: 'column',
@@ -372,11 +375,14 @@ export default function Notes() {
           </div>
 
           {/* ── Right panel: note detail / edit ── */}
-          <div style={{ flex: 1, display: 'flex', flexDirection: 'column', background: '#fff', height: '100%', overflow: 'hidden' }}>
+          <div className={`ws-notes-detail-pane${mobileDetail ? ' mobile-open' : ''}`} style={{ flex: 1, display: 'flex', flexDirection: 'column', background: '#fff', height: '100%', overflow: 'hidden' }}>
             {selected ? (
               <>
                 {/* Detail header */}
-                <div style={{ padding: '18px 28px', borderBottom: '1px solid #f3f4f6', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexShrink: 0 }}>
+                <div style={{ padding: '18px 28px', borderBottom: '1px solid #f3f4f6', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexShrink: 0, gap: 8 }}>
+                  <button type="button" className="ws-split-back-btn" onClick={() => setMobileDetail(false)} aria-label="Back to notes list">
+                    <ChevronLeft size={16} /> Back
+                  </button>
                   {editing ? (
                     <input
                       value={editTitle}
@@ -384,7 +390,7 @@ export default function Notes() {
                       style={{ fontSize: '1.1rem', fontWeight: 700, color: '#111827', border: 'none', outline: 'none', flex: 1 }}
                     />
                   ) : (
-                    <h2 style={{ fontSize: '1.1rem', fontWeight: 700, color: '#111827', margin: 0 }}>{selected.title}</h2>
+                    <h2 style={{ fontSize: '1.1rem', fontWeight: 700, color: '#111827', margin: 0, flex: 1, minWidth: 0 }}>{selected.title}</h2>
                   )}
                   <div style={{ display: 'flex', gap: 8, flexShrink: 0, marginLeft: 16 }}>
                     {editing ? (

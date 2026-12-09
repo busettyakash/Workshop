@@ -34,7 +34,7 @@ import {
   SettingsIcon
 } from '../icons/SidebarIcons'
 import {
-  selectActiveNav, toggleSidebar, selectSidebarOpen,
+  selectActiveNav, toggleSidebar, selectSidebarOpen, setSidebarOpen, isPhoneScreen,
   selectSidebarTriggerHovered, selectSidebarContentHovered, setSidebarContentHovered, clearSidebarHover, addToast,
   selectAllChatsPanelOpen, setAllChatsPanelOpen, toggleAllChatsPanel
 } from '../../redux/slices/uiSlice'
@@ -1377,6 +1377,8 @@ export default function Sidebar() {
 
   const handleNav = () => {
     dispatch(clearSidebarHover())
+    // Close the menu after a tap on a phone, so the page is visible.
+    if (isPhoneScreen()) dispatch(setSidebarOpen(false))
   }
   const handleLogout = () => {
     dispatch(logout())

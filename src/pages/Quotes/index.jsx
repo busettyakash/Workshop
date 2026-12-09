@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router'
 import Sidebar from '../../components/layout/Sidebar'
 import Topbar from '../../components/layout/Topbar'
 import { useAppDispatch, useAppSelector } from '../../redux/hooks'
-import { setActiveNav, selectSidebarOpen, addToast, setSidebarOpen } from '../../redux/slices/uiSlice'
+import { setActiveNav, selectSidebarOpen, addToast, setSidebarOpen, isPhoneScreen } from '../../redux/slices/uiSlice'
 import { Plus, Filter, X, Trash2, Loader2, Search, Eye, Edit2, CheckCircle2, AlertCircle, Send, ArrowRight, ArrowLeftRight } from 'lucide-react'
 import WorkflowJourneyHeader from '../../components/ui/WorkflowJourneyHeader'
 import { getAvatarColor, getSingleLetter } from '../../utils/tableHelpers'
@@ -1704,7 +1704,8 @@ export default function Quotes() {
         return undefined
       }
       dispatch(setActiveNav('Quotes'))
-      dispatch(setSidebarOpen(true))
+      // Keep the menu closed on phones so it does not cover the page.
+      if (!isPhoneScreen()) dispatch(setSidebarOpen(true))
       const controller = new AbortController()
       void fetchQuotes(page, false, debouncedSearch, controller.signal)
 

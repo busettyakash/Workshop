@@ -3,7 +3,7 @@ import Sidebar from '../../components/layout/Sidebar'
 import Topbar from '../../components/layout/Topbar'
 import api from '../../api/client'
 import { useAppDispatch, useAppSelector } from '../../redux/hooks'
-import { setActiveNav, selectSidebarOpen, addToast, setSidebarOpen } from '../../redux/slices/uiSlice'
+import { setActiveNav, selectSidebarOpen, addToast, setSidebarOpen, isPhoneScreen } from '../../redux/slices/uiSlice'
 import {
   GitBranch, HelpCircle, Search, Plus, Star, Filter,
   SlidersHorizontal, ChevronRight, ChevronDown,
@@ -99,7 +99,8 @@ export default function Workflows() {
 
   useEffect(() => {
     dispatch(setActiveNav('Workflows'))
-    dispatch(setSidebarOpen(true))
+    // Keep the menu closed on phones so it does not cover the page.
+    if (!isPhoneScreen()) dispatch(setSidebarOpen(true))
     fetchWorkflows()
   }, [dispatch])
 

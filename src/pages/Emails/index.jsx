@@ -4,7 +4,7 @@ import Topbar from '../../components/layout/Topbar'
 import { useAppDispatch, useAppSelector } from '../../redux/hooks'
 import { useLocation, useNavigate } from 'react-router'
 import { setActiveNav, selectSidebarOpen, addToast } from '../../redux/slices/uiSlice'
-import { Mail, Send, Trash2, Plus, Search, Paperclip, Loader2, X, RefreshCw } from 'lucide-react'
+import { Mail, Send, Trash2, Plus, Search, Paperclip, Loader2, X, RefreshCw, ChevronLeft } from 'lucide-react'
 import DOMPurify from 'dompurify'
 import api from '../../api/client'
 import { useAuth } from '../../hooks/useAuth'
@@ -58,6 +58,7 @@ export default function Emails() {
   const [emails, setEmails] = useState([])
   const [loading, setLoading] = useState(true)
   const [selected, setSelected] = useState(null)
+  const [mobileDetail, setMobileDetail] = useState(false)
   const [search, setSearch] = useState('')
   const [directionTab, setDirectionTab] = useState('inbox') // 'inbox' | 'sent'
 
@@ -154,6 +155,7 @@ export default function Emails() {
   const handleSelect = async (email) => {
     setSelected(email)
     setComposing(false)
+    setMobileDetail(true)
     setReplyText('')
     // Optimistically mark as read if unread
     if (!email.is_read) {
@@ -185,6 +187,7 @@ export default function Emails() {
       await api.delete(`/emails/${id}`)
       setEmails(prev => prev.filter(e => e.id !== id))
       setSelected(null)
+      setMobileDetail(false)
       dispatch(addToast({ message: 'Email deleted', type: 'info' }))
     } catch {
       dispatch(addToast({ message: 'Failed to delete', type: 'error' }))
@@ -265,7 +268,7 @@ export default function Emails() {
         <main className="ws-dash-body ws-dash-body-split" style={{ padding: 0, display: 'flex', overflow: 'hidden', flex: 1, minHeight: 0 }}>
 
           {/* ── Left panel: email list ── */}
-          <div style={{
+          <div className={`ws-emails-list-pane${mobileDetail ? ' mobile-hidden' : ''}`} style={{
             width: 320, flexShrink: 0,
             borderRight: '1px solid #e5e7eb',
             display: 'flex', flexDirection: 'column',
@@ -291,7 +294,7 @@ export default function Emails() {
                     {syncing ? 'Syncing…' : 'Sync'}
                   </button>
                   <button
-                    onClick={() => { setComposing(true); setSelected(null); }}
+                    onClick={() => { setComposing(true); setSelected(null); setMobileDetail(true); }}
                     className="attio-btn attio-btn-primary"
                     style={{ height: 26, fontSize: '0.75rem', padding: '2px 8px', gap: 4 }}
                   >
@@ -393,14 +396,14 @@ export default function Emails() {
           </div>
 
           {/* ── Right panel: email detail or compose ── */}
-          <div style={{ flex: 1, display: 'flex', flexDirection: 'column', height: '100%', overflow: 'hidden', background: '#fff' }}>
+          <div className={`ws-emails-detail-pane${mobileDetail ? ' mobile-open' : ''}`} style={{ flex: 1, display: 'flex', flexDirection: 'column', height: '100%', overflow: 'hidden', background: '#fff' }}>
             {composing && (
               <div style={{ display: 'flex', flexDirection: 'column', height: '100%', overflow: 'hidden' }}>
                 {/* Compose Header */}
                 <div style={{ padding: '20px 28px', borderBottom: '1px solid #f3f4f6', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexShrink: 0 }}>
                   <h2 style={{ fontSize: '1.05rem', fontWeight: 700, color: '#111827', margin: 0 }}>New Message</h2>
                   <button 
-                    onClick={() => { setComposing(false); setAttachName(null); setAttachData(null); }} 
+                    onClick={() => { setComposing(false); setAttachName(null); setAttachData(null); setMobileDetail(false); }} 
                     style={{ background: 'none', border: 'none', color: '#9ca3af', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
                   >
                     <X size={18} />
@@ -469,7 +472,10 @@ export default function Emails() {
               <>
                 {/* Email header */}
                 <div style={{ padding: '20px 28px', borderBottom: '1px solid #f3f4f6', flexShrink: 0 }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 4 }}>
+                    <button type="button" className="ws-split-back-btn" onClick={() => setMobileDetail(false)} aria-label="Back to email list">
+                      <ChevronLeft size={16} /> Back
+                    </button>
                     <div style={{ flex: 1, minWidth: 0 }}>
                       <h2 style={{ fontSize: '1.05rem', fontWeight: 700, color: '#111827', margin: '0 0 10px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{selected.subject}</h2>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>

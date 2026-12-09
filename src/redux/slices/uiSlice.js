@@ -1,7 +1,14 @@
 import { createSlice } from '@reduxjs/toolkit'
 
+// Phone width. The same 768px value is used in the CSS media queries.
+export const PHONE_MAX_WIDTH = 768
+
+export const isPhoneScreen = () =>
+  typeof window !== 'undefined' && window.innerWidth <= PHONE_MAX_WIDTH
+
 const initialState = {
-  sidebarOpen:           true,
+  // On phones the menu starts closed so it does not cover the page.
+  sidebarOpen:           !isPhoneScreen(),
   sidebarTriggerHovered: false,
   sidebarContentHovered: false,
   chatOpen:              false,

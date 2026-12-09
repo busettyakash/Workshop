@@ -3203,3 +3203,76 @@ button.attio-page-btn.active {
   border-top: 1px solid #f1f5f9 !important;
   padding: 16px 0 !important;
 }
+
+/* ── Mobile layout fixes ── */
+/* Back button is only shown in the split list/detail pages on phones. */
+.ws-split-back-btn {
+  display: none;
+}
+
+@media (max-width: 768px) {
+  /* Page header: title on one line, actions on the next line. */
+  .ws-unified-page-header {
+    flex-direction: column !important;
+    align-items: stretch !important;
+    gap: 8px !important;
+    margin-top: 0 !important;
+  }
+
+  .ws-unified-header-left {
+    flex-wrap: wrap !important;
+  }
+
+  .ws-unified-header-actions {
+    margin-left: 0 !important;
+    width: 100% !important;
+    gap: 6px !important;
+  }
+
+  .ws-unified-header-actions .attio-search-box {
+    flex: 1 1 100% !important;
+  }
+
+  .ws-unified-header-actions .attio-input-search {
+    width: 100% !important;
+  }
+
+  /* Notes and Emails: show one pane at a time. */
+  .ws-notes-list-pane,
+  .ws-emails-list-pane {
+    width: 100% !important;
+    border-right: none !important;
+  }
+
+  .ws-notes-list-pane.mobile-hidden,
+  .ws-emails-list-pane.mobile-hidden {
+    display: none !important;
+  }
+
+  .ws-notes-detail-pane,
+  .ws-emails-detail-pane {
+    display: none !important;
+  }
+
+  .ws-notes-detail-pane.mobile-open,
+  .ws-emails-detail-pane.mobile-open {
+    display: flex !important;
+    width: 100% !important;
+  }
+
+  .ws-split-back-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    flex-shrink: 0;
+    margin-right: 4px;
+    padding: 4px 6px;
+    border: none;
+    background: transparent;
+    color: #334155;
+    font-family: inherit;
+    font-size: 0.8rem;
+    font-weight: 500;
+    cursor: pointer;
+  }
+}

@@ -3276,3 +3276,84 @@ button.attio-page-btn.active {
     cursor: pointer;
   }
 }
+/* ── Settings pages on phones: Profile, General, UOM, Members, Billing ── */
+@media (max-width: 768px) {
+  .ws-settings-page {
+    height: 100dvh;
+  }
+
+  .ws-settings-topbar-left {
+    width: auto !important;
+    border-right: none !important;
+    padding: 0 10px !important;
+  }
+
+  .ws-settings-body {
+    flex-direction: column;
+  }
+
+  /* Left settings menu becomes a wrapping tab row. */
+  .ws-settings-nav {
+    width: 100% !important;
+    flex-direction: row !important;
+    flex-wrap: wrap !important;
+    align-items: center;
+    row-gap: 2px;
+    overflow: visible !important;
+    border-right: none !important;
+    border-bottom: 1px solid #e2e8f0;
+    padding: 6px 8px !important;
+    flex-shrink: 0;
+  }
+
+  .ws-settings-nav > div {
+    display: flex !important;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+    margin-bottom: 0 !important;
+  }
+
+  .ws-settings-nav .ws-settings-nav-title,
+  .ws-settings-nav .ws-settings-nav-search {
+    display: none !important;
+  }
+
+  .ws-settings-nav button {
+    width: auto !important;
+    flex-shrink: 0;
+    white-space: nowrap;
+    padding: 6px 10px !important;
+    margin-bottom: 0 !important;
+  }
+
+  .ws-settings-content {
+    padding: 16px 14px 28px !important;
+    align-items: stretch !important;
+  }
+
+  .ws-settings-content h1 {
+    font-size: 1.25rem !important;
+  }
+
+  .ws-settings-content h1 + p {
+    flex-wrap: wrap;
+  }
+
+  /* Stack every two or three column form on phones. */
+  .ws-settings-grid-2,
+  .ws-settings-grid-3 {
+    grid-template-columns: 1fr !important;
+  }
+
+  .ws-settings-danger {
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+
+  /* Members editor: let the top buttons wrap instead of overflow. */
+  .ws-members-editor-topbar {
+    flex-wrap: wrap !important;
+    gap: 8px !important;
+  }
+}

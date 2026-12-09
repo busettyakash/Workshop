@@ -41,6 +41,14 @@ const SORT_LABELS = {
   amount_desc: 'Max Amt'
 }
 
+// Last default-page result, so a return to Billing paints at once and then refreshes.
+let cachedBillingView = null
+
+function getTodayYmd() {
+  const d = new Date()
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
+
 function getDailyRowBg(isToday, i) {
   if (isToday) return '#eff6ff'
   return i % 2 === 0 ? '#ffffff' : '#fafafa'
@@ -256,9 +264,10 @@ export default function Billing() {
   ], [])
   const { orderedColumns: orderedBillingCols, getHeaderDragProps } = useColumnReorder('billing', billingColumns)
 
-  const [bills, setBills] = useState([])
-  const [summary, setSummary] = useState({ revenue: 0, count: 0, pending: 0, paid: 0 })
-  const [loading, setLoading] = useState(true)
+  const cachedView = cachedBillingView && cachedBillingView.date === getTodayYmd() ? cachedBillingView : null
+  const [bills, setBills] = useState(() => cachedView?.bills || [])
+  const [summary, setSummary] = useState(() => cachedView?.summary || { revenue: 0, count: 0, pending: 0, paid: 0 })
+  const [loading, setLoading] = useState(() => !cachedView)
   const [confirmDelete, setConfirmDelete] = useState({ isOpen: false, id: null, displayId: '' })
   const [previewBill, setPreviewBill] = useState(null)
   const [showTemplates, setShowTemplates] = useState(false)
@@ -266,17 +275,9 @@ export default function Billing() {
 
   const [page, setPage] = useState(1)
   const [limit] = useState(20) // fixed limit to remove dropdown
-  const [total, setTotal] = useState(0)
+  const [total, setTotal] = useState(() => cachedView?.total || 0)
 
-  const getTodayStr = () => {
-    const d = new Date()
-    const year = d.getFullYear()
-    const month = String(d.getMonth() + 1).padStart(2, '0')
-    const day = String(d.getDate()).padStart(2, '0')
-    return `${year}-${month}-${day}`
-  }
-
-  const todayStr = getTodayStr()
+  const todayStr = getTodayYmd()
 
   const [search, setSearch] = useState('')
   const debouncedSearch = useDebouncedValue(search, 300)
@@ -416,7 +417,7 @@ export default function Billing() {
     const fetchData = async (currentPage = page, signal = null) => {
       const requestId = fetchRequestRef.current + 1
       fetchRequestRef.current = requestId
-      setLoading(true)
+      setLoading(bills.length === 0)
       try {
         const statusParam = filterStatus === 'all' ? '' : filterStatus
         const queryParams = new URLSearchParams()
@@ -440,8 +441,10 @@ export default function Billing() {
           api.get(`/billing/summary?${summaryParams.toString()}`, { signal })
         ])
         if (requestId !== fetchRequestRef.current) return
-        setBills(billsRes.data?.data || [])
-        setTotal(billsRes.data?.total || 0)
+        const nextBills = billsRes.data?.data || []
+        const nextTotal = billsRes.data?.total || 0
+        setBills(nextBills)
+        setTotal(nextTotal)
         let rev = 0, totalCount = 0, pendingCount = 0, paidCount = 0
         summaryRes.data?.forEach(s => {
           const val = Number.parseFloat(s.total) || 0
@@ -450,7 +453,14 @@ export default function Billing() {
           if (s.status === 'paid') { rev = val; paidCount = cnt }
           else if (s.status === 'unpaid') { pendingCount = cnt }
         })
-        setSummary({ revenue: rev, count: totalCount, pending: pendingCount, paid: paidCount })
+        const nextSummary = { revenue: rev, count: totalCount, pending: pendingCount, paid: paidCount }
+        setSummary(nextSummary)
+
+        const isDefaultView = currentPage === 1 && !debouncedSearch.trim() && !sort &&
+          filterStatus === 'all' && !filterMonth && !filterYear && filterDate === getTodayYmd()
+        if (isDefaultView) {
+          cachedBillingView = { date: filterDate, bills: nextBills, total: nextTotal, summary: nextSummary }
+        }
       } catch (err) {
         if (requestId !== fetchRequestRef.current || isRequestCanceled(err)) return
         dispatch(addToast({ message: 'Failed to load billing details', type: 'error' }))

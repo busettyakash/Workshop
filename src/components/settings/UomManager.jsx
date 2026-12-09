@@ -9,10 +9,15 @@ import { getCategoryTagStyle, getPillStyle } from '../../utils/tableHelpers'
 import '../../pages/Dashboard/Dashboard.css'
 import '../../pages/Products/Products.css'
 
+// Keep the last list in memory, so the tab paints at once and then refreshes.
+let uomsCache = null
+
 export default function UomManager() {
   const dispatch = useAppDispatch()
-  const [uomList, setUomList] = useState([])
-  const [loading, setLoading] = useState(true)
+  const workspaceId = sessionStorage.getItem('ws_active_workspace_id') || 'default'
+  const cachedList = uomsCache?.workspaceId === workspaceId ? uomsCache.list : null
+  const [uomList, setUomList] = useState(() => cachedList || [])
+  const [loading, setLoading] = useState(() => !cachedList)
   const [search, setSearch] = useState('')
 
   // Modal state
@@ -32,10 +37,12 @@ export default function UomManager() {
   })
 
   const fetchUoms = async () => {
-    setLoading(true)
+    setLoading(uomList.length === 0)
     try {
       const res = await api.get('/uoms')
-      setUomList(res.data || [])
+      const list = res.data || []
+      uomsCache = { workspaceId, list }
+      setUomList(list)
     } catch (err) {
       console.error('Failed to fetch UOMs:', err)
       dispatch(addToast({ message: 'Could not load measurement units', type: 'error' }))

@@ -406,7 +406,7 @@ export default function Settings() {
   }
 
   return (
-    <div style={{
+    <div className="ws-settings-page" style={{
       display: 'flex',
       flexDirection: 'column',
       width: '100vw',
@@ -417,7 +417,7 @@ export default function Settings() {
     }}>
 
       {/* Settings Top Header Bar (Matching Image 3) */}
-      <div style={{
+      <div className="ws-settings-topbar" style={{
         height: 44,
         borderBottom: '1px solid #e2e8f0',
         background: '#ffffff',
@@ -426,7 +426,7 @@ export default function Settings() {
         flexShrink: 0
       }}>
         {/* Left header zone (aligned with left Settings sidebar) */}
-        <div style={{
+        <div className="ws-settings-topbar-left" style={{
           width: 235,
           height: '100%',
           borderRight: '1px solid #e2e8f0',
@@ -457,7 +457,7 @@ export default function Settings() {
         </div>
 
         {/* Right header zone (aligned with content area - NO profile icon matching Image 3!) */}
-        <div style={{
+        <div className="ws-settings-topbar-right" style={{
           flex: 1,
           height: '100%',
           display: 'flex',
@@ -490,10 +490,10 @@ export default function Settings() {
       </div>
 
       {/* Settings Inner Body */}
-      <div style={{ flex: 1, display: 'flex', overflow: 'hidden', background: '#ffffff' }}>
+      <div className="ws-settings-body" style={{ flex: 1, display: 'flex', overflow: 'hidden', background: '#ffffff' }}>
 
         {/* Unified Left Settings Sidebar containing ALL Personal & Workspace Sections */}
-        <div style={{
+        <div className="ws-settings-nav" style={{
           width: 235,
           borderRight: '1px solid #e2e8f0',
           background: '#ffffff',
@@ -505,7 +505,7 @@ export default function Settings() {
           fontFamily: 'inherit'
         }}>
           {/* Search Box */}
-          <div style={{ padding: '2px 0 8px' }}>
+          <div className="ws-settings-nav-search" style={{ padding: '2px 0 8px' }}>
             <div style={{
               display: 'flex',
               alignItems: 'center',
@@ -547,7 +547,7 @@ export default function Settings() {
           {/* Section: Personal */}
           {filteredPersonal.length > 0 && (
             <div style={{ marginBottom: 14 }}>
-              <div style={{
+              <div className="ws-settings-nav-title" style={{
                 fontSize: '0.68rem',
                 fontWeight: 600,
                 color: '#94a3b8',
@@ -594,7 +594,7 @@ export default function Settings() {
           {/* Section: WORKSPACE */}
           {filteredWorkspace.length > 0 && (
             <div>
-              <div style={{
+              <div className="ws-settings-nav-title" style={{
                 fontSize: '0.68rem',
                 fontWeight: 600,
                 color: '#94a3b8',
@@ -646,7 +646,7 @@ export default function Settings() {
         </div>
 
         {/* Main Content Area */}
-        <div style={{
+        <div className="ws-settings-content" style={{
           flex: 1,
           display: 'flex',
           flexDirection: 'column',
@@ -746,7 +746,7 @@ export default function Settings() {
 
               {/* Form Fields: First Name & Last Name */}
               <form onSubmit={handleSaveProfile}>
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16, marginBottom: 12 }}>
+                <div className="ws-settings-grid-2" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16, marginBottom: 12 }}>
                   <div>
                     <label style={{ display: 'block', fontSize: '0.76rem', fontWeight: 500, color: '#64748b', marginBottom: 4 }}>First Name</label>
                     <input
@@ -843,7 +843,7 @@ export default function Settings() {
                     Update your account password
                   </p>
 
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 12 }}>
+                  <div className="ws-settings-grid-3" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 12 }}>
                     <div>
                       <label style={{ display: 'block', fontSize: '0.76rem', fontWeight: 500, color: '#64748b', marginBottom: 4 }}>Current Password</label>
                       <input
@@ -998,7 +998,7 @@ export default function Settings() {
 
               {/* Fields: Name & Slug */}
               <form onSubmit={e => { e.preventDefault(); handleWorkspaceNameSave(); }}>
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16, marginBottom: 14 }}>
+                <div className="ws-settings-grid-2" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16, marginBottom: 14 }}>
                   <div>
                     <label style={{ display: 'block', fontSize: '0.76rem', fontWeight: 500, color: '#64748b', marginBottom: 4 }}>Name</label>
                     <input
@@ -1090,7 +1090,7 @@ export default function Settings() {
                     Danger zone
                   </h2>
 
-                  <div style={{
+                  <div className="ws-settings-danger" style={{
                     border: '1px solid #fee2e2',
                     borderRadius: 10,
                     padding: '14px 18px',
@@ -1158,7 +1158,7 @@ export default function Settings() {
               </div>
 
               <form onSubmit={handleSaveBillingPreferences}>
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16, marginBottom: 16 }}>
+                <div className="ws-settings-grid-2" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16, marginBottom: 16 }}>
                   <div>
                     <label style={{ display: 'block', fontSize: '0.76rem', fontWeight: 500, color: '#64748b', marginBottom: 4 }}>
                       Currency Symbol

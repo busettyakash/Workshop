@@ -91,7 +91,7 @@ function PermissionsEditorView({
   return (
     <div style={{ width: '100%', display: 'flex', flexDirection: 'column', gap: 0, paddingBottom: 40 }}>
       {/* ── Top Navigation & Back Header ── */}
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16 }}>
+      <div className="ws-members-editor-topbar" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16 }}>
         <button type="button" onClick={onBack} className="attio-btn"
           style={{ padding: '6px 12px', fontSize: '0.80rem', fontWeight: 600, gap: 6, color: '#334155' }}>
           <ArrowLeft size={14} /> Back to Members & Teams

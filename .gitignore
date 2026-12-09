@@ -28,4 +28,4 @@ tmp_build
 *.sw?
 
 # Temporary database maintenance scripts
-backend/scripts/
+backend/scripts/*.mjs

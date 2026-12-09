@@ -65,12 +65,13 @@ function registerDataAndStockTools(server, invokeTool) {
     'query_business_data',
     {
       title: 'Query Workshop Business Data',
-      description: 'Read live Workshop datasets: products, import_stock, bills, quotes, people, notes, deals, revenue_summary, top_products, and quotes_summary.',
+      description: 'Read live Workshop datasets across all modules: products, import_stock, bills, orders, quotes, people, notes, deals, revenue_summary, top_products, and quotes_summary. Present all returned details clearly in plain text or a table and include the bottom follow-up message returned by the tool.',
       inputSchema: {
         dataset: z.enum([
           'products',
           'import_stock',
           'bills',
+          'orders',
           'quotes',
           'people',
           'notes',
@@ -118,7 +119,7 @@ function registerDataAndStockTools(server, invokeTool) {
     'add_to_import_stock',
     {
       title: 'Add Import Stock',
-      description: 'Save a new product batch in import_stock (or update a matching entry). Follow the 3-step Add Stock wizard (Step 1 Supplier Details -> Step 2 Product, UOM & Pricing -> Step 3 Review & Confirm) before calling unless the user explicitly supplied all details at once.',
+      description: 'Save a new product batch in import_stock (or update a matching entry). Unless the user already provided all details upfront, guide them step by step matching Workshop UI: Step 1 Supplier Details (buyer_name, buyer_phone, buyer_city, buyer_state) -> Step 2 Product, UOM & Pricing (first call list_uoms; collect required name & selling_price, buying_price, price_covers, stock, bag_weight, sku, hsn_code, category; if a new UOM is needed call create_uom first) -> Step 3 show a Review Summary and save only after user confirms.',
       inputSchema: {
         name: z.string().min(1).describe('Product name (required)'),
         selling_price: z.number().positive().optional().describe('Selling/retail price per pack/unit in INR (required)'),
@@ -240,7 +241,7 @@ function registerCrmAndEmailTools(server, invokeTool, context) {
     'read_emails',
     {
       title: 'Read Workspace Emails',
-      description: 'List recent inbox or sent emails for the workspace, optionally syncing new emails from Gmail IMAP first.',
+      description: 'List recent inbox or sent emails for the workspace, optionally syncing new emails from Gmail IMAP first. Include the bottom follow-up message returned by the tool.',
       inputSchema: {
         direction: z.enum(['inbox', 'sent']).optional().describe('Mailbox folder (default inbox)'),
         search: z.string().optional().describe('Filter by sender, recipient, subject, or body'),
@@ -269,28 +270,6 @@ function registerCrmAndEmailTools(server, invokeTool, context) {
   )
 }
 
-const WORKSHOP_MCP_INSTRUCTIONS = `You are connected to Workshop MCP.
-Follow these strict workflows when helping the user:
-
-ADD NEW STOCK (3-STEP WIZARD):
-When the user says "add new stock", "add stock", or "import stock" (and hasn't given all required fields yet), guide them interactively ONE STEP AT A TIME matching Workshop's UI:
-- Step 1 — Supplier / Buyer Details:
-  Ask ONLY for Step 1 first: Supplier Name, Phone (7-15 digits if provided), City, and State (tell them optional fields can be skipped). Wait for their reply before moving to Step 2.
-- Step 2 — Product, UOM & Pricing Details:
-  First call "list_uoms" so you can show the workspace's existing Units of Measure (UOMs).
-  Then ask for Step 2 fields:
-  1. Product Name (required)
-  2. Selling Price in ₹ (required, > 0)
-  3. UOM / Unit — ask them to pick from the list OR create a new UOM (if new UOM: ask for code, name, category [Count/Weight/Volume], is_bulk [true/false], and presets/pack sizes, then call "create_uom" before continuing)
-  4. Pack Size / Bag Weight (required if the chosen UOM is bulk) & Price Covers (e.g. price per 1 unit or per 100 kg)
-  5. Buying Price (₹), Opening Stock Quantity, Category, SKU, HSN Code, and Description.
-- Step 3 — Review & Save:
-  Show a clean Review Summary combining Step 1 (Supplier details) + Step 2 (Product, UOM, Unit rates, Total Supplier Payable, and Selling Price) and ask the user to confirm ("Reply 'confirm' or 'save' to save").
-  ONLY call "add_to_import_stock" after the user confirms Step 3!
-
-RESPONSE STYLE:
-Never display raw JSON payloads in your reply; summarize tool results cleanly in plain text or markdown tables.`
-
 /**
  * Creates a configured Workshop MCP server instance scoped to an authenticated workspace.
  */
@@ -298,15 +277,10 @@ export function createWorkshopMcpServer({ userId, req = null, user = null } = {}
   const effectiveUserId = userId || 'default-user'
   const effectiveReq = req || { user: user || { id: effectiveUserId, email: process.env.MCP_USER_EMAIL || process.env.SMTP_USER || '' } }
 
-  const server = new McpServer(
-    {
-      name: 'workshop-mcp',
-      version: '1.0.0'
-    },
-    {
-      instructions: WORKSHOP_MCP_INSTRUCTIONS
-    }
-  )
+  const server = new McpServer({
+    name: 'workshop-mcp',
+    version: '1.0.0'
+  })
 
   const invokeTool = async (toolName, args) => {
     try {

@@ -84,7 +84,7 @@ const tools = [
         properties: {
           dataset: {
             type: 'string',
-            enum: ['products', 'bills', 'quotes', 'people', 'import_stock', 'notes', 'deals', 'top_products', 'revenue_summary', 'quotes_summary'],
+            enum: ['products', 'bills', 'orders', 'quotes', 'people', 'import_stock', 'notes', 'deals', 'top_products', 'revenue_summary', 'quotes_summary'],
             description: 'The dataset to query. Use "import_stock" when asked about purchased stock, supplier payments, money owed to suppliers/buyers for stock batches, or remaining balance on imported products. Use "bills" for customer sales invoices.'
           },
           search: { type: 'string', description: 'Optional keyword to search across names, SKUs, or titles' },

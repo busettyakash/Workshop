@@ -16,40 +16,36 @@ import {
 
 const DATASET_HANDLERS = {
   products: async (userId, searchPattern, status, limit) => {
-    if (searchPattern && status) {
-      return query(
-        "SELECT name, sku, hsn_code, category, price, stock, unit, status, description FROM products WHERE (user_id::text = $1::text OR user_id = 'default-user' OR $1 = 'default-user') AND status = $2 AND (name ILIKE $3 OR sku ILIKE $3 OR hsn_code ILIKE $3) ORDER BY id DESC LIMIT $4",
-        [userId, status, searchPattern, limit]
-      )
+    let sql = `SELECT id, name, sku, hsn_code, category, price, updated_price, price_covers, bag_weight, stock, unit, status, description, created_by_name, created_at
+               FROM products
+               WHERE (user_id::text = $1::text OR user_id = 'default-user' OR $1 = 'default-user')`
+    const params = [userId]
+    if (status) {
+      params.push(status)
+      sql += ` AND status ILIKE $${params.length}`
     }
     if (searchPattern) {
-      return query(
-        "SELECT name, sku, hsn_code, category, price, stock, unit, status, description FROM products WHERE (user_id::text = $1::text OR user_id = 'default-user' OR $1 = 'default-user') AND (name ILIKE $2 OR sku ILIKE $2 OR hsn_code ILIKE $2) ORDER BY id DESC LIMIT $3",
-        [userId, searchPattern, limit]
-      )
+      params.push(searchPattern)
+      sql += ` AND (COALESCE(name, '') ILIKE $${params.length} OR COALESCE(sku, '') ILIKE $${params.length} OR COALESCE(hsn_code, '') ILIKE $${params.length} OR COALESCE(category, '') ILIKE $${params.length})`
     }
-    if (status) {
-      return query(
-        "SELECT name, sku, hsn_code, category, price, stock, unit, status, description FROM products WHERE (user_id::text = $1::text OR user_id = 'default-user' OR $1 = 'default-user') AND status = $2 ORDER BY id DESC LIMIT $3",
-        [userId, status, limit]
-      )
-    }
-    return query(
-      "SELECT name, sku, hsn_code, category, price, stock, unit, status, description FROM products WHERE (user_id::text = $1::text OR user_id = 'default-user' OR $1 = 'default-user') ORDER BY id DESC LIMIT $2",
-      [userId, limit]
-    )
+    params.push(limit)
+    sql += ` ORDER BY id DESC LIMIT $${params.length}`
+    return query(sql, params)
   },
-  import_stock: async (userId, searchPattern, _status, limit) => {
+  import_stock: async (userId, searchPattern, status, limit) => {
     let sql = `
       SELECT 
         i.id,
         i.name,
         i.sku,
+        i.hsn_code,
         i.category,
         i.stock,
         i.unit,
         i.bag_weight,
         i.buying_price,
+        i.price AS selling_price,
+        i.updated_price,
         i.price_covers,
         i.buyer_name AS supplier_name,
         i.buyer_phone,
@@ -76,35 +72,65 @@ const DATASET_HANDLERS = {
       WHERE (i.user_id::text = $1::text OR i.user_id = 'default-user' OR $1 = 'default-user')
     `
     const params = [userId]
+    if (status) {
+      params.push(status)
+      sql += ` AND i.status ILIKE $${params.length}`
+    }
     if (searchPattern) {
       params.push(searchPattern)
-      sql += ` AND (i.name ILIKE $${params.length} OR i.sku ILIKE $${params.length} OR i.buyer_name ILIKE $${params.length})`
+      sql += ` AND (COALESCE(i.name, '') ILIKE $${params.length} OR COALESCE(i.sku, '') ILIKE $${params.length} OR COALESCE(i.buyer_name, '') ILIKE $${params.length} OR COALESCE(i.category, '') ILIKE $${params.length})`
     }
     params.push(limit)
     sql += ` ORDER BY i.id DESC LIMIT $${params.length}`
     return query(sql, params)
   },
   bills: async (userId, searchPattern, status, limit) => {
-    let sql = `SELECT b.id, b.bill_number, b.amount, b.discount, b.status, b.due_date, b.created_at, b.items, p.name AS customer_name 
+    let sql = `SELECT b.id, b.bill_number, b.amount, b.discount, b.status, b.due_date, b.paid_at, b.notes, b.created_at, b.items,
+                      p.name AS customer_name, COALESCE(NULLIF(p.company_name, ''), p.company) AS customer_company, p.phone AS customer_phone, p.email AS customer_email
                FROM bills b 
                LEFT JOIN people p ON b.customer_id = p.id 
                WHERE (b.user_id::text = $1::text OR b.user_id = 'default-user' OR $1 = 'default-user')`
     const params = [userId]
     if (status) {
       params.push(status)
-      sql += ` AND b.status = $${params.length}`
+      sql += ` AND b.status ILIKE $${params.length}`
     }
     if (searchPattern) {
       params.push(searchPattern)
-      sql += ` AND (b.bill_number ILIKE $${params.length} OR p.name ILIKE $${params.length} OR b.items::text ILIKE $${params.length})`
+      sql += ` AND (COALESCE(b.bill_number, '') ILIKE $${params.length} OR COALESCE(p.name, '') ILIKE $${params.length} OR COALESCE(p.company, '') ILIKE $${params.length} OR b.items::text ILIKE $${params.length})`
     }
     params.push(limit)
     sql += ` ORDER BY b.id DESC LIMIT $${params.length}`
     return query(sql, params)
   },
+  orders: async (userId, searchPattern, _status, limit) => {
+    let sql = `SELECT id,
+                      COALESCE(NULLIF(order_number, ''), 'ORD-' || REPLACE(quote_number, 'QT-', ''), 'ORD-' || id::text) AS order_number,
+                      quote_number, shop_name, customer_company, customer_name, customer_phone, customer_email,
+                      line_items, tax_rate, tax_amount, total_amount, status, issue_date, valid_until, created_at
+               FROM quotes
+               WHERE (user_id::text = $1::text OR user_id = 'default-user' OR $1 = 'default-user')
+                 AND status ILIKE 'Accepted'`
+    const params = [userId]
+    if (searchPattern) {
+      params.push(searchPattern)
+      sql += ` AND (
+        COALESCE(order_number, '') ILIKE $${params.length}
+        OR COALESCE(quote_number, '') ILIKE $${params.length}
+        OR COALESCE(customer_name, '') ILIKE $${params.length}
+        OR COALESCE(customer_company, '') ILIKE $${params.length}
+        OR COALESCE(customer_email, '') ILIKE $${params.length}
+      )`
+    }
+    params.push(limit)
+    sql += ` ORDER BY id DESC LIMIT $${params.length}`
+    return query(sql, params)
+  },
   quotes: async (userId, searchPattern, status, limit) => {
-    let sql = `SELECT id, quote_number, customer_name, customer_email, total_amount, status, issue_date, valid_until 
-               FROM quotes 
+    let sql = `SELECT id, quote_number, order_number, shop_name, customer_company, customer_name,
+                      customer_phone, customer_email, line_items, tax_rate, tax_amount, total_amount,
+                      status, issue_date, valid_until, notes, created_by_name, created_at
+               FROM quotes
                WHERE (user_id::text = $1::text OR user_id = 'default-user' OR $1 = 'default-user')`
     const params = [userId]
     if (status) {
@@ -113,35 +139,79 @@ const DATASET_HANDLERS = {
     }
     if (searchPattern) {
       params.push(searchPattern)
-      sql += ` AND (quote_number ILIKE $${params.length} OR customer_name ILIKE $${params.length})`
+      sql += ` AND (
+        COALESCE(quote_number, '') ILIKE $${params.length}
+        OR COALESCE(order_number, '') ILIKE $${params.length}
+        OR COALESCE(customer_name, '') ILIKE $${params.length}
+        OR COALESCE(customer_company, '') ILIKE $${params.length}
+        OR COALESCE(shop_name, '') ILIKE $${params.length}
+        OR COALESCE(customer_email, '') ILIKE $${params.length}
+      )`
     }
     params.push(limit)
     sql += ` ORDER BY id DESC LIMIT $${params.length}`
     return query(sql, params)
   },
-  people: async (userId, searchPattern, _status, limit) => {
-    if (searchPattern) {
-      return query(
-        'SELECT id, name, email, phone, company, persona, status, notes FROM people WHERE user_id = $1 AND (name ILIKE $2 OR email ILIKE $2 OR company ILIKE $2) ORDER BY id DESC LIMIT $3',
-        [userId, searchPattern, limit]
-      )
+  people: async (userId, searchPattern, status, limit) => {
+    let sql = `SELECT id, name, email, phone, COALESCE(NULLIF(company_name, ''), company) AS company, persona, status, notes, created_at
+               FROM people
+               WHERE (user_id::text = $1::text OR user_id = 'default-user' OR $1 = 'default-user')`
+    const params = [userId]
+    if (status) {
+      params.push(status)
+      sql += ` AND status ILIKE $${params.length}`
     }
-    return query(
-      'SELECT id, name, email, phone, company, persona, status, notes FROM people WHERE user_id = $1 ORDER BY id DESC LIMIT $2',
-      [userId, limit]
-    )
+    if (searchPattern) {
+      params.push(searchPattern)
+      sql += ` AND (COALESCE(name, '') ILIKE $${params.length} OR COALESCE(email, '') ILIKE $${params.length} OR COALESCE(company, '') ILIKE $${params.length} OR COALESCE(company_name, '') ILIKE $${params.length} OR COALESCE(phone, '') ILIKE $${params.length})`
+    }
+    params.push(limit)
+    sql += ` ORDER BY id DESC LIMIT $${params.length}`
+    return query(sql, params)
   },
-  notes: async (userId, _sp, _st, limit) => query('SELECT id, title, body, content, created_at FROM notes WHERE user_id = $1 ORDER BY id DESC LIMIT $2', [userId, limit]),
-  deals: async (userId, _sp, _st, limit) => query('SELECT id, title, value, stage, owner, close_date, status FROM deals WHERE user_id = $1 ORDER BY id DESC LIMIT $2', [userId, limit]),
-  revenue_summary: async (userId, _sp, _st, limit) => query("SELECT (created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date AS day, COUNT(*) AS total_bills, SUM(amount) AS revenue FROM bills WHERE user_id = $1 GROUP BY day ORDER BY day DESC LIMIT $2", [userId, limit]),
-  top_products: async (userId, _sp, _st, limit) => query('SELECT bi.name, SUM(bi.qty) AS total_qty FROM bill_items bi WHERE bi.user_id = $1 GROUP BY bi.name ORDER BY total_qty DESC LIMIT $2', [userId, limit]),
-  quotes_summary: async (userId) => query('SELECT status, COUNT(*) AS count, SUM(total_amount) AS total_value FROM quotes WHERE user_id = $1 GROUP BY status', [userId]),
+  notes: async (userId, searchPattern, _st, limit) => {
+    let sql = `SELECT id, title, body, content, attachment_name, created_at
+               FROM notes
+               WHERE (user_id::text = $1::text OR user_id = 'default-user' OR $1 = 'default-user')`
+    const params = [userId]
+    if (searchPattern) {
+      params.push(searchPattern)
+      sql += ` AND (COALESCE(title, '') ILIKE $${params.length} OR COALESCE(body, '') ILIKE $${params.length} OR COALESCE(content, '') ILIKE $${params.length})`
+    }
+    params.push(limit)
+    sql += ` ORDER BY id DESC LIMIT $${params.length}`
+    return query(sql, params)
+  },
+  deals: async (userId, searchPattern, status, limit) => {
+    let sql = `SELECT id, title, value, stage, owner, close_date, status
+               FROM deals
+               WHERE (user_id::text = $1::text OR user_id = 'default-user' OR $1 = 'default-user')`
+    const params = [userId]
+    if (status) {
+      params.push(status)
+      sql += ` AND status ILIKE $${params.length}`
+    }
+    if (searchPattern) {
+      params.push(searchPattern)
+      sql += ` AND (COALESCE(title, '') ILIKE $${params.length} OR COALESCE(stage, '') ILIKE $${params.length} OR COALESCE(owner, '') ILIKE $${params.length})`
+    }
+    params.push(limit)
+    sql += ` ORDER BY id DESC LIMIT $${params.length}`
+    return query(sql, params)
+  },
+  revenue_summary: async (userId, _sp, _st, limit) => query("SELECT (created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date AS day, COUNT(*) AS total_bills, SUM(amount) AS revenue FROM bills WHERE (user_id::text = $1::text OR user_id = 'default-user' OR $1 = 'default-user') GROUP BY day ORDER BY day DESC LIMIT $2", [userId, limit]),
+  top_products: async (userId, _sp, _st, limit) => query("SELECT bi.name, SUM(bi.qty) AS total_qty FROM bill_items bi WHERE (bi.user_id::text = $1::text OR bi.user_id = 'default-user' OR $1 = 'default-user') GROUP BY bi.name ORDER BY total_qty DESC LIMIT $2", [userId, limit]),
+  quotes_summary: async (userId) => query(
+    "SELECT status, COUNT(*) AS count, SUM(total_amount) AS total_value FROM quotes WHERE (user_id::text = $1::text OR user_id = 'default-user' OR $1 = 'default-user') GROUP BY status",
+    [userId]
+  ),
 }
 
 const DATASET_READ_PERMISSIONS = {
   products: ['products'],
   import_stock: ['import_stock'],
   bills: ['billing', 'paid', 'unpaid'],
+  orders: ['orders', 'quotes'],
   quotes: ['quotes'],
   people: ['people'],
   notes: ['notes'],
@@ -171,6 +241,19 @@ export async function queryBusinessData(args, userId, req) {
   }
   if (req && !hasDatasetReadAccess(req, dataset)) {
     return { error: `Forbidden: Missing read permission for ${dataset}` }
+  }
+
+  if (dataset === 'quotes_summary') {
+    const [summaryRes, detailsRes] = await Promise.all([
+      handler(userId, searchPattern, status, limit),
+      DATASET_HANDLERS.quotes(userId, searchPattern, status, limit)
+    ])
+    return {
+      success: true,
+      count: summaryRes.rows?.length || 0,
+      data: summaryRes.rows || [],
+      quotes: detailsRes.rows || []
+    }
   }
 
   const res = await handler(userId, searchPattern, status, limit)

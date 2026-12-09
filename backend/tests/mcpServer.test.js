@@ -168,11 +168,14 @@ test('Workshop MCP server lists all 11 tools, resources, and invokes get_workspa
       'update_import_stock'
     ])
 
+    const addStockTool = toolsRes.tools.find((t) => t.name === 'add_to_import_stock')
+    assert.match(addStockTool?.description || '', /Step 1/)
+    assert.match(addStockTool?.description || '', /Step 2/)
+    assert.match(addStockTool?.description || '', /Step 3/)
+    assert.equal(client.getInstructions(), undefined)
+
     const promptsRes = await client.listPrompts()
     assert.ok(promptsRes.prompts.some((p) => p.name === 'add-new-stock'))
-    assert.match(client.getInstructions() || '', /Step 1/)
-    assert.match(client.getInstructions() || '', /Step 2/)
-    assert.match(client.getInstructions() || '', /Step 3/)
 
     const resourcesRes = await client.listResources()
     assert.ok(resourcesRes.resources.some((r) => r.uri === 'workshop://workspace/summary'))
@@ -201,8 +204,9 @@ test('formatMcpToolText formats business datasets, quotes, and errors as clean r
     { dataset: 'products', limit: 50 }
   )
   assert.match(productsText, /Found 1 products record\(s\):/)
-  assert.match(productsText, /\| Name \| Sku \| Price \| Stock \| Unit \| Status \|/)
-  assert.match(productsText, /\| Rice Bag - Best \| 31347668 \| 1500\.00 \| 100 \| kgs \| active \|/)
+  assert.match(productsText, /\| Id \| Name \| Sku \| Hsn Code \| Category \| Price \| Updated Price \| Bag Weight \| Stock \| Unit \| Status \|/)
+  assert.match(productsText, /\| - \| Rice Bag - Best \| 31347668 \| - \| - \| ₹1500\.00 \| - \| - \| 100 \| kgs \| active \|/)
+  assert.match(productsText, /Need to add a new product batch\?/)
   assert.doesNotMatch(productsText, /"success":/)
 
   const quoteText = formatMcpToolText('create_quote', {
@@ -231,6 +235,16 @@ test('formatMcpToolText formats business datasets, quotes, and errors as clean r
   })
   assert.match(uomListText, /Available UOMs \(1\):/)
   assert.match(uomListText, /\| bag \| Bags \| Count \| Yes \| 25,50 \| Active \|/)
+  assert.match(uomListText, /Need to create a new UOM/)
+
+  const emailsText = formatMcpToolText('read_emails', {
+    success: true,
+    direction: 'inbox',
+    count: 0,
+    emails: []
+  })
+  assert.match(emailsText, /No inbox emails found\./)
+  assert.match(emailsText, /Need to send an email or sync your inbox\?/)
 
   const createdUomText = formatMcpToolText('create_uom', {
     success: true,
@@ -238,4 +252,57 @@ test('formatMcpToolText formats business datasets, quotes, and errors as clean r
     uom: { code: 'crate', name: 'Crates', category: 'Count', is_bulk: true, presets: '10,20' }
   })
   assert.match(createdUomText, /Created UOM: Crates \(crate\)/)
+
+  const quotesSummaryText = formatMcpToolText(
+    'query_business_data',
+    {
+      success: true,
+      count: 1,
+      data: [{ status: 'Accepted', count: '1', total_value: '177000.00' }],
+      quotes: [{
+        quote_number: 'QT-522384',
+        order_number: 'ORD-18411',
+        customer_company: 'Akash Traders',
+        customer_name: 'Akash',
+        customer_phone: '9876543210',
+        customer_email: 'akash@example.com',
+        line_items: [{ name: 'Rice', quantity: 50, unit: 'Bags', rate: 3000 }],
+        tax_rate: 18,
+        tax_amount: 27000,
+        total_amount: '177000.00',
+        status: 'Accepted',
+        issue_date: '2026-12-08',
+        valid_until: '2027-01-07'
+      }]
+    },
+    { dataset: 'quotes_summary' }
+  )
+  assert.match(quotesSummaryText, /Total Quotes Created: 1/)
+  assert.match(quotesSummaryText, /QT-522384/)
+  assert.match(quotesSummaryText, /ORD-18411/)
+  assert.match(quotesSummaryText, /Akash Traders/)
+  assert.match(quotesSummaryText, /Rice x50 Bags @ ₹3000/)
+  assert.match(quotesSummaryText, /Need to create a new quote\?/)
+
+  const billsText = formatMcpToolText(
+    'query_business_data',
+    {
+      success: true,
+      count: 1,
+      data: [{
+        bill_number: 'INV-1001',
+        customer_name: 'Akash',
+        customer_company: 'Akash Traders',
+        customer_phone: '9876543210',
+        items: [{ name: 'Rice Bag', qty: 2, rate: 1500 }],
+        amount: '3000.00',
+        status: 'paid',
+        due_date: '2026-12-20'
+      }]
+    },
+    { dataset: 'bills' }
+  )
+  assert.match(billsText, /INV-1001/)
+  assert.match(billsText, /Rice Bag x2 @ ₹1500/)
+  assert.match(billsText, /Need to check unpaid invoices/)
 })

@@ -342,6 +342,7 @@ export async function requireAuth(req, res, next) {
 }
 
 export function isWorkspaceOwnerOrAdmin(req) {
+  if (!req?.user || !req?.workspaceId) return false
   const role = String(req?.memberRole || '').trim().toLowerCase()
   return !req?.memberRole || role === 'owner' || role === 'admin'
 }

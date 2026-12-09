@@ -146,7 +146,7 @@ function resolveImporterKey(path) {
   return null
 }
 
-export function preloadRoute(path, { warmData = true } = {}) {
+export function preloadRoute(path, { warmData = false } = {}) {
   const key = resolveImporterKey(path)
   if (!key) return null
   if (warmData) warmRouteData(key)

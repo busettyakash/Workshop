@@ -63,10 +63,8 @@ function ScrollToTop() {
 }
 
 function AppRoutes() {
-  const location = useLocation()
-
   return (
-    <Suspense key={location.pathname} fallback={<PageLoader variant="page" label="Loading page..." />}>
+    <Suspense fallback={<PageLoader variant="page" label="Loading page..." />}>
       <Routes>
         {/* Public */}
         <Route path="/"               element={<Landing />} />

@@ -1088,7 +1088,7 @@ export default function Sidebar() {
       if (e) {
         authApi.getWorkspaces().then(data => {
           if (data && Array.isArray(data)) {
-            setWorkspaces(data)
+            setWorkspaces(prev => (JSON.stringify(prev) === JSON.stringify(data) ? prev : data))
             sessionStorage.setItem('ws_cached_workspaces', JSON.stringify(data))
             const activeId = sessionStorage.getItem('ws_active_workspace_id')
             const current = data.find(w => String(w.id) === String(activeId)) || data[0]
@@ -1124,7 +1124,8 @@ export default function Sidebar() {
     window.addEventListener('ws-open-invite', handleOpenInvite)
     window.addEventListener('workspace_updated', handleWsUpdate)
     window.addEventListener('ws_permissions_updated', handlePermsUpdate)
-    handleWsUpdate()
+    // Use the cached workspace list on mount. Fetch only when the cache is empty.
+    if (!sessionStorage.getItem('ws_cached_workspaces')) handleWsUpdate()
     return () => {
       window.removeEventListener('ws-open-invite', handleOpenInvite)
       window.removeEventListener('workspace_updated', handleWsUpdate)
@@ -1217,7 +1218,7 @@ export default function Sidebar() {
         authApi.getWorkspaces()
           .then(data => {
             if (data && Array.isArray(data)) {
-              setWorkspaces(data)
+              setWorkspaces(prev => (JSON.stringify(prev) === JSON.stringify(data) ? prev : data))
               sessionStorage.setItem('ws_cached_workspaces', JSON.stringify(data))
             }
 
@@ -1281,7 +1282,7 @@ export default function Sidebar() {
 
       // 3. Periodic fallback sync (only when tab is actively visible, every 30s)
       const intervalId = setInterval(() => {
-        if (!document.hidden) syncWorkspaces(true)
+        if (!document.hidden) syncWorkspaces(false)
       }, 30000)
 
       return () => {

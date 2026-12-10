@@ -518,6 +518,7 @@ dotenv.config();
 
         // user_id indexes for RLS policies (avoid a sequential scan per query)
         "CREATE INDEX IF NOT EXISTS idx_workflow_runs_user_id ON workflow_runs(user_id)",
+        "CREATE INDEX IF NOT EXISTS idx_workflow_outbox_user_id ON workflow_outbox(user_id)",
         "CREATE INDEX IF NOT EXISTS idx_emails_user_id ON emails(user_id)",
         "CREATE INDEX IF NOT EXISTS idx_uoms_user_id ON uoms(user_id)",
 

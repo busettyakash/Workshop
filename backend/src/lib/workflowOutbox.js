@@ -45,6 +45,7 @@ export async function ensureWorkflowOutboxTable() {
       // other table. Both calls sit in a subquery: Postgres evaluates them once
       // per query, not once per row. Runs once per server process.
       await query(`
+        CREATE INDEX IF NOT EXISTS idx_workflow_outbox_user_id ON workflow_outbox (user_id);
         ALTER TABLE workflow_outbox ENABLE ROW LEVEL SECURITY;
         ALTER TABLE workflow_outbox FORCE ROW LEVEL SECURITY;
         DROP POLICY IF EXISTS user_isolation_policy ON workflow_outbox;

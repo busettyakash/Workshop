@@ -23,6 +23,9 @@ CREATE TABLE IF NOT EXISTS public.workflow_outbox (
 
 CREATE INDEX IF NOT EXISTS idx_workflow_outbox_pending ON public.workflow_outbox (status, next_attempt_at);
 
+-- The policy below filters on user_id.
+CREATE INDEX IF NOT EXISTS idx_workflow_outbox_user_id ON public.workflow_outbox (user_id);
+
 ALTER TABLE public.workflow_outbox ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.workflow_outbox FORCE ROW LEVEL SECURITY;
 

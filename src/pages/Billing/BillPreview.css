@@ -205,3 +205,69 @@ table.bill-items-table td, table.goods-table td {
     transform: none;
   }
 }
+
+/* ── Invoice preview on phones ── */
+@media (max-width: 768px) {
+  .bp-overlay {
+    padding: 0;
+    align-items: stretch;
+  }
+
+  .bp-modal {
+    max-width: 100%;
+    max-height: 100dvh;
+    border-radius: 0;
+  }
+
+  .bp-toolbar {
+    padding: 10px 12px;
+  }
+
+  .bp-scroll {
+    padding: 8px;
+  }
+
+  /* Banner: company on top, invoice number below. */
+  .bill-banner {
+    flex-direction: column;
+    gap: 10px;
+    padding: 16px 14px;
+  }
+
+  .bill-banner-right {
+    text-align: left;
+  }
+
+  .bill-company-name { font-size: 18px; }
+  .bill-inv-number   { font-size: 20px; }
+
+  .bill-body {
+    padding: 14px 10px;
+  }
+
+  .eway-meta-grid {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .address-parties-grid {
+    grid-template-columns: 1fr;
+  }
+
+  /* Goods table: keep the columns, scroll sideways. */
+  table.bill-items-table,
+  table.goods-table {
+    display: block;
+    overflow-x: auto;
+    white-space: nowrap;
+  }
+
+  /* Totals: two cells per row. */
+  .totals-summary-grid {
+    flex-wrap: wrap;
+  }
+
+  .summary-cell {
+    flex: 1 1 50%;
+    border-bottom: 1px solid #cbd5e1;
+  }
+}

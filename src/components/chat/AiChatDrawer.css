@@ -342,3 +342,11 @@
     transform: none;
   }
 }
+
+
+/* A closed drawer must not widen the page on a phone. */
+@media (max-width: 768px) {
+  .ws-ai-drawer:not(.open) {
+    display: none;
+  }
+}

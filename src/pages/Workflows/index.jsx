@@ -451,14 +451,14 @@ export default function Workflows() {
                   </div>
                 )}
                 {!loading && filteredWorkflows.length > 0 && (
-                  <table className="attio-table">
+                  <table className="attio-table ws-wfl-table">
                     <thead>
                       <tr>
                         <th style={{ width: 32, textAlign: 'center', paddingLeft: 6 }}></th>
                         {orderedWorkflowCols.map(col => (
-                          <th key={col.key} {...getHeaderDragProps(col)}>{col.label}</th>
+                          <th key={col.key} {...getHeaderDragProps(col)} className={`ws-wfl-col--${col.key}`}>{col.label}</th>
                         ))}
-                        <th style={{ width: 80, textAlign: 'center' }}>ACTIONS</th>
+                        <th className="ws-wfl-col--actions" style={{ width: 80, textAlign: 'center' }}>ACTIONS</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -477,7 +477,7 @@ export default function Workflows() {
                           switch (colKey) {
                             case 'workflow':
                               return (
-                                <td key={colKey}>
+                                <td key={colKey} className="ws-wfl-col--workflow">
                                   <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                                     <button
                                       onClick={e => handleToggleStar(wf.id, e)}
@@ -526,7 +526,7 @@ export default function Workflows() {
                               )
                             case 'runs':
                               return (
-                                <td key={colKey} style={{ textAlign: 'center' }}>
+                                <td key={colKey} className="ws-wfl-col--runs" style={{ textAlign: 'center' }}>
                                   <button
                                     type="button"
                                     style={{
@@ -553,7 +553,7 @@ export default function Workflows() {
                               )
                             case 'status':
                               return (
-                                <td key={colKey}>
+                                <td key={colKey} className="ws-wfl-col--status">
                                   <button
                                     type="button"
                                     className={`ws-wfl-badge ws-wfl-badge--${badge.cls}`}
@@ -570,7 +570,7 @@ export default function Workflows() {
                               )
                             case 'created_by':
                               return (
-                                <td key={colKey}>
+                                <td key={colKey} className="ws-wfl-col--created_by">
                                   <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                                     <div
                                       className="attio-avatar"
@@ -594,13 +594,13 @@ export default function Workflows() {
                               )
                             case 'last_published':
                               return (
-                                <td key={colKey} style={{ color: '#64748b', fontSize: '0.8rem' }}>
+                                <td key={colKey} className="ws-wfl-col--last_published" style={{ color: '#64748b', fontSize: '0.8rem' }}>
                                   {wf.is_live ? fmtDate(wf.updated_at) : '—'}
                                 </td>
                               )
                             case 'last_run':
                               return (
-                                <td key={colKey} style={{ color: '#64748b', fontSize: '0.8rem', whiteSpace: 'nowrap' }}>
+                                <td key={colKey} className="ws-wfl-col--last_run" style={{ color: '#64748b', fontSize: '0.8rem', whiteSpace: 'nowrap' }}>
                                   {(() => {
                                     if (wf.last_run_at) {
                                       return new Date(wf.last_run_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
@@ -634,7 +634,7 @@ export default function Workflows() {
                                 </button>
                               </td>
                               {orderedWorkflowCols.map(col => renderWorkflowCell(col.key))}
-                              <td style={{ textAlign: 'center' }}>
+                              <td className="ws-wfl-col--actions" style={{ textAlign: 'center' }}>
                                 <button
                                   className="ws-chat-history-delete-btn"
                                   style={{
@@ -2336,7 +2336,8 @@ function WorkflowEditor({
   const [editingName, setEditingName] = useState(false)
   const [tempName,    setTempName]    = useState(wfName)
   const [selectedNodeId, setSelectedNodeId] = useState('trigger') // 'trigger' | 'switch' | step ID
-  const [showInspector, setShowInspector] = useState(true)
+  // On a phone the details panel would cover the canvas, so it starts closed.
+  const [showInspector, setShowInspector] = useState(() => !isPhoneScreen())
   const [addStepBranch, setAddStepBranch] = useState(null) // 'accepted' | 'declined' | null
   
   const getInitialAcceptedSteps = (wf) => {

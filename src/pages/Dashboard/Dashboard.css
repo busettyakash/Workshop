@@ -3357,3 +3357,96 @@ button.attio-page-btn.active {
     gap: 8px !important;
   }
 }
+
+/* ── Billing on phones ── */
+@media (max-width: 768px) {
+  /* New bill: one column, the customer and catalog panel goes under the cart. */
+  .ws-bill-layout {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
+
+  .ws-bill-side {
+    border-left: none !important;
+    border-top: 1px solid #f1f5f9;
+    padding-left: 0 !important;
+    padding-top: 14px;
+  }
+
+  .ws-bill-pay-grid {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
+
+  /* Cart line: the desktop table header is gone, each line is a small card. */
+  .ws-bill-cart-head {
+    display: none !important;
+  }
+
+  .ws-bill-cart-row {
+    grid-template-columns: minmax(0, 1fr) 96px 28px !important;
+    grid-template-areas:
+      "name name del"
+      "qty price del"
+      "disc total del";
+    row-gap: 10px !important;
+  }
+
+  .ws-bill-cell-name { grid-area: name; }
+  .ws-bill-cell-qty { grid-area: qty; }
+  .ws-bill-cell-price { grid-area: price; }
+  .ws-bill-cell-disc { grid-area: disc; }
+  .ws-bill-cell-total { grid-area: total; text-align: left !important; }
+
+  .ws-bill-cart-row > button {
+    grid-area: del;
+    align-self: start;
+    justify-self: end;
+  }
+
+  .ws-bill-cell-qty::before,
+  .ws-bill-cell-price::before,
+  .ws-bill-cell-disc::before,
+  .ws-bill-cell-total::before {
+    display: block;
+    margin-bottom: 3px;
+    font-size: 0.62rem;
+    font-weight: 600;
+    color: #9ca3af;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+  }
+
+  .ws-bill-cell-qty::before { content: 'Qty'; margin-bottom: 0; }
+  .ws-bill-cell-price::before { content: 'Unit price'; }
+  .ws-bill-cell-disc::before { content: 'Discount (₹)'; }
+  .ws-bill-cell-total::before { content: 'Total'; }
+
+  .ws-bill-cart-foot {
+    flex-direction: column !important;
+    align-items: stretch !important;
+    gap: 8px !important;
+  }
+
+  .ws-bill-cart-foot .btn-blue {
+    width: 100%;
+    justify-content: center;
+  }
+
+  /* Billing list: two compact stat cards per row. */
+  .ws-stats-grid.ws-bill-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 10px !important;
+    margin-bottom: 16px !important;
+  }
+
+  .ws-bill-stats .ws-stat-card {
+    padding: 12px 14px !important;
+  }
+
+  .ws-bill-stats .ws-stat-card-label {
+    font-size: 0.68rem !important;
+  }
+
+  .ws-bill-stats .ws-stat-card-value {
+    font-size: 1.25rem !important;
+  }
+}

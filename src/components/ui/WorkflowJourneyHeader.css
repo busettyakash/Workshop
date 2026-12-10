@@ -441,3 +441,60 @@
     transition: none;
   }
 }
+
+/* ── Phones: keep the hero card short ── */
+@media (max-width: 768px) {
+  .ws-wjh-card {
+    padding: 10px 12px 8px;
+    border-radius: 10px;
+  }
+
+  .ws-wjh-top {
+    gap: 10px;
+  }
+
+  .ws-wjh-title {
+    font-size: 1rem;
+  }
+
+  .ws-wjh-chip {
+    font-size: 0.72rem;
+    padding: 3px 8px;
+    gap: 5px;
+  }
+
+  .ws-wjh-chip-badge {
+    width: 16px;
+    height: 16px;
+    font-size: 0.62rem;
+  }
+
+  /* Back button and the journey toggle share one row. */
+  .ws-wjh-actions {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+    gap: 8px;
+  }
+
+  .ws-wjh-journey {
+    margin-top: 8px;
+    padding-top: 6px;
+  }
+
+  .ws-wjh-journey-meta {
+    font-size: 0.7rem;
+    gap: 6px;
+    margin-bottom: 5px;
+  }
+
+  .ws-wjh-step-label {
+    font-size: 0.72rem;
+    padding: 0 3px;
+  }
+
+  .ws-wjh-step-state {
+    font-size: 0.65rem;
+  }
+}

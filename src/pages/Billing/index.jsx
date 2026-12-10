@@ -690,7 +690,7 @@ export default function Billing() {
               </div>
 
               {/* Stats */}
-              <div className="ws-stats-grid" style={{ marginBottom: 20 }}>
+              <div className="ws-stats-grid ws-bill-stats" style={{ marginBottom: 20 }}>
                 {[
                   { label: 'Total Revenue', value: formatCurrency(summary.revenue), icon: <TrendingUp size={16} color="#059669" />, change: 'Paid' },
                   { label: 'Bills Generated', value: String(summary.count), icon: <Receipt size={16} color="#3d68f5" />, change: 'Invoices' },

@@ -691,7 +691,7 @@ export default function BillForm() {
           />
 
           {step === 1 ? (
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 340px', gap: 16, alignItems: 'start' }}>
+            <div className="ws-bill-layout" style={{ display: 'grid', gridTemplateColumns: '1fr 340px', gap: 16, alignItems: 'start' }}>
               {/* ── LEFT COLUMN (Cart) ── */}
               <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
                 <div style={{ background: '#fff', overflow: 'hidden' }}>
@@ -712,7 +712,7 @@ export default function BillForm() {
                     </div>
                   ) : (
                     <div style={{ padding: '0' }}>
-                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 100px 90px 75px 90px 28px', gap: 8, padding: '8px 0', borderBottom: '1px solid #f3f4f6', fontSize: '0.68rem', fontWeight: 600, color: '#6b7280', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                      <div className="ws-bill-cart-head" style={{ display: 'grid', gridTemplateColumns: '1fr 100px 90px 75px 90px 28px', gap: 8, padding: '8px 0', borderBottom: '1px solid #f3f4f6', fontSize: '0.68rem', fontWeight: 600, color: '#6b7280', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
                         <span>Product</span>
                         <span>Qty / Unit</span>
                         <span>Unit Price</span>
@@ -725,8 +725,8 @@ export default function BillForm() {
                         const bulkUnit = getBulkUnitDetails(li.unit)
 
                         return (
-                          <div key={li.product_id || `line-${idx}`} style={{ display: 'grid', gridTemplateColumns: '1fr 110px 100px 80px 100px 32px', gap: 10, padding: '10px 0', borderBottom: '1px solid #f9fafb', alignItems: 'center' }}>
-                            <div>
+                          <div key={li.product_id || `line-${idx}`} className="ws-bill-cart-row" style={{ display: 'grid', gridTemplateColumns: '1fr 110px 100px 80px 100px 32px', gap: 10, padding: '10px 0', borderBottom: '1px solid #f9fafb', alignItems: 'center' }}>
+                            <div className="ws-bill-cell-name">
                               <span style={{ fontSize: '0.84rem', fontWeight: 500, color: '#111827', display: 'block' }}>{li.name}</span>
                               {bulkUnit && productObj && (
                                 <span style={{ fontSize: '0.69rem', color: '#059669', display: 'block', marginTop: 2, fontWeight: 500 }}>
@@ -737,7 +737,7 @@ export default function BillForm() {
                                 </span>
                               )}
                             </div>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                            <div className="ws-bill-cell-qty" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                               <input
                                 type="number"
                                 step="any"
@@ -748,7 +748,7 @@ export default function BillForm() {
                               />
                               <span style={{ fontSize: '0.78rem', color: '#6b7280', whiteSpace: 'nowrap' }}>{li.unit}</span>
                             </div>
-                            <div>
+                            <div className="ws-bill-cell-price">
                               <input
                                 type="text"
                                 readOnly
@@ -756,7 +756,7 @@ export default function BillForm() {
                                 style={{ ...S.input, height: 28, padding: '0 6px', fontSize: '0.8125rem', fontWeight: 600, color: '#4b5563', background: '#f8fafc', cursor: 'not-allowed' }}
                               />
                             </div>
-                            <div>
+                            <div className="ws-bill-cell-disc">
                               <input
                                 type="number"
                                 min="0"
@@ -767,7 +767,7 @@ export default function BillForm() {
                                 placeholder="0"
                               />
                             </div>
-                            <div style={{ textAlign: 'right', fontSize: '0.875rem', fontWeight: 600, color: '#111827' }}>
+                            <div className="ws-bill-cell-total" style={{ textAlign: 'right', fontSize: '0.875rem', fontWeight: 600, color: '#111827' }}>
                               {INR(Math.max(0, (Number.parseFloat(li.price || 0) * Number.parseFloat(li.qty || 0)) - Number.parseFloat(li.discount || 0)))}
                             </div>
                             <button
@@ -783,7 +783,7 @@ export default function BillForm() {
                         )
                       })}
 
-                      <div style={{ padding: '12px 0 12px', borderTop: '1px solid #e5e7eb', display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: 12 }}>
+                      <div className="ws-bill-cart-foot" style={{ padding: '12px 0 12px', borderTop: '1px solid #e5e7eb', display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: 12 }}>
                         <div style={{ fontSize: '0.875rem', color: '#4b5563' }}>
                           Cart Subtotal: <span style={{ fontWeight: 700, color: '#111827' }}>{INR(Math.max(0, grossSubtotal - lineDiscounts))}</span>
                         </div>
@@ -801,7 +801,7 @@ export default function BillForm() {
               </div>
 
               {/* ── RIGHT COLUMN (Customer & Catalog) ── */}
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 14, borderLeft: '1px solid #f1f5f9', paddingLeft: 16 }}>
+              <div className="ws-bill-side" style={{ display: 'flex', flexDirection: 'column', gap: 14, borderLeft: '1px solid #f1f5f9', paddingLeft: 16 }}>
                 {/* Customer Selection */}
                 <div style={{ background: '#fff' }}>
                   <div style={{ padding: '6px 0 10px', borderBottom: '1px solid #f1f5f9', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
@@ -1290,7 +1290,7 @@ export default function BillForm() {
               </div>
             </div>
           ) : (
-            <form onSubmit={handleSubmit} style={{ display: 'grid', gridTemplateColumns: '1fr 270px', gap: 16, alignItems: 'start' }}>
+            <form onSubmit={handleSubmit} className="ws-bill-layout" style={{ display: 'grid', gridTemplateColumns: '1fr 270px', gap: 16, alignItems: 'start' }}>
               {/* ── LEFT COLUMN (Checkout Details) ── */}
               <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
                 <div style={{ background: '#fff', overflow: 'hidden' }}>
@@ -1300,7 +1300,7 @@ export default function BillForm() {
                       <ArrowLeft size={13} /> Back to Cart
                     </button>
                   </div>
-                  <div style={{ padding: '14px 0', display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+                  <div className="ws-bill-pay-grid" style={{ padding: '14px 0', display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
 
                     {/* Status toggle */}
                     <div>
@@ -1367,7 +1367,7 @@ export default function BillForm() {
               </div>
 
               {/* ── RIGHT COLUMN (Cart Summary & Checkout) ── */}
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 14, borderLeft: '1px solid #f1f5f9', paddingLeft: 16 }}>
+              <div className="ws-bill-side" style={{ display: 'flex', flexDirection: 'column', gap: 14, borderLeft: '1px solid #f1f5f9', paddingLeft: 16 }}>
                 <div style={{ background: '#fff', overflow: 'hidden' }}>
                   <div style={{ padding: '6px 0 10px', borderBottom: '1px solid #f1f5f9' }}>
                     <p style={{ fontWeight: 600, color: '#111827', fontSize: '0.875rem', margin: 0 }}>Invoice Summary</p>

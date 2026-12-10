@@ -366,6 +366,26 @@ dotenv.config();
       );
 
       ALTER TABLE workspace_members ADD COLUMN IF NOT EXISTS permissions JSONB DEFAULT '{}'::jsonb;
+
+      CREATE TABLE IF NOT EXISTS workflow_outbox (
+        id SERIAL PRIMARY KEY,
+        dedup_key VARCHAR(180) UNIQUE NOT NULL,
+        event_type VARCHAR(64) NOT NULL,
+        user_id TEXT NOT NULL,
+        quote_id INT,
+        run_id INT,
+        payload JSONB NOT NULL,
+        status VARCHAR(24) NOT NULL DEFAULT 'pending',
+        attempts INT NOT NULL DEFAULT 0,
+        max_attempts INT NOT NULL DEFAULT 5,
+        last_error TEXT,
+        next_attempt_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        locked_at TIMESTAMPTZ,
+        completed_at TIMESTAMPTZ,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+      CREATE INDEX IF NOT EXISTS idx_workflow_outbox_pending ON workflow_outbox (status, next_attempt_at);
     `);
       console.log('All database tables created successfully!');
 
@@ -374,7 +394,8 @@ dotenv.config();
         'bill_items', 'shop_profiles', 'bill_templates', 'workspace_members',
         'products', 'product_price_history', 'product_stock_history', 'import_stock', 'import_stock_payments',
         'people', 'bills', 'notifications',
-        'workflows', 'workflow_runs', 'chat_sessions', 'notes', 'emails', 'uoms', 'quotes'
+        'workflows', 'workflow_runs', 'chat_sessions', 'notes', 'emails', 'uoms', 'quotes',
+        'workflow_outbox'
       ];
 
       console.log('Enforcing Row Level Security (RLS) and policies on all tables...');

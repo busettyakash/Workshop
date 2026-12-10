@@ -17,30 +17,43 @@ export async function ensureWorkflowOutboxTable() {
         WHERE table_schema = 'public' AND table_name = 'workflow_outbox'
       `).catch(() => ({ rows: [] }))
 
-      if (Number(checkRes.rows[0]?.tbl) === 1) {
-        return
+      if (Number(checkRes.rows[0]?.tbl) !== 1) {
+        await query(`
+          CREATE TABLE IF NOT EXISTS workflow_outbox (
+            id              SERIAL PRIMARY KEY,
+            dedup_key       VARCHAR(180) UNIQUE NOT NULL,
+            event_type      VARCHAR(64) NOT NULL,
+            user_id         TEXT NOT NULL,
+            quote_id        INT,
+            run_id          INT,
+            payload         JSONB NOT NULL,
+            status          VARCHAR(24) NOT NULL DEFAULT 'pending',
+            attempts        INT NOT NULL DEFAULT 0,
+            max_attempts    INT NOT NULL DEFAULT 5,
+            last_error      TEXT,
+            next_attempt_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            locked_at       TIMESTAMPTZ,
+            completed_at    TIMESTAMPTZ,
+            created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            updated_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
+          );
+          CREATE INDEX IF NOT EXISTS idx_workflow_outbox_pending ON workflow_outbox (status, next_attempt_at);
+        `)
       }
 
+      // This table is reachable through PostgREST, so it needs RLS like every
+      // other table. Both calls sit in a subquery: Postgres evaluates them once
+      // per query, not once per row. Runs once per server process.
       await query(`
-        CREATE TABLE IF NOT EXISTS workflow_outbox (
-          id              SERIAL PRIMARY KEY,
-          dedup_key       VARCHAR(180) UNIQUE NOT NULL,
-          event_type      VARCHAR(64) NOT NULL,
-          user_id         TEXT NOT NULL,
-          quote_id        INT,
-          run_id          INT,
-          payload         JSONB NOT NULL,
-          status          VARCHAR(24) NOT NULL DEFAULT 'pending',
-          attempts        INT NOT NULL DEFAULT 0,
-          max_attempts    INT NOT NULL DEFAULT 5,
-          last_error      TEXT,
-          next_attempt_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-          locked_at       TIMESTAMPTZ,
-          completed_at    TIMESTAMPTZ,
-          created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-          updated_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
-        );
-        CREATE INDEX IF NOT EXISTS idx_workflow_outbox_pending ON workflow_outbox (status, next_attempt_at);
+        ALTER TABLE workflow_outbox ENABLE ROW LEVEL SECURITY;
+        ALTER TABLE workflow_outbox FORCE ROW LEVEL SECURITY;
+        DROP POLICY IF EXISTS user_isolation_policy ON workflow_outbox;
+        CREATE POLICY user_isolation_policy ON workflow_outbox
+          FOR ALL
+          USING (
+            user_id::text = (select current_setting('app.current_user_id', true))
+            OR (select current_setting('app.bypass_rls', true)) = 'on'
+          );
       `)
     })().catch((err) => {
       ensureOutboxPromise = null

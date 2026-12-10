@@ -156,14 +156,22 @@ async function checkUserRevocation(email) {
 
     if (userExistsFlag === null || userExistsFlag === undefined) {
       const userCheck = await query(
-        `SELECT 1 FROM (
-           SELECT 1 FROM shop_profiles     WHERE LOWER(email)        = LOWER($1)
-           UNION ALL
-           SELECT 1 FROM workspace_members WHERE LOWER(member_email) = LOWER($1)
-         ) sub LIMIT 1`,
+        `SELECT
+           (SELECT 1 FROM removed_members
+             WHERE LOWER(email) = LOWER($1) LIMIT 1) AS removed,
+           (SELECT 1 FROM (
+              SELECT 1 FROM shop_profiles     WHERE LOWER(email)        = LOWER($1)
+              UNION ALL
+              SELECT 1 FROM workspace_members WHERE LOWER(member_email) = LOWER($1)
+            ) sub LIMIT 1) AS present`,
         [emailLower]
       )
-      userExistsFlag = userCheck.rows.length > 0 ? 'true' : 'false'
+      const checkRow = userCheck.rows[0] || {}
+      if (checkRow.removed) {
+        setMemoryCache(`revoked_user:${emailLower}`, true, 604800)
+        return 'Your account was removed from the workspace.'
+      }
+      userExistsFlag = checkRow.present ? 'true' : 'false'
       setMemoryCache(existsCacheKey, userExistsFlag, 600)
       void setCached(redis, existsCacheKey, userExistsFlag, 600)
     }

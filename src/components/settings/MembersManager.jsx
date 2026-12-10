@@ -502,8 +502,13 @@ export default function MembersManager() {
     const target = id || email
     if (!target) return
     try {
-      await authApi.deleteMember(target)
-      dispatch(addToast({ message: `Member ${email || ''} removed from workspace`, type: 'success' }))
+      const result = await authApi.deleteMember(target)
+      dispatch(addToast({
+        message: result?.loginBlocked
+          ? `Member ${email || ''} removed. He cannot sign in again.`
+          : `Member ${email || ''} removed from workspace`,
+        type: 'success'
+      }))
       setMembers(prev => prev.filter(m => m.id !== id && m.member_email !== email))
       void loadMembers()
     } catch (err) {

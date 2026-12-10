@@ -332,6 +332,12 @@ dotenv.config();
         UNIQUE (workspace_owner_id, member_email)
       );
 
+      -- Emails that were removed from a workspace. These accounts cannot sign in.
+      CREATE TABLE IF NOT EXISTS removed_members (
+        email      TEXT PRIMARY KEY,
+        removed_at TIMESTAMPTZ DEFAULT NOW()
+      );
+
       CREATE TABLE IF NOT EXISTS import_stock_payments (
         id SERIAL PRIMARY KEY,
         import_stock_id INT NOT NULL,

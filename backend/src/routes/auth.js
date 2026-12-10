@@ -1201,6 +1201,18 @@ router.post('/login', async (req, res) => {
     const profileCacheKey = `user_auth_prof:${email}`
     const { dbProf, invitedRow, hasOwnData } = await fetchLoginBundle(email)
 
+    // A removed member cannot sign in again. A new invite lifts the block.
+    const { rows: blockRows } = await query(
+      'SELECT 1 FROM removed_members WHERE LOWER(email) = LOWER($1) LIMIT 1',
+      [email]
+    ).catch(() => ({ rows: [] }))
+    if (blockRows.length > 0) {
+      if (!invitedRow) {
+        return res.status(403).json({ message: 'This account was removed from the workspace. Ask the owner to invite you again.' })
+      }
+      void query('DELETE FROM removed_members WHERE LOWER(email) = LOWER($1)', [email]).catch(() => {})
+    }
+
     let prof = null
     if (dbProf) {
       prof = {
@@ -1773,53 +1785,108 @@ router.delete('/members/:id', apiLimiter, requireAuth, requireOwnerOrAdmin, asyn
   const memberId = String(req.params.id || '').trim()
   if (!memberId) return res.status(400).json({ error: 'Member ID or email is required' })
 
+  // New rows store the owner as a user id, old rows store his email.
+  // Accept both, so every row of this workspace is in scope.
+  const ownerScope = `LOWER(workspace_owner_id) IN (
+    SELECT LOWER($2::text)
+    UNION
+    SELECT LOWER(user_id::text) FROM shop_profiles WHERE user_id::text = $2 OR LOWER(email) = LOWER($2)
+    UNION
+    SELECT LOWER(email) FROM shop_profiles WHERE user_id::text = $2 OR LOWER(email) = LOWER($2)
+  )`
+
   try {
-    // 1. Fetch matching membership strictly scoped to req.workspaceId
+    // 1. Find the member in this workspace only.
     const { rows: memberRows } = await query(
-      `SELECT id, member_email FROM workspace_members
-       WHERE (id::text = $1 OR LOWER(member_email) = LOWER($1))
-         AND (
-           workspace_owner_id = $2
-           OR workspace_owner_id IN (SELECT user_id::text FROM shop_profiles WHERE user_id::text = $2 OR LOWER(email) = LOWER($2))
-           OR LOWER(workspace_owner_id) IN (SELECT LOWER(email) FROM shop_profiles WHERE user_id::text = $2 OR LOWER(email) = LOWER($2))
-         )`,
+      `SELECT LOWER(member_email) AS email FROM workspace_members
+       WHERE (id::text = $1 OR LOWER(member_email) = LOWER($1)) AND ${ownerScope}
+       LIMIT 1`,
       [memberId, req.workspaceId]
     )
 
-    if (memberRows.length === 0 || !memberRows[0].member_email) {
+    const targetEmail = memberRows[0]?.email
+    if (!targetEmail) {
       return res.status(404).json({ error: 'Member not found in this workspace' })
     }
-
-    const targetEmail = memberRows[0].member_email.toLowerCase()
 
     // Safety: cannot delete yourself
     if (targetEmail === normalizeEmail(req.user.email)) {
       return res.status(400).json({ error: 'You cannot delete yourself from the workspace' })
     }
 
-    // 2. Delete ONLY this workspace's membership row (preserve member's own shops & other workspaces)
-    await query(
-      `DELETE FROM workspace_members
-       WHERE id = $1
-         AND (
-           workspace_owner_id = $2
-           OR workspace_owner_id IN (SELECT user_id::text FROM shop_profiles WHERE user_id::text = $2 OR LOWER(email) = LOWER($2))
-           OR LOWER(workspace_owner_id) IN (SELECT LOWER(email) FROM shop_profiles WHERE user_id::text = $2 OR LOWER(email) = LOWER($2))
-         )`,
-      [memberRows[0].id, req.workspaceId]
+    // 2. Delete every row for him in this workspace. Other workspaces stay.
+    const { rowCount } = await query(
+      `DELETE FROM workspace_members WHERE LOWER(member_email) = $1 AND ${ownerScope}`,
+      [targetEmail, req.workspaceId]
     )
 
-    // 3. Invalidate workspace membership, profile & auth caches for this workspace
+    // Say so when nothing was deleted. A 200 with a stale row is worse than an error.
+    if (!rowCount) {
+      return res.status(409).json({ error: 'Member could not be removed. Reload the list and try again.' })
+    }
+
+    // 3. Block his login, unless he is still a member of another workspace.
+    //    Only membership rows are gone. His products, bills and other data stay.
+    const { rows: otherRows } = await query(
+      'SELECT 1 FROM workspace_members WHERE LOWER(member_email) = $1 LIMIT 1',
+      [targetEmail]
+    )
+    const loginBlocked = otherRows.length === 0
+
+    if (loginBlocked) {
+      // The table keeps the block after a restart. The flag ends a live session now.
+      await query(
+        'INSERT INTO removed_members (email) VALUES ($1) ON CONFLICT (email) DO NOTHING',
+        [targetEmail]
+      ).catch((err) => console.error('[MEMBER BLOCK ERROR]', err.message))
+      setMemoryCache(`revoked_user:${targetEmail}`, true, 604800)
+      await redis.set(`revoked_user:${targetEmail}`, 'true', { ex: 604800 }).catch(() => {})
+    }
+
+    // 4. Delete his account row only when he owns no records in any table.
+    //    His records in this workspace are saved under the workspace id, so they stay.
+    //    If the check fails, keep the row: a kept row is safe, a lost record is not.
+    let ownsData = true
+    try {
+      const { rows: tables } = await query(
+        `SELECT table_name FROM information_schema.columns
+         WHERE table_schema = 'public' AND column_name = 'user_id'
+           AND table_name <> 'shop_profiles'`
+      )
+      const checks = tables.map(({ table_name: t }) =>
+        `EXISTS (SELECT 1 FROM "${t}" t WHERE t.user_id::text = sp.user_id::text)`)
+      if (checks.length > 0) {
+        const { rows } = await query(
+          `SELECT 1 FROM shop_profiles sp
+           WHERE LOWER(sp.email) = $1 AND (${checks.join(' OR ')}) LIMIT 1`,
+          [targetEmail]
+        )
+        ownsData = rows.length > 0
+      }
+    } catch (err) {
+      console.error('[MEMBER DATA CHECK ERROR]', err.message)
+    }
+
+    if (!ownsData) {
+      await query('DELETE FROM shop_profiles WHERE LOWER(email) = $1', [targetEmail])
+        .catch((err) => console.error('[MEMBER PROFILE DELETE ERROR]', err.message))
+    }
+
+    // 5. Clear the caches that hold his membership and profile.
     deleteMemoryCache(`ws_membership:${req.workspaceId}:${targetEmail}`)
+    deleteMemoryCache(`user_id_map:${targetEmail}`)
+    deleteMemoryCache(`user_auth_prof:${targetEmail}`)
+    deleteMemoryCache(`user_exists:${targetEmail}`)
     await Promise.allSettled([
       deleteCached(redis, `ws_membership:${req.workspaceId}:${targetEmail}`),
-      deleteCached(redis, `workspace_member:${req.workspaceId}:${targetEmail}`),
       deleteCached(redis, `workspaces:${targetEmail}`),
       deleteCached(redis, `auth:members:${req.workspaceId}`),
-      deleteCached(redis, `auth:profile:${req.workspaceId}:${targetEmail}`)
+      deleteCached(redis, `auth:profile:${req.workspaceId}:${targetEmail}`),
+      deleteCached(redis, `user_auth_prof:${targetEmail}`),
+      deleteCached(redis, `user_exists:${targetEmail}`)
     ])
 
-    res.json({ message: 'Member removed from workspace successfully' })
+    res.json({ message: 'Member removed from workspace successfully', loginBlocked })
   } catch (err) {
     console.error('[MEMBER DELETE DATABASE ERROR]', err.message)
     res.status(500).json({ error: err.message })

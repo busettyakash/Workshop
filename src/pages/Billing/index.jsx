@@ -264,7 +264,7 @@ export default function Billing() {
   ], [])
   const { orderedColumns: orderedBillingCols, getHeaderDragProps } = useColumnReorder('billing', billingColumns)
 
-  const cachedView = cachedBillingView && cachedBillingView.date === getTodayYmd() ? cachedBillingView : null
+  const cachedView = cachedBillingView?.date === getTodayYmd() ? cachedBillingView : null
   const [bills, setBills] = useState(() => cachedView?.bills || [])
   const [summary, setSummary] = useState(() => cachedView?.summary || { revenue: 0, count: 0, pending: 0, paid: 0 })
   const [loading, setLoading] = useState(() => !cachedView)

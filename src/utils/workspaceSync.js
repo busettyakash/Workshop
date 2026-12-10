@@ -10,7 +10,7 @@ let inFlight = null
 export function getWorkspacesShared() {
   const token = currentToken()
 
-  if (inFlight && inFlight.token === token) return inFlight.promise
+  if (inFlight?.token === token) return inFlight.promise
 
   const entry = { token, promise: null }
   entry.promise = api.get('/auth/workspaces')

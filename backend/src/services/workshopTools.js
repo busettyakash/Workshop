@@ -781,7 +781,7 @@ async function findMatchingCustomer(userId, customerName, customerEmail) {
  * Creates a real quotation in Postgres with an auto-generated QT-XXXXXX number.
  */
 export async function handleCreateQuote(args, userId, req) {
-  const canEdit = req ? await hasWorkspacePermission(req, 'quotes', 'edit') : true
+  const canEdit = req ? hasWorkspacePermission(req, 'quotes', 'edit') : true
   if (!canEdit) {
     return { error: 'Permission denied: you do not have permission to create quotes.' }
   }
@@ -894,7 +894,7 @@ async function findQuoteForAction(userId, quoteId, quoteNumber) {
  * Sends an existing quotation to its customer via email and marks status Sent.
  */
 export async function handleSendQuoteEmail(args, userId, req) {
-  const canEdit = req ? await hasWorkspacePermission(req, 'quotes', 'edit') : true
+  const canEdit = req ? hasWorkspacePermission(req, 'quotes', 'edit') : true
   if (!canEdit) {
     return { error: 'Permission denied: you do not have permission to send quotes.' }
   }

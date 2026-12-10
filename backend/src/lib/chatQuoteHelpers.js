@@ -1,4 +1,4 @@
-import crypto from 'crypto'
+import crypto from 'node:crypto'
 
 /**
  * Generates a unique 6-digit quotation number prefixed with QT-.

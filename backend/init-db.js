@@ -25,7 +25,9 @@ dotenv.config();
   };
 
   const dbUrl = normalizeConnectionString(process.env.DATABASE_URL);
-  const sslConfig = process.env.DB_SSL_CA
+  const sslConfig = process.env.DB_SSL_REJECT_UNAUTHORIZED === 'false'
+    ? { rejectUnauthorized: false }
+    : process.env.DB_SSL_CA
     ? { rejectUnauthorized: true, ca: process.env.DB_SSL_CA }
     : { rejectUnauthorized: true };
 

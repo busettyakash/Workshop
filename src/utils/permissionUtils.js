@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from 'react'
-import api from '../api/client'
+import { getWorkspacesShared } from './workspaceSync'
 
 // Map of sidebar labels / route identifiers to module permission keys
 export const NAV_MODULE_MAP = {
@@ -232,8 +232,7 @@ export function usePermissions(moduleName) {
     if (syncedFlag === 'true') return
     synced.current = true
 
-    api.get('/auth/workspaces').then(res => {
-      const workspaces = res.data
+    getWorkspacesShared().then(workspaces => {
       if (!Array.isArray(workspaces) || workspaces.length === 0) return
 
       const activeId = sessionStorage.getItem('ws_active_workspace_id')

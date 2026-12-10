@@ -43,6 +43,7 @@ import { useAuth } from '../../hooks/useAuth'
 import { ROUTES } from '../../constants'
 import api from '../../api/client'
 import { authApi } from '../../services/authApi'
+import { getWorkspacesShared } from '../../utils/workspaceSync'
 import { isOwnerOrAdmin, hasModulePermission } from '../../utils/permissionUtils'
 import { preloadRoute, preloadRoutes } from '../../routes/routeLoaders'
 import './Sidebar.css'
@@ -1222,9 +1223,12 @@ export default function Sidebar() {
         if (!force && !tokenChanged && hasCachedWorkspaces && (ts - Number(window.__wsLastWorkspacesSyncAt || 0)) < 30000) {
           return
         }
-        window.__wsLastWorkspacesSyncAt = ts
-        authApi.getWorkspaces()
+        getWorkspacesShared()
           .then(data => {
+            // Start the 30 s cooldown only after a good answer, so a failed
+            // request is retried on the next trigger.
+            window.__wsLastWorkspacesSyncAt = Date.now()
+
             if (data && Array.isArray(data)) {
               setWorkspaces(prev => (JSON.stringify(prev) === JSON.stringify(data) ? prev : data))
               sessionStorage.setItem('ws_cached_workspaces', JSON.stringify(data))

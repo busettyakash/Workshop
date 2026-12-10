@@ -38,6 +38,9 @@ export const registerThunk = createAsyncThunk(
   'auth/register',
   async (formData, { rejectWithValue }) => {
     try {
+      // Registration can happen in a browser that previously held another
+      // user's workspace data. Reset cached responses before switching users.
+      clearCache()
       const data = await authApi.register(formData)
       const userObj = {
         shopName: data.user.shopName,
@@ -50,14 +53,13 @@ export const registerThunk = createAsyncThunk(
       sessionStorage.setItem('ws_token', data.token)
       sessionStorage.setItem('ws_user', JSON.stringify(userObj))
 
-      // If the user was previously invited to a workspace, auto-switch to that workspace
-      if (data.defaultWorkspaceId) {
-        sessionStorage.setItem('ws_active_workspace_id', data.defaultWorkspaceId)
-        sessionStorage.setItem('ws_active_workspace_name', data.defaultWorkspaceName || data.user.shopName)
-      } else {
-        sessionStorage.setItem('ws_active_workspace_id', data.user.id)
-        sessionStorage.setItem('ws_active_workspace_name', data.user.shopName)
-      }
+      // Prefer the backend-resolved active workspace (especially for invited
+      // members), then fall back to the pending/default workspace.
+      const activeWorkspaceId = data.activeWorkspaceId || data.defaultWorkspaceId || data.user.id
+      const activeWorkspaceName = data.activeWorkspaceName || data.defaultWorkspaceName || data.user.shopName
+      sessionStorage.setItem('ws_active_workspace_id', activeWorkspaceId)
+      sessionStorage.setItem('ws_active_workspace_name', activeWorkspaceName)
+      sessionStorage.removeItem('ws_perms_synced')
 
       // Set role & permissions so PrivateRoute and Sidebar read correct values immediately
       sessionStorage.setItem('ws_active_role', data.activeRole || 'Member')

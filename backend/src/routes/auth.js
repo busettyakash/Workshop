@@ -289,6 +289,13 @@ async function clearOtpAttempts(email) {
 //  Email sending
 // ─────────────────────────────────────────────
 
+/** Build a display name from the email prefix, e.g. "raj.kumar@x.com" → "Raj Kumar" */
+function nameFromEmail(email) {
+  if (!email.includes('@')) return ''
+  const prefix = email.split('@')[0]
+  return prefix.split(/[._-]/).map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(' ')
+}
+
 /** Resolve display name for OTP email from DB, falling back to email prefix */
 async function resolveUserName(email) {
   try {
@@ -300,11 +307,7 @@ async function resolveUserName(email) {
   } catch {
     // Ignore
   }
-  if (email.includes('@')) {
-    const prefix = email.split('@')[0]
-    return prefix.split(/[._-]/).map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(' ')
-  }
-  return ''
+  return nameFromEmail(email)
 }
 
 /** Attempt to deliver an email via SMTP. Returns { success, data? } or null on failure. */
@@ -398,14 +401,20 @@ async function sendOtpEmail(email, otp, logPrefix = 'OTP', knownUserName = null)
  * Returns { status, body }.
  */
 async function issueOtp(email, logPrefix = 'OTP', knownUserName = null) {
-  if (await isOtpLockedOut(email)) {
+  const startedAt = Date.now()
+  const [lockedOut, coolingDown] = await Promise.all([
+    isOtpLockedOut(email),
+    hasOtpCooldown(email),
+  ])
+
+  if (lockedOut) {
     return {
       status: 429,
       body: { message: 'Too many failed verification attempts. Please try again in 15 minutes.' },
     }
   }
 
-  if (await hasOtpCooldown(email)) {
+  if (coolingDown) {
     return {
       status: 429,
       body: { message: `Please wait ${OTP_COOLDOWN_SECONDS} seconds before requesting a new OTP.` },
@@ -424,7 +433,10 @@ async function issueOtp(email, logPrefix = 'OTP', knownUserName = null) {
   try {
     await storeOtp(email, otp)
 
+    const sendStartedAt = Date.now()
     const sendRes = await sendOtpEmail(email, otp, logPrefix, knownUserName)
+    const emailMs = Date.now() - sendStartedAt
+    console.log(`[${logPrefix} TIMING] email=${emailMs}ms total=${Date.now() - startedAt}ms`)
     if (!sendRes?.success) {
       await clearOtp(email)
       return {
@@ -689,7 +701,7 @@ router.post('/send-otp', async (req, res) => {
     }
 
     console.log('[OTP] Request initiated')
-    const result = await issueOtp(email, 'OTP')
+    const result = await issueOtp(email, 'OTP', nameFromEmail(email))
     res.status(result.status).json(result.body)
   } catch (err) {
     console.error('[OTP] Unexpected error:', err.message)

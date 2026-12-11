@@ -28,7 +28,7 @@
 
 .ws-otp-box:disabled {
   background: #f9fafb;
-  color: #9ca3af;
+  color: #6b7280;
 }
 
 @media (max-width: 768px) {

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import './OtpInput.css'
 
 const toChars = (value, length) =>
-  Array.from({ length }, (_, i) => String(value || '')[i] || '')
+  new Array(length).fill('').map((_, i) => String(value || '')[i] || '')
 
 /** Six one-digit boxes for an email verification code. */
 export default function OtpInput({ value = '', onChange, length = 6, disabled = false, autoFocus = false }) {
@@ -67,7 +67,7 @@ export default function OtpInput({ value = '', onChange, length = 6, disabled = 
     <div className="ws-otp-row">
       {chars.map((digit, index) => (
         <input
-          key={index}
+          key={`otp-digit-${index + 1}`}
           ref={(el) => { refs.current[index] = el }}
           className="ws-otp-box"
           type="text"

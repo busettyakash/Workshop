@@ -26,17 +26,17 @@ export default function ConfirmModal({
   if (!isOpen) return null
 
   return (
-    <div 
+    <dialog
+      open
       className="ws-modal-backdrop" 
+      aria-labelledby="confirm-modal-title"
       onClick={onCancel} 
       onKeyDown={(e) => { if (e.key === 'Escape') onCancel() }}
       style={{ zIndex: 1010 }}
     >
       <div 
         className="ws-modal-card" 
-        role="dialog"
         aria-modal="true"
-        aria-labelledby="confirm-modal-title"
         tabIndex={-1}
         ref={dialogRef}
         style={{ 
@@ -48,6 +48,7 @@ export default function ConfirmModal({
           background: '#ffffff'
         }} 
         onClick={e => e.stopPropagation()}
+        onKeyDown={(e) => { if (e.key === 'Escape') onCancel() }}
       >
         {/* Header */}
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '16px 20px', borderBottom: '1px solid #f3f4f6' }}>
@@ -122,6 +123,6 @@ export default function ConfirmModal({
           </button>
         </div>
       </div>
-    </div>
+    </dialog>
   )
 }

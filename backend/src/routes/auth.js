@@ -401,7 +401,6 @@ async function sendOtpEmail(email, otp, logPrefix = 'OTP', knownUserName = null)
  * Returns { status, body }.
  */
 async function issueOtp(email, logPrefix = 'OTP', knownUserName = null) {
-  const startedAt = Date.now()
   const [lockedOut, coolingDown] = await Promise.all([
     isOtpLockedOut(email),
     hasOtpCooldown(email),
@@ -432,31 +431,35 @@ async function issueOtp(email, logPrefix = 'OTP', knownUserName = null) {
   const otp = generateOtp()
   try {
     await storeOtp(email, otp)
-
-    const sendStartedAt = Date.now()
-    const sendRes = await sendOtpEmail(email, otp, logPrefix, knownUserName)
-    const emailMs = Date.now() - sendStartedAt
-    console.log(`[${logPrefix} TIMING] email=${emailMs}ms total=${Date.now() - startedAt}ms`)
-    if (!sendRes?.success) {
-      await clearOtp(email)
-      return {
-        status: 503,
-        body: { message: 'Failed to deliver OTP email. Please retry shortly.' },
-      }
-    }
-
-    setOtpCooldown(email).catch(() => {})
-
-    return {
-      status: 200,
-      body: { message: 'OTP sent to your email' }
-    }
   } catch (err) {
+    await releaseOtpSendLock(email).catch(() => {})
     await clearOtp(email).catch(() => {})
     console.error('[%s] Failed to store OTP:', logPrefix, err.message)
     return { status: 500, body: { message: 'Failed to generate OTP. Please try again.' } }
-  } finally {
-    releaseOtpSendLock(email).catch(() => {})
+  }
+
+  // Send the email in the background so the response returns fast.
+  // If delivery fails, the stored OTP is cleared so verification fails cleanly.
+  sendOtpEmail(email, otp, logPrefix, knownUserName)
+    .then((sendRes) => {
+      if (!sendRes?.success) {
+        console.warn('[%s] OTP email failed to send', logPrefix)
+        clearOtp(email).catch(() => {})
+        return
+      }
+      setOtpCooldown(email).catch(() => {})
+    })
+    .catch((err) => {
+      console.error('[%s] OTP email send error:', logPrefix, err?.message)
+      clearOtp(email).catch(() => {})
+    })
+    .finally(() => {
+      releaseOtpSendLock(email).catch(() => {})
+    })
+
+  return {
+    status: 200,
+    body: { message: 'OTP sent to your email' }
   }
 }
 
@@ -700,7 +703,6 @@ router.post('/send-otp', async (req, res) => {
       return res.status(409).json({ message: 'An account with this email already exists. Please log in instead.' })
     }
 
-    console.log('[OTP] Request initiated')
     const result = await issueOtp(email, 'OTP', nameFromEmail(email))
     res.status(result.status).json(result.body)
   } catch (err) {

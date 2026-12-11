@@ -25,7 +25,9 @@ dotenv.config();
   };
 
   const dbUrl = normalizeConnectionString(process.env.DATABASE_URL);
-  const sslConfig = process.env.DB_SSL_CA
+  const sslConfig = process.env.DB_SSL_REJECT_UNAUTHORIZED === 'false'
+    ? { rejectUnauthorized: false }
+    : process.env.DB_SSL_CA
     ? { rejectUnauthorized: true, ca: process.env.DB_SSL_CA }
     : { rejectUnauthorized: true };
 
@@ -395,6 +397,22 @@ dotenv.config();
     `);
       console.log('All database tables created successfully!');
 
+      // Keep removed member records inaccessible through PostgREST.
+      await pool.query(`
+        DO $$
+        BEGIN
+          IF to_regclass('public.removed_members') IS NOT NULL THEN
+            ALTER TABLE public.removed_members ENABLE ROW LEVEL SECURITY;
+            ALTER TABLE public.removed_members FORCE ROW LEVEL SECURITY;
+            DROP POLICY IF EXISTS removed_members_backend_policy ON public.removed_members;
+            CREATE POLICY removed_members_backend_policy ON public.removed_members
+              FOR ALL
+              USING ((select current_setting('app.bypass_rls', true)) = 'on')
+              WITH CHECK ((select current_setting('app.bypass_rls', true)) = 'on');
+          END IF;
+        END $$;
+      `);
+
       // ── Enforce RLS on all tables with user isolation ──
       const allTables = [
         'bill_items', 'shop_profiles', 'bill_templates', 'workspace_members',
@@ -525,6 +543,9 @@ dotenv.config();
         // user_id indexes for RLS policies (avoid a sequential scan per query)
         "CREATE INDEX IF NOT EXISTS idx_workflow_runs_user_id ON workflow_runs(user_id)",
         "CREATE INDEX IF NOT EXISTS idx_workflow_outbox_user_id ON workflow_outbox(user_id)",
+        "CREATE INDEX IF NOT EXISTS idx_workflows_user_id ON workflows(user_id)",
+        "CREATE INDEX IF NOT EXISTS idx_product_stock_history_user_id ON product_stock_history(user_id)",
+        "CREATE INDEX IF NOT EXISTS idx_product_price_history_user_id ON product_price_history(user_id)",
         "CREATE INDEX IF NOT EXISTS idx_emails_user_id ON emails(user_id)",
         "CREATE INDEX IF NOT EXISTS idx_uoms_user_id ON uoms(user_id)",
 
@@ -615,7 +636,32 @@ dotenv.config();
       ];
 
       console.log('Creating missing foreign-key indexes...');
+      // These indexes were removed after the InsForge advisor reported zero scans.
+      // Keep init-db from recreating them on subsequent runs.
+      const advisorUnusedIndexes = new Set([
+        'idx_import_stock_user_status_created', 'idx_products_sku_trgm', 'idx_bills_notes_trgm',
+        'idx_products_user_id', 'idx_bills_status', 'idx_bills_user_amount', 'idx_bills_user_created_id',
+        'idx_products_user_status_created', 'idx_bills_created_by_email_lower', 'idx_people_email_trgm',
+        'idx_people_name_trgm', 'idx_products_name_trgm', 'idx_workspace_members_owner_id',
+        'idx_products_user_status_stock', 'idx_emails_from_email_trgm', 'idx_bills_user_id',
+        'idx_bills_user_bill_number', 'idx_bills_order_number',
+        'idx_products_hsn_trgm', 'idx_workflows_user_starred_created', 'idx_import_stock_hsn_trgm',
+        'idx_workflows_user_live_updated', 'idx_products_created_at', 'idx_emails_from_name_trgm',
+        'idx_shop_profiles_user_id', 'idx_quotes_customer_email_trgm', 'idx_people_company_trgm',
+        'idx_import_stock_user_id', 'idx_products_user_status_price', 'idx_notes_body_trgm',
+        'idx_import_stock_user_sku', 'idx_workspace_members_owner_lower', 'idx_emails_body_trgm',
+        'idx_workspace_members_member_email', 'idx_products_user_hsn', 'idx_shop_profiles_email_trim',
+        'idx_people_company_name_trgm', 'idx_quotes_customer_name_trgm',
+        'idx_emails_subject_trgm', 'idx_product_stock_history_prod_user_created',
+        'idx_import_stock_user_name', 'idx_quotes_order_number_trgm', 'idx_products_user_category',
+        'idx_import_stock_sku_trgm', 'idx_product_price_history_prod_user_created',
+        'idx_product_stock_history_prod_type', 'idx_import_stock_buyer_trgm', 'idx_import_stock_name_trgm',
+        'idx_products_user_name_lower', 'idx_notes_title_trgm', 'idx_bill_items_product_id',
+        'idx_quotes_number_trgm'
+      ]);
       for (const q of indexQueries) {
+        const indexName = q.match(/\bidx_[a-z0-9_]+\b/)?.[0];
+        if (advisorUnusedIndexes.has(indexName)) continue;
         try {
           await pool.query(q);
           console.log(`✅ Index verified/created: ${q}`);

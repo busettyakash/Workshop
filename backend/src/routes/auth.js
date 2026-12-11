@@ -1024,16 +1024,16 @@ router.post('/register', async (req, res) => {
     }
   }
 
-  // Prevent overwriting/hijacking an existing local account via /register
+  // A valid workspace invite may reactivate an existing member account.
+  // Normal registration must still reject an existing local account.
+  const isInvite = Boolean(verifiedInviteWorkspaceId) || isInviteHint
   const existingLocal = await query(
     'SELECT user_id, password FROM shop_profiles WHERE LOWER(email) = LOWER($1) LIMIT 1',
     [email]
   ).catch(() => ({ rows: [] }))
-  if (existingLocal.rows[0]?.password) {
+  if (existingLocal.rows[0]?.password && !isInvite) {
     return res.status(409).json({ message: 'An account with this email already exists. Please log in instead.' })
   }
-
-  const isInvite = Boolean(verifiedInviteWorkspaceId) || isInviteHint
 
   const { actualFirstName, actualLastName, actualPhone, actualGstin, actualShopName } = fields
 
@@ -1054,7 +1054,7 @@ router.post('/register', async (req, res) => {
       console.warn('[InsForge Auth Network Notice] Cloud signup skipped/offline, using local DB:', authErr.message)
     }
 
-    const userId = insforgeData?.user?.id || getLocalUserId(email)
+    const userId = insforgeData?.user?.id || existingLocal.rows[0]?.user_id || getLocalUserId(email)
     const hashedPassword = password ? hashPassword(password) : null
 
     // Persist local profile with salted scrypt hashed password (propagate write failures)
@@ -1080,9 +1080,21 @@ router.post('/register', async (req, res) => {
         email, userId, actualShopName, actualFirstName, actualLastName,
         actualPhone || null, actualGstin || null, workspaceHandle || null,
         billingCountry || null, referralSource || null, usageType || null, hashedPassword,
-        actualLogo
-      ]
+      actualLogo
+    ]
     )
+
+    // A fresh invite reactivates a previously removed member. Keep the
+    // existing profile/data, but accept the password chosen in this invite.
+    if (isInvite) {
+      await query('DELETE FROM removed_members WHERE LOWER(email) = LOWER($1)', [email])
+      if (existingLocal.rows[0]?.password && hashedPassword) {
+        await query(
+          'UPDATE shop_profiles SET password = $1 WHERE LOWER(email) = LOWER($2)',
+          [hashedPassword, email]
+        )
+      }
+    }
 
     // Clear stale user ID mapping and revocation flags in both Redis and memory cache
     deleteMemoryCache(`user_id_map:${email.toLowerCase()}`)
@@ -1474,6 +1486,13 @@ router.post('/invite', apiLimiter, requireAuth, requireOwnerOrAdmin, async (req,
        DO UPDATE SET role = EXCLUDED.role, permissions = EXCLUDED.permissions`,
       [req.workspaceId, email, role, JSON.stringify(finalPermissions)]
     )
+
+    // A new invitation reactivates a previously removed member immediately.
+    // Registration/login can then proceed without the stale removal block.
+    await query(
+      'DELETE FROM removed_members WHERE LOWER(email) = LOWER($1)',
+      [email]
+    ).catch((err) => console.error('[INVITE REACTIVATION NOTICE]', err.message))
 
     // Invalidate membership cache and clear any revocation flags in both memory and Redis
     deleteMemoryCache(`ws_membership:${req.workspaceId}:${email}`)

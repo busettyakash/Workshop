@@ -128,7 +128,8 @@ async function claimOutboxJobById(jobId) {
          locked_at = NOW(),
          updated_at = NOW()
      WHERE id = $1
-       AND (status = 'pending' OR (status = 'processing' AND locked_at < NOW() - INTERVAL '90 seconds'))
+       AND ((status = 'pending' AND next_attempt_at <= NOW())
+         OR (status = 'processing' AND locked_at < NOW() - INTERVAL '90 seconds'))
      RETURNING *`,
     [jobId]
   )
@@ -140,6 +141,8 @@ async function claimOutboxBatch(limit = 5) {
   const client = await pool.connect()
   try {
     await client.query('BEGIN')
+    // Establish worker authority explicitly; pooled sessions may retain another context.
+    await client.query("SELECT set_config('app.current_user_id', '', true), set_config('app.bypass_rls', 'on', true)")
     const selectRes = await client.query(
       `SELECT id
        FROM workflow_outbox

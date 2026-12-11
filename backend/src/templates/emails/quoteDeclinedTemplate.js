@@ -15,9 +15,12 @@ export const getQuoteDeclinedTemplate = ({ quote = {}, shopName = '', supportEma
     minimumFractionDigits: 2,
     maximumFractionDigits: 2
   })
-  const issueDate = quote.created_at
+  const issueDate = quote.issue_date
+    ? new Date(quote.issue_date).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })
+    : null
+  const createdDate = !issueDate && quote.created_at
     ? new Date(quote.created_at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })
-    : 'Recent'
+    : null
 
   return `
 <!DOCTYPE html>
@@ -76,10 +79,8 @@ export const getQuoteDeclinedTemplate = ({ quote = {}, shopName = '', supportEma
                   <td style="padding:6px 0; font-size:13px; color:#64748b; font-weight:600; width:140px;">Quotation Ref:</td>
                   <td style="padding:6px 0; font-size:13.5px; color:#0f172a; font-weight:700;">#${escapeHtml(quoteNumber)}</td>
                 </tr>
-                <tr>
-                  <td style="padding:6px 0; font-size:13px; color:#64748b; font-weight:600;">Issue Date:</td>
-                  <td style="padding:6px 0; font-size:13px; color:#334155;">${escapeHtml(issueDate)}</td>
-                </tr>
+                ${issueDate ? `<tr><td style="padding:6px 0; font-size:13px; color:#64748b; font-weight:600;">Issue Date:</td><td style="padding:6px 0; font-size:13px; color:#334155;">${escapeHtml(issueDate)}</td></tr>` : ''}
+                ${createdDate ? `<tr><td style="padding:6px 0; font-size:13px; color:#64748b; font-weight:600;">Created Date:</td><td style="padding:6px 0; font-size:13px; color:#334155;">${escapeHtml(createdDate)}</td></tr>` : ''}
                 <tr>
                   <td style="padding:6px 0; font-size:13px; color:#64748b; font-weight:600;">Quoted Amount:</td>
                   <td style="padding:6px 0; font-size:14px; color:#0f172a; font-weight:800;">₹${totalAmount}</td>

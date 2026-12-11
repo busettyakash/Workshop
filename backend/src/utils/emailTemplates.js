@@ -9,7 +9,19 @@ export { getQuoteEmailTemplate } from '../templates/emails/quoteTemplate.js'
 export { getQuoteDeclinedTemplate } from '../templates/emails/quoteDeclinedTemplate.js'
 export { getInviteEmailTemplate } from '../templates/emails/inviteTemplate.js'
 
+function escapeHtml(str) {
+  return String(str ?? '')
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;')
+}
+
 export function getOrderConfirmationTemplate({ customerName = 'Customer', orderNumber = '', orderDate = '', totalAmount = 0 } = {}) {
+  const safeCustomerName = escapeHtml(customerName)
+  const safeOrderNumber = escapeHtml(orderNumber || 'ORD-0001')
+  const safeOrderDate = escapeHtml(orderDate)
   const total = Number.parseFloat(totalAmount || 0).toLocaleString('en-IN', {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
@@ -23,7 +35,7 @@ export function getOrderConfirmationTemplate({ customerName = 'Customer', orderN
         Workshop
       </div>
 
-      <p style="margin:0 0 10px;font-size:15px;font-weight:700;color:#0f172a;">Dear ${customerName},</p>
+      <p style="margin:0 0 10px;font-size:15px;font-weight:700;color:#0f172a;">Dear ${safeCustomerName},</p>
       <p style="margin:0 0 10px;font-size:14px;color:#334155;line-height:1.6;">Thank you for accepting our quotation.</p>
       <p style="margin:0 0 20px;font-size:14px;color:#334155;line-height:1.6;">Your order has been successfully created.</p>
 
@@ -32,11 +44,11 @@ export function getOrderConfirmationTemplate({ customerName = 'Customer', orderN
         <table style="width:100%;border-collapse:collapse;font-size:14px;">
           <tr>
             <td style="padding:6px 0;color:#64748b;font-weight:600;width:140px">Order Number:</td>
-            <td style="padding:6px 0;color:#2563eb;font-weight:700;">${orderNumber || 'ORD-0001'}</td>
+            <td style="padding:6px 0;color:#2563eb;font-weight:700;">${safeOrderNumber}</td>
           </tr>
           <tr>
             <td style="padding:6px 0;color:#64748b;font-weight:600;">Order Date:</td>
-            <td style="padding:6px 0;color:#0f172a;font-weight:700;">${orderDate}</td>
+            <td style="padding:6px 0;color:#0f172a;font-weight:700;">${safeOrderDate}</td>
           </tr>
           <tr>
             <td style="padding:6px 0;color:#64748b;font-weight:600;">Total Amount:</td>

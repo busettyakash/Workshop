@@ -176,7 +176,7 @@ const DATASET_HANDLERS = {
     const params = [userId]
     if (searchPattern) {
       params.push(searchPattern)
-      sql += ` AND (COALESCE(title, '') ILIKE $${params.length} OR COALESCE(body, '') ILIKE $${params.length} OR COALESCE(content, '') ILIKE $${params.length})`
+      sql += ` AND (COALESCE(title, '') ILIKE $${params.length} OR COALESCE(body, '') ILIKE $${params.length})`
     }
     params.push(limit)
     sql += ` ORDER BY id DESC LIMIT $${params.length}`
@@ -263,22 +263,15 @@ export async function queryBusinessData(args, userId, req) {
 /**
  * Sends an email via SMTP and logs sent/inbox copies in PostgreSQL.
  */
-export async function sendEmailTool(args, userId, reqUser) {
+export async function sendEmailTool(args, userId, req) {
+  if (req && !hasWorkspacePermission(req, 'emails', 'edit')) {
+    return { error: 'Forbidden: Missing emails.edit permission' }
+  }
+  const reqUser = req?.user || req
   const { to, subject, body } = args || {}
   if (!to || !subject || !body) {
     return { error: 'to, subject and body are required' }
   }
-
-  const { rows } = await query(
-    `INSERT INTO emails (from_name, from_email, subject, body, preview, direction, user_id, created_at, updated_at)
-     VALUES ('Me', $1, $2, $3, $4, 'sent', $5, NOW(), NOW()) RETURNING *`,
-    [to.trim(), subject.trim(), body, body.slice(0, 120), userId]
-  )
-
-  try {
-    const keys = await redis.keys(`emails:${userId}:*`).catch(() => [])
-    await Promise.all(keys.map((key) => redis.del(key).catch(() => { })))
-  } catch { }
 
   try {
     const recipientEmail = to.toLowerCase().trim()
@@ -314,8 +307,18 @@ export async function sendEmailTool(args, userId, reqUser) {
   })
 
   if (smtpResult?.error) {
-    return { error: smtpResult.error.message || 'Failed to send email via SMTP', email: rows[0] }
+    return { error: smtpResult.error.message || 'Failed to send email via SMTP' }
   }
+
+  const { rows } = await query(
+    `INSERT INTO emails (from_name, from_email, subject, body, preview, direction, user_id, created_at, updated_at)
+     VALUES ('Me', $1, $2, $3, $4, 'sent', $5, NOW(), NOW()) RETURNING *`,
+    [to.trim(), subject.trim(), body, body.slice(0, 120), userId]
+  )
+  try {
+    const keys = await redis.keys(`emails:${userId}:*`).catch(() => [])
+    await Promise.all(keys.map((key) => redis.del(key).catch(() => { })))
+  } catch { }
 
   return { success: true, email: rows[0], message: 'Email sent successfully via SMTP' }
 }
@@ -335,6 +338,7 @@ export async function handleReadEmails(args, userId, reqUser) {
     const configuredUser = (process.env.SMTP_USER || '').toLowerCase().trim()
     if (configuredUser && (!userEmail || userEmail === configuredUser)) {
       syncInfo = await syncGmailInbox(userId, { limit: 25 }).catch((err) => ({ synced: 0, error: err.message }))
+      clearMemoryCachePrefix(`emails:${userId}:`)
       await deleteCachedPattern(redis, `emails:${userId}:*`).catch(() => { })
     } else {
       syncInfo = { synced: 0, note: 'IMAP sync skipped for non-primary workspace email.' }
@@ -719,10 +723,8 @@ export async function handleAddNote(args, userId) {
      VALUES ($1, $2, $3, NOW(), NOW()) RETURNING *`,
     [title.trim(), body, userId]
   )
-  try {
-    const keys = await redis.keys(`notes:${userId}:*`).catch(() => [])
-    await Promise.all(keys.map((key) => redis.del(key).catch(() => { })))
-  } catch { }
+  clearMemoryCachePrefix(`notes:${userId}:`)
+  await deleteCachedPattern(redis, `notes:${userId}:*`).catch(() => { })
   return { success: true, note: rows[0] }
 }
 
@@ -922,7 +924,8 @@ export async function handleSendQuoteEmail(args, userId, req) {
     success: result.ok,
     quote_number: quote.quote_number,
     status: result.ok ? 'Sent' : (result.status || quote.status),
-    message: result.message || result.error
+    message: result.message || result.error,
+    ...(result.ok ? {} : { error: result.error || result.message || 'Quote delivery failed.' })
   }
 }
 
@@ -996,7 +999,7 @@ const TOOL_HANDLERS = {
   update_import_stock: (args, userId, req) => handleUpdateImportStock(args, userId, req?.user),
   delete_import_stock: (args, userId, req) => handleDeleteImportStock(args, userId, req),
   query_business_data: (args, userId, req) => queryBusinessData(args, userId, req),
-  send_email: (args, userId, req) => sendEmailTool(args, userId, req?.user),
+  send_email: (args, userId, req) => sendEmailTool(args, userId, req),
   read_emails: (args, userId, req) => handleReadEmails(args, userId, req?.user),
   add_note: (args, userId) => handleAddNote(args, userId),
   create_person: (args, userId) => handleCreatePerson(args, userId),

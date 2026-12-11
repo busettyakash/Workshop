@@ -318,6 +318,9 @@ export async function requireAuth(req, res, next) {
 
   // ── Mock dev bypass ──
   if (token === 'mock-dev-token') {
+    if (process.env.NODE_ENV === 'production' || process.env.VERCEL) {
+      return res.status(401).json({ error: 'Development identity is not valid in production' })
+    }
     req.user        = MOCK_DEV_USER
     req.workspaceId = MOCK_DEV_USER.id
     return dbLocalStorage.run(MOCK_DEV_USER.id, () => next())

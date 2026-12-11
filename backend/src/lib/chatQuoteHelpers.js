@@ -89,6 +89,9 @@ export function normalizeQuoteLineItems(rawItems, catalogLookup = {}) {
     const discountAmount = Number(((gross * discount) / 100).toFixed(2))
     const amount = Number((gross - discountAmount).toFixed(2))
     subtotal += amount
+    if (![gross, discountAmount, amount, subtotal].every(Number.isFinite)) {
+      return { error: `Computed amounts for "${resolvedName}" are outside the supported range.` }
+    }
 
     normalized.push({
       id: matched?.id || index + 1,

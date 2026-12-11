@@ -1,4 +1,4 @@
-import React from 'react'
+import React, { useEffect, useRef } from 'react'
 import { AlertTriangle, X } from 'lucide-react'
 
 export default function ConfirmModal({ 
@@ -13,18 +13,32 @@ export default function ConfirmModal({
   onConfirm, 
   onCancel 
 }) {
+  const dialogRef = useRef(null)
+  const previousFocusRef = useRef(null)
+
+  useEffect(() => {
+    if (!isOpen) return undefined
+    previousFocusRef.current = document.activeElement
+    dialogRef.current?.focus()
+    return () => previousFocusRef.current?.focus?.()
+  }, [isOpen])
+
   if (!isOpen) return null
 
   return (
     <div 
       className="ws-modal-backdrop" 
-      aria-hidden="true"
       onClick={onCancel} 
-      onKeyDown={(e) => { if (e.key === 'Escape' || e.key === 'Enter') onCancel() }} 
+      onKeyDown={(e) => { if (e.key === 'Escape') onCancel() }}
       style={{ zIndex: 1010 }}
     >
       <div 
         className="ws-modal-card" 
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="confirm-modal-title"
+        tabIndex={-1}
+        ref={dialogRef}
         style={{ 
           maxWidth: 400, 
           borderRadius: '16px', 
@@ -43,11 +57,12 @@ export default function ConfirmModal({
                 <AlertTriangle size={15} />
               </div>
             )}
-            <h3 style={{ fontSize: '0.9375rem', fontWeight: 700, color: '#111827', margin: 0 }}>{title}</h3>
+            <h3 id="confirm-modal-title" style={{ fontSize: '0.9375rem', fontWeight: 700, color: '#111827', margin: 0 }}>{title}</h3>
           </div>
           <button 
             type="button" 
             onClick={onCancel} 
+            aria-label={cancelLabel}
             style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#9ca3af', padding: 4, borderRadius: 4, display: 'flex', alignItems: 'center', justifyContent: 'center', transition: 'all 0.15s' }}
             onMouseEnter={e => e.currentTarget.style.background = '#f3f4f6'}
             onMouseLeave={e => e.currentTarget.style.background = 'none'}

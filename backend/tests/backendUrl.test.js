@@ -40,12 +40,12 @@ test('uses explicit BACKEND_URL when configured', () => {
   assert.deepEqual(result, { origin: 'https://api.workshop.example' })
 })
 
-test('resolves Vercel preview origin when BACKEND_URL is unset', () => {
+test('does not trust arbitrary Vercel origin headers when BACKEND_URL is unset', () => {
   const result = withEnv(
     { NODE_ENV: 'production', VERCEL: '1', VERCEL_ENV: 'preview' },
     () => resolveBackendOrigin({ headers: { origin: 'https://workshop-workspace-stage.vercel.app' } })
   )
-  assert.deepEqual(result, { origin: 'https://workshop-workspace-stage.vercel.app' })
+  assert.deepEqual(result, { errorStatus: 500, errorMessage: 'BACKEND_URL is not configured' })
 })
 
 test('falls back to VERCEL_BRANCH_URL on preview when Origin header is absent', () => {

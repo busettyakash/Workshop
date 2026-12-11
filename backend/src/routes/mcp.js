@@ -48,9 +48,15 @@ async function resolveApiKeyWorkspace() {
     }
   }
 
-  return {
-    userId: 'default-user',
-    email: lookupEmail || 'mcp@workshop.local'
+  return null
+}
+
+function resolveMcpPermissions() {
+  try {
+    const parsed = JSON.parse(process.env.MCP_PERMISSIONS || '{}')
+    return parsed && typeof parsed === 'object' ? parsed : {}
+  } catch {
+    return {}
   }
 }
 
@@ -64,12 +70,18 @@ async function authenticate(req, res, next) {
 
   if (configuredKey && rawApiKey && await safeCompareTokens(rawApiKey, configuredKey)) {
     const workspace = await resolveApiKeyWorkspace()
+    if (!workspace?.userId) {
+      return res.status(503).json({ error: 'MCP workspace binding is not configured' })
+    }
     req.user = {
       id: workspace.userId,
       email: workspace.email,
       shopName: 'Workshop MCP'
     }
     req.workspaceId = workspace.userId
+    req.isMcpApiKey = true
+    req.memberRole = 'Member'
+    req.memberPermissions = resolveMcpPermissions()
     return dbLocalStorage.run(workspace.userId, () => next())
   }
 
@@ -78,6 +90,9 @@ async function authenticate(req, res, next) {
     return res.status(401).json({ error: message })
   }
 
+  if (process.env.NODE_ENV === 'production' && bearerToken === 'mock-dev-token') {
+    return res.status(401).json({ error: 'Development identity is not valid in production' })
+  }
   return requireAuth(req, res, next)
 }
 

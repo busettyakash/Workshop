@@ -99,7 +99,7 @@ export default function BuildFastSection() {
               </p>
             </div>
 
-            <div className="ws-build-highlight-grid" style={{ gridTemplateColumns: '1fr 1fr' }}>
+            <div className="ws-build-highlight-grid">
               <div className="ws-build-highlight-card">
                 <div className="ws-build-highlight-card-label">Latest GST Invoice</div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 700, fontSize: '0.88rem', color: '#0f172a' }}>

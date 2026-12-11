@@ -34,8 +34,7 @@ function resolveOriginFromHeaders(req, allowedOrigins, isProd) {
   try {
     const parsedHeader = new URL(rawHeader)
     const isAllowedExplicit = allowedOrigins.has(parsedHeader.origin.toLowerCase())
-    const isTrustedVercel = parsedHeader.protocol === 'https:' && parsedHeader.hostname.endsWith('.vercel.app')
-    if (isAllowedExplicit || isTrustedVercel) {
+    if (isAllowedExplicit) {
       return parsedHeader.origin
     }
     const isTrustedLocalDev = !isProd && (parsedHeader.hostname === 'localhost' || parsedHeader.hostname === '127.0.0.1')

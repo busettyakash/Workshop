@@ -446,13 +446,11 @@ async function executeCustomerDeclineEmailAction(currentAction, run, companyName
     console.log(`[Workflow Email] ⏸️ Duplicate decline email prevented for quote #${quoteId}. Already sent.`)
     return `Send Email: Dispatched polite quotation decline follow-up & revision options email to ${companyName}.`
   }
-  await redis.set(dedupKey, '1', { ex: 300 }).catch(() => { })
-
   const declineHtml = getQuoteDeclinedTemplate({
     quote: quote || { quote_number: 'QT-Declined', customer_name: customerName },
     shopName: sellerName,
-    shopEmail: shop.email,
-    shopPhone: shop.phone
+    supportEmail: shop.email,
+    supportPhone: shop.phone
   })
 
   const res = await sendEmail({
@@ -461,6 +459,8 @@ async function executeCustomerDeclineEmailAction(currentAction, run, companyName
     html: declineHtml
   }).catch(err => ({ data: null, error: err }))
 
+  if (res?.error) throw res.error
+  await redis.set(dedupKey, '1', { ex: 300 }).catch(() => { })
   if (res?.data?.id || !res?.error) {
     const logLine = `Email sent ✅ to ${customerName} <${customerEmail}>`
     await redis.rpush(logKey, JSON.stringify({ time: new Date().toISOString(), step, text: logLine })).catch(() => { })
@@ -1082,6 +1082,7 @@ router.put('/:id', async (req, res) => {
       await redis.set(`workflow:${req.params.id}:is_live`, is_live ? '1' : '0').catch(() => { })
     }
     await redis.del(`workflows:list:${userId}`).catch(() => { })
+    deleteMemoryCache(`workflows:list:${userId}`)
 
     console.log('[WORKFLOW UPDATED] Workflow configuration updated')
     res.json(updated)
@@ -1156,6 +1157,7 @@ router.patch('/:id/toggle-live', async (req, res) => {
     // Sync to Redis
     await redis.set(`workflow:${req.params.id}:is_live`, nextLive ? '1' : '0').catch(() => { })
     await redis.del(`workflows:list:${userId}`).catch(() => { })
+    deleteMemoryCache(`workflows:list:${userId}`)
 
     console.log('[WORKFLOW LIVE TOGGLE] Single Live workflow enforced')
     res.json(rows[0])

@@ -128,8 +128,11 @@ router.get('/respond', emailLimiter, async (req, res) => {
       let billInfo = null
       if (['accepted', 'converted'].includes(currentStatus)) {
         const bRes = await pool.query(
-          'SELECT bill_number FROM bills WHERE order_number = $1 OR notes LIKE $2 ORDER BY id DESC LIMIT 1',
-          [quote.order_number || '', `%${quote.quote_number}%`]
+          `SELECT bill_number FROM bills
+           WHERE user_id::text = $3::text
+             AND (($1::text <> '' AND order_number = $1) OR ($2::text IS NOT NULL AND notes LIKE $2))
+           ORDER BY id DESC LIMIT 1`,
+          [quote.order_number || '', quote.quote_number ? `%${quote.quote_number}%` : null, quote.user_id]
         ).catch(() => ({ rows: [] }))
         if (bRes.rows.length > 0) billInfo = bRes.rows[0]
       }
@@ -152,8 +155,11 @@ router.get('/respond', emailLimiter, async (req, res) => {
       const finalQuote = latestQuote.rows[0] || quote
       let billInfo = null
       const bRes = await pool.query(
-        'SELECT bill_number FROM bills WHERE order_number = $1 OR notes LIKE $2 ORDER BY id DESC LIMIT 1',
-        [finalQuote.order_number || '', `%${finalQuote.quote_number}%`]
+        `SELECT bill_number FROM bills
+         WHERE user_id::text = $3::text
+           AND (($1::text <> '' AND order_number = $1) OR ($2::text IS NOT NULL AND notes LIKE $2))
+         ORDER BY id DESC LIMIT 1`,
+        [finalQuote.order_number || '', finalQuote.quote_number ? `%${finalQuote.quote_number}%` : null, finalQuote.user_id]
       ).catch(() => ({ rows: [] }))
       if (bRes.rows.length > 0) billInfo = bRes.rows[0]
       return res.send(buildAlreadyRespondedHtml(finalQuote, billInfo))
@@ -195,7 +201,7 @@ const getUserId = (req) => req.workspaceId || req.user?.id || 'default-user'
 
 export async function clearQuoteCache(userId) {
   try {
-    void clearOrdersCache(userId)
+    await clearOrdersCache(userId)
     await deleteCachedPattern(redis, `quotes:${userId}:*`)
     await deleteCachedPattern(redis, `quotes:default-user:*`)
     await deleteCachedPattern(redis, `quotes:*`)
@@ -272,7 +278,7 @@ const triggerWorkflowForQuote = async (userId, quote, actionName = 'Record creat
         `INSERT INTO workflow_runs (workflow_id, user_id, status, test_company, test_value, current_step, created_at)
          VALUES ($1, $2, 'Executing', $3, $4, 0, NOW()) RETURNING *`,
         [wfId, effectiveUserId, companyLabel, totalVal]
-      ).catch(e => { console.error('[Workflow Run Insert Error]', e.message); return { rows: [] } })
+      ).catch(e => { console.error('[Workflow Run Insert Error]', e.message); throw e })
 
       const run = runRes.rows[0]
       if (run) {
@@ -307,7 +313,8 @@ const triggerWorkflowForQuote = async (userId, quote, actionName = 'Record creat
         return { runId: run.id, status: 'Completed' }
       }
     }
-    return null
+    if (wfId && quote) throw new Error('Workflow run was not created')
+    return { skipped: true, reason: 'no-workflow-run' }
   } catch (err) {
     console.error('[Quote Workflow Trigger Error]', err.message)
     if (throwOnError) throw err
@@ -474,7 +481,7 @@ const sendInvoiceEmailToCustomer = async (quote, bill, billItems, _orderNumber =
   const enrichedBillItems = enrichItemsWithCache(billItems || [], catalogMap)
 
   // Generate Email HTML using external template file (invoiceTemplate.js)
-  const invoiceHtml = getInvoiceEmailTemplate({ quote, bill, billItems: enrichedBillItems, shop, catalogMap })
+  const invoiceHtml = getInvoiceEmailTemplate({ quote, bill, billItems: enrichedBillItems, shop, catalogMap, documentType: 'invoice' })
 
   const pdfBuffer = await generateInvoicePdfBuffer({ quote, bill, billItems: enrichedBillItems, shop, type: 'invoice' }).catch(e => {
     console.error('[Invoice PDF Generation Error]', e.message)
@@ -1066,7 +1073,7 @@ router.post('/:id/convert-to-bill', requirePermission('quotes', 'edit'), async (
     }
 
     const bill = await convertQuoteToBillRecord(quoteRes.rows[0], userId)
-    void clearQuoteCache(userId)
+    await clearQuoteCache(userId)
     res.json({ message: 'Converted to bill successfully and invoice sent to customer', bill })
   } catch (err) {
     console.error('[Convert to Bill Error]', err)
@@ -1080,7 +1087,7 @@ async function markQuoteSendFailed(quoteId, userId, currentStatus) {
     "UPDATE quotes SET status = 'Send Failed', updated_at = NOW() WHERE id = $1 AND user_id = $2",
     [quoteId, userId]
   ).catch((e) => console.warn('[Mark Quote Send Failed Warning]', e.message))
-  void clearQuoteCache(userId)
+  await clearQuoteCache(userId)
 }
 
 function formatQuoteEmailDate(d) {
@@ -1170,7 +1177,7 @@ export async function dispatchQuoteEmail({ quote, userId, req, catalogMap = null
     ).catch(eErr => console.error('[Quote Email Save Error]', eErr.message))
   ])
 
-  void clearQuoteCache(userId)
+  await clearQuoteCache(userId)
   return {
     ok: true,
     statusCode: 200,
@@ -1314,7 +1321,7 @@ router.post('/', async (req, res) => {
       await enqueueQuoteWorkflow(userId, quoteRecord, 'Accepted', { waitUntilFinished: Boolean(process.env.VERCEL) })
     }
 
-    void clearQuoteCache(userId)
+    await clearQuoteCache(userId)
     res.status(existingQuoteRes.rows.length > 0 ? 200 : 201).json(quoteRecord)
   } catch (err) {
     console.error('[Quotes POST Error]', err)
@@ -1459,7 +1466,7 @@ router.put('/:id', requirePermission('quotes', 'edit'), async (req, res) => {
       await handleQuoteUpdateAccepted(updatedQuote, userId)
     }
 
-    void clearQuoteCache(userId)
+    await clearQuoteCache(userId)
     res.json(updatedQuote)
   } catch (err) {
     console.error('[Quotes PUT Error]', err)
@@ -1542,7 +1549,7 @@ router.patch('/:id/status', requirePermission('quotes', 'edit'), async (req, res
       await enqueueQuoteWorkflow(userId, updatedQuote, 'Accepted', { waitUntilFinished: Boolean(process.env.VERCEL) })
     }
 
-    void clearQuoteCache(userId)
+    await clearQuoteCache(userId)
     res.json(updatedQuote)
   } catch (err) {
     console.error('[Quotes Status PATCH Error]', err)

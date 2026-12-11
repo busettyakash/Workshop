@@ -128,6 +128,7 @@ async function fetchBillsWithCursor({ userId, filterValues, cursor, limit, sortM
   const [statusFilter, searchPattern, exactDate, yearInt, monthInt, startDateVal, endDateVal] = filterValues
   const cursorCreatedAt = cursor.created_at || null
   const cursorId = cursor.id || null
+  const cursorAmount = cursor.amount ?? null
 
   const { rows } = await query(
     `SELECT b.*,
@@ -150,22 +151,29 @@ async function fetchBillsWithCursor({ userId, filterValues, cursor, limit, sortM
        AND ($6::integer IS NULL OR EXTRACT(MONTH FROM (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')) = $6)
        AND ($7::date IS NULL OR (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date >= $7)
        AND ($8::date IS NULL OR (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date <= $8)
-       AND ($9::timestamptz IS NULL OR $10::integer IS NULL OR (b.created_at, b.id) < ($9, $10))
+       AND (
+         $9::text IS NULL
+         OR ($9 = 'id_asc' AND b.id > $11::integer)
+         OR ($9 = 'id_desc' AND b.id < $11::integer)
+         OR ($9 = 'amount_asc' AND (b.amount, b.id) > ($12::numeric, $11::integer))
+         OR ($9 = 'amount_desc' AND (b.amount, b.id) < ($12::numeric, $11::integer))
+         OR ($9 = 'default' AND (b.created_at, b.id) < ($10::timestamptz, $11::integer))
+       )
      ORDER BY
-       CASE WHEN $11::text = 'id_asc' THEN b.id END ASC,
-       CASE WHEN $11::text = 'id_desc' THEN b.id END DESC,
-       CASE WHEN $11::text = 'amount_asc' THEN b.amount END ASC,
-       CASE WHEN $11::text = 'amount_desc' THEN b.amount END DESC,
-       CASE WHEN $11::text = 'default' THEN b.created_at END DESC,
-       CASE WHEN $11::text IN ('amount_asc', 'amount_desc', 'default') THEN b.id END DESC
-     LIMIT $12`,
-    [userId, statusFilter, searchPattern, exactDate, yearInt, monthInt, startDateVal, endDateVal, cursorCreatedAt, cursorId, sortMode, limit + 1]
+       CASE WHEN $9::text = 'id_asc' THEN b.id END ASC,
+       CASE WHEN $9::text = 'id_desc' THEN b.id END DESC,
+       CASE WHEN $9::text = 'amount_asc' THEN b.amount END ASC,
+       CASE WHEN $9::text = 'amount_desc' THEN b.amount END DESC,
+       CASE WHEN $9::text = 'default' THEN b.created_at END DESC,
+       CASE WHEN $9::text IN ('amount_asc', 'amount_desc', 'default') THEN b.id END DESC
+     LIMIT $13`,
+    [userId, statusFilter, searchPattern, exactDate, yearInt, monthInt, startDateVal, endDateVal, sortMode, cursorCreatedAt, cursorId, cursorAmount, limit + 1]
   )
 
   const hasNextPage = rows.length > limit
   if (hasNextPage) rows.pop()
   const nextCursor = (hasNextPage && rows.length > 0)
-    ? encodeCursor({ created_at: rows[rows.length - 1].created_at, id: rows[rows.length - 1].id })
+    ? encodeCursor({ created_at: rows[rows.length - 1].created_at, id: rows[rows.length - 1].id, amount: rows[rows.length - 1].amount })
     : null
 
   return { data: rows, limit, hasNextPage, nextCursor }
@@ -229,7 +237,7 @@ async function fetchBillsWithOffset({ userId, filterValues, page, limit, offset,
   const hasNextPage = page < totalPages
   const lastRow = rows.length > 0 ? rows[rows.length - 1] : null
   const nextCursor = (hasNextPage && lastRow)
-    ? encodeCursor({ created_at: lastRow.created_at, id: lastRow.id })
+    ? encodeCursor({ created_at: lastRow.created_at, id: lastRow.id, amount: lastRow.amount })
     : null
 
   return {

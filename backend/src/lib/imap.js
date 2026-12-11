@@ -203,7 +203,7 @@ export async function syncGmailInbox(ownerUserId, opts = {}) {
     secure: true,          // port 993 is always SSL
     auth: { user, pass },
     logger: false,         // suppress verbose logs in production
-    tls: { rejectUnauthorized: false },
+    tls: { rejectUnauthorized: true },
   })
 
   let synced = 0

@@ -27,12 +27,18 @@ export default function ReportsPage() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [refreshTick, setRefreshTick] = useState(0)
+  const requestSequence = React.useRef(0)
 
   useEffect(() => {
     dispatch(setActiveNav('Reports'))
   }, [dispatch])
 
   const loadOverview = useCallback(async (forceFresh = false) => {
+    const requestId = ++requestSequence.current
+    const requestTab = activeTab
+    const requestDayFilter = dayFilter
+    const requestStart = customStart
+    const requestEnd = customEnd
     setLoading(true)
     setError('')
     try {
@@ -43,11 +49,15 @@ export default function ReportsPage() {
       }
       if (forceFresh) params._t = Date.now()
       const res = await api.get('/reports/overview', { params })
-      setOverview(res.data)
+      if (requestId === requestSequence.current && requestTab === activeTab && requestDayFilter === dayFilter && requestStart === customStart && requestEnd === customEnd) {
+        setOverview(res.data)
+      }
     } catch (err) {
-      setError(err.response?.data?.error || err.message || 'Failed to load reports')
+      if (requestId === requestSequence.current) {
+        setError(err.response?.data?.error || err.message || 'Failed to load reports')
+      }
     } finally {
-      setLoading(false)
+      if (requestId === requestSequence.current) setLoading(false)
     }
   }, [activeTab, dayFilter, customStart, customEnd])
 

@@ -17,7 +17,7 @@ function formatNonClickablePhone(phone) {
 function formatRateSubtext(hasBenchmark, rate, bw, uomShort, displayUnit) {
   if (!hasBenchmark) return ''
   const formattedRate = rate.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
-  const bwPrefix = bw > 1 ? `${bw}${uomShort} ` : ''
+  const bwPrefix = bw > 1 ? `${bw}${escapeHtml(uomShort)} ` : ''
   const unitLabel = escapeHtml(String(displayUnit || 'Bag').replace(/s$/, ''))
   return `<div style="font-size:9.5px; color:#0d9488; font-weight:600;">(₹${formattedRate} / ${bwPrefix}${unitLabel})</div>`
 }
@@ -154,13 +154,11 @@ function buildInvoiceItemRow(item, catalogMap, isQuoteFlow, realTaxAmt, halfRate
   const rawUnit = item.unit || item.unitLabel || ''
   const { displayQty, displayUnit, subtext } = resolvePackDisplay(rawUnit, qty, bw, isQuoteFlow)
 
-  const rawHsn = item.hsn_code || item.hsn || item.sku || ''
-  const hsnCode = (!rawHsn || rawHsn === '—' || rawHsn === '-')
-    ? `1006${String(item.product_id || item.id || 1001).padStart(4, '0')}`
-    : rawHsn
+  const rawHsn = item.hsn_code || item.hsn || ''
+  const hsnCode = (!rawHsn || rawHsn === '—' || rawHsn === '-') ? '—' : rawHsn
 
   const pc = Number.parseFloat(catProd?.price_covers ?? item.price_covers ?? 0)
-  const rawP = Number.parseFloat(catProd?.updated_price || catProd?.price || rate || 0)
+  const rawP = rate
   let uomShort = String(catProd?.unit || item.unit || '').toLowerCase().replace(/s$/, '')
   if (!uomShort || ['bag', 'pack', 'box', 'unit'].includes(uomShort)) {
     uomShort = 'kg'
@@ -264,7 +262,7 @@ function buildInvoiceSummaryTable({ subtotal, taxAmt, cgst, sgst, discountAmt, t
   `
 }
 
-export const getInvoiceEmailTemplate = ({ quote, bill, billItems = [], shop = {}, catalogMap = {} }) => {
+export const getInvoiceEmailTemplate = ({ quote, bill, billItems = [], shop = {}, catalogMap = {}, documentType = null }) => {
   const {
     sellerName, sellerPhone, sellerGstin, sellerAddress,
     customerName, customerGstin, customerAddress, customerPhone, customerCompany
@@ -273,10 +271,10 @@ export const getInvoiceEmailTemplate = ({ quote, bill, billItems = [], shop = {}
   const invNum = bill?.bill_number || quote?.quote_number || `INV-${Math.floor(100000 + Math.abs(Math.sin(bill?.id || 1) * 899999))}`
   const orderNum = bill?.order_number || quote?.order_number || ''
   const totalAmount = Number.parseFloat(bill?.amount || bill?.total_amount || quote?.total_amount || 0)
-  const taxAmt = Number.parseFloat(quote?.tax_amount || 0)
+  const taxAmt = Number.parseFloat(bill?.tax_amount ?? quote?.tax_amount ?? 0)
 
   const notesStr = String(quote?.notes || bill?.notes || '')
-  const isQuoteFlow = Boolean(
+  const isQuoteFlow = documentType ? documentType === 'quote' : Boolean(
     (quote && (quote.quote_number || quote.id || !bill)) ||
     bill?.quote_number ||
     bill?.quote_id ||
@@ -315,8 +313,11 @@ export const getInvoiceEmailTemplate = ({ quote, bill, billItems = [], shop = {}
   const discountAmt = Math.max(lineDiscountsVal, billDisc, quoteDisc, diffDisc)
   const subtotal = grossTotal > 0 ? grossTotal : (totalAmount + discountAmt - realTaxAmt)
 
-  const cgst = taxAmt / 2
-  const sgst = taxAmt / 2
+  const taxPaise = Math.round(Math.max(0, taxAmt) * 100)
+  const cgstPaise = Math.floor(taxPaise / 2)
+  const sgstPaise = taxPaise - cgstPaise
+  const cgst = cgstPaise / 100
+  const sgst = sgstPaise / 100
 
   const dateStr = bill?.created_at
     ? new Date(bill.created_at).toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' })

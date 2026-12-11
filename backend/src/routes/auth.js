@@ -1031,6 +1031,11 @@ router.post('/register', async (req, res) => {
     'SELECT user_id, password FROM shop_profiles WHERE LOWER(email) = LOWER($1) LIMIT 1',
     [email]
   ).catch(() => ({ rows: [] }))
+  if (existingLocal.rows[0]?.password && isInvite) {
+    return res.status(409).json({
+      message: 'This email already has an account. Sign in first, then accept the workspace invitation.'
+    })
+  }
   if (existingLocal.rows[0]?.password && !isInvite) {
     return res.status(409).json({ message: 'An account with this email already exists. Please log in instead.' })
   }
@@ -1084,15 +1089,14 @@ router.post('/register', async (req, res) => {
     ]
     )
 
-    // A fresh invite reactivates a previously removed member. Keep the
-    // existing profile/data, but accept the password chosen in this invite.
+    // A fresh invite reactivates a previously removed member account.
     if (isInvite) {
-      await query('DELETE FROM removed_members WHERE LOWER(email) = LOWER($1)', [email])
-      if (existingLocal.rows[0]?.password && hashedPassword) {
-        await query(
-          'UPDATE shop_profiles SET password = $1 WHERE LOWER(email) = LOWER($2)',
-          [hashedPassword, email]
-        )
+      const revokeClient = await pool.connect()
+      try {
+        await revokeClient.query("SELECT set_config('app.current_user_id', '', false), set_config('app.bypass_rls', 'on', false)")
+        await revokeClient.query('DELETE FROM removed_members WHERE LOWER(email) = LOWER($1)', [email])
+      } finally {
+        revokeClient.release()
       }
     }
 
@@ -1860,18 +1864,47 @@ router.delete('/members/:id', apiLimiter, requireAuth, requireOwnerOrAdmin, asyn
 
     // 3. Block his login, unless he is still a member of another workspace.
     //    Only membership rows are gone. His products, bills and other data stay.
-    const { rows: otherRows } = await query(
-      'SELECT 1 FROM workspace_members WHERE LOWER(member_email) = $1 LIMIT 1',
+    const backendClient = await pool.connect()
+    let otherRows
+    try {
+      await backendClient.query("SELECT set_config('app.current_user_id', '', false), set_config('app.bypass_rls', 'on', false)")
+      const otherRes = await backendClient.query(
+      `SELECT 1 FROM workspace_members wm
+       WHERE LOWER(wm.member_email) = $1
+         AND NOT EXISTS (
+           SELECT 1 FROM removed_members rm WHERE LOWER(rm.email) = LOWER(wm.member_email)
+         )
+       LIMIT 1`,
       [targetEmail]
-    )
+      )
+      otherRows = otherRes.rows
+    } finally {
+      backendClient.release()
+    }
     const loginBlocked = otherRows.length === 0
 
     if (loginBlocked) {
       // The table keeps the block after a restart. The flag ends a live session now.
-      await query(
-        'INSERT INTO removed_members (email) VALUES ($1) ON CONFLICT (email) DO NOTHING',
-        [targetEmail]
-      ).catch((err) => console.error('[MEMBER BLOCK ERROR]', err.message))
+      try {
+        const revokeClient = await pool.connect()
+        try {
+          await revokeClient.query('BEGIN')
+          await revokeClient.query("SELECT set_config('app.current_user_id', '', true), set_config('app.bypass_rls', 'on', true)")
+          await revokeClient.query(
+            'INSERT INTO removed_members (email) VALUES ($1) ON CONFLICT (email) DO NOTHING',
+            [targetEmail]
+          )
+          await revokeClient.query('COMMIT')
+        } catch (err) {
+          await revokeClient.query('ROLLBACK').catch(() => {})
+          throw err
+        } finally {
+          revokeClient.release()
+        }
+      } catch (err) {
+        console.error('[MEMBER BLOCK ERROR]', err.message)
+        return res.status(500).json({ error: 'Member removed, but login revocation was not persisted. Retry the revocation.' })
+      }
       setMemoryCache(`revoked_user:${targetEmail}`, true, 604800)
       await redis.set(`revoked_user:${targetEmail}`, 'true', { ex: 604800 }).catch(() => {})
     }

@@ -57,7 +57,7 @@ export const getOtpTemplate = (otp, email = 'User', userName = '') => {
                   <span style="font-family: 'SF Mono', Monaco, Consolas, 'Courier New', monospace; font-size: 32px; font-weight: 800; letter-spacing: 0.25em; color: #0f172a;">${safeOtp}</span>
                 </div>
                 <p style="margin: 0 0 16px 0;">
-                  Please enter this 6-digit verification code to log in to your account.
+                  Please enter this 6-digit verification code on the signup verification screen to finish creating your account.
                 </p>
                 <p style="margin: 0 0 16px 0;">
                   You will use this User ID for all your transactions on Workshop. We recommend that you store this email for your future reference.

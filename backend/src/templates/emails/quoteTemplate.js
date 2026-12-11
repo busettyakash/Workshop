@@ -17,7 +17,7 @@ function formatNonClickablePhone(phone) {
 function formatRateSubtext(hasBenchmark, rate, bw, uomShort, displayUnit) {
   if (!hasBenchmark) return ''
   const formattedRate = rate.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
-  const bwPrefix = bw > 1 ? `${bw}${uomShort} ` : ''
+  const bwPrefix = bw > 1 ? `${bw}${escapeHtml(uomShort)} ` : ''
   const unitLabel = escapeHtml(String(displayUnit || 'Bag').replace(/s$/, ''))
   return `<div style="font-size:9.5px; color:#0d9488; font-weight:600;">(₹${formattedRate} / ${bwPrefix}${unitLabel})</div>`
 }
@@ -171,13 +171,11 @@ function buildQuoteItemRow(li, catalogMap, totalsContext = {}) {
   const rawUnit = li.unit || li.unitLabel || ''
   const { displayQty, displayUnit, subtext } = resolvePackDisplay(rawUnit, qty, bw)
 
-  const rawHsn = li.hsn_code || li.hsn || li.sku || ''
-  const hsnCode = (!rawHsn || rawHsn === '—' || rawHsn === '-')
-    ? `1006${String(li.product_id || li.id || 1001).padStart(4, '0')}`
-    : rawHsn
+  const rawHsn = li.hsn_code || li.hsn || ''
+  const hsnCode = (!rawHsn || rawHsn === '—' || rawHsn === '-') ? '—' : rawHsn
 
   const pc = Number.parseFloat(catProd?.price_covers ?? li.price_covers ?? 0)
-  const rawP = Number.parseFloat(catProd?.updated_price || catProd?.price || rate || 0)
+  const rawP = rate
   let uomShort = String(catProd?.unit || li.unit || '').toLowerCase().replace(/s$/, '')
   if (!uomShort || ['bag', 'pack', 'box', 'unit'].includes(uomShort)) {
     uomShort = 'kg'
@@ -207,7 +205,7 @@ function buildQuoteItemRow(li, catalogMap, totalsContext = {}) {
         ${subtext ? `<div style="font-size:10.5px; color:#64748b; margin-top:2px;">${escapeHtml(subtext)}</div>` : ''}
       </td>
       <td align="center" style="padding:10px 12px; font-size:11.5px; font-weight:700; color:#0f172a; border:1px solid #cbd5e1; text-align:center; line-height:1.4;">
-        ${displayQty ? `${displayQty} ${displayUnit}` : displayUnit}
+        ${escapeHtml(displayQty ? `${displayQty} ${displayUnit}` : displayUnit)}
       </td>
       <td align="right" style="padding:10px 12px; font-size:11.5px; border:1px solid #cbd5e1; text-align:right; line-height:1.4;">
         <div style="font-weight:700; color:#0f172a;">₹${(hasBenchmark ? benchmarkRate : rate).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>

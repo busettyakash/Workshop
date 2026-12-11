@@ -3,8 +3,9 @@ import { Link, useNavigate } from 'react-router'
 import { Mail, Lock, Eye, EyeOff } from 'lucide-react'
 import Notification from '../../components/Notification'
 import AuthLayout from '../../components/layout/AuthLayout'
+import GoogleSignInButton from '../../components/auth/GoogleSignInButton'
 import { useAppDispatch } from '../../redux/hooks'
-import { loginThunk } from '../../redux/slices/authSlice'
+import { loginThunk, googleLoginThunk } from '../../redux/slices/authSlice'
 import { addToast } from '../../redux/slices/uiSlice'
 import { getFirstAccessibleRoute } from '../../utils/permissionUtils'
 import { preloadRoutes } from '../../routes/routeLoaders'
@@ -17,6 +18,7 @@ export default function Login() {
   const [password, setPassword] = useState('')
   const [showPassword, setShowPassword] = useState(false)
   const [loading, setLoading] = useState(false)
+  const [googleLoading, setGoogleLoading] = useState(false)
   const [notification, setNotification] = useState(null)
 
   const showError = (msg) => setNotification({ message: msg, type: 'error' })
@@ -26,6 +28,13 @@ export default function Login() {
     preloadRoutes(['/dashboard', '/chat-drawer'])
   }, [])
 
+  const finishLogin = (resultAction) => {
+    dispatch(addToast({ message: 'Welcome back! Login successful.', type: 'success' }))
+    const role = resultAction.payload?.activeRole
+    const perms = resultAction.payload?.activePermissions
+    navigate(getFirstAccessibleRoute(perms, role))
+  }
+
   const handleLogin = async (e) => {
     e.preventDefault()
     if (!email || !password) return
@@ -34,11 +43,7 @@ export default function Login() {
     try {
       const resultAction = await dispatch(loginThunk({ email, password }))
       if (loginThunk.fulfilled.match(resultAction)) {
-        dispatch(addToast({ message: 'Welcome back! Login successful.', type: 'success' }))
-        const role = resultAction.payload?.activeRole
-        const perms = resultAction.payload?.activePermissions
-        const targetRoute = getFirstAccessibleRoute(perms, role)
-        navigate(targetRoute)
+        finishLogin(resultAction)
       } else {
         showError(resultAction.payload || 'Invalid email or password. Please try again.')
       }
@@ -47,6 +52,29 @@ export default function Login() {
       showError('Something went wrong. Please try again.')
     } finally {
       setLoading(false)
+    }
+  }
+
+  const handleGoogleToken = async (accessToken) => {
+    setGoogleLoading(true)
+    clearNotification()
+    try {
+      const resultAction = await dispatch(googleLoginThunk(accessToken))
+      if (googleLoginThunk.fulfilled.match(resultAction)) {
+        if (resultAction.payload?.needsProfileSetup) {
+          dispatch(addToast({ message: 'Add your workshop details to finish.', type: 'info' }))
+          navigate('/complete-profile')
+        } else {
+          finishLogin(resultAction)
+        }
+      } else {
+        showError(resultAction.payload || 'Google sign-in failed. Please try again.')
+      }
+    } catch (err) {
+      console.error(err)
+      showError('Something went wrong. Please try again.')
+    } finally {
+      setGoogleLoading(false)
     }
   }
 
@@ -115,6 +143,17 @@ export default function Login() {
             {loading ? 'Signing in…' : 'Sign in'}
           </button>
         </form>
+
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, margin: '18px 0 4px', color: '#9ca3af', fontSize: '0.75rem' }}>
+          <span style={{ flex: 1, height: 1, background: '#e5e7eb' }} />
+          or
+          <span style={{ flex: 1, height: 1, background: '#e5e7eb' }} />
+        </div>
+
+        <GoogleSignInButton
+          disabled={loading || googleLoading}
+          onToken={handleGoogleToken}
+        />
 
         <div className="ws-auth-switch" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '8px', marginTop: '16px' }}>
           <div>

@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router'
-import { Mail, Lock, ArrowLeft, Phone, CreditCard, User } from 'lucide-react'
+import { Mail, Lock, ArrowLeft, ChevronLeft, Phone, CreditCard, User } from 'lucide-react'
+import OtpInput from '../../components/auth/OtpInput'
 import WorkshopLogo from '../../components/WorkshopLogo'
 import Notification from '../../components/Notification'
 import AuthLayout from '../../components/layout/AuthLayout'
@@ -49,7 +50,7 @@ export default function Signup() {
   const clearNotif = () => setNotification(null)
 
   const normalizeEmail = (value) => value.trim().toLowerCase()
-  const normalizeOtp = (value) => value.replace(/\D/g, '').slice(0, 6)
+  const formatCountdown = (seconds) => `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`
 
   const handleLogoChange = (e) => {
     const file = e.target.files?.[0]
@@ -109,10 +110,7 @@ export default function Signup() {
 
   const handleChange = (e) => {
     const { name, value } = e.target
-    const next =
-      name === 'email' ? normalizeEmail(value)
-        : name === 'otp' ? normalizeOtp(value)
-          : value
+    const next = name === 'email' ? normalizeEmail(value) : value
     setForm(prev => ({ ...prev, [name]: next }))
     if (errors[name]) setErrors(prev => ({ ...prev, [name]: '' }))
   }
@@ -641,48 +639,91 @@ export default function Signup() {
           </>
         )}
 
-        {/* ── STEP 2: Verify OTP (original style) ── */}
+        {/* ── STEP 2: Verify OTP ── */}
         {step === 2 && (
-          <form className="ws-auth-form" onSubmit={handleStep2} noValidate style={{ gap: '16px' }}>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '8px' }}>
-              <button type="button" onClick={() => setStep(1)} className="ws-auth-back-btn">
-                <ArrowLeft size={16} />
-              </button>
-              <div className="ws-auth-stepper" style={{ margin: 0 }}>2/5</div>
+          <form
+            className="ws-auth-form"
+            onSubmit={handleStep2}
+            noValidate
+            style={{ minHeight: 420, display: 'flex', flexDirection: 'column', gap: '16px' }}
+          >
+            <h1 className="ws-auth-step-title" style={{ textAlign: 'left', marginBottom: 0 }}>Verify your email</h1>
+            <p className="ws-auth-step-subtitle" style={{ textAlign: 'left', marginTop: 0 }}>
+              First, let's verify your email. We've sent an email with a verification code to{' '}
+              <strong>{form.email}</strong>
+            </p>
+
+            <div>
+              <OtpInput
+                value={form.otp}
+                onChange={(otp) => {
+                  setForm(prev => ({ ...prev, otp }))
+                  if (errors.otp) setErrors(prev => ({ ...prev, otp: '' }))
+                }}
+                disabled={isLoading}
+                autoFocus
+              />
+              {errors.otp && <p className="ws-input-error">{errors.otp}</p>}
             </div>
 
-            <h1 className="ws-auth-step-title" style={{ textAlign: 'left' }}>Verify your email</h1>
-            <p className="ws-auth-step-subtitle" style={{ textAlign: 'left' }}>
-              We've sent a 6-digit code to <strong>{form.email}</strong>. Enter it below to continue.
+            <p style={{ margin: 0, fontSize: '0.8125rem', color: 'var(--color-text-secondary, #6b7280)' }}>
+              Didn't receive a code?{' '}
+              {resendCooldown > 0 ? (
+                <span>Resend in {formatCountdown(resendCooldown)}</span>
+              ) : (
+                <button type="button" className="ws-text-btn" onClick={handleResendOtp} disabled={isLoading}>
+                  Resend
+                </button>
+              )}
             </p>
 
-            <Input
-              name="otp"
-              placeholder="6-digit OTP"
-              value={form.otp}
-              onChange={handleChange}
-              error={errors.otp}
-              autoFocus
-              maxLength={6}
-              inputMode="numeric"
-            />
-
-            <button type="submit" className="ws-auth-submit-btn" disabled={isLoading || form.otp.length !== 6} style={{ marginTop: '8px' }}>
-              {isLoading ? 'Verifying…' : 'Verify OTP'}
-            </button>
-
-            <p className="ws-auth-switch">
-              Didn't receive it?{' '}
+            <div
+              style={{
+                marginTop: 'auto',
+                paddingTop: 40,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+              }}
+            >
               <button
                 type="button"
-                className="ws-text-btn"
-                onClick={handleResendOtp}
-                disabled={resendCooldown > 0 || isLoading}
-                style={{ opacity: resendCooldown > 0 ? 0.5 : 1 }}
+                onClick={() => setStep(1)}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 4,
+                  background: 'none',
+                  border: 'none',
+                  padding: 0,
+                  color: 'var(--color-text-secondary, #6b7280)',
+                  fontSize: '0.875rem',
+                  cursor: 'pointer',
+                }}
               >
-                {resendCooldown > 0 ? `Resend in ${resendCooldown}s` : 'Resend'}
+                <ChevronLeft size={16} /> Back
               </button>
-            </p>
+
+              <button
+                type="submit"
+                disabled={isLoading || form.otp.length !== 6}
+                style={{
+                  minWidth: 96,
+                  height: 40,
+                  padding: '0 20px',
+                  border: 'none',
+                  borderRadius: 8,
+                  background: 'var(--color-blue, #2563eb)',
+                  color: '#fff',
+                  fontSize: '0.875rem',
+                  fontWeight: 600,
+                  cursor: isLoading || form.otp.length !== 6 ? 'not-allowed' : 'pointer',
+                  opacity: isLoading || form.otp.length !== 6 ? 0.6 : 1,
+                }}
+              >
+                {isLoading ? 'Verifying…' : 'Confirm'}
+              </button>
+            </div>
           </form>
         )}
 

@@ -9,6 +9,16 @@ export const authApi = {
     return res.data
   },
 
+  googleLogin: async (accessToken) => {
+    const res = await apiClient.post('/auth/google', { accessToken })
+    return res.data
+  },
+
+  completeProfile: async (data) => {
+    const res = await apiClient.post('/auth/complete-profile', data)
+    return res.data
+  },
+
   register: async (data) => {
     const res = await apiClient.post('/auth/register', {
       email:           normalizeEmail(data.email),

@@ -2,6 +2,29 @@ import { createSlice, createAsyncThunk } from '@reduxjs/toolkit'
 import { authApi } from '../../services/authApi'
 import { clearCache } from '../../utils/apiCache'
 
+// ── Session helpers ───────────────────────────────────────
+/** Store a login response in the session. Used by every sign-in method. */
+function saveSession(data) {
+  const userObj = {
+    shopName: data.user.shopName,
+    email: data.user.email,
+    firstName: data.user.firstName || data.user.first_name || '',
+    lastName: data.user.lastName || data.user.last_name || '',
+    phone: data.user.phone || '',
+    gstin: data.user.gstin || ''
+  }
+  sessionStorage.setItem('ws_token', data.token)
+  sessionStorage.setItem('ws_user', JSON.stringify(userObj))
+  sessionStorage.setItem('ws_active_workspace_id', data.activeWorkspaceId || data.user.id)
+  sessionStorage.setItem('ws_active_workspace_name', data.activeWorkspaceName || data.user.shopName)
+  sessionStorage.setItem('ws_active_role', data.activeRole || 'Member')
+  if (data.activePermissions) {
+    sessionStorage.setItem('ws_active_permissions', JSON.stringify(data.activePermissions))
+  } else {
+    sessionStorage.removeItem('ws_active_permissions')
+  }
+}
+
 // ── Async Thunks ──────────────────────────────────────────
 export const loginThunk = createAsyncThunk(
   'auth/login',
@@ -9,27 +32,24 @@ export const loginThunk = createAsyncThunk(
     try {
       clearCache()
       const data = await authApi.login({ email, password })
-      const userObj = {
-        shopName: data.user.shopName,
-        email: data.user.email,
-        firstName: data.user.firstName || data.user.first_name || '',
-        lastName: data.user.lastName || data.user.last_name || '',
-        phone: data.user.phone || '',
-        gstin: data.user.gstin || ''
-      }
-      sessionStorage.setItem('ws_token', data.token)
-      sessionStorage.setItem('ws_user', JSON.stringify(userObj))
-      sessionStorage.setItem('ws_active_workspace_id', data.activeWorkspaceId || data.user.id)
-      sessionStorage.setItem('ws_active_workspace_name', data.activeWorkspaceName || data.user.shopName)
-      sessionStorage.setItem('ws_active_role', data.activeRole || 'Member')
-      if (data.activePermissions) {
-        sessionStorage.setItem('ws_active_permissions', JSON.stringify(data.activePermissions))
-      } else {
-        sessionStorage.removeItem('ws_active_permissions')
-      }
+      saveSession(data)
       return { ...data, successMessage: 'Welcome back! Login successful.' }
     } catch (err) {
       return rejectWithValue(err.response?.data?.message || 'Invalid email or password.')
+    }
+  }
+)
+
+export const googleLoginThunk = createAsyncThunk(
+  'auth/googleLogin',
+  async (accessToken, { rejectWithValue }) => {
+    try {
+      clearCache()
+      const data = await authApi.googleLogin(accessToken)
+      saveSession(data)
+      return { ...data, successMessage: 'Welcome back! Login successful.' }
+    } catch (err) {
+      return rejectWithValue(err.response?.data?.message || 'Google sign-in failed. Please try again.')
     }
   }
 )
@@ -145,6 +165,29 @@ const authSlice = createSlice({
         state.token  = action.payload.token
       })
       .addCase(loginThunk.rejected, (state, action) => {
+        state.status = 'failed'
+        state.error  = action.payload
+      })
+
+    // Google login
+    builder
+      .addCase(googleLoginThunk.pending, (state) => {
+        state.status = 'loading'
+        state.error  = null
+      })
+      .addCase(googleLoginThunk.fulfilled, (state, action) => {
+        state.status = 'succeeded'
+        state.user   = {
+          shopName: action.payload.user.shopName,
+          email: action.payload.user.email,
+          firstName: action.payload.user.firstName || action.payload.user.first_name || '',
+          lastName: action.payload.user.lastName || action.payload.user.last_name || '',
+          phone: action.payload.user.phone || '',
+          gstin: action.payload.user.gstin || ''
+        }
+        state.token  = action.payload.token
+      })
+      .addCase(googleLoginThunk.rejected, (state, action) => {
         state.status = 'failed'
         state.error  = action.payload
       })

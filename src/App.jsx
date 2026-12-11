@@ -7,7 +7,6 @@ import {
   AiChatDrawer,
   Signup,
   ForgotPassword,
-  CompleteProfile,
   PrivacyPolicy,
   TermsOfService,
   NotFound,
@@ -74,7 +73,6 @@ function AppRoutes() {
         <Route path="/login"          element={<Login />} />
         <Route path="/signup"         element={<Signup />} />
         <Route path="/forgot-password" element={<ForgotPassword />} />
-        <Route path="/complete-profile" element={<PrivateRoute><CompleteProfile /></PrivateRoute>} />
 
         {/* Private App Routes */}
         <Route path="/dashboard"   element={<PrivateRoute><Dashboard /></PrivateRoute>} />

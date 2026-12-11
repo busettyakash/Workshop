@@ -1,5 +1,6 @@
 import React, { useEffect, useRef } from 'react'
 import { AlertTriangle, X } from 'lucide-react'
+import './ConfirmModal.css'
 
 export default function ConfirmModal({ 
   isOpen, 
@@ -28,14 +29,13 @@ export default function ConfirmModal({
   return (
     <dialog
       open
-      className="ws-modal-backdrop" 
+      className="ws-modal-backdrop ws-confirm-modal-backdrop"
       aria-labelledby="confirm-modal-title"
       onClick={onCancel} 
       onKeyDown={(e) => { if (e.key === 'Escape') onCancel() }}
-      style={{ zIndex: 1010 }}
     >
       <div 
-        className="ws-modal-card" 
+        className="ws-modal-card ws-confirm-modal-card"
         aria-modal="true"
         tabIndex={-1}
         ref={dialogRef}

@@ -52,7 +52,10 @@ export default function GoogleSignInButton({ onToken, disabled = false }) {
   }, [onToken])
 
   useEffect(() => {
-    if (!CLIENT_ID) return undefined
+    if (!CLIENT_ID) {
+      setStatus('unconfigured')
+      return undefined
+    }
     let cancelled = false
 
     loadGoogleScript()
@@ -75,8 +78,6 @@ export default function GoogleSignInButton({ onToken, disabled = false }) {
 
     return () => { cancelled = true }
   }, [])
-
-  if (!CLIENT_ID) return null
 
   const handleClick = () => {
     if (!clientRef.current) return
@@ -117,6 +118,11 @@ export default function GoogleSignInButton({ onToken, disabled = false }) {
       {status === 'failed' && (
         <p style={{ margin: '6px 0 0', textAlign: 'center', fontSize: '0.75rem', color: '#dc2626' }}>
           Google sign-in did not load. Check your connection and reload the page.
+        </p>
+      )}
+      {status === 'unconfigured' && (
+        <p style={{ margin: '6px 0 0', textAlign: 'center', fontSize: '0.75rem', color: '#dc2626' }}>
+          Google sign-in is not set up. Add VITE_GOOGLE_CLIENT_ID to .env.local and restart the dev server.
         </p>
       )}
     </div>

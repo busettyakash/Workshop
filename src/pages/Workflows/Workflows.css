@@ -859,3 +859,59 @@
 .ws-wfe-resource-emoji { font-size: 1rem; flex-shrink: 0; margin-top: 1px; }
 .ws-wfe-resource-name { font-size: 0.8rem; font-weight: 600; color: #374151; margin-bottom: 2px; }
 .ws-wfe-resource-desc { font-size: 0.73rem; color: #9ca3af; line-height: 1.35; }
+
+/* ── Workflows on phones ── */
+@media (max-width: 768px) {
+  /* List: hide the date and creator columns, keep the row inside the screen. */
+  .ws-wfl-col--created_by,
+  .ws-wfl-col--last_published,
+  .ws-wfl-col--last_run {
+    display: none !important;
+  }
+
+  .ws-wfl-table {
+    table-layout: fixed;
+  }
+
+  .ws-wfl-col--runs { width: 44px; }
+  .ws-wfl-col--status { width: 66px; }
+  .ws-wfl-col--actions { width: 40px !important; }
+
+  /* The delete icon needs no header text. */
+  .ws-wfl-table th.ws-wfl-col--actions {
+    text-indent: -9999px;
+    overflow: hidden;
+  }
+
+  /* Cut a long workflow name with "...". */
+  .ws-wfl-col--workflow > div {
+    min-width: 0;
+  }
+
+  .ws-wfl-col--workflow span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  /* Editor: the node details panel floats over the canvas. */
+  .ws-wfe-body {
+    position: relative;
+  }
+
+  .ws-wfe-sidebar {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: min(320px, 90vw);
+    min-width: 0;
+    z-index: 40;
+    box-shadow: -8px 0 24px rgba(15, 23, 42, 0.12);
+  }
+
+  .ws-wfe-tabbar {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+}

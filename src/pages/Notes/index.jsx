@@ -1,10 +1,14 @@
-import React, { useState, useEffect } from 'react'
+import React, { useState, useEffect, useRef } from 'react'
+import { useNavigate } from 'react-router'
 import Sidebar from '../../components/layout/Sidebar'
 import Topbar from '../../components/layout/Topbar'
 import { useAppDispatch, useAppSelector } from '../../redux/hooks'
 import { setActiveNav, selectSidebarOpen, addToast } from '../../redux/slices/uiSlice'
-import { FileText, Plus, Search, Trash2, Edit3, Loader2, StickyNote, Paperclip, X } from 'lucide-react'
+import { Plus, Search, Trash2, Edit3, Loader2, Paperclip, X, ChevronLeft } from 'lucide-react'
 import api from '../../api/client'
+import { hasModulePermission, getFirstAccessibleRoute } from '../../utils/permissionUtils'
+import PageLoader from '../../components/ui/PageLoader'
+import { isRequestCanceled } from '../../hooks/useDebouncedValue'
 import '../Dashboard/Dashboard.css'
 
 function timeAgo(dateStr) {
@@ -20,12 +24,24 @@ function timeAgo(dateStr) {
 
 export default function Notes() {
   const dispatch = useAppDispatch()
+  const navigate = useNavigate()
   const sidebarOpen = useAppSelector(selectSidebarOpen)
+
+  // Redirect if user lacks notes permission
+  useEffect(() => {
+    if (!hasModulePermission('notes')) {
+      const target = getFirstAccessibleRoute()
+      if (target && target !== '/notes') {
+        navigate(target, { replace: true })
+      }
+    }
+  }, [navigate])
 
   const [notes, setNotes] = useState([])
   const [loading, setLoading] = useState(true)
   const [search, setSearch] = useState('')
   const [selected, setSelected] = useState(null)
+  const [mobileDetail, setMobileDetail] = useState(false)
 
   // Edit state
   const [editing, setEditing] = useState(false)
@@ -42,16 +58,28 @@ export default function Notes() {
   const [newAttachName, setNewAttachName] = useState(null)
   const [newAttachData, setNewAttachData] = useState(null)
   const [creating, setCreating] = useState(false)
+  const fetchRequestRef = useRef(0)
+  const abortControllerRef = useRef(null)
 
   useEffect(() => {
     dispatch(setActiveNav('Notes'))
-    fetchNotes()
+    if (hasModulePermission('notes')) {
+      fetchNotes()
+    }
+    return () => abortControllerRef.current?.abort()
   }, [dispatch])
 
   const fetchNotes = async (q = '') => {
+    const requestId = fetchRequestRef.current + 1
+    fetchRequestRef.current = requestId
+    const controller = new AbortController()
+    abortControllerRef.current?.abort()
+    abortControllerRef.current = controller
     setLoading(true)
     try {
-      const res = await api.get(`/notes${q ? `?search=${encodeURIComponent(q)}` : ''}`)
+      const searchParam = q ? `?search=${encodeURIComponent(q)}` : ''
+      const res = await api.get(`/notes${searchParam}`, { signal: controller.signal })
+      if (requestId !== fetchRequestRef.current) return
       const data = res.data?.data || []
       setNotes(data)
       // Keep selection in sync
@@ -61,15 +89,21 @@ export default function Notes() {
       } else {
         setSelected(data[0] || null)
       }
-    } catch {
+    } catch (err) {
+      if (requestId !== fetchRequestRef.current || isRequestCanceled(err)) return
       dispatch(addToast({ message: 'Failed to load notes', type: 'error' }))
     } finally {
-      setLoading(false)
+      if (requestId === fetchRequestRef.current) setLoading(false)
     }
   }
 
-  // Debounced search
+  const hasMountedSearchRef = useRef(false)
+  // Debounced search (skip duplicate fetch on initial mount)
   useEffect(() => {
+    if (!hasMountedSearchRef.current) {
+      hasMountedSearchRef.current = true
+      return undefined
+    }
     const t = setTimeout(() => fetchNotes(search), 300)
     return () => clearTimeout(t)
   }, [search])
@@ -77,6 +111,7 @@ export default function Notes() {
   const handleSelect = (note) => {
     setSelected(note)
     setEditing(false)
+    setMobileDetail(true)
   }
 
   const handleEdit = () => {
@@ -105,7 +140,22 @@ export default function Notes() {
   }
 
   const handleSaveEdit = async () => {
-    if (!editTitle.trim()) return
+    if (!editTitle.trim() || !selected) return
+    const prevNotes = notes
+    const prevSelected = selected
+    const optimisticNote = {
+      ...selected,
+      title: editTitle.trim(),
+      body: editBody,
+      attachment_name: editAttachName,
+      attachment_data: editAttachData,
+      updated_at: new Date().toISOString()
+    }
+    setNotes(prev => prev.map(n => n.id === optimisticNote.id ? optimisticNote : n))
+    setSelected(optimisticNote)
+    setEditing(false)
+    dispatch(addToast({ message: 'Note updated', type: 'success' }))
+
     setSaving(true)
     try {
       const res = await api.put(`/notes/${selected.id}`, {
@@ -117,10 +167,11 @@ export default function Notes() {
       const updated = res.data
       setNotes(prev => prev.map(n => n.id === updated.id ? updated : n))
       setSelected(updated)
-      setEditing(false)
-      dispatch(addToast({ message: 'Note updated', type: 'success' }))
     } catch {
-      dispatch(addToast({ message: 'Failed to update note', type: 'error' }))
+      setNotes(prevNotes)
+      setSelected(prevSelected)
+      setEditing(true)
+      dispatch(addToast({ message: 'Failed to update note. Reverted.', type: 'error' }))
     } finally {
       setSaving(false)
     }
@@ -133,6 +184,7 @@ export default function Notes() {
       setNotes(updated)
       setSelected(updated[0] || null)
       setEditing(false)
+      setMobileDetail(false)
       dispatch(addToast({ message: 'Note deleted', type: 'info' }))
     } catch {
       dispatch(addToast({ message: 'Failed to delete note', type: 'error' }))
@@ -141,25 +193,52 @@ export default function Notes() {
 
   const handleAddNote = async () => {
     if (!newTitle.trim()) return
+    const prevNotes = notes
+    const prevSelected = selected
+    const draftTitle = newTitle
+    const draftBody = newBody
+    const draftAttachName = newAttachName
+    const draftAttachData = newAttachData
+    const tempId = `temp-${Date.now()}`
+    const optimisticNote = {
+      id: tempId,
+      title: draftTitle.trim(),
+      body: draftBody,
+      attachment_name: draftAttachName,
+      attachment_data: draftAttachData,
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString()
+    }
+
+    setNotes(prev => [optimisticNote, ...prev])
+    setSelected(optimisticNote)
+    setNewTitle('')
+    setNewBody('')
+    setNewAttachName(null)
+    setNewAttachData(null)
+    setShowNew(false)
+    dispatch(addToast({ message: 'Note created', type: 'success' }))
+
     setCreating(true)
     try {
       const res = await api.post('/notes', {
-        title: newTitle,
-        body: newBody,
-        attachment_name: newAttachName,
-        attachment_data: newAttachData
+        title: draftTitle,
+        body: draftBody,
+        attachment_name: draftAttachName,
+        attachment_data: draftAttachData
       })
       const note = res.data
-      setNotes(prev => [note, ...prev])
-      setSelected(note)
-      setNewTitle('')
-      setNewBody('')
-      setNewAttachName(null)
-      setNewAttachData(null)
-      setShowNew(false)
-      dispatch(addToast({ message: 'Note created', type: 'success' }))
+      setNotes(prev => prev.map(n => n.id === tempId ? note : n))
+      setSelected(curr => (curr?.id === tempId ? note : curr))
     } catch {
-      dispatch(addToast({ message: 'Failed to create note', type: 'error' }))
+      setNotes(prevNotes)
+      setSelected(prevSelected)
+      setNewTitle(draftTitle)
+      setNewBody(draftBody)
+      setNewAttachName(draftAttachName)
+      setNewAttachData(draftAttachData)
+      setShowNew(true)
+      dispatch(addToast({ message: 'Failed to create note. Reverted.', type: 'error' }))
     } finally {
       setCreating(false)
     }
@@ -172,33 +251,34 @@ export default function Notes() {
       <Sidebar />
       <div className={`ws-dash-content ${sidebarOpen ? 'sidebar-open' : 'sidebar-closed'}`}>
         <Topbar />
-        <main className="ws-dash-body" style={{ padding: 0, display: 'flex', overflow: 'hidden', flex: 1, minHeight: 0 }}>
+        <main className="ws-dash-body ws-dash-body-split" style={{ padding: 0, display: 'flex', overflow: 'hidden', flex: 1, minHeight: 0 }}>
 
           {/* ── Left panel: notes list ── */}
-          <div style={{
+          <div className={`ws-notes-list-pane${mobileDetail ? ' mobile-hidden' : ''}`} style={{
             width: 280, flexShrink: 0,
             borderRight: '1px solid #e5e7eb',
             display: 'flex', flexDirection: 'column',
             background: '#fff', height: '100%', overflow: 'hidden'
           }}>
             {/* Header */}
-            <div style={{ padding: '18px 16px 10px', borderBottom: '1px solid #f3f4f6' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
-                <h1 style={{ fontSize: '1rem', fontWeight: 700, color: '#111827', margin: 0 }}>Notes</h1>
+            <div style={{ padding: '10px 16px', borderBottom: '1px solid #f3f4f6' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+                <h1 style={{ fontSize: '1.05rem', fontWeight: 600, color: '#0f172a', margin: 0, paddingLeft: 0 }}>Notes</h1>
                 <button
                   onClick={() => { setShowNew(true); setEditing(false) }}
-                  style={{ display: 'flex', alignItems: 'center', gap: 4, padding: '5px 10px', borderRadius: 6, border: 'none', background: '#111827', color: '#fff', fontSize: '0.78rem', fontWeight: 600, cursor: 'pointer' }}
+                  className="attio-btn attio-btn-primary"
+                  style={{ height: 26, fontSize: '0.75rem', padding: '2px 8px', gap: 4 }}
                 >
                   <Plus size={13} /> New
                 </button>
               </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6, background: '#f9fafb', border: '1px solid #e5e7eb', borderRadius: 7, padding: '6px 10px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, background: '#ffffff', border: '1px solid #cbd5e1', borderRadius: 6, padding: '3px 8px', height: 28 }}>
                 <Search size={13} style={{ color: '#9ca3af' }} />
                 <input
                   value={search}
                   onChange={e => setSearch(e.target.value)}
                   placeholder="Search notes…"
-                  style={{ border: 'none', background: 'none', outline: 'none', fontSize: '0.82rem', color: '#374151', width: '100%' }}
+                  style={{ border: 'none', background: 'none', outline: 'none', fontSize: '0.78rem', color: '#374151', width: '100%' }}
                 />
               </div>
             </div>
@@ -237,11 +317,11 @@ export default function Notes() {
                     <input type="file" onChange={e => handleFileChange(e, 'new')} style={{ display: 'none' }} />
                     <Paperclip size={13} style={{ color: '#6b7280' }} />
                   </label>
-
                   <button
                     onClick={handleAddNote}
                     disabled={creating || !newTitle.trim()}
-                    style={{ flex: 1, padding: '5px 0', background: creating ? '#6b7280' : '#111827', color: '#fff', border: 'none', borderRadius: 6, fontSize: '0.78rem', fontWeight: 600, cursor: creating ? 'not-allowed' : 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 4 }}
+                    className="btn-blue"
+                    style={{ flex: 1, justifyContent: 'center', background: creating ? '#9ca3af' : undefined, cursor: creating ? 'not-allowed' : 'pointer' }}
                   >
                     {creating ? <Loader2 size={12} className="ws-chat-loader-spin" /> : null}
                     Save
@@ -253,51 +333,56 @@ export default function Notes() {
 
             {/* List */}
             <div style={{ flex: 1, overflowY: 'auto' }}>
-              {loading ? (
-                <div style={{ display: 'flex', justifyContent: 'center', padding: 40 }}>
-                  <Loader2 size={20} className="ws-chat-loader-spin" style={{ color: '#9ca3af' }} />
+              {loading && (
+                <PageLoader label="Loading notes..." rows={4} />
+              )}
+              {!loading && filtered.length === 0 && (
+                <div style={{ padding: 24, textAlign: 'center', color: '#9ca3af', fontSize: '0.82rem' }}>
+                  <p style={{ margin: 0 }}>{search ? 'No notes match search' : 'No notes created yet'}</p>
                 </div>
-              ) : filtered.length === 0 ? (
-                <div style={{ padding: '40px 16px', textAlign: 'center', color: '#9ca3af' }}>
-                  <p style={{ fontSize: '0.82rem', margin: 0 }}>{search ? 'No notes match your search' : 'No notes yet. Create one!'}</p>
-                </div>
-              ) : (
+              )}
+              {!loading && filtered.length > 0 && (
                 filtered.map(note => (
-                  <div
+                  <button
+                    type="button"
                     key={note.id}
                     onClick={() => handleSelect(note)}
                     style={{
-                      padding: '10px 16px', cursor: 'pointer',
-                      background: selected?.id === note.id ? '#f0f4ff' : 'transparent',
-                      borderLeft: selected?.id === note.id ? '2px solid #3d68f5' : '2px solid transparent',
-                      borderBottom: '1px solid #f9fafb',
-                      transition: 'all 0.1s'
+                      display: 'block',
+                      width: '100%',
+                      textAlign: 'left',
+                      fontFamily: 'inherit',
+                      padding: '10px 14px',
+                      border: 'none',
+                      borderBottom: '1px solid #f3f4f6',
+                      cursor: 'pointer',
+                      background: selected?.id === note.id ? '#eff6ff' : '#fff',
+                      borderLeft: selected?.id === note.id ? '3px solid #2563eb' : '3px solid transparent',
+                      transition: 'background 0.15s'
                     }}
-                    onMouseEnter={e => { if (selected?.id !== note.id) e.currentTarget.style.background = '#f9fafb' }}
-                    onMouseLeave={e => { if (selected?.id !== note.id) e.currentTarget.style.background = 'transparent' }}
                   >
-                    <div style={{ fontSize: '0.845rem', fontWeight: 600, color: '#111827', marginBottom: 2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{note.title}</div>
-                    {note.body && (
-                      <div style={{ fontSize: '0.76rem', color: '#6b7280', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', marginBottom: 3 }}>{note.body}</div>
-                    )}
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                      <div style={{ fontSize: '0.7rem', color: '#9ca3af' }}>{timeAgo(note.updated_at)}</div>
-                      {note.attachment_name && (
-                        <Paperclip size={10} style={{ color: '#9ca3af' }} />
-                      )}
+                    <div style={{ fontSize: '0.84rem', fontWeight: 500, color: '#0f172a', marginBottom: 2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      {note.title}
                     </div>
-                  </div>
+                    <div style={{ fontSize: '0.75rem', color: '#6b7280', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', marginBottom: 4 }}>
+                      {note.body || 'No description'}
+                    </div>
+                    <div style={{ fontSize: '0.7rem', color: '#9ca3af' }}>{timeAgo(note.updated_at)}</div>
+                  </button>
                 ))
               )}
             </div>
           </div>
 
-          {/* ── Right panel: note detail / editor ── */}
-          <div style={{ flex: 1, display: 'flex', flexDirection: 'column', height: '100%', overflow: 'hidden', background: '#fff' }}>
+          {/* ── Right panel: note detail / edit ── */}
+          <div className={`ws-notes-detail-pane${mobileDetail ? ' mobile-open' : ''}`} style={{ flex: 1, display: 'flex', flexDirection: 'column', background: '#fff', height: '100%', overflow: 'hidden' }}>
             {selected ? (
               <>
                 {/* Detail header */}
-                <div style={{ padding: '18px 28px', borderBottom: '1px solid #f3f4f6', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexShrink: 0 }}>
+                <div style={{ padding: '18px 28px', borderBottom: '1px solid #f3f4f6', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexShrink: 0, gap: 8 }}>
+                  <button type="button" className="ws-split-back-btn" onClick={() => setMobileDetail(false)} aria-label="Back to notes list">
+                    <ChevronLeft size={16} /> Back
+                  </button>
                   {editing ? (
                     <input
                       value={editTitle}
@@ -305,7 +390,7 @@ export default function Notes() {
                       style={{ fontSize: '1.1rem', fontWeight: 700, color: '#111827', border: 'none', outline: 'none', flex: 1 }}
                     />
                   ) : (
-                    <h2 style={{ fontSize: '1.1rem', fontWeight: 700, color: '#111827', margin: 0 }}>{selected.title}</h2>
+                    <h2 style={{ fontSize: '1.1rem', fontWeight: 700, color: '#111827', margin: 0, flex: 1, minWidth: 0 }}>{selected.title}</h2>
                   )}
                   <div style={{ display: 'flex', gap: 8, flexShrink: 0, marginLeft: 16 }}>
                     {editing ? (
@@ -313,7 +398,8 @@ export default function Notes() {
                         <button
                           onClick={handleSaveEdit}
                           disabled={saving}
-                          style={{ display: 'flex', alignItems: 'center', gap: 4, padding: '6px 14px', background: '#111827', color: '#fff', border: 'none', borderRadius: 7, fontSize: '0.8rem', fontWeight: 600, cursor: saving ? 'not-allowed' : 'pointer', opacity: saving ? 0.7 : 1 }}
+                          className="btn-blue"
+                          style={{ opacity: saving ? 0.7 : 1, cursor: saving ? 'not-allowed' : 'pointer' }}
                         >
                           {saving ? <Loader2 size={12} className="ws-chat-loader-spin" /> : null}
                           Save
@@ -391,7 +477,6 @@ export default function Notes() {
               </>
             ) : !loading && (
               <div style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', color: '#9ca3af' }}>
-                <FileText size={40} style={{ marginBottom: 12, opacity: 0.35 }} />
                 <p style={{ fontSize: '0.875rem', fontWeight: 500 }}>Select a note or create a new one</p>
               </div>
             )}

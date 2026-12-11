@@ -2,3 +2,109 @@
 @import './styles/tokens.css';
 @import './styles/reset.css';
 @import './styles/typography.css';
+
+/* ── Global Draggable / Swappable Table Column Headers ── */
+
+  html body table thead:has(th.ws-th-draggable),
+  html body table thead:has(th.ws-th-draggable)>tr {
+    cursor: grab !important;
+  }
+
+  html body table thead:has(th.ws-th-draggable) th:not(.ws-th-draggable) {
+    cursor: default;
+  }
+
+  html body table thead:has(th.ws-th-draggable) th:not(.ws-th-draggable) input,
+  html body table thead:has(th.ws-th-draggable) th:not(.ws-th-draggable) button {
+    cursor: pointer;
+  }
+
+  html body table th.ws-th-draggable,
+  html body table th.ws-th-draggable * {
+    cursor: grab !important;
+    user-select: none !important;
+    -webkit-user-select: none !important;
+    -webkit-user-drag: none !important;
+  }
+
+    html body table th.ws-th-draggable {
+      position: relative;
+      padding-top: 10px !important;
+      padding-bottom: 10px !important;
+      touch-action: none;
+      transition: background-color 0.12s ease, color 0.12s ease;
+    }
+
+      html body table th.ws-th-draggable::before {
+        content: '';
+        position: absolute;
+        left: 0;
+        right: 0;
+        top: -6px;
+        bottom: -4px;
+        background: transparent;
+        cursor: grab !important;
+      }
+
+      html body table th.ws-th-draggable:hover {
+        background: #f8fafc !important;
+        color: #0f172a !important;
+        cursor: grab !important;
+      }
+
+        html body table th.ws-th-draggable:active {
+          cursor: grab !important;
+        }
+
+        body.ws-col-dragging-active,
+        body.ws-col-dragging-active * {
+          cursor: grab !important;
+          user-select: none !important;
+          -webkit-user-select: none !important;
+        }
+
+          html body table th.ws-th-draggable.ws-th-dragging {
+            background: #e2e8f0 !important;
+            color: #475569 !important;
+            opacity: 1 !important;
+          }
+
+            html body table th.ws-th-draggable.ws-th-drop-target {
+              background: #eff6ff !important;
+              color: #1d4ed8 !important;
+              box-shadow: inset 2px 0 0 #2563eb, inset -2px 0 0 #2563eb !important;
+            }
+
+            .ws-col-drag-ghost {
+              position: fixed;
+              top: 0;
+              left: 0;
+              display: inline-flex;
+              align-items: center;
+              gap: 8px;
+              padding: 8px 14px;
+              background: #ffffff;
+              color: #0f172a;
+              border: 1px solid #cbd5e1;
+              border-radius: 8px;
+              box-shadow: 0 10px 26px rgba(15, 23, 42, 0.16);
+              font-family: Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+              font-size: 0.84rem;
+              font-weight: 550;
+              white-space: nowrap;
+              pointer-events: none;
+              z-index: 99999;
+            }
+
+            .ws-col-drag-ghost svg {
+              width: 14px;
+              height: 14px;
+              flex-shrink: 0;
+              stroke: #334155 !important;
+              fill: none !important;
+              display: block !important;
+            }
+
+            .ws-col-drag-ghost span {
+              color: #0f172a !important;
+            }

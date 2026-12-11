@@ -3,24 +3,30 @@ import { query } from '../lib/db.js'
 import { requireAuth } from '../middleware/auth.js'
 import redis from '../lib/redis.js'
 import { apiLimiter } from '../middleware/rateLimit.js'
+import { getCached, setCached, deleteCachedPattern } from '../lib/fastCache.js'
 
 const router = Router()
 router.use(apiLimiter)
 router.use(requireAuth)
 
 const clearNotesCache = async (userId) => {
-  try {
-    const keys = await redis.keys(`notes:${userId}:*`).catch(() => [])
-    for (const key of keys) {
-      await redis.del(key).catch(() => {})
-    }
-  } catch (err) {
-    console.error('[Notes Cache Invalidation Error]', err.message)
-  }
+  await deleteCachedPattern(redis, `notes:${userId}:*`).catch(() => {})
 }
 
 /* Ensure table exists */
 const ensureTable = async () => {
+  const checkRes = await query(`
+    SELECT COUNT(*) AS cols
+    FROM information_schema.columns
+    WHERE table_schema = 'public'
+      AND table_name = 'notes'
+      AND column_name IN ('attachment_name', 'attachment_data')
+  `).catch(() => ({ rows: [] }))
+
+  if (Number(checkRes.rows[0]?.cols) === 2) {
+    return
+  }
+
   await query(`
     CREATE TABLE IF NOT EXISTS notes (
       id               SERIAL PRIMARY KEY,
@@ -31,48 +37,66 @@ const ensureTable = async () => {
       user_id          TEXT NOT NULL,
       created_at       TIMESTAMPTZ DEFAULT NOW(),
       updated_at       TIMESTAMPTZ DEFAULT NOW()
-    )
-  `)
-  await query(`CREATE INDEX IF NOT EXISTS notes_user_id_idx ON notes (user_id)`).catch(() => {})
-  // Alter to add attachment columns if they don't exist yet
-  await query(`ALTER TABLE notes ADD COLUMN IF NOT EXISTS attachment_name TEXT`).catch(() => {})
-  await query(`ALTER TABLE notes ADD COLUMN IF NOT EXISTS attachment_data TEXT`).catch(() => {})
+    );
+    CREATE INDEX IF NOT EXISTS notes_user_id_idx ON notes (user_id);
+    ALTER TABLE notes ADD COLUMN IF NOT EXISTS attachment_name TEXT;
+    ALTER TABLE notes ADD COLUMN IF NOT EXISTS attachment_data TEXT;
+  `).catch(err => console.warn('[Notes Table Init Warning]', err.message))
 }
-ensureTable().catch(console.error)
+
+let ensureTablePromise
+router.use((_req, _res, next) => {
+  if (!ensureTablePromise) {
+    ensureTablePromise = ensureTable().catch((err) => {
+      ensureTablePromise = null
+      console.warn('[Notes Table Init Warning]', err.message)
+    })
+  }
+  next()
+})
 
 /* GET /api/notes */
 router.get('/', async (req, res) => {
+  res.set('Cache-Control', 'no-store')
   const userId = req.workspaceId
-  const { search } = req.query
-  const params = [userId]
-  let where = 'WHERE user_id = $1'
+  const { search, summary, _t } = req.query
+  const isSummary = summary === '1' || summary === 'true'
+  const cacheVariant = isSummary ? 'summary' : 'list'
+  const cacheKey = (!search && !_t) ? `notes:${userId}:${cacheVariant}` : null
+  const searchPattern = search ? `%${search}%` : null
 
-  if (search) {
-    params.push(`%${search}%`)
-    where += ` AND (title ILIKE $${params.length} OR body ILIKE $${params.length})`
-  }
-
-  const cacheKey = `notes:${userId}:${search || ''}`
   try {
-    const cached = await redis.get(cacheKey).catch(() => null)
-    if (cached) {
-      return res.json(typeof cached === 'string' ? JSON.parse(cached) : cached)
+    if (cacheKey) {
+      const cached = await getCached(redis, cacheKey, 350)
+      if (cached) return res.json(cached)
     }
-  } catch (cErr) {
-    console.error('[Notes Cache Read Error]', cErr.message)
-  }
 
-  try {
+    if (isSummary) {
+      const { rows } = await query(
+        `SELECT id, title, LEFT(COALESCE(body, ''), 180) AS body, attachment_name, created_at, updated_at,
+                COUNT(*) OVER()::int AS _total
+         FROM notes
+         WHERE user_id = $1
+         ORDER BY updated_at DESC
+         LIMIT 3`,
+        [userId]
+      )
+      const total = rows[0]?._total ?? 0
+      const cleanRows = rows.map(({ _total, ...rest }) => rest)
+      const summaryPayload = { data: cleanRows, total }
+      if (cacheKey) void setCached(redis, cacheKey, summaryPayload, 60)
+      return res.json(summaryPayload)
+    }
+
     const { rows } = await query(
-      `SELECT * FROM notes ${where} ORDER BY updated_at DESC`,
-      params
+      `SELECT * FROM notes
+       WHERE user_id = $1
+         AND ($2::text IS NULL OR title ILIKE $2 OR body ILIKE $2)
+       ORDER BY updated_at DESC`,
+      [userId, searchPattern]
     )
     const resultPayload = { data: rows, total: rows.length }
-    try {
-      await redis.set(cacheKey, JSON.stringify(resultPayload), { ex: 300 }).catch(() => {})
-    } catch (cErr) {
-      console.error('[Notes Cache Write Error]', cErr.message)
-    }
+    if (cacheKey) void setCached(redis, cacheKey, resultPayload, 60)
     res.json(resultPayload)
   } catch (err) {
     res.status(500).json({ error: err.message })
@@ -81,13 +105,19 @@ router.get('/', async (req, res) => {
 
 /* GET /api/notes/:id */
 router.get('/:id', async (req, res) => {
+  res.set('Cache-Control', 'no-store')
   const userId = req.workspaceId
+  const cacheKey = `notes:${userId}:item:${req.params.id}`
   try {
+    const cached = await getCached(redis, cacheKey, 200)
+    if (cached) return res.json(cached)
+
     const { rows } = await query(
       'SELECT * FROM notes WHERE id = $1 AND user_id = $2',
       [req.params.id, userId]
     )
     if (!rows.length) return res.status(404).json({ error: 'Note not found' })
+    void setCached(redis, cacheKey, rows[0], 60)
     res.json(rows[0])
   } catch (err) {
     res.status(500).json({ error: err.message })

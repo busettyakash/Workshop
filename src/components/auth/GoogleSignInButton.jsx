@@ -15,25 +15,73 @@ function loadGoogleIdentityScript() {
   if (!gsiLoadPromise) {
     gsiLoadPromise = new Promise((resolve, reject) => {
       const existing = document.querySelector(`script[src="${GSI_SCRIPT_SRC}"]`)
-      if (existing) {
-        existing.addEventListener('load', () => resolve(window.google), { once: true })
-        existing.addEventListener('error', () => reject(new Error('Failed to load Google Sign-In script')), { once: true })
+      if (existing && existing.dataset.gsiStatus !== 'loading') {
+        existing.remove()
+      }
+
+      let timeoutId = null
+      const cleanup = (scriptEl) => {
+        if (timeoutId) {
+          clearTimeout(timeoutId)
+          timeoutId = null
+        }
+        if (scriptEl && !window.google?.accounts?.oauth2) {
+          scriptEl.dataset.gsiStatus = 'error'
+          scriptEl.remove()
+        }
+      }
+
+      const targetScript = document.querySelector(`script[src="${GSI_SCRIPT_SRC}"]`)
+      if (targetScript) {
+        timeoutId = setTimeout(() => {
+          gsiLoadPromise = null
+          cleanup(targetScript)
+          reject(new Error('Google Sign-In timed out. Please try again.'))
+        }, 10000)
+        targetScript.addEventListener('load', () => {
+          clearTimeout(timeoutId)
+          if (window.google?.accounts?.oauth2) {
+            resolve(window.google)
+          } else {
+            gsiLoadPromise = null
+            cleanup(targetScript)
+            reject(new Error('Google Sign-In failed to initialize'))
+          }
+        }, { once: true })
+        targetScript.addEventListener('error', () => {
+          gsiLoadPromise = null
+          cleanup(targetScript)
+          reject(new Error('Unable to load Google Sign-In script'))
+        }, { once: true })
         return
       }
+
       const script = document.createElement('script')
       script.src = GSI_SCRIPT_SRC
       script.async = true
       script.defer = true
+      script.dataset.gsiStatus = 'loading'
+
+      timeoutId = setTimeout(() => {
+        gsiLoadPromise = null
+        cleanup(script)
+        reject(new Error('Google Sign-In timed out. Please try again.'))
+      }, 10000)
+
       script.onload = () => {
+        clearTimeout(timeoutId)
         if (window.google?.accounts?.oauth2) {
+          script.dataset.gsiStatus = 'loaded'
           resolve(window.google)
         } else {
           gsiLoadPromise = null
+          cleanup(script)
           reject(new Error('Google Sign-In failed to initialize'))
         }
       }
       script.onerror = () => {
         gsiLoadPromise = null
+        cleanup(script)
         reject(new Error('Unable to reach Google Sign-In service'))
       }
       document.head.appendChild(script)

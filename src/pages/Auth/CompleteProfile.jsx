@@ -100,7 +100,7 @@ export default function CompleteProfile() {
     }
     const reader = new FileReader()
     reader.onloadend = () => {
-      setLogoUrl(String(reader.result || ''))
+      setLogoUrl(typeof reader.result === 'string' ? reader.result : '')
     }
     reader.readAsDataURL(file)
   }

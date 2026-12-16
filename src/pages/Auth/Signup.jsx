@@ -56,7 +56,7 @@ export default function Signup() {
     clearNotif()
     try {
       const resultAction = await dispatch(
-        googleLoginThunk({ ...(googlePayload || {}), inviteToken: inviteToken || undefined })
+        googleLoginThunk({ ...googlePayload, inviteToken: inviteToken || undefined })
       )
       if (googleLoginThunk.fulfilled.match(resultAction)) {
         dispatch(

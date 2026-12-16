@@ -88,7 +88,7 @@ export default function WelcomeModal() {
 
   useEffect(() => {
     const onWorkspaceUpdated = (e) => {
-      if (e?.detail && Object.prototype.hasOwnProperty.call(e.detail, 'logoUrl')) {
+      if (e?.detail && Object.hasOwn(e.detail, 'logoUrl')) {
         setLogoUrl(e.detail.logoUrl || '')
       } else {
         setLogoUrl(readStoredWorkspaceLogo(user?.logoUrl))
@@ -122,14 +122,18 @@ export default function WelcomeModal() {
   const safeLogoUrl = getSanitizedLogoUrl(logoUrl)
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
+    <dialog
+      open
       aria-labelledby="ws-welcome-modal-title"
-      onClick={handleClose}
       style={{
         position: 'fixed',
         inset: 0,
+        margin: 0,
+        width: '100%',
+        height: '100%',
+        maxWidth: '100%',
+        maxHeight: '100%',
+        border: 'none',
         zIndex: 1200,
         background: 'rgba(15, 23, 42, 0.16)',
         backdropFilter: 'blur(2px)',
@@ -137,11 +141,29 @@ export default function WelcomeModal() {
         alignItems: 'center',
         justifyContent: 'center',
         padding: '20px',
+        boxSizing: 'border-box',
       }}
     >
-      <div
-        onClick={(e) => e.stopPropagation()}
+      <button
+        type="button"
+        aria-label="Close welcome dialog"
+        onClick={handleClose}
         style={{
+          position: 'absolute',
+          inset: 0,
+          width: '100%',
+          height: '100%',
+          background: 'transparent',
+          border: 'none',
+          padding: 0,
+          margin: 0,
+          cursor: 'default',
+        }}
+      />
+      <div
+        style={{
+          position: 'relative',
+          zIndex: 1,
           width: '100%',
           maxWidth: '560px',
           background: '#ffffff',
@@ -242,6 +264,6 @@ export default function WelcomeModal() {
           Explore
         </button>
       </div>
-    </div>
+    </dialog>
   )
 }

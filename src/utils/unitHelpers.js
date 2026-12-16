@@ -378,6 +378,11 @@ export const isContainerUomName = (unitName) => {
   return !DIRECT_MEASURE_UNIT_NAMES.has(clean);
 };
 
+function resolveScalarUnitDisplay(customForms, qty, unitCode) {
+  if (!customForms) return unitCode || 'pcs';
+  return qty === 1 ? customForms.singular : customForms.plural;
+}
+
 export const formatStockDisplay = (stock, bagWeight = 1, unit = '', looseKg = 0, unitName = '') => {
   if (stock === undefined || stock === null) return '0';
   const numStock = Number.parseFloat(stock);
@@ -417,9 +422,7 @@ export const formatStockDisplay = (stock, bagWeight = 1, unit = '', looseKg = 0,
 
   // Standard non-bulk item (or bagWeight <= 1): Display exact stock amount + unitName (or UOM code)
   const totalStock = validStock + Math.max(passedLoose, 0);
-  const displayUnit = customForms
-    ? (totalStock === 1 ? customForms.singular : customForms.plural)
-    : (unitCode || 'pcs');
+  const displayUnit = resolveScalarUnitDisplay(customForms, totalStock, unitCode);
   return `${totalStock} ${displayUnit}`;
 };
 
@@ -453,9 +456,7 @@ export const formatStockDisplayFromBase = (totalBaseQty, bagWeight = 1, unit = '
     }
   }
 
-  const displayUnit = customForms
-    ? (total === 1 ? customForms.singular : customForms.plural)
-    : (unitCode || 'pcs');
+  const displayUnit = resolveScalarUnitDisplay(customForms, total, unitCode);
   return `${total} ${displayUnit}`;
 };
 

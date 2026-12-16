@@ -25,7 +25,7 @@ function parsePackageNumeric(raw) {
     return Number.parseFloat(compact.replaceAll(',', ''))
   }
   const parts = str.split(',').map(s => Number.parseFloat(s.trim())).filter(n => Number.isFinite(n) && n > 0)
-  if (parts.length > 0) return parts[parts.length - 1]
+  if (parts.length > 0) return parts.at(-1)
   return Number.parseFloat(compact)
 }
 
@@ -486,6 +486,13 @@ Total Quantity (Base Units): ${(Number.parseFloat(form.stock || 0) * (isContaine
     secondaryAction = { label: '← Back to Pricing', onClick: () => setStep(2) }
   }
 
+  let priceChipLabel = 'Pricing pending'
+  if (sellPriceDisplay) {
+    priceChipLabel = form.unit
+      ? `₹${sellPriceDisplay} / ${form.price_covers || form.package_quantity || form.bag_weight || 1} ${uomShort}`
+      : `₹${sellPriceDisplay}`
+  }
+
   return (
     <div className="ws-dash-layout">
       <Sidebar />
@@ -504,11 +511,7 @@ Total Quantity (Base Units): ${(Number.parseFloat(form.stock || 0) * (isContaine
               },
               { label: form.sku?.trim() || 'SKU Pending' },
               { label: form.unit ? `${form.stock || 0} ${uomDisplayLabel}` : 'Unit pending' },
-              {
-                label: sellPriceDisplay
-                  ? (form.unit ? `₹${sellPriceDisplay} / ${form.price_covers || form.package_quantity || form.bag_weight || 1} ${uomShort}` : `₹${sellPriceDisplay}`)
-                  : 'Pricing pending'
-              }
+              { label: priceChipLabel }
             ]}
             journeyLabel={`Stock import journey · Price date ${form.updated_price_date || todayStr}`}
             rightDateLabel={`Today · ${todayFormatted}`}

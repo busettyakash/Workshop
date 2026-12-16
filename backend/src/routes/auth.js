@@ -164,7 +164,7 @@ function generateOtp() {
 
 /** Derive a deterministic UUID-like local user ID from an email address */
 function getLocalUserId(email = '') {
-  const hash = createHash('sha256').update(normalizeEmail(email)).digest('hex')
+  const hash = scryptSync(normalizeEmail(email), 'workshop-local-uid-salt', 16).toString('hex')
   return [
     hash.slice(0, 8),
     hash.slice(8, 12),
@@ -1564,7 +1564,7 @@ router.post('/google', authLimiter, async (req, res) => {
     if (inviteToken) {
       try {
         decodedInvite = jwt.verify(inviteToken, JWT_SECRET)
-        if (!decodedInvite || decodedInvite.type !== 'workspace_invite' || !decodedInvite.workspaceOwnerId) {
+        if (decodedInvite?.type !== 'workspace_invite' || !decodedInvite.workspaceOwnerId) {
           return res.status(400).json({ message: 'Invalid workspace invitation token' })
         }
         if (decodedInvite.email && normalizeEmail(decodedInvite.email) !== email) {

@@ -137,6 +137,137 @@ export default function Login() {
     }
   }
 
+  let subtitleText = 'Enter your email and password to sign in.'
+  if (authMethod === 'otp') {
+    subtitleText = otpSent
+      ? `Enter the 6-digit code sent to ${email}.`
+      : 'Enter your registered email to receive a one-time code.'
+  }
+
+  const renderAuthForm = () => {
+    if (authMethod === 'password') {
+      return (
+        <form className="ws-auth-form" onSubmit={handleLogin}>
+          <div className="ws-auth-input-group">
+            <div className="ws-auth-input-wrap">
+              <Mail size={14} className="ws-auth-icon" />
+              <input
+                type="email"
+                className="ws-auth-input"
+                placeholder="Enter your email address"
+                value={email}
+                onChange={(e) => setEmail(e.target.value.trim().toLowerCase())}
+                required
+              />
+            </div>
+          </div>
+
+          <div className="ws-auth-input-group">
+            <div className="ws-auth-input-wrap" style={{ position: 'relative' }}>
+              <Lock size={14} className="ws-auth-icon" />
+              <input
+                type={showPassword ? 'text' : 'password'}
+                className="ws-auth-input"
+                placeholder="Enter your password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                required
+                style={{ paddingRight: 36 }}
+              />
+              <button
+                type="button"
+                onClick={() => setShowPassword(!showPassword)}
+                style={{
+                  position: 'absolute', right: 10, top: '50%', transform: 'translateY(-50%)',
+                  background: 'none', border: 'none', color: '#9ca3af', cursor: 'pointer',
+                  display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 2
+                }}
+                title={showPassword ? 'Hide password' : 'Show password'}
+              >
+                {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+              </button>
+            </div>
+          </div>
+
+          <button
+            type="submit"
+            className={`ws-auth-btn-submit${loading ? ' loading' : ''}`}
+            disabled={loading}
+          >
+            {loading ? 'Signing in…' : 'Sign in'}
+          </button>
+        </form>
+      )
+    }
+
+    if (!otpSent) {
+      return (
+        <form className="ws-auth-form" onSubmit={handleSendLoginOtp}>
+          <div className="ws-auth-input-group">
+            <div className="ws-auth-input-wrap">
+              <Mail size={14} className="ws-auth-icon" />
+              <input
+                type="email"
+                className="ws-auth-input"
+                placeholder="Enter your registered email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value.trim().toLowerCase())}
+                required
+              />
+            </div>
+          </div>
+
+          <button
+            type="submit"
+            className={`ws-auth-btn-submit${loading ? ' loading' : ''}`}
+            disabled={loading}
+          >
+            {loading ? 'Sending code…' : 'Send login OTP'}
+          </button>
+        </form>
+      )
+    }
+
+    return (
+      <form className="ws-auth-form" onSubmit={handleOtpLogin}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '0.8125rem', color: '#475569' }}>
+          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{email}</span>
+          <button
+            type="button"
+            className="ws-text-btn"
+            onClick={() => { setOtpSent(false); setOtp(''); clearNotification() }}
+            style={{ fontSize: '0.78rem', flexShrink: 0, marginLeft: 8 }}
+          >
+            Change
+          </button>
+        </div>
+
+        <OtpInput value={otp} onChange={setOtp} length={6} disabled={loading} autoFocus />
+
+        <button
+          type="submit"
+          className={`ws-auth-btn-submit${loading ? ' loading' : ''}`}
+          disabled={loading || otp.length !== 6}
+        >
+          {loading ? 'Verifying…' : 'Verify & Sign in'}
+        </button>
+
+        <div style={{ textAlign: 'center', fontSize: '0.8125rem', color: '#64748b' }}>
+          Didn&apos;t receive the code?{' '}
+          <button
+            type="button"
+            className="ws-text-btn"
+            disabled={resendCooldown > 0 || loading}
+            onClick={handleSendLoginOtp}
+            style={{ opacity: resendCooldown > 0 ? 0.55 : 1 }}
+          >
+            {resendCooldown > 0 ? `Resend in ${resendCooldown}s` : 'Resend OTP'}
+          </button>
+        </div>
+      </form>
+    )
+  }
+
   return (
     <AuthLayout>
       {notification && (
@@ -150,9 +281,7 @@ export default function Login() {
       <div className="ws-auth-form-wrap">
         <h1 className="ws-auth-step-title">Log in to Workshop</h1>
         <p className="ws-auth-step-subtitle">
-          {authMethod === 'otp'
-            ? (otpSent ? `Enter the 6-digit code sent to ${email}.` : 'Enter your registered email to receive a one-time code.')
-            : 'Enter your email and password to sign in.'}
+          {subtitleText}
         </p>
 
         {/* Sign-in Method Toggle: Password | Email OTP */}
@@ -205,121 +334,7 @@ export default function Login() {
           </button>
         </div>
 
-        {authMethod === 'password' ? (
-          <form className="ws-auth-form" onSubmit={handleLogin}>
-            <div className="ws-auth-input-group">
-              <div className="ws-auth-input-wrap">
-                <Mail size={14} className="ws-auth-icon" />
-                <input
-                  type="email"
-                  className="ws-auth-input"
-                  placeholder="Enter your email address"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value.trim().toLowerCase())}
-                  required
-                  autoFocus
-                />
-              </div>
-            </div>
-
-            <div className="ws-auth-input-group">
-              <div className="ws-auth-input-wrap" style={{ position: 'relative' }}>
-                <Lock size={14} className="ws-auth-icon" />
-                <input
-                  type={showPassword ? 'text' : 'password'}
-                  className="ws-auth-input"
-                  placeholder="Enter your password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  required
-                  style={{ paddingRight: 36 }}
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowPassword(!showPassword)}
-                  style={{
-                    position: 'absolute', right: 10, top: '50%', transform: 'translateY(-50%)',
-                    background: 'none', border: 'none', color: '#9ca3af', cursor: 'pointer',
-                    display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 2
-                  }}
-                  title={showPassword ? 'Hide password' : 'Show password'}
-                >
-                  {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
-                </button>
-              </div>
-            </div>
-
-            <button
-              type="submit"
-              className={`ws-auth-btn-submit${loading ? ' loading' : ''}`}
-              disabled={loading}
-            >
-              {loading ? 'Signing in…' : 'Sign in'}
-            </button>
-          </form>
-        ) : !otpSent ? (
-          <form className="ws-auth-form" onSubmit={handleSendLoginOtp}>
-            <div className="ws-auth-input-group">
-              <div className="ws-auth-input-wrap">
-                <Mail size={14} className="ws-auth-icon" />
-                <input
-                  type="email"
-                  className="ws-auth-input"
-                  placeholder="Enter your registered email"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value.trim().toLowerCase())}
-                  required
-                  autoFocus
-                />
-              </div>
-            </div>
-
-            <button
-              type="submit"
-              className={`ws-auth-btn-submit${loading ? ' loading' : ''}`}
-              disabled={loading}
-            >
-              {loading ? 'Sending code…' : 'Send login OTP'}
-            </button>
-          </form>
-        ) : (
-          <form className="ws-auth-form" onSubmit={handleOtpLogin}>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '0.8125rem', color: '#475569' }}>
-              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{email}</span>
-              <button
-                type="button"
-                className="ws-text-btn"
-                onClick={() => { setOtpSent(false); setOtp(''); clearNotification() }}
-                style={{ fontSize: '0.78rem', flexShrink: 0, marginLeft: 8 }}
-              >
-                Change
-              </button>
-            </div>
-
-            <OtpInput value={otp} onChange={setOtp} length={6} disabled={loading} autoFocus />
-
-            <button
-              type="submit"
-              className={`ws-auth-btn-submit${loading ? ' loading' : ''}`}
-              disabled={loading || otp.length !== 6}
-            >
-              {loading ? 'Verifying…' : 'Verify & Sign in'}
-            </button>
-
-            <div style={{ textAlign: 'center', fontSize: '0.8125rem', color: '#64748b' }}>
-              Didn&apos;t receive the code?{' '}
-              <button
-                type="button"
-                className="ws-text-btn"
-                disabled={resendCooldown > 0 || loading}
-                onClick={handleSendLoginOtp}
-                style={{ opacity: resendCooldown > 0 ? 0.55 : 1 }}
-              >
-                {resendCooldown > 0 ? `Resend in ${resendCooldown}s` : 'Resend OTP'}
-              </button>
-            </div>
-          </form>
-        )}
+        {renderAuthForm()}
 
         <div className="ws-auth-divider" style={{ margin: '18px 0 14px' }}>
           <div className="ws-auth-divider-line" />

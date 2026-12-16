@@ -130,7 +130,7 @@ function cascadeDocumentLineItems(rawItems, { updatedProductIds, oldCode, oldNam
     changed = true
     const bw = Number.parseFloat(it.package_quantity ?? it.bag_weight ?? 1)
     let nextUnit = newCode
-    if (oldName && uLow === oldName.toLowerCase() && uLow !== oldCode) {
+    if (uLow && uLow === oldName?.toLowerCase() && uLow !== oldCode) {
       nextUnit = newName
     }
     const nextSub = bw > 1 ? `${newName} (${bw} ${newCode})` : newCode
@@ -231,12 +231,12 @@ router.put('/:id', requireOwnerOrAdmin, async (req, res) => {
       if (docUpdates.length > 0) await Promise.all(docUpdates)
     }
 
+    clearProductHsnCache(workspaceId)
     clearMemoryCachePrefix(`quotes:${workspaceId}:`)
     clearMemoryCachePrefix(`orders:${workspaceId}:`)
     await Promise.all([
       deleteCached(redis, `uoms:list:${workspaceId}`),
       clearProductsCache(workspaceId),
-      clearProductHsnCache(workspaceId),
       clearBillingCache(workspaceId),
       deleteCachedPattern(redis, `quotes:${workspaceId}:*`),
       deleteCachedPattern(redis, `orders:${workspaceId}:*`),

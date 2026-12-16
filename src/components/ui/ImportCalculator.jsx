@@ -14,7 +14,7 @@ function evaluateArithmetic(rawExpr) {
   let i = 0
   while (i < cleaned.length) {
     const ch = cleaned[i]
-    const prev = tokens[tokens.length - 1]
+    const prev = tokens.at(-1)
     const isUnaryMinus = ch === '-' && (tokens.length === 0 || ['+', '-', '*', '/', '('].includes(prev))
     if (isUnaryMinus || (ch >= '0' && ch <= '9') || ch === '.') {
       let numStr = ch
@@ -273,6 +273,12 @@ export default function ImportCalculatorButton({ variant = 'toolbar' }) {
   const marginDiff = (!Number.isNaN(parsedBuy) && !Number.isNaN(parsedSell)) ? (parsedSell - parsedBuy) : null
   const marginPct = marginDiff !== null && parsedBuy > 0 ? ((marginDiff / parsedBuy) * 100) : null
 
+  let marginDisplay = '—'
+  if (marginDiff !== null) {
+    const pctSuffix = marginPct !== null ? ` (${marginPct.toFixed(1)}%)` : ''
+    marginDisplay = `₹${marginDiff.toFixed(2)}${pctSuffix}`
+  }
+
   const triggerClassName = variant === 'journey' ? 'ws-wjh-secondary-btn' : 'attio-btn'
 
   return (
@@ -294,14 +300,17 @@ export default function ImportCalculatorButton({ variant = 'toolbar' }) {
       </button>
 
       {open && (
-        <div
+        <dialog
           ref={panelRef}
-          role="dialog"
+          open
           aria-label="Import Calculator"
           style={{
             position: 'fixed',
             ...(position ? { left: position.left, top: position.top } : { bottom: 20, right: 20 }),
+            margin: 0,
+            padding: 0,
             width: 310,
+            maxWidth: 'calc(100vw - 16px)',
             background: '#ffffff',
             border: '1px solid #cbd5e1',
             borderRadius: 12,
@@ -623,15 +632,13 @@ export default function ImportCalculatorButton({ variant = 'toolbar' }) {
                 <div style={{ marginTop: 7, display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.74rem' }}>
                   <span style={{ color: '#166534' }}>Profit / Margin:</span>
                   <strong style={{ color: marginDiff !== null && marginDiff < 0 ? '#dc2626' : '#15803d' }}>
-                    {marginDiff !== null
-                      ? `₹${marginDiff.toFixed(2)}${marginPct !== null ? ` (${marginPct.toFixed(1)}%)` : ''}`
-                      : '—'}
+                    {marginDisplay}
                   </strong>
                 </div>
               </div>
             </div>
           )}
-        </div>
+        </dialog>
       )}
     </>
   )

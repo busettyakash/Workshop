@@ -9,7 +9,7 @@ import {
   Search, TrendingUp, TrendingDown 
 } from 'lucide-react'
 import { getAvatarColor, getSingleLetter, getCategoryTagStyle } from '../../utils/tableHelpers'
-import { formatStockDisplay } from '../../utils/unitHelpers'
+import { formatStockDisplay, getBulkUnitDetails, getPackageQuantity, isContainerUomName } from '../../utils/unitHelpers'
 import { usePermissions, getFirstAccessibleRoute } from '../../utils/permissionUtils'
 import api from '../../api/client'
 import '../Dashboard/Dashboard.css'
@@ -430,18 +430,27 @@ export default function ProfitMargin() {
                                   </span>
                                 </td>
                               )
-                            case 'stock_bag':
+                            case 'stock_bag': {
+                              const pkgQty = getPackageQuantity(p, 1)
+                              const bulkUnit = getBulkUnitDetails(p.unit, p.unit_name)
+                              const isContainer = isContainerUomName(p.unit_name)
+                              const packWord = (p.unit_name || bulkUnit?.name || 'pack').toLowerCase()
                               return (
                                 <td key={colKey}>
-                                  <span className={`attio-stock-badge ${getStockBadgeClass(p.stock, p.loose_kg, p.bag_weight)}`}>
-                                    {formatStockDisplay(p.stock, p.bag_weight, p.unit, p.loose_kg)}
+                                  <span className={`attio-stock-badge ${getStockBadgeClass(p.stock, p.loose_kg, pkgQty)}`}>
+                                    {formatStockDisplay(p.stock, pkgQty, p.unit, p.loose_kg, p.unit_name)}
                                   </span>
                                   <span style={{ display: 'block', fontSize: '0.70rem', color: '#64748b', marginTop: 3 }}>
-                                    {p.bag_weight > 1 ? `${p.bag_weight} ${p.unit}/bag` : `Per ${p.unit || 'unit'}`}
+                                    {isContainer && pkgQty > 1 ? `${pkgQty} ${p.unit}/${packWord}` : `Per ${p.unit || 'unit'}`}
                                   </span>
                                 </td>
                               )
-                            case 'buyer_price':
+                            }
+                            case 'buyer_price': {
+                              const pkgQty = getPackageQuantity(p, 1)
+                              const bulkUnit = getBulkUnitDetails(p.unit, p.unit_name)
+                              const isContainer = isContainerUomName(p.unit_name)
+                              const packWord = (p.unit_name || bulkUnit?.name || 'pack').toLowerCase()
                               return (
                                 <td key={colKey} style={{ textAlign: 'right' }}>
                                   <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end' }}>
@@ -450,12 +459,17 @@ export default function ProfitMargin() {
                                     </span>
                                     <span style={{ fontSize: '0.72rem', color: '#64748b', fontWeight: 500 }}>
                                       {p.buy_rate_per_unit > 0 ? `₹${p.buy_rate_per_unit.toFixed(2)} / ${p.unit} cost` : '—'}
-                                      {p.bag_weight > 1 && p.buyer_pack_price > 0 ? ` · ₹${formatINR(p.buyer_pack_price)}/bag` : ''}
+                                      {isContainer && pkgQty > 1 && p.buyer_pack_price > 0 ? ` · ₹${formatINR(p.buyer_pack_price)}/${packWord}` : ''}
                                     </span>
                                   </div>
                                 </td>
                               )
-                            case 'seller_price':
+                            }
+                            case 'seller_price': {
+                              const pkgQty = getPackageQuantity(p, 1)
+                              const bulkUnit = getBulkUnitDetails(p.unit, p.unit_name)
+                              const isContainer = isContainerUomName(p.unit_name)
+                              const packWord = (p.unit_name || bulkUnit?.name || 'pack').toLowerCase()
                               return (
                                 <td key={colKey} style={{ textAlign: 'right' }}>
                                   <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end' }}>
@@ -464,12 +478,17 @@ export default function ProfitMargin() {
                                     </span>
                                     <span style={{ fontSize: '0.72rem', color: '#64748b', fontWeight: 500 }}>
                                       {p.sell_rate_per_unit > 0 ? `₹${p.sell_rate_per_unit.toFixed(2)} / ${p.unit} retail` : '—'}
-                                      {p.bag_weight > 1 && p.seller_pack_price > 0 ? ` · ₹${formatINR(p.seller_pack_price)}/bag` : ''}
+                                      {isContainer && pkgQty > 1 && p.seller_pack_price > 0 ? ` · ₹${formatINR(p.seller_pack_price)}/${packWord}` : ''}
                                     </span>
                                   </div>
                                 </td>
                               )
-                            case 'profit_unit':
+                            }
+                            case 'profit_unit': {
+                              const pkgQty = getPackageQuantity(p, 1)
+                              const bulkUnit = getBulkUnitDetails(p.unit, p.unit_name)
+                              const isContainer = isContainerUomName(p.unit_name)
+                              const packWord = (p.unit_name || bulkUnit?.name || 'pack').toLowerCase()
                               return (
                                 <td key={colKey} style={{ textAlign: 'right' }}>
                                   <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end' }}>
@@ -486,9 +505,9 @@ export default function ProfitMargin() {
                                     <span style={{ fontSize: '0.70rem', color: '#94a3b8' }}>
                                       per {p.unit}
                                       {(() => {
-                                        if (p.bag_weight > 1 && p.profit_per_pack !== undefined) {
+                                        if (isContainer && pkgQty > 1 && p.profit_per_pack !== undefined) {
                                           const sign = p.profit_per_pack >= 0 ? '+' : ''
-                                          return ` · ${sign}₹${p.profit_per_pack.toFixed(0)}/bag`
+                                          return ` · ${sign}₹${p.profit_per_pack.toFixed(0)}/${packWord}`
                                         }
                                         return ''
                                       })()}
@@ -496,6 +515,7 @@ export default function ProfitMargin() {
                                   </div>
                                 </td>
                               )
+                            }
                             case 'margin_pct': {
                               let bg = '#eff6ff'
                               let text = '#1d4ed8'
@@ -535,7 +555,11 @@ export default function ProfitMargin() {
                                 </td>
                               )
                             }
-                            case 'present_profit':
+                            case 'present_profit': {
+                              const pkgQty = getPackageQuantity(p, 1)
+                              const bulkUnit = getBulkUnitDetails(p.unit, p.unit_name)
+                              const isContainer = isContainerUomName(p.unit_name)
+                              const packPlural = (p.unit_name || bulkUnit?.pluralName || 'packs').toLowerCase()
                               return (
                                 <td key={colKey} style={{ textAlign: 'right' }}>
                                   <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end' }}>
@@ -552,10 +576,10 @@ export default function ProfitMargin() {
                                     </span>
                                     <span style={{ fontSize: '0.70rem', color: '#64748b', marginTop: 1 }}>
                                       {(() => {
-                                        if (p.bag_weight > 1 && p.profit_per_pack !== undefined) {
-                                          const looseStr = p.loose_kg > 0 ? ` +${p.loose_kg}kg` : ''
+                                        if (isContainer && pkgQty > 1 && p.profit_per_pack !== undefined) {
+                                          const looseStr = p.loose_kg > 0 ? ` +${p.loose_kg}${p.unit || bulkUnit?.short || ''}` : ''
                                           const unitsFormatted = (p.present_units || 0).toLocaleString('en-IN')
-                                          return `${p.stock || 0} bags${looseStr} (${unitsFormatted} ${p.unit})`
+                                          return `${p.stock || 0} ${packPlural}${looseStr} (${unitsFormatted} ${p.unit})`
                                         }
                                         const finalUnits = p.present_units !== undefined ? p.present_units : (p.total_units_in_stock || 0)
                                         return `${finalUnits.toLocaleString('en-IN')} ${p.unit} in hand`
@@ -564,7 +588,13 @@ export default function ProfitMargin() {
                                   </div>
                                 </td>
                               )
-                            case 'full_profit':
+                            }
+                            case 'full_profit': {
+                              const pkgQty = getPackageQuantity(p, 1)
+                              const bulkUnit = getBulkUnitDetails(p.unit, p.unit_name)
+                              const isContainer = isContainerUomName(p.unit_name)
+                              const packWord = (p.unit_name || bulkUnit?.name || 'pack').toLowerCase()
+                              const packPlural = (p.unit_name || bulkUnit?.pluralName || 'packs').toLowerCase()
                               return (
                                 <td key={colKey} style={{ textAlign: 'right' }}>
                                   <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end' }}>
@@ -576,13 +606,14 @@ export default function ProfitMargin() {
                                       {formatINR(p.full_stock_profit)}
                                     </span>
                                     <span style={{ fontSize: '0.70rem', color: '#64748b', marginTop: 1 }}>
-                                      {p.bag_weight > 1 && p.profit_per_pack !== undefined
-                                        ? `${p.full_lot_stock} bags × ₹${p.profit_per_pack}/bag`
+                                      {isContainer && pkgQty > 1 && p.profit_per_pack !== undefined
+                                        ? `${p.full_lot_stock} ${packPlural} × ₹${p.profit_per_pack}/${packWord}`
                                         : `Lot: ${(p.full_units || 0).toLocaleString('en-IN')} ${p.unit}`}
                                     </span>
                                   </div>
                                 </td>
                               )
+                            }
                             case 'supplier':
                               return (
                                 <td key={colKey}>

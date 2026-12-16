@@ -6,7 +6,7 @@ import { useAppDispatch, useAppSelector } from '../../redux/hooks'
 import { setActiveNav, selectSidebarOpen, addToast } from '../../redux/slices/uiSlice'
 import { Filter, ArrowUpDown, X, Search, ArrowLeft } from 'lucide-react'
 import { getAvatarColor, getSingleLetter, getCategoryTagStyle } from '../../utils/tableHelpers'
-import { getBulkUnitDetails, formatStockDisplay } from '../../utils/unitHelpers'
+import { getBulkUnitDetails, formatStockDisplay, getPackageQuantity } from '../../utils/unitHelpers'
 import api from '../../api/client'
 import '../Dashboard/Dashboard.css'
 import '../Products/Products.css'
@@ -209,8 +209,8 @@ function ProductPriceHistoryDetail({ product, onBack }) {
   const [loadingHistory, setLoadingHistory] = useState(true)
   const [loadingStock, setLoadingStock] = useState(true)
 
-  const bulkUnit = getBulkUnitDetails(product.unit)
-  const bagWeight = Number.parseFloat(product.bag_weight || 1)
+  const bulkUnit = getBulkUnitDetails(product.unit, product.unit_name)
+  const bagWeight = getPackageQuantity(product, 1)
   const pc = Number.parseFloat(product.price_covers || 0)
   const rawP = Number.parseFloat(product.price || 0)
   const rawUP = Number.parseFloat(product.updated_price || 0)
@@ -542,9 +542,9 @@ function ProductPriceHistoryDetail({ product, onBack }) {
                                 }
 
                                 if (!unitLabel) {
-                                  const bw = Number.parseFloat(product?.bag_weight || 1)
+                                  const bw = getPackageQuantity(product, 1)
                                   if (bw > 1) {
-                                    unitLabel = qtyVal === 1 ? 'Bag' : 'Bags'
+                                    unitLabel = qtyVal === 1 ? (bulkUnit?.name || 'Bag') : (bulkUnit?.pluralName || 'Bags')
                                   } else {
                                     unitLabel = product?.unit || 'pcs'
                                   }
@@ -556,7 +556,7 @@ function ProductPriceHistoryDetail({ product, onBack }) {
                           </td>
                           <td>
                             <span style={{ fontWeight: 600, color: '#0f172a' }}>
-                              {formatStockDisplay(s.stock_after ?? product.stock, product.bag_weight, product.unit, s.loose_kg_after !== undefined && s.loose_kg_after !== null ? s.loose_kg_after : 0)}
+                              {formatStockDisplay(s.stock_after ?? product.stock, getPackageQuantity(product, 1), product.unit, s.loose_kg_after !== undefined && s.loose_kg_after !== null ? s.loose_kg_after : 0, product.unit_name)}
                             </span>
                           </td>
                           <td>
@@ -869,10 +869,10 @@ export default function PriceHistory() {
                                       </td>
                                     )
                                   case 'selling_price': {
-                                    const bulkUnit = getBulkUnitDetails(row.unit)
-                                    const uomShort = (bulkUnit?.short || row.unit || 'kg').toLowerCase().replace(/s$/, '')
+                                    const bulkUnit = getBulkUnitDetails(row.unit, row.unit_name)
+                                    const uomShort = row.unit || bulkUnit?.short || 'unit'
                                     const pc = Number.parseFloat(row.price_covers || 0)
-                                    const bw = Number.parseFloat(row.bag_weight || 1)
+                                    const bw = getPackageQuantity(row, 1)
                                     const priceVal = getDisplayPrice(row.price, bw, pc)
                                     const subtext = getPriceSubtext(pc, bw, uomShort)
                                     return (
@@ -890,10 +890,10 @@ export default function PriceHistory() {
                                   }
                                   case 'updated_price': {
                                     if (!row.updated_price) return <td key={colKey}><span style={{ color: '#9ca3af' }}>—</span></td>
-                                    const bulkUnit = getBulkUnitDetails(row.unit)
-                                    const uomShort = (bulkUnit?.short || row.unit || 'kg').toLowerCase().replace(/s$/, '')
+                                    const bulkUnit = getBulkUnitDetails(row.unit, row.unit_name)
+                                    const uomShort = row.unit || bulkUnit?.short || 'unit'
                                     const pc = Number.parseFloat(row.price_covers || 0)
-                                    const bw = Number.parseFloat(row.bag_weight || 1)
+                                    const bw = getPackageQuantity(row, 1)
                                     const updatedPriceVal = getDisplayPrice(row.updated_price, bw, pc)
                                     const subtext = getPriceSubtext(pc, bw, uomShort)
                                     return (
@@ -911,7 +911,7 @@ export default function PriceHistory() {
                                   }
                                   case 'price_trend': {
                                     const pc = Number.parseFloat(row.price_covers || 100)
-                                    const bw = Number.parseFloat(row.bag_weight || 1)
+                                    const bw = getPackageQuantity(row, 1)
                                     const baseDisplay = getDisplayPrice(row.price, bw, pc)
                                     const updDisplay = row.updated_price ? getDisplayPrice(row.updated_price, bw, pc) : null
                                     return (
@@ -923,8 +923,8 @@ export default function PriceHistory() {
                                   case 'stock':
                                     return (
                                       <td key={colKey}>
-                                        <span className={`attio-stock-badge ${getStockBadgeClass(row.stock, row.loose_kg, row.bag_weight)}`}>
-                                          {formatStockDisplay(row.stock, row.bag_weight, row.unit, row.loose_kg)}
+                                        <span className={`attio-stock-badge ${getStockBadgeClass(row.stock, row.loose_kg, getPackageQuantity(row, 1))}`}>
+                                          {formatStockDisplay(row.stock, getPackageQuantity(row, 1), row.unit, row.loose_kg, row.unit_name)}
                                         </span>
                                       </td>
                                     )

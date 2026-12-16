@@ -204,7 +204,7 @@ test('formatMcpToolText formats business datasets, quotes, and errors as clean r
     { dataset: 'products', limit: 50 }
   )
   assert.match(productsText, /Found 1 products record\(s\):/)
-  assert.match(productsText, /\| Id \| Name \| Sku \| Hsn Code \| Category \| Price \| Updated Price \| Bag Weight \| Stock \| Unit \| Status \|/)
+  assert.match(productsText, /\| Id \| Name \| Sku \| Hsn Code \| Category \| Price \| Updated Price \| Package Quantity \| Stock \| Unit \| Status \|/)
   assert.match(productsText, /\| - \| Rice Bag - Best \| 31347668 \| - \| - \| ₹1500\.00 \| - \| - \| 100 \| kgs \| active \|/)
   assert.match(productsText, /Need to add a new product batch\?/)
   assert.doesNotMatch(productsText, /"success":/)

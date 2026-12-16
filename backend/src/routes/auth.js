@@ -1,28 +1,32 @@
-import { Router }     from 'express'
-import insforge       from '../lib/insforge.js'
+import { Router } from 'express'
+import insforge from '../lib/insforge.js'
 import pool, { query } from '../lib/db.js'
-import redis          from '../lib/redis.js'
+import redis from '../lib/redis.js'
 import { deleteCached, deleteCachedPattern, getCached, setCached, getMemoryCache, setMemoryCache, deleteMemoryCache } from '../lib/fastCache.js'
-import resend         from '../lib/resend.js'
-import { sendEmail }  from '../lib/smtp.js'
+import resend from '../lib/resend.js'
+import { sendEmail } from '../lib/smtp.js'
 import {
   getOtpTemplate,
   getPasswordResetOtpTemplate,
   getInviteEmailTemplate,
 } from '../utils/emailTemplates.js'
-import jwt            from 'jsonwebtoken'
-import { createHash, randomInt, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto'
+import jwt from 'jsonwebtoken'
+import { createHash, createPublicKey, randomInt, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto'
 import { requireAuth, requireOwnerOrAdmin } from '../middleware/auth.js'
-import { apiLimiter, authLimiter }   from '../middleware/rateLimit.js'
+import { apiLimiter, authLimiter } from '../middleware/rateLimit.js'
 
 // ─────────────────────────────────────────────
 //  Constants & Security Config
 // ─────────────────────────────────────────────
 
-const OTP_TTL_SECONDS       = 300
-const OTP_COOLDOWN_SECONDS  = 60
+const OTP_TTL_SECONDS = 300
+const OTP_COOLDOWN_SECONDS = 60
 const OTP_SEND_LOCK_SECONDS = 30
-const OTP_MAX_ATTEMPTS      = 5
+const OTP_MAX_ATTEMPTS = 5
+const getGoogleClientId = () => String(process.env.GOOGLE_CLIENT_ID || '').trim()
+const GOOGLE_JWKS_URL = 'https://www.googleapis.com/oauth2/v3/certs'
+const GOOGLE_ISSUERS = new Set(['accounts.google.com', 'https://accounts.google.com'])
+let googleCertsCache = { keysByKid: null, expiresAt: 0 }
 const JWT_SECRET = process.env.JWT_SECRET || (process.env.NODE_ENV === 'production' || process.env.VERCEL ? null : 'dev_secret')
 if ((process.env.NODE_ENV === 'production' || process.env.VERCEL) && !JWT_SECRET) {
   throw new Error('FATAL SECURITY ERROR: JWT_SECRET environment variable is required in production.')
@@ -61,7 +65,7 @@ export function verifyPassword(password, storedHash) {
 //  In-memory fallback (used when Redis is down)
 // ─────────────────────────────────────────────
 
-const memoryStore    = new Map()   // OTP / cooldown values
+const memoryStore = new Map()   // OTP / cooldown values
 const pendingOtpSends = new Set()  // send-lock fallback
 
 // ─────────────────────────────────────────────
@@ -120,7 +124,10 @@ async function ensureWorkspaceTable() {
     CREATE INDEX IF NOT EXISTS idx_shop_profiles_user_id ON shop_profiles (user_id);
     CREATE INDEX IF NOT EXISTS idx_products_user_id ON products (user_id);
     CREATE INDEX IF NOT EXISTS idx_bills_user_id ON bills (user_id);
-  `).catch(err => console.error('[DB] Error ensuring workspace tables and indexes:', err.message))
+  `).catch(err => {
+    console.error('[DB] Error ensuring workspace tables and indexes:', err.message)
+    throw err
+  })
 }
 
 let ensureWorkspaceTablePromise = null
@@ -172,11 +179,139 @@ function signLocalJwt(payload) {
   return jwt.sign({ ...payload, iss: 'workshop-local' }, JWT_SECRET, { expiresIn: '7d' })
 }
 
+export function validateGoogleTokenClaims(payload, expectedClientId = getGoogleClientId()) {
+  if (!expectedClientId) {
+    throw new Error('Google Sign-In is not configured on the server (missing GOOGLE_CLIENT_ID)')
+  }
+  if (!payload || typeof payload !== 'object') {
+    throw new Error('Invalid Google token payload')
+  }
+  if (!GOOGLE_ISSUERS.has(String(payload.iss || ''))) {
+    throw new Error('Untrusted Google token issuer')
+  }
+  const audMatches = Array.isArray(payload.aud)
+    ? payload.aud.includes(expectedClientId)
+    : payload.aud === expectedClientId
+  if (!audMatches) {
+    throw new Error('Google token audience mismatch')
+  }
+  if (payload.email_verified !== true && payload.email_verified !== 'true') {
+    throw new Error('Google account email is not verified')
+  }
+  const email = normalizeEmail(payload.email)
+  if (!email) {
+    throw new Error('Google account did not provide an email address')
+  }
+  const fullName = String(payload.name || '').trim()
+  const firstName = String(payload.given_name || fullName.split(/\s+/)[0] || '').trim()
+  const lastName = String(payload.family_name || fullName.split(/\s+/).slice(1).join(' ') || '').trim()
+  return {
+    email,
+    firstName,
+    lastName,
+    avatarUrl: typeof payload.picture === 'string' ? payload.picture.trim() : '',
+    googleSub: String(payload.sub || '')
+  }
+}
+
+async function fetchGooglePublicKeys(forceRefresh = false) {
+  const now = Date.now()
+  if (!forceRefresh && googleCertsCache.keysByKid && googleCertsCache.expiresAt > now) {
+    return googleCertsCache.keysByKid
+  }
+  const resp = await fetch(GOOGLE_JWKS_URL)
+  if (!resp.ok) {
+    throw new Error(`Failed to load Google public keys (${resp.status})`)
+  }
+  const data = await resp.json()
+  const keysByKid = new Map()
+  for (const jwk of Array.isArray(data?.keys) ? data.keys : []) {
+    if (jwk?.kid) {
+      keysByKid.set(jwk.kid, createPublicKey({ key: jwk, format: 'jwk' }))
+    }
+  }
+  const cacheControl = resp.headers.get('cache-control') || ''
+  const maxAgeMatch = /max-age=(\d+)/i.exec(cacheControl)
+  const ttlMs = maxAgeMatch ? Math.max(60, Number.parseInt(maxAgeMatch[1], 10)) * 1000 : 3600 * 1000
+  googleCertsCache = { keysByKid, expiresAt: now + ttlMs }
+  return keysByKid
+}
+
+async function verifyGoogleIdToken(credential) {
+  const clientId = getGoogleClientId()
+  if (!clientId) {
+    throw new Error('Google Sign-In is not configured on the server (missing GOOGLE_CLIENT_ID)')
+  }
+  if (!credential || typeof credential !== 'string') {
+    throw new Error('Missing Google credential token')
+  }
+  const decoded = jwt.decode(credential, { complete: true })
+  const kid = decoded?.header?.kid
+  if (!kid) {
+    throw new Error('Invalid Google ID token header')
+  }
+  let keys = await fetchGooglePublicKeys(false)
+  let pubKey = keys.get(kid)
+  if (!pubKey) {
+    keys = await fetchGooglePublicKeys(true)
+    pubKey = keys.get(kid)
+  }
+  if (!pubKey) {
+    throw new Error('Unable to match Google signing key')
+  }
+  const verifiedPayload = jwt.verify(credential, pubKey, {
+    algorithms: ['RS256'],
+    audience: clientId,
+    issuer: ['https://accounts.google.com', 'accounts.google.com']
+  })
+  return validateGoogleTokenClaims(verifiedPayload, clientId)
+}
+
+async function verifyGoogleAccessToken(accessToken) {
+  const clientId = getGoogleClientId()
+  if (!clientId) {
+    throw new Error('Google Sign-In is not configured on the server (missing GOOGLE_CLIENT_ID)')
+  }
+  if (!accessToken || typeof accessToken !== 'string') {
+    throw new Error('Missing Google access token')
+  }
+  const [tokenInfoResp, userInfoResp] = await Promise.all([
+    fetch(`https://oauth2.googleapis.com/tokeninfo?access_token=${encodeURIComponent(accessToken)}`),
+    fetch('https://openidconnect.googleapis.com/v1/userinfo', {
+      headers: { Authorization: `Bearer ${accessToken}` }
+    })
+  ])
+
+  if (!tokenInfoResp.ok) {
+    throw new Error('Invalid or expired Google access token')
+  }
+  const tokenInfo = await tokenInfoResp.json()
+  const tokenAud = String(tokenInfo.aud || tokenInfo.azp || '')
+  if (tokenAud !== clientId) {
+    throw new Error('Google token audience mismatch')
+  }
+  if (!userInfoResp.ok) {
+    throw new Error('Unable to load Google user profile')
+  }
+  const profile = await userInfoResp.json()
+  return validateGoogleTokenClaims({
+    iss: 'https://accounts.google.com',
+    aud: tokenAud,
+    email_verified: profile.email_verified ?? tokenInfo.email_verified,
+    email: profile.email || tokenInfo.email,
+    given_name: profile.given_name,
+    family_name: profile.family_name,
+    name: profile.name,
+    picture: profile.picture,
+    sub: profile.sub || tokenInfo.sub,
+  }, clientId)
+}
+
 // ─────────────────────────────────────────────
 //  OTP storage helpers
 // ─────────────────────────────────────────────
 
-const getOtpKey      = email => `otp:${email}`
+const getOtpKey = email => `otp:${email}`
 const getCooldownKey = email => `otp_cooldown:${email}`
 const getSendLockKey = email => `otp_send_lock:${email}`
 
@@ -223,7 +358,7 @@ async function acquireOtpSendLock(email) {
 
 async function releaseOtpSendLock(email) {
   pendingOtpSends.delete(email)
-  await redis.del(getSendLockKey(email)).catch(() => {})
+  await redis.del(getSendLockKey(email)).catch(() => { })
 }
 
 async function storeOtp(email, otp) {
@@ -246,7 +381,7 @@ async function setOtpCooldown(email) {
 }
 
 async function clearOtp(email) {
-  await redis.del(getOtpKey(email)).catch(() => {})
+  await redis.del(getOtpKey(email)).catch(() => { })
   memoryStore.delete(getOtpKey(email))
 }
 
@@ -263,7 +398,7 @@ async function recordFailedOtpAttempt(email) {
   try {
     const updated = await redis.incr(key)
     if (updated === 1) {
-      await redis.expire(key, 900).catch(() => {})
+      await redis.expire(key, 900).catch(() => { })
     }
     return Number(updated)
   } catch {
@@ -281,7 +416,7 @@ async function isOtpLockedOut(email) {
 
 async function clearOtpAttempts(email) {
   const key = getOtpAttemptsKey(email)
-  redis.del(key).catch(() => {})
+  redis.del(key).catch(() => { })
   memoryStore.delete(key)
 }
 
@@ -354,7 +489,7 @@ function logOtpDevFallback(_email, otp) {
  */
 async function sendOtpEmail(email, otp, logPrefix = 'OTP', knownUserName = null) {
   const userName = knownUserName || await resolveUserName(email)
-  const isReset  = String(logPrefix).toUpperCase().includes('RESET')
+  const isReset = String(logPrefix).toUpperCase().includes('RESET')
 
   const subject = isReset
     ? `${otp} is your Workshop password reset code`
@@ -400,23 +535,25 @@ async function sendOtpEmail(email, otp, logPrefix = 'OTP', knownUserName = null)
  * Enforces cooldown and send-lock to prevent abuse.
  * Returns { status, body }.
  */
-async function issueOtp(email, logPrefix = 'OTP', knownUserName = null) {
-  const [lockedOut, coolingDown] = await Promise.all([
-    isOtpLockedOut(email),
-    hasOtpCooldown(email),
-  ])
+async function issueOtp(email, logPrefix = 'OTP', knownUserName = null, skipPreChecks = false) {
+  if (!skipPreChecks) {
+    const [lockedOut, coolingDown] = await Promise.all([
+      isOtpLockedOut(email),
+      hasOtpCooldown(email),
+    ])
 
-  if (lockedOut) {
-    return {
-      status: 429,
-      body: { message: 'Too many failed verification attempts. Please try again in 15 minutes.' },
+    if (lockedOut) {
+      return {
+        status: 429,
+        body: { message: 'Too many failed verification attempts. Please try again in 15 minutes.' },
+      }
     }
-  }
 
-  if (coolingDown) {
-    return {
-      status: 429,
-      body: { message: `Please wait ${OTP_COOLDOWN_SECONDS} seconds before requesting a new OTP.` },
+    if (coolingDown) {
+      return {
+        status: 429,
+        body: { message: `Please wait ${OTP_COOLDOWN_SECONDS} seconds before requesting a new OTP.` },
+      }
     }
   }
 
@@ -430,32 +567,29 @@ async function issueOtp(email, logPrefix = 'OTP', knownUserName = null) {
 
   const otp = generateOtp()
   try {
-    await storeOtp(email, otp)
+    await Promise.all([
+      storeOtp(email, otp),
+      setOtpCooldown(email),
+    ])
   } catch (err) {
-    await releaseOtpSendLock(email).catch(() => {})
-    await clearOtp(email).catch(() => {})
+    void Promise.allSettled([releaseOtpSendLock(email), clearOtp(email)])
     console.error('[%s] Failed to store OTP:', logPrefix, err.message)
     return { status: 500, body: { message: 'Failed to generate OTP. Please try again.' } }
   }
 
-  // Send the email in the background so the response returns fast.
-  // If delivery fails, the stored OTP is cleared so verification fails cleanly.
-  sendOtpEmail(email, otp, logPrefix, knownUserName)
-    .then((sendRes) => {
-      if (!sendRes?.success) {
-        console.warn('[%s] OTP email failed to send', logPrefix)
-        clearOtp(email).catch(() => {})
-        return
-      }
-      setOtpCooldown(email).catch(() => {})
-    })
-    .catch((err) => {
-      console.error('[%s] OTP email send error:', logPrefix, err?.message)
-      clearOtp(email).catch(() => {})
-    })
-    .finally(() => {
-      releaseOtpSendLock(email).catch(() => {})
-    })
+  try {
+    const sendRes = await sendOtpEmail(email, otp, logPrefix, knownUserName)
+    if (!sendRes?.success) {
+      await clearOtp(email).catch(() => { })
+      return { status: 502, body: { message: 'OTP delivery failed. Please try again.' } }
+    }
+  } catch (err) {
+    console.error('[%s] OTP email send error:', logPrefix, err?.message)
+    await clearOtp(email).catch(() => { })
+    return { status: 502, body: { message: 'OTP delivery failed. Please try again.' } }
+  } finally {
+    void releaseOtpSendLock(email).catch(() => { })
+  }
 
   return {
     status: 200,
@@ -625,9 +759,9 @@ async function notifyInvitedUser({ inviteeEmail, senderName, role }) {
       return
     }
 
-    const userBId    = rows[0].user_id
+    const userBId = rows[0].user_id
     const notifTitle = 'Workspace Invitation'
-    const notifBody  = `${senderName} has invited you to collaborate in their workspace as ${role}. Switch workspaces from the sidebar to get started.`
+    const notifBody = `${senderName} has invited you to collaborate in their workspace as ${role}. Switch workspaces from the sidebar to get started.`
 
     await query(
       `INSERT INTO notifications (user_id, title, body, type, read, created_at)
@@ -738,8 +872,8 @@ router.post('/send-reset-otp', async (req, res) => {
 
 /* POST /api/auth/reset-password — Verify OTP and persist a new password */
 router.post('/reset-password', async (req, res) => {
-  const email       = normalizeEmail(req.body?.email)
-  const otp         = normalizeOtp(req.body?.otp)
+  const email = normalizeEmail(req.body?.email)
+  const otp = normalizeOtp(req.body?.otp)
   const { newPassword } = req.body
 
   if (!email || !otp || !newPassword) {
@@ -767,7 +901,7 @@ router.post('/reset-password', async (req, res) => {
 
     const normalizedReset = normalizeEmail(email)
     deleteMemoryCache(`user_auth_prof:${normalizedReset}`)
-    await deleteCached(redis, `user_auth_prof:${normalizedReset}`).catch(() => {})
+    await deleteCached(redis, `user_auth_prof:${normalizedReset}`).catch(() => { })
 
     console.log('[RESET PASSWORD] Password updated successfully')
     res.json({ message: 'Password reset successfully. You can now log in with your new password.' })
@@ -849,7 +983,7 @@ export async function consumeSignupVerificationGrant(email, providedToken) {
   if (!safeEqualGrant(providedToken, stored)) {
     return false
   }
-  await redis.del(key).catch(() => {})
+  await redis.del(key).catch(() => { })
   memoryStore.delete(key)
   return true
 }
@@ -864,14 +998,14 @@ export async function consumeInviteGrantOnce(inviteToken, decodedInvite) {
   } catch { /* fallback to memoryStore */ }
   const ttlSeconds = 7 * 24 * 3600
   setMemoryValue(usedKey, '1', ttlSeconds)
-  await redis.set(usedKey, '1', { ex: ttlSeconds }).catch(() => {})
+  await redis.set(usedKey, '1', { ex: ttlSeconds }).catch(() => { })
   return true
 }
 
 /* POST /api/auth/verify-otp — Verify signup OTP and issue short-lived single-use verification grant */
 router.post('/verify-otp', async (req, res) => {
   const email = normalizeEmail(req.body?.email)
-  const otp   = normalizeOtp(req.body?.otp)
+  const otp = normalizeOtp(req.body?.otp)
   if (!email || !otp) return res.status(400).json({ message: 'Email and OTP are required' })
 
   if (await isOtpLockedOut(email)) {
@@ -913,10 +1047,10 @@ async function checkIsInviteUser(body, email) {
 
 function normalizeRegistrationFields(body, email) {
   const actualFirstName = (body?.firstName || body?.first_name || (email ? email.split('@')[0] : '') || 'User').trim()
-  const actualLastName  = (body?.lastName  || body?.last_name  || 'Account').trim()
-  const actualPhone     = (body?.phone || body?.mobileNumber || '').trim()
-  const actualGstin     = (body?.gstin || '').trim()
-  const actualShopName  = (body?.shopName || body?.companyName || body?.workspaceHandle || `${actualFirstName}'s Workshop`).trim()
+  const actualLastName = (body?.lastName || body?.last_name || 'Account').trim()
+  const actualPhone = (body?.phone || body?.mobileNumber || '').trim()
+  const actualGstin = (body?.gstin || '').trim()
+  const actualShopName = (body?.shopName || body?.companyName || body?.workspaceHandle || `${actualFirstName}'s Workshop`).trim()
 
   return {
     actualFirstName,
@@ -1085,8 +1219,8 @@ router.post('/register', async (req, res) => {
         email, userId, actualShopName, actualFirstName, actualLastName,
         actualPhone || null, actualGstin || null, workspaceHandle || null,
         billingCountry || null, referralSource || null, usageType || null, hashedPassword,
-      actualLogo
-    ]
+        actualLogo
+      ]
     )
 
     // A fresh invite reactivates a previously removed member account.
@@ -1104,8 +1238,8 @@ router.post('/register', async (req, res) => {
     deleteMemoryCache(`user_id_map:${email.toLowerCase()}`)
     deleteMemoryCache(`revoked_user:${email.toLowerCase()}`)
     deleteMemoryCache(`user_exists:${email.toLowerCase()}`)
-    await redis.del(`user_id_map:${email.toLowerCase()}`).catch(() => {})
-    await redis.del(`revoked_user:${email.toLowerCase()}`).catch(() => {})
+    await redis.del(`user_id_map:${email.toLowerCase()}`).catch(() => { })
+    await redis.del(`revoked_user:${email.toLowerCase()}`).catch(() => { })
     void deleteCached(redis, `user_exists:${email.toLowerCase()}`)
 
     // Issue JWT
@@ -1138,22 +1272,22 @@ router.post('/register', async (req, res) => {
     if (isInvite) {
       const { defaultWorkspaceId, defaultWorkspaceName } = await resolveDefaultPendingWorkspace(email)
       if (defaultWorkspaceId) {
-        response.defaultWorkspaceId   = defaultWorkspaceId
+        response.defaultWorkspaceId = defaultWorkspaceId
         response.defaultWorkspaceName = defaultWorkspaceName
       }
       const wsInfo = await resolveLoginWorkspace(email, userId, actualShopName)
-      response.activeRole          = wsInfo.activeRole
-      response.activePermissions   = wsInfo.activePermissions
-      response.activeWorkspaceId   = wsInfo.activeWorkspaceId
+      response.activeRole = wsInfo.activeRole
+      response.activePermissions = wsInfo.activePermissions
+      response.activeWorkspaceId = wsInfo.activeWorkspaceId
       response.activeWorkspaceName = wsInfo.activeWorkspaceName
     } else {
       // User registered their own new workspace — keep them in their own new workspace!
-      response.defaultWorkspaceId   = userId
+      response.defaultWorkspaceId = userId
       response.defaultWorkspaceName = actualShopName
-      response.activeRole           = 'Owner'
-      response.activePermissions    = FULL_ADMIN_PERMISSIONS
-      response.activeWorkspaceId    = userId
-      response.activeWorkspaceName  = actualShopName
+      response.activeRole = 'Owner'
+      response.activePermissions = FULL_ADMIN_PERMISSIONS
+      response.activeWorkspaceId = userId
+      response.activeWorkspaceName = actualShopName
     }
 
     res.status(201).json(response)
@@ -1166,7 +1300,8 @@ router.post('/register', async (req, res) => {
 async function fetchLoginBundle(email) {
   const { rows } = await query(
     `WITH sp AS (
-       SELECT user_id, shop_name, first_name, last_name, phone, gstin, password
+       SELECT user_id, shop_name, first_name, last_name, phone, gstin, password,
+              address, billing_country, usage_type, workspace_handle, logo_url, avatar_url
        FROM shop_profiles
        WHERE LOWER(email) = LOWER($1)
        LIMIT 1
@@ -1190,7 +1325,8 @@ async function fetchLoginBundle(email) {
              EXISTS (SELECT 1 FROM products pr WHERE pr.user_id::text = sp.user_id::text LIMIT 1)
              OR EXISTS (SELECT 1 FROM bills b WHERE b.user_id::text = sp.user_id::text LIMIT 1)
          )
-       ) AS has_own_data`,
+       ) AS has_own_data,
+       EXISTS (SELECT 1 FROM removed_members WHERE LOWER(email) = LOWER($1) LIMIT 1) AS is_removed`,
     [email]
   ).catch(() => ({ rows: [] }))
 
@@ -1199,6 +1335,7 @@ async function fetchLoginBundle(email) {
     dbProf: row.profile || null,
     invitedRow: row.invited_workspace || null,
     hasOwnData: Boolean(row.has_own_data),
+    isRemoved: Boolean(row.is_removed),
   }
 }
 
@@ -1223,24 +1360,20 @@ function formatInvitedWorkspaceRow(row) {
 
 /* POST /api/auth/login — Authenticate and return a session token */
 router.post('/login', async (req, res) => {
-  const email    = normalizeEmail(req.body?.email)
+  const email = normalizeEmail(req.body?.email)
   const { password } = req.body
   if (!email || !password) return res.status(400).json({ message: 'email and password required' })
 
   try {
     const profileCacheKey = `user_auth_prof:${email}`
-    const { dbProf, invitedRow, hasOwnData } = await fetchLoginBundle(email)
+    const { dbProf, invitedRow, hasOwnData, isRemoved } = await fetchLoginBundle(email)
 
     // A removed member cannot sign in again. A new invite lifts the block.
-    const { rows: blockRows } = await query(
-      'SELECT 1 FROM removed_members WHERE LOWER(email) = LOWER($1) LIMIT 1',
-      [email]
-    ).catch(() => ({ rows: [] }))
-    if (blockRows.length > 0) {
+    if (isRemoved) {
       if (!invitedRow) {
         return res.status(403).json({ message: 'This account was removed from the workspace. Ask the owner to invite you again.' })
       }
-      void query('DELETE FROM removed_members WHERE LOWER(email) = LOWER($1)', [email]).catch(() => {})
+      void query('DELETE FROM removed_members WHERE LOWER(email) = LOWER($1)', [email]).catch(() => { })
     }
 
     let prof = null
@@ -1252,20 +1385,21 @@ router.post('/login', async (req, res) => {
         last_name: dbProf.last_name,
         phone: dbProf.phone,
         gstin: dbProf.gstin,
+        logo_url: dbProf.logo_url || '',
       }
       setMemoryCache(profileCacheKey, prof, 1800)
       void setCached(redis, profileCacheKey, prof, 1800)
     }
 
-    let userId         = prof?.user_id || null
-    let shopName       = prof?.shop_name   || email.split('@')[0]
-    let firstName      = prof?.first_name  || ''
-    let lastName       = prof?.last_name   || ''
-    const phoneVal     = prof?.phone       || ''
-    const gstinVal     = prof?.gstin       || ''
+    let userId = prof?.user_id || null
+    let shopName = prof?.shop_name || email.split('@')[0]
+    let firstName = prof?.first_name || ''
+    let lastName = prof?.last_name || ''
+    const phoneVal = prof?.phone || ''
+    const gstinVal = prof?.gstin || ''
     const storedPassword = dbProf?.password || null
-    let token          = null
-    let usedInsforge   = false
+    let token = null
+    let usedInsforge = false
 
     // ── Fast path: local password check with secure hash verification ──
     const isPasswordValid = prof && verifyPassword(password, storedPassword)
@@ -1273,7 +1407,7 @@ router.post('/login', async (req, res) => {
       // Auto-upgrade legacy plaintext passwords to secure scrypt hash on successful login (background task)
       if (storedPassword && !storedPassword.startsWith('scrypt:')) {
         const upgradedHash = hashPassword(password)
-        query('UPDATE shop_profiles SET password = $1 WHERE LOWER(email) = LOWER($2)', [upgradedHash, email]).catch(() => {})
+        query('UPDATE shop_profiles SET password = $1 WHERE LOWER(email) = LOWER($2)', [upgradedHash, email]).catch(() => { })
       }
       userId = userId || getLocalUserId(email)
       token = signLocalJwt({ sub: userId, email, shopName, firstName, lastName })
@@ -1304,9 +1438,9 @@ router.post('/login', async (req, res) => {
         if (!prof) {
           if (isInvitedMember) {
             const meta = data.user?.user_metadata || {}
-            firstName  = meta.first_name || meta.firstName || meta.full_name?.split(' ')[0] || email.split('@')[0]
-            lastName   = meta.last_name  || meta.lastName  || meta.full_name?.split(' ').slice(1).join(' ') || ''
-            shopName   = `${firstName}'s Workshop`
+            firstName = meta.first_name || meta.firstName || meta.full_name?.split(' ')[0] || email.split('@')[0]
+            lastName = meta.last_name || meta.lastName || meta.full_name?.split(' ').slice(1).join(' ') || ''
+            shopName = `${firstName}'s Workshop`
 
             await query(
               `INSERT INTO shop_profiles (email, user_id, shop_name, first_name, last_name, created_at)
@@ -1359,7 +1493,7 @@ router.post('/login', async (req, res) => {
     setMemoryCache(`revoked_user:${emailLower}`, false, 600)
     setMemoryCache(`user_exists:${emailLower}`, 'true', 600)
     setMemoryCache(`user_id_map:${emailLower}`, finalUserIdPreview, 300)
-    void redis.del(`revoked_user:${emailLower}`).catch(() => {})
+    void redis.del(`revoked_user:${emailLower}`).catch(() => { })
     void setCached(redis, `user_exists:${emailLower}`, 'true', 600)
     void setCached(redis, `user_id_map:${emailLower}`, finalUserIdPreview, 3600)
 
@@ -1372,11 +1506,11 @@ router.post('/login', async (req, res) => {
       const invitedWorkspace = formatInvitedWorkspaceRow(invitedRow)
       workspaceInfo = (hasOwnData || !invitedWorkspace)
         ? {
-            activeRole: 'Owner',
-            activePermissions: null,
-            activeWorkspaceId: prof?.user_id || userId,
-            activeWorkspaceName: prof?.shop_name || safeShopName,
-          }
+          activeRole: 'Owner',
+          activePermissions: null,
+          activeWorkspaceId: prof?.user_id || userId,
+          activeWorkspaceName: prof?.shop_name || safeShopName,
+        }
         : invitedWorkspace
     } else {
       workspaceInfo = await resolveLoginWorkspace(email, userId, shopName, prof)
@@ -1386,7 +1520,15 @@ router.post('/login', async (req, res) => {
 
     // Ensure we always have a valid userId and token
     const finalUserId = userId || getLocalUserId(email)
-    const finalToken  = token || signLocalJwt({ sub: finalUserId, email, shopName, firstName, lastName })
+    const finalToken = token || signLocalJwt({ sub: finalUserId, email, shopName, firstName, lastName })
+
+    if (!invitedRow && activeRole === 'Owner') {
+      const ownWsList = [formatOwnWorkspace(prof, activeWorkspaceId || finalUserId, activeWorkspaceName, email)]
+      setMemoryCache(`workspaces:${emailLower}`, ownWsList, 300)
+      await setCached(redis, `workspaces:${emailLower}`, ownWsList, 300)
+    }
+    setMemoryCache(`revoked_user:${emailLower}`, false, 600)
+    setMemoryCache(`user_exists:${emailLower}`, 'true', 600)
 
     return res.json({
       token: finalToken,
@@ -1398,10 +1540,299 @@ router.post('/login', async (req, res) => {
         id: finalUserId, email, shopName, firstName, lastName,
         first_name: firstName, last_name: lastName,
         phone: phoneVal, gstin: gstinVal,
+        logoUrl: prof?.logo_url || '',
       },
     })
   } catch (err) {
     res.status(500).json({ error: err.message })
+  }
+})
+
+/* POST /api/auth/google — Verify Google ID token and sign in / provision user */
+router.post('/google', authLimiter, async (req, res) => {
+  try {
+    const credential = req.body?.credential
+    const accessToken = req.body?.accessToken
+    const inviteToken = req.body?.inviteToken ? String(req.body.inviteToken).trim() : null
+
+    const googleUser = credential
+      ? await verifyGoogleIdToken(credential)
+      : await verifyGoogleAccessToken(accessToken)
+    const email = googleUser.email
+
+    let decodedInvite = null
+    if (inviteToken) {
+      try {
+        decodedInvite = jwt.verify(inviteToken, JWT_SECRET)
+        if (!decodedInvite || decodedInvite.type !== 'workspace_invite' || !decodedInvite.workspaceOwnerId) {
+          return res.status(400).json({ message: 'Invalid workspace invitation token' })
+        }
+        if (decodedInvite.email && normalizeEmail(decodedInvite.email) !== email) {
+          return res.status(403).json({ message: `Please sign in with the invited Google email (${decodedInvite.email}).` })
+        }
+      } catch (err) {
+        if (err.name === 'TokenExpiredError') {
+          return res.status(400).json({ message: 'This invitation link has expired. Ask your admin to re-invite you.' })
+        }
+        return res.status(400).json({ message: 'Invalid invitation link.' })
+      }
+      const consumed = await consumeInviteGrantOnce(inviteToken, decodedInvite)
+      if (!consumed) {
+        return res.status(400).json({ message: 'This workspace invitation link has already been used.' })
+      }
+    }
+
+    let { dbProf, invitedRow, hasOwnData } = await fetchLoginBundle(email)
+    const userId = dbProf?.user_id || getLocalUserId(email)
+
+    if (!dbProf) {
+      const inserted = await query(
+        `INSERT INTO shop_profiles (user_id, email, shop_name, first_name, last_name, avatar_url)
+         VALUES ($1, $2, NULL, $3, $4, $5)
+         ON CONFLICT (user_id) DO NOTHING
+         RETURNING user_id, shop_name, first_name, last_name, phone, gstin,
+                   address, billing_country, usage_type, workspace_handle, logo_url, avatar_url`,
+        [userId, email, googleUser.firstName || null, googleUser.lastName || null, googleUser.avatarUrl || null]
+      ).catch(() => ({ rows: [] }))
+      dbProf = inserted.rows?.[0] || {
+        user_id: userId,
+        shop_name: null,
+        first_name: googleUser.firstName || null,
+        last_name: googleUser.lastName || null,
+        avatar_url: googleUser.avatarUrl || null,
+      }
+    } else if (
+      (!dbProf.first_name && googleUser.firstName)
+      || (!dbProf.last_name && googleUser.lastName)
+      || (!dbProf.avatar_url && googleUser.avatarUrl)
+    ) {
+      void query(
+        `UPDATE shop_profiles
+         SET first_name = COALESCE(NULLIF(first_name, ''), $1),
+             last_name  = COALESCE(NULLIF(last_name, ''), $2),
+             avatar_url = COALESCE(NULLIF(avatar_url, ''), $3)
+         WHERE LOWER(email) = LOWER($4)`,
+        [googleUser.firstName || null, googleUser.lastName || null, googleUser.avatarUrl || null, email]
+      ).catch(() => { })
+    }
+
+    if (decodedInvite?.workspaceOwnerId) {
+      await query(
+        `UPDATE workspace_members
+         SET status = 'active'
+         WHERE LOWER(member_email) = LOWER($1) AND workspace_owner_id = $2`,
+        [email, String(decodedInvite.workspaceOwnerId)]
+      ).catch(() => { })
+      deleteMemoryCache(`workspaces:${email}`)
+      deleteMemoryCache(`ws_membership:${decodedInvite.workspaceOwnerId}:${email}`)
+      await Promise.allSettled([
+        deleteCached(redis, `workspaces:${email}`),
+        deleteCached(redis, `ws_membership:${decodedInvite.workspaceOwnerId}:${email}`),
+        deleteCached(redis, `auth:members:${decodedInvite.workspaceOwnerId}`),
+      ])
+      const refreshed = await fetchLoginBundle(email)
+      dbProf = refreshed.dbProf || dbProf
+      invitedRow = refreshed.invitedRow
+      hasOwnData = refreshed.hasOwnData
+    }
+
+    const prof = dbProf || {}
+    const payload = await buildAuthSessionResponse({
+      email,
+      userId,
+      prof,
+      invitedRow,
+      hasOwnData,
+      fallbackFirstName: googleUser.firstName,
+      fallbackLastName: googleUser.lastName,
+      fallbackAvatarUrl: googleUser.avatarUrl,
+    })
+
+    return res.json(payload)
+  } catch (err) {
+    console.error('[GOOGLE AUTH ERROR]', err.message)
+    const status = /missing|invalid|untrusted|audience|expired|verified|key/i.test(err.message) ? 401 : 500
+    res.status(status).json({ message: err.message || 'Google authentication failed' })
+  }
+})
+
+async function buildAuthSessionResponse({
+  email,
+  userId,
+  prof = {},
+  invitedRow = null,
+  hasOwnData = false,
+  fallbackFirstName = '',
+  fallbackLastName = '',
+  fallbackAvatarUrl = '',
+}) {
+  const firstName = String(prof.first_name || fallbackFirstName || '').trim()
+  const lastName = String(prof.last_name || fallbackLastName || '').trim()
+  const phoneVal = String(prof.phone || '').trim()
+  const gstinVal = String(prof.gstin || '').trim()
+  const rawShopName = prof.shop_name ? String(prof.shop_name).trim() : ''
+  const fallbackWorkspaceName = `${firstName || email.split('@')[0]}'s Workshop`
+  const shopName = (rawShopName && rawShopName !== 'null') ? rawShopName : ''
+
+  setMemoryCache(`user_id_map:${email}`, userId, 300)
+  setMemoryCache(`revoked_user:${email}`, false, 600)
+  setMemoryCache(`user_exists:${email}`, 'true', 600)
+  void redis.del(`revoked_user:${email}`).catch(() => { })
+  void setCached(redis, `user_exists:${email}`, 'true', 600)
+  void setCached(redis, `user_id_map:${email}`, userId, 3600)
+
+  const invitedWorkspace = formatInvitedWorkspaceRow(invitedRow)
+  const workspaceInfo = (hasOwnData || !invitedWorkspace)
+    ? {
+        activeRole: 'Owner',
+        activePermissions: null,
+        activeWorkspaceId: prof.user_id || userId,
+        activeWorkspaceName: shopName || fallbackWorkspaceName,
+      }
+    : invitedWorkspace
+
+  const { activeRole, activePermissions, activeWorkspaceId, activeWorkspaceName } = workspaceInfo
+  const isOwnerSession = activeRole === 'Owner'
+  const needsProfileCompletion = isOwnerSession
+    ? (!firstName || !lastName || !phoneVal || !shopName || !gstinVal)
+    : (!firstName || !lastName || !phoneVal)
+
+  const finalToken = signLocalJwt({
+    sub: userId,
+    email,
+    shopName: shopName || fallbackWorkspaceName,
+    firstName,
+    lastName,
+  })
+
+  if (!invitedRow && isOwnerSession) {
+    const ownWsList = [formatOwnWorkspace(prof, activeWorkspaceId || userId, activeWorkspaceName, email)]
+    setMemoryCache(`workspaces:${email}`, ownWsList, 300)
+    await setCached(redis, `workspaces:${email}`, ownWsList, 300)
+  }
+
+  return {
+    token: finalToken,
+    activeRole,
+    activePermissions,
+    activeWorkspaceId,
+    activeWorkspaceName,
+    needsProfileCompletion,
+    user: {
+      id: userId,
+      email,
+      shopName,
+      firstName,
+      lastName,
+      first_name: firstName,
+      last_name: lastName,
+      phone: phoneVal,
+      gstin: gstinVal,
+      address: prof.address || '',
+      billingCountry: prof.billing_country || 'India',
+      usageType: prof.usage_type || 'Sales',
+      workspaceHandle: prof.workspace_handle || '',
+      logoUrl: prof.logo_url || '',
+      avatarUrl: prof.avatar_url || fallbackAvatarUrl || '',
+      needsProfileCompletion,
+    },
+  }
+}
+
+/* POST /api/auth/login-otp — Verify 6-digit email OTP and issue login session */
+router.post('/login-otp', authLimiter, async (req, res) => {
+  const email = normalizeEmail(req.body?.email)
+  const otp = normalizeOtp(req.body?.otp)
+  if (!email || !otp) {
+    return res.status(400).json({ message: 'Email and OTP code are required.' })
+  }
+
+  try {
+    const [lockedOut, storedOtp, { dbProf, invitedRow, hasOwnData, isRemoved }] = await Promise.all([
+      isOtpLockedOut(email),
+      readStoredOtp(email),
+      fetchLoginBundle(email),
+    ])
+
+    if (lockedOut) {
+      return res.status(429).json({ message: 'Too many failed OTP attempts. Please request a new OTP.' })
+    }
+    if (!storedOtp || String(storedOtp) !== otp) {
+      await recordFailedOtpAttempt(email)
+      return res.status(400).json({ message: 'Invalid or expired OTP code.' })
+    }
+
+    if (isRemoved && !invitedRow) {
+      return res.status(403).json({ message: 'This account was removed from the workspace. Ask the owner to invite you again.' })
+    }
+    if (!dbProf && !invitedRow) {
+      return res.status(404).json({ message: 'No account found with this email. Please sign up first.' })
+    }
+
+    void Promise.allSettled([
+      clearOtp(email),
+      clearOtpAttempts(email),
+      isRemoved && invitedRow ? query('DELETE FROM removed_members WHERE LOWER(email) = LOWER($1)', [email]) : Promise.resolve(),
+    ])
+
+    const userId = dbProf?.user_id || getLocalUserId(email)
+    let prof = dbProf
+    if (!prof && invitedRow) {
+      await query(
+        `INSERT INTO shop_profiles (email, user_id, shop_name, created_at)
+         VALUES ($1, $2, NULL, NOW())
+         ON CONFLICT (email) DO NOTHING`,
+        [email, userId]
+      ).catch(() => { })
+      prof = { user_id: userId }
+    }
+
+    const payload = await buildAuthSessionResponse({
+      email,
+      userId,
+      prof: prof || {},
+      invitedRow,
+      hasOwnData,
+    })
+
+    return res.json(payload)
+  } catch (err) {
+    console.error('[LOGIN OTP VERIFY ERROR]', err.message)
+    res.status(500).json({ message: err.message || 'OTP login failed' })
+  }
+})
+
+/* POST /api/auth/send-login-otp — Passwordless login OTP: account must exist, then send OTP */
+router.post('/send-login-otp', authLimiter, async (req, res) => {
+  const email = normalizeEmail(req.body?.email)
+  if (!email) return res.status(400).json({ message: 'Email is required' })
+
+  try {
+    const [lockedOut, coolingDown, { dbProf, invitedRow, isRemoved }] = await Promise.all([
+      isOtpLockedOut(email),
+      hasOtpCooldown(email),
+      fetchLoginBundle(email),
+    ])
+
+    if (lockedOut) {
+      return res.status(429).json({ message: 'Too many failed verification attempts. Please try again in 15 minutes.' })
+    }
+    if (coolingDown) {
+      return res.status(429).json({ message: `Please wait ${OTP_COOLDOWN_SECONDS} seconds before requesting a new OTP.` })
+    }
+    if (isRemoved && !invitedRow) {
+      return res.status(403).json({ message: 'This account was removed from the workspace. Ask the owner to invite you again.' })
+    }
+    if (!dbProf && !invitedRow) {
+      return res.status(404).json({ message: 'No account found with this email. Please sign up first.' })
+    }
+
+    const displayName = dbProf?.first_name || dbProf?.shop_name || nameFromEmail(email)
+    const result = await issueOtp(email, 'LOGIN OTP', displayName, true)
+    res.status(result.status).json(result.body)
+  } catch (err) {
+    console.error('[LOGIN OTP] Unexpected error:', err.message)
+    res.status(500).json({ message: 'Failed to send login OTP. Please try again.' })
   }
 })
 
@@ -1425,20 +1856,20 @@ router.get('/me', async (req, res) => {
 
   // Try local JWT first (fastest)
   try {
-    const decoded    = jwt.verify(token, JWT_SECRET)
-    const { rows }   = await query(PROFILE_COLS, [decoded.email || '']).catch(() => ({ rows: [] }))
-    const p          = rows[0] || {}
+    const decoded = jwt.verify(token, JWT_SECRET)
+    const { rows } = await query(PROFILE_COLS, [decoded.email || '']).catch(() => ({ rows: [] }))
+    const p = rows[0] || {}
     return res.json({
       user: {
-        id:        p.user_id       || decoded.sub,
-        email:     decoded.email,
-        shopName:  p.shop_name     || decoded.shopName  || 'My Shop',
-        firstName: p.first_name    || decoded.firstName || '',
-        lastName:  p.last_name     || decoded.lastName  || '',
-        first_name: p.first_name   || decoded.firstName || '',
-        last_name:  p.last_name    || decoded.lastName  || '',
-        phone:     p.phone         || '',
-        gstin:     p.gstin         || '',
+        id: p.user_id || decoded.sub,
+        email: decoded.email,
+        shopName: p.shop_name || decoded.shopName || 'My Shop',
+        firstName: p.first_name || decoded.firstName || '',
+        lastName: p.last_name || decoded.lastName || '',
+        first_name: p.first_name || decoded.firstName || '',
+        last_name: p.last_name || decoded.lastName || '',
+        phone: p.phone || '',
+        gstin: p.gstin || '',
       },
     })
   } catch { /* not a local JWT — fall through */ }
@@ -1449,18 +1880,18 @@ router.get('/me', async (req, res) => {
     if (error) return res.status(401).json({ error: 'Unauthorized' })
 
     const { rows } = await query(PROFILE_COLS, [data.user.email]).catch(() => ({ rows: [] }))
-    const p        = rows[0] || {}
+    const p = rows[0] || {}
     res.json({
       user: {
         ...data.user,
-        id:        p.user_id    || data.user.id,
-        shopName:  p.shop_name  || 'My Shop',
+        id: p.user_id || data.user.id,
+        shopName: p.shop_name || 'My Shop',
         firstName: p.first_name || '',
-        lastName:  p.last_name  || '',
+        lastName: p.last_name || '',
         first_name: p.first_name || '',
-        last_name:  p.last_name  || '',
-        phone:     p.phone      || '',
-        gstin:     p.gstin      || '',
+        last_name: p.last_name || '',
+        phone: p.phone || '',
+        gstin: p.gstin || '',
       },
     })
   } catch (err) {
@@ -1470,8 +1901,8 @@ router.get('/me', async (req, res) => {
 
 /* POST /api/auth/invite — Invite a teammate to the current user's workspace */
 router.post('/invite', apiLimiter, requireAuth, requireOwnerOrAdmin, async (req, res) => {
-  const email       = normalizeEmail(req.body?.email)
-  const role        = normalizeAssignableRole(req.body?.role, 'Member')
+  const email = normalizeEmail(req.body?.email)
+  const role = normalizeAssignableRole(req.body?.role, 'Member')
   const permissions = req.body?.permissions || null
 
   if (!role) return res.status(400).json({ error: 'Invalid role. Allowed roles: Admin, Member' })
@@ -1515,7 +1946,7 @@ router.post('/invite', apiLimiter, requireAuth, requireOwnerOrAdmin, async (req,
     // In-app notification
     await notifyInvitedUser({
       inviteeEmail: email,
-      senderName:   req.user.shopName || req.user.email,
+      senderName: req.user.shopName || req.user.email,
       role,
     })
 
@@ -1525,11 +1956,11 @@ router.post('/invite', apiLimiter, requireAuth, requireOwnerOrAdmin, async (req,
       JWT_SECRET,
       { expiresIn: '7d', jwtid: randomBytes(16).toString('hex') }
     )
-    const signupLink   = `${frontendUrl}/signup?invite_email=${encodeURIComponent(email)}&email=${encodeURIComponent(email)}&invite_from=${encodeURIComponent(req.user.email)}&workspace=${encodeURIComponent(req.user.shopName || 'Workshop')}&invite_token=${encodeURIComponent(inviteToken)}`
-    const subject      = `Invitation to collaborate on ${req.user.shopName || 'Workshop'}`
-    const html         = getInviteEmailTemplate({
-      inviteeEmail:  email,
-      inviterEmail:  req.user.email,
+    const signupLink = `${frontendUrl}/signup?invite_email=${encodeURIComponent(email)}&email=${encodeURIComponent(email)}&invite_from=${encodeURIComponent(req.user.email)}&workspace=${encodeURIComponent(req.user.shopName || 'Workshop')}&invite_token=${encodeURIComponent(inviteToken)}`
+    const subject = `Invitation to collaborate on ${req.user.shopName || 'Workshop'}`
+    const html = getInviteEmailTemplate({
+      inviteeEmail: email,
+      inviterEmail: req.user.email,
       workspaceName: req.user.shopName || 'Workshop',
       role,
       signupLink,
@@ -1558,12 +1989,12 @@ function formatInvitedWorkspace(row) {
     : `${row.owner_email || 'Owner'}'s Shop`
 
   return {
-    id:          row.user_id || row.owner_email,
-    shopName:    safeShop,
-    ownerEmail:  row.owner_email,
-    logoUrl:     row.logo_url || null,
-    isOwner:     false,
-    role:        row.role || 'Member',
+    id: row.user_id || row.owner_email,
+    shopName: safeShop,
+    ownerEmail: row.owner_email,
+    logoUrl: row.logo_url || null,
+    isOwner: false,
+    role: row.role || 'Member',
     permissions: row.permissions || {},
   }
 }
@@ -1574,12 +2005,12 @@ function formatOwnWorkspace(own, ownUserId, fallbackShopName, email) {
     : fallbackShopName
 
   return {
-    id:         own?.user_id || ownUserId,
-    shopName:   safeOwnShop,
+    id: own?.user_id || ownUserId,
+    shopName: safeOwnShop,
     ownerEmail: own?.email || email,
-    logoUrl:    own?.logo_url || null,
-    isOwner:    true,
-    role:       'Owner',
+    logoUrl: own?.logo_url || null,
+    isOwner: true,
+    role: 'Owner',
   }
 }
 
@@ -1609,13 +2040,17 @@ router.get('/workspaces', apiLimiter, requireAuth, async (req, res) => {
         [email]
       ).catch(() => ({ rows: [] })),
       query(
-        `SELECT p.user_id, p.shop_name, p.email AS owner_email, p.logo_url, m.role, m.permissions
+        `SELECT COALESCE(p_id.user_id, p_em.user_id) AS user_id,
+                COALESCE(p_id.shop_name, p_em.shop_name) AS shop_name,
+                COALESCE(p_id.email, p_em.email) AS owner_email,
+                COALESCE(p_id.logo_url, p_em.logo_url) AS logo_url,
+                m.role,
+                m.permissions
          FROM workspace_members m
-         JOIN shop_profiles p ON (
-           p.user_id::text = m.workspace_owner_id
-           OR LOWER(p.email) = LOWER(m.workspace_owner_id)
-         )
+         LEFT JOIN shop_profiles p_id ON p_id.user_id::text = m.workspace_owner_id
+         LEFT JOIN shop_profiles p_em ON p_id.user_id IS NULL AND LOWER(p_em.email) = LOWER(m.workspace_owner_id)
          WHERE LOWER(m.member_email) = LOWER($1)
+           AND (p_id.user_id IS NOT NULL OR p_em.user_id IS NOT NULL)
          ORDER BY m.created_at ASC`,
         [email]
       ).catch(() => ({ rows: [] }))
@@ -1651,9 +2086,9 @@ router.get('/workspaces', apiLimiter, requireAuth, async (req, res) => {
       workspaces = invitedEntries
     }
 
-    // Store in both memory (120s) and Redis (120s)
-    setMemoryCache(cacheKey, workspaces, 120)
-    void setCached(redis, cacheKey, workspaces, 120)
+    // Store in both memory (300s) and Redis (300s)
+    setMemoryCache(cacheKey, workspaces, 300)
+    void setCached(redis, cacheKey, workspaces, 300)
     res.json(workspaces)
   } catch (err) {
     res.status(500).json({ error: err.message })
@@ -1675,27 +2110,27 @@ router.get('/members', apiLimiter, requireAuth, async (req, res) => {
     )
 
     let membersList = []
-    let ownerEmail  = req.user?.email
+    let ownerEmail = req.user?.email
 
     if (ownerRes.rows.length > 0) {
       const owner = ownerRes.rows[0]
-      ownerEmail  = owner.email
+      ownerEmail = owner.email
       membersList.push({
-        id:           `owner-${owner.user_id || owner.email}`,
+        id: `owner-${owner.user_id || owner.email}`,
         member_email: owner.email,
-        role:         'Admin',
-        isOwner:      true,
-        permissions:  FULL_ADMIN_PERMISSIONS,
-        created_at:   owner.created_at || new Date().toISOString(),
+        role: 'Admin',
+        isOwner: true,
+        permissions: FULL_ADMIN_PERMISSIONS,
+        created_at: owner.created_at || new Date().toISOString(),
       })
     } else if (req.user?.email) {
       membersList.push({
-        id:           `owner-${req.workspaceId}`,
+        id: `owner-${req.workspaceId}`,
         member_email: req.user.email,
-        role:         'Admin',
-        isOwner:      true,
-        permissions:  FULL_ADMIN_PERMISSIONS,
-        created_at:   new Date().toISOString(),
+        role: 'Admin',
+        isOwner: true,
+        permissions: FULL_ADMIN_PERMISSIONS,
+        created_at: new Date().toISOString(),
       })
     }
 
@@ -1794,19 +2229,19 @@ router.put('/members/:id/permissions', apiLimiter, requireAuth, requireOwnerOrAd
             `permissions:${memberUserId}`,
             'ws_permissions_updated',
             {
-              role:        finalMember.role,
-              perms:       finalMember.permissions,
+              role: finalMember.role,
+              perms: finalMember.permissions,
               memberEmail: memberEmail,
               workspaceId: req.workspaceId,
             }
-          ).catch(() => {})  // Don't fail the request if realtime is unavailable
+          ).catch(() => { })  // Don't fail the request if realtime is unavailable
         }
       } catch {
         // Realtime push is best-effort — the member will get correct permissions on next login
       }
     }
 
-    await deleteCached(redis, `auth:members:${req.workspaceId}`).catch(() => {})
+    await deleteCached(redis, `auth:members:${req.workspaceId}`).catch(() => { })
 
     res.json({ message: 'Permissions updated successfully', member: finalMember })
   } catch (err) {
@@ -1869,13 +2304,13 @@ router.delete('/members/:id', apiLimiter, requireAuth, requireOwnerOrAdmin, asyn
     try {
       await backendClient.query("SELECT set_config('app.current_user_id', '', false), set_config('app.bypass_rls', 'on', false)")
       const otherRes = await backendClient.query(
-      `SELECT 1 FROM workspace_members wm
+        `SELECT 1 FROM workspace_members wm
        WHERE LOWER(wm.member_email) = $1
          AND NOT EXISTS (
            SELECT 1 FROM removed_members rm WHERE LOWER(rm.email) = LOWER(wm.member_email)
          )
        LIMIT 1`,
-      [targetEmail]
+        [targetEmail]
       )
       otherRows = otherRes.rows
     } finally {
@@ -1896,7 +2331,7 @@ router.delete('/members/:id', apiLimiter, requireAuth, requireOwnerOrAdmin, asyn
           )
           await revokeClient.query('COMMIT')
         } catch (err) {
-          await revokeClient.query('ROLLBACK').catch(() => {})
+          await revokeClient.query('ROLLBACK').catch(() => { })
           throw err
         } finally {
           revokeClient.release()
@@ -1906,7 +2341,7 @@ router.delete('/members/:id', apiLimiter, requireAuth, requireOwnerOrAdmin, asyn
         return res.status(500).json({ error: 'Member removed, but login revocation was not persisted. Retry the revocation.' })
       }
       setMemoryCache(`revoked_user:${targetEmail}`, true, 604800)
-      await redis.set(`revoked_user:${targetEmail}`, 'true', { ex: 604800 }).catch(() => {})
+      await redis.set(`revoked_user:${targetEmail}`, 'true', { ex: 604800 }).catch(() => { })
     }
 
     // 4. Delete his account row only when he owns no records in any table.
@@ -1964,9 +2399,9 @@ router.post('/update-password', apiLimiter, requireAuth, async (req, res) => {
   const email = req.user?.email
   const { currentPassword, newPassword } = req.body
 
-  if (!email)                              return res.status(401).json({ message: 'Unauthorized' })
-  if (!currentPassword || !newPassword)    return res.status(400).json({ message: 'Current password and new password are required' })
-  if (newPassword.length < 6)             return res.status(400).json({ message: 'New password must be at least 6 characters long' })
+  if (!email) return res.status(401).json({ message: 'Unauthorized' })
+  if (!currentPassword || !newPassword) return res.status(400).json({ message: 'Current password and new password are required' })
+  if (newPassword.length < 6) return res.status(400).json({ message: 'New password must be at least 6 characters long' })
 
   try {
     const { rows } = await query(
@@ -2007,7 +2442,7 @@ router.post('/update-password', apiLimiter, requireAuth, async (req, res) => {
     ])
 
     // Sync to InsForge auth if available
-    await insforge.auth.updateUser({ password: newPassword }).catch(() => {})
+    await insforge.auth.updateUser({ password: newPassword }).catch(() => { })
 
     console.log('[UPDATE PASSWORD] Password updated successfully')
     res.json({ message: 'Password updated successfully!' })
@@ -2021,19 +2456,19 @@ router.post('/update-password', apiLimiter, requireAuth, async (req, res) => {
 router.get('/diagnostic', apiLimiter, requireAuth, async (req, res) => {
   const status = {
     env: {
-      NODE_ENV:                    process.env.NODE_ENV,
-      DATABASE_URL_SET:            !!process.env.DATABASE_URL,
-      INSFORGE_API_BASE_URL_SET:   !!process.env.INSFORGE_API_BASE_URL,
-      INSFORGE_API_KEY_SET:        !!process.env.INSFORGE_API_KEY,
-      UPSTASH_REDIS_REST_URL_SET:  !!process.env.UPSTASH_REDIS_REST_URL,
-      QSTASH_TOKEN_SET:            !!process.env.QSTASH_TOKEN,
-      SMTP_HOST_SET:               !!process.env.SMTP_HOST,
-      SMTP_USER_SET:               !!process.env.SMTP_USER,
-      SMTP_PASS_SET:               !!process.env.SMTP_PASS,
+      NODE_ENV: process.env.NODE_ENV,
+      DATABASE_URL_SET: !!process.env.DATABASE_URL,
+      INSFORGE_API_BASE_URL_SET: !!process.env.INSFORGE_API_BASE_URL,
+      INSFORGE_API_KEY_SET: !!process.env.INSFORGE_API_KEY,
+      UPSTASH_REDIS_REST_URL_SET: !!process.env.UPSTASH_REDIS_REST_URL,
+      QSTASH_TOKEN_SET: !!process.env.QSTASH_TOKEN,
+      SMTP_HOST_SET: !!process.env.SMTP_HOST,
+      SMTP_USER_SET: !!process.env.SMTP_USER,
+      SMTP_PASS_SET: !!process.env.SMTP_PASS,
     },
     database: null,
-    redis:    null,
-    smtp:     null,
+    redis: null,
+    smtp: null,
   }
 
   // 1. Database
@@ -2047,7 +2482,7 @@ router.get('/diagnostic', apiLimiter, requireAuth, async (req, res) => {
   // 2. Redis
   try {
     await redis.set('test_diagnostic_key', 'ok', { ex: 5 })
-    const val    = await redis.get('test_diagnostic_key')
+    const val = await redis.get('test_diagnostic_key')
     status.redis = { success: val === 'ok' }
   } catch (err) {
     status.redis = { success: false, error: err.message }
@@ -2079,7 +2514,7 @@ router.get('/profile', apiLimiter, requireAuth, async (req, res) => {
       [email]
     )
 
-    let role        = 'Owner'
+    let role = 'Owner'
     let permissions = null
     if (req.workspaceId) {
       const { rows: memRows } = await query(
@@ -2087,7 +2522,7 @@ router.get('/profile', apiLimiter, requireAuth, async (req, res) => {
         [req.workspaceId, email]
       )
       if (memRows.length > 0) {
-        role        = memRows[0].role        || 'Member'
+        role = memRows[0].role || 'Member'
         permissions = memRows[0].permissions || {}
       }
     }
@@ -2096,9 +2531,9 @@ router.get('/profile', apiLimiter, requireAuth, async (req, res) => {
     if (rows.length === 0) {
       profilePayload = {
         email,
-        firstName:  req.user?.firstName || req.user?.name?.split(' ')[0]              || '',
-        lastName:   req.user?.lastName  || req.user?.name?.split(' ').slice(1).join(' ') || '',
-        shopName:   req.user?.shopName  || '',
+        firstName: req.user?.firstName || req.user?.name?.split(' ')[0] || '',
+        lastName: req.user?.lastName || req.user?.name?.split(' ').slice(1).join(' ') || '',
+        shopName: req.user?.shopName || '',
         phone: '', gstin: '', address: '',
         avatarUrl: '', logoUrl: '',
         role, permissions,
@@ -2106,16 +2541,16 @@ router.get('/profile', apiLimiter, requireAuth, async (req, res) => {
     } else {
       const row = rows[0]
       profilePayload = {
-        userId:     row.user_id,
-        email:      row.email,
-        firstName:  row.first_name || req.user?.firstName || req.user?.name?.split(' ')[0]              || '',
-        lastName:   row.last_name  || req.user?.lastName  || req.user?.name?.split(' ').slice(1).join(' ') || '',
-        shopName:   row.shop_name  || req.user?.shopName  || '',
-        phone:      row.phone      || '',
-        gstin:      row.gstin      || '',
-        address:    row.address    || '',
-        avatarUrl:  row.avatar_url || '',
-        logoUrl:    row.logo_url   || '',
+        userId: row.user_id,
+        email: row.email,
+        firstName: row.first_name || req.user?.firstName || req.user?.name?.split(' ')[0] || '',
+        lastName: row.last_name || req.user?.lastName || req.user?.name?.split(' ').slice(1).join(' ') || '',
+        shopName: row.shop_name || req.user?.shopName || '',
+        phone: row.phone || '',
+        gstin: row.gstin || '',
+        address: row.address || '',
+        avatarUrl: row.avatar_url || '',
+        logoUrl: row.logo_url || '',
         role, permissions,
       }
     }
@@ -2158,7 +2593,7 @@ router.put('/profile', apiLimiter, requireAuth, async (req, res) => {
       await query(
         `UPDATE bills SET created_by_name = $1 WHERE LOWER(created_by_email) = LOWER($2)`,
         [newName, userEmail]
-      ).catch(() => {}) // non-fatal: bills table may not have the column yet
+      ).catch(() => { }) // non-fatal: bills table may not have the column yet
     }
 
     const normalizedProf = normalizeEmail(userEmail)
@@ -2232,12 +2667,143 @@ router.put('/workspace', apiLimiter, requireAuth, requireOwnerOrAdmin, async (re
   }
 })
 
+/* PUT /api/auth/complete-profile — Complete missing details after Google login */
+router.put('/complete-profile', apiLimiter, requireAuth, async (req, res) => {
+  try {
+    const userEmail = normalizeEmail(req.user?.email)
+    if (!userEmail) return res.status(401).json({ error: 'Unauthorized' })
+
+    const body = req.body || {}
+    const firstName = String(body.firstName || body.first_name || '').trim()
+    const lastName = String(body.lastName || body.last_name || '').trim()
+    const rawShop = String(body.shopName || body.companyName || '').trim()
+    const phone = String(body.phone || '').trim()
+    const gstin = String(body.gstin || '').trim().toUpperCase()
+    const address = body.address !== undefined ? String(body.address || '').trim() : null
+    const billingCountry = body.billingCountry ? String(body.billingCountry).trim() : null
+    const usageType = body.usageType ? String(body.usageType).trim() : null
+    const referralSource = body.referralSource ? String(body.referralSource).trim() : null
+    const workspaceHandle = body.workspaceHandle ? String(body.workspaceHandle).trim() : null
+    const logoUrl = body.logoUrl || body.companyLogo || null
+
+    const isOwnerSession = !req.memberRole || String(req.memberRole).toLowerCase() === 'owner'
+    if (!firstName || !lastName) {
+      return res.status(400).json({ message: 'First name and last name are required.' })
+    }
+    if (!phone || !/^[+\d\s\-()]{7,15}$/.test(phone)) {
+      return res.status(400).json({ message: 'A valid phone number (7-15 characters) is required.' })
+    }
+    if (isOwnerSession && !rawShop) {
+      return res.status(400).json({ message: 'Company / Shop name is required.' })
+    }
+    if (isOwnerSession && (!gstin || !/^[A-Z0-9]{15}$/.test(gstin))) {
+      return res.status(400).json({ message: 'A valid 15-character GSTIN is required.' })
+    }
+
+    const userId = String(req.user?.id || getLocalUserId(userEmail))
+    const finalHandle = workspaceHandle || (rawShop ? rawShop.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') : null)
+
+    if (isOwnerSession) {
+      await query(
+        `UPDATE shop_profiles
+         SET first_name       = $1,
+             last_name        = $2,
+             phone            = $3,
+             shop_name        = $4,
+             gstin            = $5,
+             address          = COALESCE($6, address),
+             billing_country  = COALESCE($7, billing_country),
+             usage_type       = COALESCE($8, usage_type),
+             referral_source  = COALESCE($9, referral_source),
+             workspace_handle = COALESCE($10, workspace_handle),
+             logo_url         = COALESCE($11, logo_url)
+         WHERE LOWER(email) = LOWER($12)`,
+        [firstName, lastName, phone, rawShop, gstin, address, billingCountry, usageType, referralSource, finalHandle, logoUrl, userEmail]
+      )
+    } else {
+      await query(
+        `UPDATE shop_profiles
+         SET first_name = $1,
+             last_name  = $2,
+             phone      = $3,
+             address    = COALESCE($4, address)
+         WHERE LOWER(email) = LOWER($5)`,
+        [firstName, lastName, phone, address, userEmail]
+      )
+    }
+
+    const activeShopName = rawShop || `${firstName}'s Workshop`
+    const refreshedToken = signLocalJwt({ sub: userId, email: userEmail, shopName: activeShopName, firstName, lastName })
+
+    deleteMemoryCache(`workspaces:${userEmail}`)
+    deleteMemoryCache(`user_auth_prof:${userEmail}`)
+    deleteMemoryCache(`user_id_map:${userEmail}`)
+    setMemoryCache(`user_id_map:${userEmail}`, userId, 300)
+    setMemoryCache(`user_exists:${userEmail}`, 'true', 600)
+    setMemoryCache(`revoked_user:${userEmail}`, false, 600)
+
+    let hasInvitedWorkspaces = false
+    if (isOwnerSession) {
+      const invCheck = await query(
+        'SELECT 1 FROM workspace_members WHERE LOWER(member_email) = LOWER($1) LIMIT 1',
+        [userEmail]
+      ).catch(() => ({ rows: [] }))
+      hasInvitedWorkspaces = (invCheck.rows?.length || 0) > 0
+    }
+
+    const warmOps = [
+      deleteCached(redis, `user_auth_prof:${userEmail}`),
+      setCached(redis, `user_id_map:${userEmail}`, userId, 3600),
+      setCached(redis, `user_exists:${userEmail}`, 'true', 600),
+      deleteCached(redis, `auth:members:${req.workspaceId}`),
+      deleteCachedPattern(redis, `auth:profile:${req.workspaceId || 'default'}:*`),
+    ]
+
+    if (isOwnerSession && !hasInvitedWorkspaces) {
+      const warmedWs = [formatOwnWorkspace({ user_id: userId, shop_name: activeShopName, email: userEmail, logo_url: logoUrl }, userId, activeShopName, userEmail)]
+      setMemoryCache(`workspaces:${userEmail}`, warmedWs, 300)
+      warmOps.push(setCached(redis, `workspaces:${userEmail}`, warmedWs, 300))
+    } else {
+      warmOps.push(deleteCached(redis, `workspaces:${userEmail}`))
+    }
+
+    await Promise.allSettled(warmOps)
+
+    return res.json({
+      message: 'Profile details completed successfully!',
+      token: refreshedToken,
+      activeWorkspaceName: isOwnerSession ? activeShopName : undefined,
+      needsProfileCompletion: false,
+      user: {
+        id: userId,
+        email: userEmail,
+        shopName: activeShopName,
+        firstName,
+        lastName,
+        first_name: firstName,
+        last_name: lastName,
+        phone,
+        gstin: isOwnerSession ? gstin : '',
+        address: address || '',
+        billingCountry: billingCountry || 'India',
+        usageType: usageType || 'Sales',
+        workspaceHandle: finalHandle || '',
+        logoUrl: logoUrl || '',
+        needsProfileCompletion: false,
+      },
+    })
+  } catch (err) {
+    console.error('[Complete Profile Error]:', err.message)
+    return res.status(500).json({ message: 'Failed to save profile details.' })
+  }
+})
+
 /* DELETE /api/auth/workspace — Permanently delete workspace and its members & data */
 router.delete('/workspace', apiLimiter, requireAuth, async (req, res) => {
   try {
     const userEmail = req.user?.email
-    const userId    = String(req.user?.id || '')
-    const wsId      = String(req.workspaceId || '')
+    const userId = String(req.user?.id || '')
+    const wsId = String(req.workspaceId || '')
     if (!userEmail) return res.status(401).json({ error: 'Unauthorized' })
 
     // Verify ownership strictly against requested workspaceId (no implicit fallback to own workspace)
@@ -2278,6 +2844,7 @@ router.delete('/workspace', apiLimiter, requireAuth, async (req, res) => {
       const client = await pool.connect()
       try {
         await client.query('BEGIN')
+        await client.query("SELECT set_config('app.current_user_id', $1, true), set_config('app.bypass_rls', 'on', true)", [profileUserId || wsId])
         await client.query(
           `DELETE FROM workspace_members
            WHERE workspace_owner_id = $1
@@ -2292,7 +2859,6 @@ router.delete('/workspace', apiLimiter, requireAuth, async (req, res) => {
         await client.query('DELETE FROM products WHERE user_id::text = ANY($1::text[])', [targets])
         await client.query('DELETE FROM bills WHERE user_id::text = ANY($1::text[])', [targets])
         await client.query('DELETE FROM quotes WHERE user_id::text = ANY($1::text[])', [targets])
-        await client.query('DELETE FROM orders WHERE user_id::text = ANY($1::text[])', [targets])
         await client.query('DELETE FROM people WHERE user_id::text = ANY($1::text[])', [targets])
         await client.query('DELETE FROM notes WHERE user_id::text = ANY($1::text[])', [targets])
         await client.query('DELETE FROM emails WHERE user_id::text = ANY($1::text[])', [targets])
@@ -2308,7 +2874,7 @@ router.delete('/workspace', apiLimiter, requireAuth, async (req, res) => {
         await client.query('DELETE FROM shop_profiles WHERE LOWER(email) = LOWER($1) OR user_id::text = $2', [userEmail, profileUserId])
         await client.query('COMMIT')
       } catch (txErr) {
-        await client.query('ROLLBACK').catch(() => {})
+        await client.query('ROLLBACK').catch(() => { })
         throw txErr
       } finally {
         client.release()
@@ -2335,18 +2901,33 @@ router.delete('/workspace', apiLimiter, requireAuth, async (req, res) => {
         targets.map(async (target) => {
           const keys = await redis.keys(`emails:${target}:*`).catch(() => [])
           await Promise.all([
-            keys.length > 0 ? redis.del(...keys).catch(() => {}) : Promise.resolve(),
-            redis.del(`workflows:list:${target}`).catch(() => {})
+            keys.length > 0 ? redis.del(...keys).catch(() => { }) : Promise.resolve(),
+            redis.del(`workflows:list:${target}`).catch(() => { })
           ])
         })
       )
       deleteMemoryCache(`workspaces:${normalizeEmail(userEmail)}`)
       setMemoryCache(`revoked_user:${userEmail.toLowerCase()}`, true, 604800)
-      await query('DELETE FROM auth.user_providers WHERE user_id IN (SELECT id FROM auth.users WHERE LOWER(email) = LOWER($1))', [userEmail]).catch(() => {})
-      await query('DELETE FROM auth.email_otps WHERE LOWER(email) = LOWER($1)', [userEmail]).catch(() => {})
-      await query('DELETE FROM notifications WHERE user_id IN (SELECT id FROM auth.users WHERE LOWER(email) = LOWER($1))', [userEmail]).catch(() => {})
-      await query('DELETE FROM auth.users WHERE LOWER(email) = LOWER($1)', [userEmail]).catch(() => {})
-      await redis.set(`revoked_user:${userEmail.toLowerCase()}`, 'true', { ex: 604800 }).catch(() => {})
+      const optionalTablesRes = await query(
+        `SELECT table_schema || '.' || table_name AS tbl
+         FROM information_schema.tables
+         WHERE (table_schema = 'auth' AND table_name IN ('user_providers', 'email_otps', 'users'))
+            OR (table_schema = 'public' AND table_name = 'notifications')`
+      ).catch(() => ({ rows: [] }))
+      const existingTables = new Set((optionalTablesRes.rows || []).map(r => r.tbl))
+      if (existingTables.has('auth.user_providers') && existingTables.has('auth.users')) {
+        await query('DELETE FROM auth.user_providers WHERE user_id IN (SELECT id FROM auth.users WHERE LOWER(email) = LOWER($1))', [userEmail]).catch(() => { })
+      }
+      if (existingTables.has('auth.email_otps')) {
+        await query('DELETE FROM auth.email_otps WHERE LOWER(email) = LOWER($1)', [userEmail]).catch(() => { })
+      }
+      if (existingTables.has('public.notifications') && existingTables.has('auth.users')) {
+        await query('DELETE FROM notifications WHERE user_id IN (SELECT id FROM auth.users WHERE LOWER(email) = LOWER($1))', [userEmail]).catch(() => { })
+      }
+      if (existingTables.has('auth.users')) {
+        await query('DELETE FROM auth.users WHERE LOWER(email) = LOWER($1)', [userEmail]).catch(() => { })
+      }
+      await redis.set(`revoked_user:${userEmail.toLowerCase()}`, 'true', { ex: 604800 }).catch(() => { })
       void deleteCached(redis, `user_id_map:${userEmail}`)
       void deleteCached(redis, `user_exists:${userEmail.toLowerCase()}`)
     } else {

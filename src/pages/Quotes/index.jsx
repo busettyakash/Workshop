@@ -7,7 +7,7 @@ import { setActiveNav, selectSidebarOpen, addToast, setSidebarOpen, isPhoneScree
 import { Plus, Filter, X, Trash2, Loader2, Search, Eye, Edit2, CheckCircle2, AlertCircle, Send, ArrowRight, ArrowLeftRight } from 'lucide-react'
 import WorkflowJourneyHeader from '../../components/ui/WorkflowJourneyHeader'
 import { getAvatarColor, getSingleLetter } from '../../utils/tableHelpers'
-import { getBulkUnitDetails, formatStockDisplay } from '../../utils/unitHelpers'
+import { formatStockDisplay, getPackageQuantity, resolveProductUnitDisplay, isContainerUomName } from '../../utils/unitHelpers'
 import api from '../../api/client'
 import '../Dashboard/Dashboard.css'
 import '../Products/Products.css'
@@ -230,7 +230,7 @@ function SearchableProductSelect({ products = [], value, onSelect, subtext }) {
               >
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
                   <span style={{ fontWeight: 700, color: '#0f172a' }}>{p.name}</span>
-                  <span style={{ fontSize: '0.68rem', color: '#64748b' }}>Stock: {formatStockDisplay(p.stock, p.bag_weight, p.unit, p.loose_kg)}</span>
+                  <span style={{ fontSize: '0.68rem', color: '#64748b' }}>Stock: {formatStockDisplay(p.stock, getPackageQuantity(p, 1), p.unit, p.loose_kg, p.unit_name)}</span>
                 </div>
                 <span style={{ fontWeight: 700, color: '#059669', fontSize: '0.78rem', flexShrink: 0 }}>
                   ₹{Number.parseFloat(p.updated_price || p.price || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
@@ -248,28 +248,31 @@ const calcMaxStock = (prod, itemUnit) => {
   if (prod?.stock === undefined || prod?.stock === null) return null
   const stockBags = Number.parseFloat(prod.stock) || 0
   const looseKg = Number.parseFloat(prod.loose_kg) || 0
-  const bw = Number.parseFloat(prod.bag_weight) || 1
-  const bulkUnit = getBulkUnitDetails(prod?.unit)
-  const unitStr = String(itemUnit || prod?.unit || '').toLowerCase()
+  const bw = getPackageQuantity(prod, 1)
+  const effectiveBw = (isContainerUomName(prod?.unit_name) && bw > 1) ? bw : 1
+  const unitDisplay = resolveProductUnitDisplay(prod)
+  const prodUnitLower = String(prod?.unit || '').toLowerCase().trim()
+  const unitStr = String(itemUnit || prod?.unit || '').toLowerCase().trim()
 
-  const isBaseUnit = bulkUnit && (
-    unitStr === bulkUnit.short?.toLowerCase() ||
-    unitStr === 'kgs' || unitStr === 'kg' || unitStr === 'ltr' || unitStr === 'mtr'
+  const isBaseUnit = (unitDisplay.bulk || prodUnitLower) && (
+    (prodUnitLower && unitStr === prodUnitLower) ||
+    unitStr === unitDisplay.code?.toLowerCase() ||
+    unitStr === 'kgs' || unitStr === 'kg' || unitStr === 'ltr' || unitStr === 'mtr' || unitStr === 'meter'
   )
 
-  if (isBaseUnit && bw > 1) {
-    const maxBase = (stockBags * bw) + looseKg
+  if (isBaseUnit && effectiveBw > 1) {
+    const maxBase = (stockBags * effectiveBw) + looseKg
     return {
       maxStock: maxBase,
-      displayLabel: `${maxBase} ${bulkUnit.short || 'kg'} (${stockBags} ${bulkUnit.name || 'Bags'})`
+      displayLabel: `${maxBase} ${unitDisplay.code} (${stockBags} ${unitDisplay.pluralName})`
     }
   } else {
-    const label = (bulkUnit && bw > 1)
-      ? `${bulkUnit.name || 'Bag'} (${bw}${bulkUnit.short || 'kg'})`
-      : (prod.unit || 'pcs')
+    const label = effectiveBw > 1
+      ? `${unitDisplay.name} (${effectiveBw} ${unitDisplay.code})`
+      : unitDisplay.code
     return {
       maxStock: stockBags,
-      displayLabel: looseKg > 0 ? `${stockBags} ${bulkUnit?.name || 'Bags'} ${looseKg} ${bulkUnit?.short || 'kgs'}` : `${stockBags} ${label}`
+      displayLabel: looseKg > 0 ? `${stockBags} ${unitDisplay.pluralName} ${looseKg} ${unitDisplay.code}` : `${stockBags} ${label}`
     }
   }
 }
@@ -471,7 +474,7 @@ function FullPageQuoteStepper({ quote, onBack, onSaved }) {
   function calcProductPrices(prod) {
     if (!prod) return { perUnitRate: 0, perKgRate: 0, perPackPrice: 0 }
 
-    const bw = Number.parseFloat(prod?.bag_weight) || 1
+    const bw = getPackageQuantity(prod, 1)
     const rawP = Number.parseFloat(prod?.price || 0)
     const rawUP = Number.parseFloat(prod?.updated_price || 0)
 
@@ -499,11 +502,12 @@ function FullPageQuoteStepper({ quote, onBack, onSaved }) {
     if (!prod) return
 
     const prices = calcProductPrices(prod)
-    const bulkUnit = getBulkUnitDetails(prod.unit)
-    const bagWeight = Number.parseFloat(prod.bag_weight || 1)
+    const unitDisplay = resolveProductUnitDisplay(prod)
+    const bagWeight = getPackageQuantity(prod, 1)
+    const isContainer = isContainerUomName(prod.unit_name)
 
-    const isPack = bulkUnit && bagWeight > 1
-    const unitLabel = isPack ? (bulkUnit.name || prod.unit || 'Bag') : (prod.unit || 'pcs')
+    const isPack = isContainer && unitDisplay.bulk && bagWeight > 1
+    const unitLabel = isPack ? (unitDisplay.name || prod.unit || 'Bag') : (prod.unit || 'pcs')
     let itemRate = prod.price || 0
     if (isPack) {
       itemRate = prices.perPackPrice
@@ -512,10 +516,10 @@ function FullPageQuoteStepper({ quote, onBack, onSaved }) {
     }
 
     let subtext = ''
-    if (bulkUnit && bagWeight > 1) {
-      subtext = `${bulkUnit.name || 'Pack'}: ₹${prices.perPackPrice.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} (${bagWeight}${bulkUnit.short})`
-    } else if (prod.unit) {
-      subtext = `${prod.unit}: ₹${(Number.parseFloat(prod.updated_price || prod.price || 0)).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+    if (isContainer && bagWeight > 1) {
+      subtext = `${unitDisplay.name}: ₹${prices.perPackPrice.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} (${bagWeight} ${unitDisplay.code})`
+    } else if (prod.unit || prod.unit_name) {
+      subtext = `${unitDisplay.name}: ₹${prices.perUnitRate.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}/${unitDisplay.code}`
     }
 
     setLineItems(prev => prev.map((item, i) => {
@@ -535,6 +539,7 @@ function FullPageQuoteStepper({ quote, onBack, onSaved }) {
           product_id: prod.id,
           name: prod.name,
           unit: unitLabel,
+          package_quantity: bagWeight,
           bag_weight: bagWeight,
           subtext: subtext,
           quantity: qty,
@@ -783,7 +788,7 @@ function FullPageQuoteStepper({ quote, onBack, onSaved }) {
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 12 }}>
             <div>
               <label style={{ display: 'block', fontSize: '0.72rem', fontWeight: 600, color: '#475569', marginBottom: 3 }}>
-                My Shop / Company Name (Sender) *
+                My Shop / Company Name (Sender) <span style={{ color: '#dc2626' }}>*</span>
               </label>
               <input
                 type="text"
@@ -820,7 +825,7 @@ function FullPageQuoteStepper({ quote, onBack, onSaved }) {
             </div>
 
             <div>
-              <label style={{ display: 'block', fontSize: '0.72rem', fontWeight: 600, color: '#475569', marginBottom: 3 }}>Customer Name *</label>
+              <label style={{ display: 'block', fontSize: '0.72rem', fontWeight: 600, color: '#475569', marginBottom: 3 }}>Customer Name <span style={{ color: '#dc2626' }}>*</span></label>
               <input
                 type="text"
                 placeholder="Customer Name"
@@ -843,7 +848,7 @@ function FullPageQuoteStepper({ quote, onBack, onSaved }) {
             </div>
 
             <div>
-              <label style={{ display: 'block', fontSize: '0.72rem', fontWeight: 600, color: '#475569', marginBottom: 3 }}>Email Address *</label>
+              <label style={{ display: 'block', fontSize: '0.72rem', fontWeight: 600, color: '#475569', marginBottom: 3 }}>Email Address <span style={{ color: '#dc2626' }}>*</span></label>
               <input
                 type="email"
                 placeholder="Email Address"
@@ -955,12 +960,12 @@ function FullPageQuoteStepper({ quote, onBack, onSaved }) {
               <tbody>
                 {lineItems.map((item, index) => {
                   const selectedProd = products.find(p => String(p.id) === String(item.product_id))
-                  const bw = Number.parseFloat(selectedProd?.bag_weight || item.bag_weight || 1)
+                  const bw = getPackageQuantity(selectedProd || item, 1)
                   const rawUnit = item.unit || selectedProd?.unit || 'pcs'
-                  const bulkUnit = getBulkUnitDetails(selectedProd?.unit || rawUnit)
+                  const unitDisplay = resolveProductUnitDisplay(selectedProd || { unit: rawUnit, unit_name: item.unit_name })
                   const unitLabel = item.unit || (bw > 1
-                    ? `${bulkUnit?.name || 'Bag'} (${bw}${bulkUnit?.short || 'kg'})`
-                    : (selectedProd?.unit || rawUnit))
+                    ? `${unitDisplay.name} (${bw} ${unitDisplay.code})`
+                    : unitDisplay.code)
 
                   const maxStock = selectedProd?.stock != null ? Number.parseFloat(selectedProd.stock) : null
                   const isExceeded = maxStock !== null && maxStock >= 0 && (Number.parseFloat(item.quantity) || 0) > maxStock
@@ -969,14 +974,14 @@ function FullPageQuoteStepper({ quote, onBack, onSaved }) {
                   if (!baseSubtext && selectedProd) {
                     const prodPrice = Number.parseFloat(selectedProd.updated_price || selectedProd.price || 0)
                     const formattedPrice = prodPrice.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
-                    if (bw > 1 && bulkUnit) {
-                      baseSubtext = `${bulkUnit.name || 'Bag'}: ₹${formattedPrice} (${bw}${bulkUnit.short})`
+                    if (bw > 1) {
+                      baseSubtext = `${unitDisplay.name}: ₹${formattedPrice} (${bw} ${unitDisplay.code})`
                     } else {
-                      baseSubtext = `${selectedProd.unit || 'Unit'}: ₹${formattedPrice}`
+                      baseSubtext = `${unitDisplay.name}: ₹${formattedPrice}/${unitDisplay.code}`
                     }
                   }
 
-                  const stockSubtext = selectedProd ? `Available Stock: ${formatStockDisplay(selectedProd.stock, selectedProd.bag_weight, selectedProd.unit, selectedProd.loose_kg)}` : ''
+                  const stockSubtext = selectedProd ? `Available Stock: ${formatStockDisplay(selectedProd.stock, getPackageQuantity(selectedProd, 1), selectedProd.unit, selectedProd.loose_kg, selectedProd.unit_name)}` : ''
                   const fullSubtext = [baseSubtext, stockSubtext].filter(Boolean).join(' • ')
 
                   return (
@@ -1072,11 +1077,11 @@ function FullPageQuoteStepper({ quote, onBack, onSaved }) {
                   const maxStock = selectedProd?.stock != null ? Number.parseFloat(selectedProd.stock) : null
                   const qty = Number.parseFloat(item.quantity) || 0
                   if (maxStock !== null && maxStock >= 0 && qty > maxStock) {
-                    const bulkUnit = getBulkUnitDetails(item.unit || selectedProd?.unit)
-                    const bw = Number.parseFloat(selectedProd?.bag_weight || item.bag_weight || 1)
+                    const unitDisplay = resolveProductUnitDisplay(selectedProd || { unit: item.unit, unit_name: item.unit_name })
+                    const bw = getPackageQuantity(selectedProd || item, 1)
                     const unitLabel = (selectedProd && bw > 1)
-                      ? `${bulkUnit?.name || 'Bag'} (${bw}${bulkUnit?.short || 'kg'})`
-                      : (item.unit || selectedProd?.unit || 'pcs')
+                      ? `${unitDisplay.name} (${bw} ${unitDisplay.code})`
+                      : (item.unit || unitDisplay.code)
 
                     dispatch(addToast({
                       message: `Cannot proceed: We have only ${maxStock} ${unitLabel} available in stock for ${selectedProd?.name || 'this product'}.`,

@@ -556,15 +556,15 @@ export default function BusinessMetrics({
             <span style={{ fontSize: '1.2rem', fontWeight: 700, color: '#0f172a', whiteSpace: 'nowrap' }}>
               {(() => {
                 const segs = categoryBreakdown?.donutData || []
-                const hasW = segs.some(p => ['kgs', 'kg', 'kilogram', 'kilograms'].includes(String(p.unit || '').toLowerCase().trim()) && Number(p.bag_weight || 1) > 1)
+                const hasW = segs.some(p => ['kgs', 'kg', 'kilogram', 'kilograms'].includes(String(p.unit || '').toLowerCase().trim()) && Number(p.package_quantity ?? p.bag_weight ?? 1) > 1)
                 if (hasW) {
                   const bags = segs.reduce((sum, p) => {
-                    const bw = Number(p.bag_weight || 1)
+                    const bw = Number(p.package_quantity ?? p.bag_weight ?? 1)
                     const tw = Number(p.total_weight_kg) || ((Number(p.units_sold) || 0) * bw)
                     return sum + Math.floor(tw / bw)
                   }, 0)
                   const w = segs.reduce((sum, p) => {
-                    const bw = Number(p.bag_weight || 1)
+                    const bw = Number(p.package_quantity ?? p.bag_weight ?? 1)
                     return sum + (Number(p.total_weight_kg) || ((Number(p.units_sold) || 0) * bw))
                   }, 0)
                   return `${bags} Bags (${Math.round(w).toLocaleString('en-IN')} kgs)`
@@ -989,7 +989,7 @@ export default function BusinessMetrics({
 
 function formatProductUnits(prod) {
   const isWeightUnit = ['kgs', 'kg', 'kilogram', 'kilograms'].includes(String(prod.unit || '').toLowerCase().trim())
-  const bw = Number(prod.bag_weight || 1)
+  const bw = Number(prod.package_quantity ?? prod.bag_weight ?? 1)
 
   if (isWeightUnit && bw > 1) {
     const totalWeight = Number(prod.total_weight_kg) || ((Number(prod.units_sold) || 0) * bw)
@@ -1019,7 +1019,7 @@ function calculateCategoryTotals(segments) {
   const totalRevWithout = segments.reduce((sum, p) => sum + (Number(p.revenue) || 0), 0)
   const totalRevWith = segments.reduce((sum, p) => sum + (Number(p.revenue_with_gst || p.revenue) || 0), 0)
   const hasWeightItems = segments.some(p =>
-    ['kgs', 'kg', 'kilogram', 'kilograms'].includes(String(p.unit || '').toLowerCase().trim()) && Number(p.bag_weight || 1) > 1
+    ['kgs', 'kg', 'kilogram', 'kilograms'].includes(String(p.unit || '').toLowerCase().trim()) && Number(p.package_quantity ?? p.bag_weight ?? 1) > 1
   )
 
   let totalWeightAll = 0
@@ -1028,7 +1028,7 @@ function calculateCategoryTotals(segments) {
 
   if (hasWeightItems) {
     segments.forEach(p => {
-      const bw = Number(p.bag_weight || 1)
+      const bw = Number(p.package_quantity ?? p.bag_weight ?? 1)
       const isW = ['kgs', 'kg', 'kilogram', 'kilograms'].includes(String(p.unit || '').toLowerCase().trim())
       if (isW && bw > 1) {
         const tw = Number(p.total_weight_kg) || ((Number(p.units_sold) || 0) * bw)

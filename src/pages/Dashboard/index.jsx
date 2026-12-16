@@ -13,6 +13,7 @@ import {
 } from 'lucide-react'
 import { getRandomString } from '../../utils/cryptoUtils'
 import { hasModulePermission, getFirstAccessibleRoute } from '../../utils/permissionUtils'
+import WelcomeModal from '../../components/ui/WelcomeModal'
 import './Dashboard.css'
 
 const cleanChatTitle = (title) => {
@@ -597,6 +598,7 @@ export default function Dashboard() {
 
   return (
     <div className="ws-dash-layout">
+      <WelcomeModal />
       <Sidebar />
       <div className={`ws-dash-content ${sidebarOpen ? 'sidebar-open' : 'sidebar-closed'}`}>
         

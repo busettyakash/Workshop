@@ -1,12 +1,5 @@
-import fs from 'node:fs'
-import dotenv from 'dotenv'
+import './env.js'
 // Workshop Backend Server
-dotenv.config()
-if (fs.existsSync('.env.local')) {
-  dotenv.config({ path: '.env.local', override: true })
-} else if (fs.existsSync('backend/.env.local')) {
-  dotenv.config({ path: 'backend/.env.local', override: true })
-}
 import dns from 'node:dns'
 const isDevelopment = process.env.NODE_ENV === 'development' && !process.env.VERCEL
 
@@ -96,7 +89,7 @@ if (process.env.NODE_ENV !== 'test') {
     res.on('finish', () => {
       const duration = Math.round(Number(process.hrtime.bigint() - startNs) / 1e6)
       const safeMethod = sanitizeLogInput(req.method)
-      const safeUrl = sanitizeLogInput(req.originalUrl)
+      const safeUrl = sanitizeLogInput(req.path)
       if (!process.env.VERCEL) {
         const safeWorkspace = sanitizeLogInput(req.headers['x-workspace-id'] || 'None')
         const hasAuth = req.headers.authorization ? 'Yes' : 'No'

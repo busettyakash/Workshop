@@ -16,7 +16,7 @@ const fmtDate = (d) => {
   return valid.toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'long', year: 'numeric' })
 }
 
-function resolvePackDisplay(rawUnit, qty, bagWeight, dbUnit, prodName = '', isQuoteFlow = false) {
+function resolvePackDisplay(rawUnit, qty, bagWeight, dbUnit, prodName = '', isQuoteFlow = false, customUnitName = '') {
   let bw = Number.parseFloat(bagWeight || 1)
   let pName
   if (typeof prodName === 'string' && prodName.trim()) {
@@ -61,8 +61,21 @@ function resolvePackDisplay(rawUnit, qty, bagWeight, dbUnit, prodName = '', isQu
     }
   }
 
-  const dbUnitStr = (typeof dbUnit === 'string' && ['kgs', 'kg', 'ltrs', 'ltr', 'pcs', 'pc', 'box', 'boxes', 'pack', 'doz', 'set', 'mtr', 'mtrs', 'bag', 'bags'].includes(dbUnit.toLowerCase())) ? dbUnit : ''
+  const dbUnitStr = (typeof dbUnit === 'string' && dbUnit.trim()) ? dbUnit.trim() : ''
   const u = (uRaw || dbUnitStr).toLowerCase().trim()
+  const cleanUnitName = String(customUnitName || '').trim()
+
+  if (cleanUnitName) {
+    const uRawLow = uRaw.toLowerCase()
+    const dbLow = dbUnitStr.toLowerCase()
+    const isLengthAlias = ['m', 'mtr', 'mtrs', 'meter', 'meters'].includes(uRawLow) && ['m', 'mtr', 'mtrs', 'meter', 'meters'].includes(dbLow)
+    const isWeightAlias = ['kg', 'kgs', 'kilogram', 'kilograms'].includes(uRawLow) && ['kg', 'kgs', 'kilogram', 'kilograms'].includes(dbLow)
+    const codeLabel = (isLengthAlias || isWeightAlias || !uRaw || (bw <= 1 && dbUnitStr))
+      ? (dbUnitStr || uRaw || cleanUnitName)
+      : uRaw
+    const sub = bw > 1 ? `${cleanUnitName} (${bw} ${codeLabel})` : cleanUnitName
+    return { displayQty: qty, displayUnit: codeLabel, subtext: sub }
+  }
 
   // 1. Box / Pack / Cartons
   if (['box', 'boxes', 'carton', 'cartons', 'pkt', 'pack', 'packs'].includes(u)) {
@@ -87,8 +100,9 @@ function resolvePackDisplay(rawUnit, qty, bagWeight, dbUnit, prodName = '', isQu
 
   // 3. Length / Meters / Feet
   if (['meters', 'meter', 'mtr', 'mtrs', 'm'].includes(u)) {
-    const sub = bw > 1 ? `${bw}m Roll` : 'mtrs'
-    return { displayQty: qty, displayUnit: 'mtrs', subtext: sub }
+    const unitCode = uRaw || dbUnitStr || 'mtrs'
+    const sub = bw > 1 ? `${bw} ${unitCode}` : unitCode
+    return { displayQty: qty, displayUnit: unitCode, subtext: sub }
   }
   if (['ft', 'feet', 'foot'].includes(u)) {
     const sub = bw > 1 ? `${bw}ft Bundle` : 'ft'
@@ -476,8 +490,8 @@ export default function BillPreview({ bill, quote, type, shopName, shopGstin, sh
                     const unitRaw = li.unit || li.unitLabel || (dbProd?.unit || '')
 
                     let bagWeight = Number.parseFloat(
-                      li.bag_weight ?? li.bagWeight ?? li.pack_weight ?? li.packWeight ??
-                      dbProd?.bag_weight ?? dbProd?.bagWeight ?? dbProd?.pack_weight ?? dbProd?.packWeight ?? 0
+                      li.package_quantity ?? li.packageQuantity ?? li.bag_weight ?? li.bagWeight ?? li.pack_weight ?? li.packWeight ??
+                      dbProd?.package_quantity ?? dbProd?.packageQuantity ?? dbProd?.bag_weight ?? dbProd?.bagWeight ?? dbProd?.pack_weight ?? dbProd?.packWeight ?? 0
                     )
 
                     if (Number.isNaN(bagWeight) || bagWeight <= 0) {
@@ -489,10 +503,10 @@ export default function BillPreview({ bill, quote, type, shopName, shopGstin, sh
                       }
                     }
 
-                    const { displayQty, displayUnit, subtext } = resolvePackDisplay(unitRaw, qty, bagWeight, dbProd?.unit, prodName, isQuoteFlow)
-                    const bulkUnit = getBulkUnitDetails(dbProd?.unit || unitRaw)
-                    let uomShort = (bulkUnit?.short || dbProd?.unit || unitRaw || '').toLowerCase().replace(/s$/, '')
-                    if (!uomShort || ['bag', 'pack', 'box', 'unit'].includes(uomShort)) {
+                    const { displayQty, displayUnit, subtext } = resolvePackDisplay(unitRaw, qty, bagWeight, dbProd?.unit, prodName, isQuoteFlow, dbProd?.unit_name || li.unit_name)
+                    const bulkUnit = getBulkUnitDetails(dbProd?.unit || unitRaw, dbProd?.unit_name || li.unit_name)
+                    let uomShort = dbProd?.unit || bulkUnit?.short || unitRaw || ''
+                    if (!uomShort || ['bag', 'pack', 'unit'].includes(uomShort.toLowerCase())) {
                       uomShort = 'kg'
                     }
                     const pc = Number.parseFloat(dbProd?.price_covers ?? li.price_covers ?? 0)
@@ -551,7 +565,7 @@ export default function BillPreview({ bill, quote, type, shopName, shopGstin, sh
                             )}
                             {hasBenchmark && (
                               <span style={{ fontSize: 9, color: '#0d9488', fontWeight: 600 }}>
-                                ({INR(price)} / {formatRateUnitLabel(displayUnit, bw, uomShort, 'Bag')})
+                                ({INR(price)} / {formatRateUnitLabel(displayUnit, bw, uomShort, bulkUnit?.name || 'Bag')})
                               </span>
                             )}
                           </div>

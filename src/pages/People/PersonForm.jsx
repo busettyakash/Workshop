@@ -281,7 +281,7 @@ export default function PersonForm() {
                   </button>
                   <button
                     type="button"
-                    onClick={() => navigate('/people')}
+                    onClick={() => navigate(returnUrl || '/people')}
                     style={{ width: '100%', height: 38, border: '1px solid #e5e7eb', borderRadius: '8px', background: '#fff', color: '#6b7280', fontSize: '0.875rem', fontWeight: 500, cursor: 'pointer', fontFamily: 'inherit' }}
                     onMouseEnter={e => e.currentTarget.style.background = '#f9fafb'}
                     onMouseLeave={e => e.currentTarget.style.background = '#fff'}

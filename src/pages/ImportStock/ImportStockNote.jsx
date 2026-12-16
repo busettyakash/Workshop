@@ -7,6 +7,7 @@ import { setActiveNav, selectSidebarOpen, addToast } from '../../redux/slices/ui
 import { Loader2, Trash2, Check, CheckCircle2, AlertTriangle } from 'lucide-react'
 import WorkflowJourneyHeader from '../../components/ui/WorkflowJourneyHeader'
 import PageLoader from '../../components/ui/PageLoader'
+import ImportCalculatorButton from '../../components/ui/ImportCalculator'
 import api from '../../api/client'
 import { getBulkUnitDetails } from '../../utils/unitHelpers'
 import '../Dashboard/Dashboard.css'
@@ -79,10 +80,11 @@ export default function ImportStockNote() {
     }
   }
 
-  const bulkUnit = stockItem ? getBulkUnitDetails(stockItem.unit) : null
-  const unitShort = bulkUnit?.short || 'unit'
-  const unitPlural = bulkUnit?.pluralName || 'Bags / Units'
-  const bw = Number.parseFloat(stockItem?.bag_weight || 1)
+  const bulkUnit = stockItem ? getBulkUnitDetails(stockItem.unit, stockItem.unit_name) : null
+  const unitShort = stockItem?.unit || bulkUnit?.short || 'unit'
+  const unitSingular = stockItem?.unit_name || bulkUnit?.name || stockItem?.unit || 'Unit'
+  const unitPlural = stockItem?.unit_name || bulkUnit?.pluralName || stockItem?.unit || 'Units'
+  const bw = Number.parseFloat(stockItem?.package_quantity ?? stockItem?.bag_weight ?? 1)
 
   let buyRatePerUnit = '0.00'
   const numericBuyingPrice = Number.parseFloat(stockItem?.buying_price || 0)
@@ -222,6 +224,7 @@ export default function ImportStockNote() {
                   { id: 'synced', label: 'Synced to Inventory', done: stockItem?.status === 'active' || stockItem?.status === 'added', current: stockItem?.status !== 'active' && stockItem?.status !== 'added' && remainingBalance <= 0 }
                 ]}
                 onBack={() => navigate('/import-stock')}
+                extraActions={<ImportCalculatorButton variant="journey" />}
                 backLabel="Back to Import Stock"
               />
 
@@ -250,7 +253,7 @@ export default function ImportStockNote() {
                       <div><strong>Product Name:</strong> {stockItem?.name}</div>
                       <div><strong>SKU / Barcode:</strong> {stockItem?.sku || 'N/A'}</div>
                       <div><strong>Category:</strong> {stockItem?.category || 'General'}</div>
-                      <div><strong>Pack Weight:</strong> {stockItem?.bag_weight} {unitShort} per pack</div>
+                      <div><strong>Package Quantity:</strong> {bw} {unitShort} per pack</div>
                     </div>
                   </div>
                 </div>
@@ -280,8 +283,8 @@ export default function ImportStockNote() {
                       </div>
                       <div style={{ fontSize: '0.66rem', color: '#15803d', marginTop: 2, fontFamily: 'monospace', wordBreak: 'break-all' }}>
                         {stockItem?.price_covers > 0
-                          ? `${stockItem?.stock} Bags * ${stockItem?.bag_weight} ${unitShort} * (${Number.parseFloat(stockItem?.buying_price || 0).toLocaleString('en-IN')} / ${Number.parseFloat(stockItem?.price_covers || 1).toLocaleString('en-IN')})`
-                          : `${stockItem?.stock} Bags * ${Number.parseFloat(stockItem?.buying_price || 0).toLocaleString('en-IN')}`}
+                          ? `${stockItem?.stock} ${unitPlural} * ${bw} ${unitShort} * (${Number.parseFloat(stockItem?.buying_price || 0).toLocaleString('en-IN')} / ${Number.parseFloat(stockItem?.price_covers || 1).toLocaleString('en-IN')})`
+                          : `${stockItem?.stock} ${unitPlural} * ${Number.parseFloat(stockItem?.buying_price || 0).toLocaleString('en-IN')}`}
                       </div>
                     </div>
 
@@ -309,8 +312,8 @@ export default function ImportStockNote() {
                       {(Number.parseFloat(stockItem?.stock || 0) + addQty)} {unitPlural}
                     </div>
                     <div style={{ fontSize: '0.74rem', color: '#2563eb', display: 'flex', gap: 12, marginTop: 4 }}>
-                      <div>Pack Size: <strong>{stockItem?.bag_weight} {unitShort} / pack</strong></div>
-                      <div>Total Weight: <strong>{totalWeight.toLocaleString('en-IN')} {unitShort}</strong></div>
+                      <div>Package Quantity: <strong>{bw} {unitShort} / {unitSingular.toLowerCase()}</strong></div>
+                      <div>Total Base Qty: <strong>{totalWeight.toLocaleString('en-IN')} {unitShort}</strong></div>
                     </div>
                   </div>
 
@@ -378,7 +381,7 @@ export default function ImportStockNote() {
                     {/* Amount Field */}
                     <div>
                       <label style={{ display: 'block', fontSize: '0.74rem', fontWeight: 600, color: '#475569', marginBottom: 4 }}>
-                        Amount Paid (₹) *
+                        Amount Paid (₹) <span style={{ color: '#dc2626' }}>*</span>
                       </label>
                       <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
                         <span style={{ position: 'absolute', left: 10, fontSize: '0.82rem', fontWeight: 600, color: '#64748b', pointerEvents: 'none' }}>₹</span>
@@ -419,7 +422,7 @@ export default function ImportStockNote() {
                     {/* Payment Mode Field */}
                     <div>
                       <label style={{ display: 'block', fontSize: '0.74rem', fontWeight: 600, color: '#475569', marginBottom: 4 }}>
-                        Payment Mode *
+                        Payment Mode <span style={{ color: '#dc2626' }}>*</span>
                       </label>
                       <select
                         value={payMode}

@@ -16,8 +16,15 @@ export const UOM_QUICK_SIZES = {
   kgs: [25, 50, 75, 100],
   ltr: [25, 50, 75, 100],
   mtr: [25, 50, 75, 100],
-  box: [10, 25, 50, 100],
+  box: [1, 10, 25, 50, 100],
   doz: [12, 60]
+};
+
+/** Resolves canonical `package_quantity` with backward compatibility for legacy `bag_weight`. */
+export const getPackageQuantity = (item, fallback = 1) => {
+  const raw = item?.package_quantity ?? item?.packageQuantity ?? item?.bag_weight ?? item?.bagWeight;
+  const parsed = Number.parseFloat(raw);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
 };
 
 export const getDynamicFieldLabels = (unit) => {
@@ -25,7 +32,8 @@ export const getDynamicFieldLabels = (unit) => {
 
   if (['kgs', 'kg', 'kilogram', 'kilograms'].includes(u)) {
     return {
-      packWeightLabel: 'Package Weight (kg) *',
+      packageQtyLabel: 'Package Quantity (kg) *',
+      packWeightLabel: 'Package Quantity (kg) *',
       priceCoversLabel: 'Price Covers (kg)',
       stockQtyLabel: 'Stock Quantity (Bags)',
       short: 'kg',
@@ -35,26 +43,73 @@ export const getDynamicFieldLabels = (unit) => {
 
   if (['litres', 'litre', 'ltr', 'ltrs', 'liter', 'liters', 'l'].includes(u)) {
     return {
-      packWeightLabel: 'Package Size (L) *',
+      packageQtyLabel: 'Package Quantity (L) *',
+      packWeightLabel: 'Package Quantity (L) *',
       priceCoversLabel: 'Price Covers (L)',
-      stockQtyLabel: 'Stock Quantity (Cans)',
+      stockQtyLabel: 'Stock Quantity (Drums)',
       short: 'L',
       unitName: 'Liter'
     }
   }
 
-  if (['pcs', 'pc', 'pieces', 'piece', 'box', 'boxes', 'set', 'doz', 'count'].includes(u)) {
+  if (['meters', 'meter', 'mtr', 'mtrs', 'm'].includes(u)) {
     return {
-      packWeightLabel: 'Items Per Package *',
-      priceCoversLabel: 'Price Covers (Pieces)',
+      packageQtyLabel: 'Package Quantity (mtr) *',
+      packWeightLabel: 'Package Quantity (mtr) *',
+      priceCoversLabel: 'Price Covers (mtr)',
+      stockQtyLabel: 'Stock Quantity (Rolls)',
+      short: 'mtr',
+      unitName: 'Meter'
+    }
+  }
+
+  if (['ft', 'feet', 'foot'].includes(u)) {
+    return {
+      packageQtyLabel: 'Package Quantity (ft) *',
+      packWeightLabel: 'Package Quantity (ft) *',
+      priceCoversLabel: 'Price Covers (ft)',
+      stockQtyLabel: 'Stock Quantity (Bundles)',
+      short: 'ft',
+      unitName: 'Feet'
+    }
+  }
+
+  if (['box', 'boxes', 'carton', 'cartons', 'pack', 'packs'].includes(u)) {
+    return {
+      packageQtyLabel: 'Package Quantity (items/box) *',
+      packWeightLabel: 'Package Quantity (items/box) *',
+      priceCoversLabel: 'Price Covers (Box)',
       stockQtyLabel: 'Stock Quantity (Boxes)',
+      short: 'box',
+      unitName: 'Box'
+    }
+  }
+
+  if (['set', 'sets'].includes(u)) {
+    return {
+      packageQtyLabel: 'Package Quantity (sets) *',
+      packWeightLabel: 'Package Quantity (sets) *',
+      priceCoversLabel: 'Price Covers (Set)',
+      stockQtyLabel: 'Stock Quantity (Sets)',
+      short: 'set',
+      unitName: 'Set'
+    }
+  }
+
+  if (['pcs', 'pc', 'pieces', 'piece', 'doz', 'count'].includes(u)) {
+    return {
+      packageQtyLabel: 'Package Quantity (pcs) *',
+      packWeightLabel: 'Package Quantity (pcs) *',
+      priceCoversLabel: 'Price Covers (Pieces)',
+      stockQtyLabel: 'Stock Quantity (pcs)',
       short: 'pcs',
       unitName: 'Piece'
     }
   }
 
   return {
-    packWeightLabel: 'Package Size *',
+    packageQtyLabel: 'Package Quantity *',
+    packWeightLabel: 'Package Quantity *',
     priceCoversLabel: 'Price Covers',
     stockQtyLabel: 'Stock Quantity',
     short: unit || 'unit',
@@ -63,12 +118,12 @@ export const getDynamicFieldLabels = (unit) => {
 }
 
 function resolveWeightBulkDetails(u) {
-  if (['kgs', 'kg', 'kilogram', 'kilograms'].some(k => u.includes(k))) {
+  if (['kgs', 'kg', 'kilogram', 'kilograms'].includes(u)) {
     return {
       isBulk: true,
       category: 'weight',
       type: 'weight',
-      label: 'Pack / Bag Weight (kg)',
+      label: 'Package Quantity (kg)',
       short: 'kg',
       name: 'Bag',
       pluralName: 'Bags',
@@ -81,7 +136,7 @@ function resolveWeightBulkDetails(u) {
       isBulk: false,
       category: 'weight',
       type: 'weight',
-      label: 'Weight (g)',
+      label: 'Package Quantity (g)',
       short: 'g',
       name: 'Pack',
       pluralName: 'Packs',
@@ -92,12 +147,12 @@ function resolveWeightBulkDetails(u) {
 }
 
 function resolveVolumeBulkDetails(u) {
-  if (['litres', 'litre', 'ltr', 'ltrs', 'liter', 'liters', 'l'].some(k => u.includes(k))) {
+  if (['litres', 'litre', 'ltr', 'ltrs', 'liter', 'liters', 'l'].includes(u)) {
     return {
       isBulk: true,
       category: 'volume',
       type: 'volume',
-      label: 'Pack / Drum Volume (Liters)',
+      label: 'Package Quantity (Liters)',
       short: 'ltr',
       name: 'Drum',
       pluralName: 'Drums',
@@ -110,7 +165,7 @@ function resolveVolumeBulkDetails(u) {
       isBulk: false,
       category: 'volume',
       type: 'volume',
-      label: 'Volume (ml)',
+      label: 'Package Quantity (ml)',
       short: 'ml',
       name: 'Bottle',
       pluralName: 'Bottles',
@@ -121,12 +176,12 @@ function resolveVolumeBulkDetails(u) {
 }
 
 function resolveLengthBulkDetails(u) {
-  if (['meters', 'meter', 'mtr', 'mtrs', 'm'].some(k => u.includes(k))) {
+  if (['meters', 'meter', 'mtr', 'mtrs', 'm'].includes(u)) {
     return {
       isBulk: true,
       category: 'length',
       type: 'length',
-      label: 'Roll / Bundle Length (Meters)',
+      label: 'Package Quantity (Meters)',
       short: 'mtr',
       name: 'Roll',
       pluralName: 'Rolls',
@@ -139,7 +194,7 @@ function resolveLengthBulkDetails(u) {
       isBulk: true,
       category: 'length',
       type: 'length',
-      label: 'Length (Feet)',
+      label: 'Package Quantity (Feet)',
       short: 'ft',
       name: 'Bundle',
       pluralName: 'Bundles',
@@ -155,7 +210,7 @@ function resolvePackageBulkDetails(u) {
       isBulk: true,
       category: 'package',
       type: 'pack',
-      label: 'Items per Box / Pack',
+      label: 'Package Quantity (Items/Box)',
       short: 'box',
       name: 'Box',
       pluralName: 'Boxes',
@@ -168,7 +223,7 @@ function resolvePackageBulkDetails(u) {
       isBulk: true,
       category: 'count',
       type: 'pack',
-      label: 'Items in Dozen',
+      label: 'Package Quantity (Items/Dozen)',
       short: 'doz',
       name: 'Dozen',
       pluralName: 'Dozen',
@@ -179,15 +234,58 @@ function resolvePackageBulkDetails(u) {
   return null;
 }
 
-export const getBulkUnitDetails = (unit) => {
-  if (!unit) return null;
-  const u = String(unit).toLowerCase().trim();
+export const getBulkUnitDetails = (unit, unitName = '') => {
+  if (!unit && !unitName) return null;
+  const rawUnit = String(unit || '').trim();
+  const u = rawUnit.toLowerCase();
 
-  return resolveWeightBulkDetails(u) ||
+  const base = resolveWeightBulkDetails(u) ||
     resolveVolumeBulkDetails(u) ||
     resolveLengthBulkDetails(u) ||
     resolvePackageBulkDetails(u) ||
     null;
+
+  const customForms = unitName ? resolveUnitNameForms(unitName) : null;
+  if (!base) {
+    if (!customForms) return null;
+    return {
+      isBulk: false,
+      category: 'custom',
+      type: 'custom',
+      label: `Package Quantity (${rawUnit || 'unit'})`,
+      short: rawUnit || 'unit',
+      name: customForms.singular,
+      pluralName: customForms.plural,
+      unitName: String(unitName).trim(),
+    };
+  }
+
+  return {
+    ...base,
+    short: rawUnit || base.short,
+    ...(customForms ? {
+      name: customForms.singular,
+      pluralName: customForms.plural,
+      unitName: String(unitName).trim(),
+    } : {}),
+  };
+};
+
+export const resolveProductUnitDisplay = (item) => {
+  const rawCode = String(item?.unit || '').trim();
+  const rawName = String(item?.unit_name || '').trim();
+  const bulk = getBulkUnitDetails(rawCode, rawName);
+  const code = rawCode || bulk?.short || 'pcs';
+  const customForms = rawName ? resolveUnitNameForms(rawName) : null;
+  const name = customForms?.singular || bulk?.name || code;
+  const pluralName = customForms?.plural || bulk?.pluralName || `${name}s`;
+  return {
+    code,
+    name,
+    pluralName,
+    bulk,
+    hasExplicitUnit: Boolean(rawCode || rawName || bulk),
+  };
 };
 
 // Calculates accurate per-kg and per-pack pricing regardless of bulk lot input size
@@ -242,7 +340,45 @@ export const formatProductUnitPrice = (price, unit, packCapacity = 1) => {
   return details ? `₹${p.toFixed(2)} / ${details.short}` : `₹${p.toFixed(2)} / ${unit || 'pcs'}`;
 };
 
-export const formatStockDisplay = (stock, bagWeight = 1, unit = '', looseKg = 0) => {
+function resolveUnitNameForms(unitName) {
+  const clean = String(unitName || '').trim();
+  if (!clean) return null;
+  const low = clean.toLowerCase();
+  const irregular = {
+    box: { singular: 'Box', plural: 'Boxes' },
+    boxes: { singular: 'Box', plural: 'Boxes' },
+    dozen: { singular: 'Dozen', plural: 'Dozen' },
+    doz: { singular: 'Dozen', plural: 'Dozen' },
+    pcs: { singular: 'Piece', plural: 'Pieces' },
+    piece: { singular: 'Piece', plural: 'Pieces' },
+    pieces: { singular: 'Piece', plural: 'Pieces' },
+  };
+  if (irregular[low]) return irregular[low];
+  if (low.endsWith('s') && low.length > 2) {
+    return { singular: clean.slice(0, -1), plural: clean };
+  }
+  return { singular: clean, plural: `${clean}s` };
+}
+
+const DIRECT_MEASURE_UNIT_NAMES = new Set([
+  'kilogram', 'kilograms', 'kg', 'kgs',
+  'gram', 'grams', 'g', 'gm',
+  'liter', 'liters', 'litre', 'litres', 'ltr', 'ltrs', 'l',
+  'milliliter', 'milliliters', 'ml',
+  'meter', 'meters', 'metre', 'metres', 'mtr', 'mtrs', 'm',
+  'feet', 'foot', 'ft',
+  'piece', 'pieces', 'pc', 'pcs',
+  'unit', 'units'
+]);
+
+/** Returns true for container UOMs (e.g. Bags, Boxes, Rolls) and false for direct measurement UOMs (e.g. Kilograms). */
+export const isContainerUomName = (unitName) => {
+  const clean = String(unitName || '').trim().toLowerCase();
+  if (!clean) return true;
+  return !DIRECT_MEASURE_UNIT_NAMES.has(clean);
+};
+
+export const formatStockDisplay = (stock, bagWeight = 1, unit = '', looseKg = 0, unitName = '') => {
   if (stock === undefined || stock === null) return '0';
   const numStock = Number.parseFloat(stock);
   const bw = Number.parseFloat(bagWeight) || 1;
@@ -251,19 +387,19 @@ export const formatStockDisplay = (stock, bagWeight = 1, unit = '', looseKg = 0)
   if (Number.isNaN(numStock) && Number.isNaN(passedLoose)) return '0';
 
   const validStock = Number.isNaN(numStock) ? 0 : numStock;
-  const rawUnit = String(unit || '').trim();
-  const uLow = rawUnit.toLowerCase();
-  const unitCode = ['lit', 'lite', 'liter', 'liters', 'litre', 'litres'].includes(uLow) ? 'ltr' : rawUnit;
+  const unitCode = String(unit || '').trim();
+  const customForms = resolveUnitNameForms(unitName);
+  const isContainer = isContainerUomName(unitName);
 
-  // If bagWeight > 1 (bulk packaging like a 50kg bag or 200L barrel), format with container + loose
-  if (bw > 1) {
+  // If bagWeight > 1 for a container UOM (like a 50kg Bag or 200L Drum), format with container + loose
+  if (isContainer && bw > 1) {
     const bulkUnit = getBulkUnitDetails(unitCode);
     const fullBags = Math.floor(validStock);
     let looseQty = passedLoose > 0 ? passedLoose : (validStock - fullBags) * bw;
     looseQty = Math.round(looseQty * 100) / 100;
 
-    const containerName = bulkUnit?.name ?? 'Pack';
-    const containerPlural = bulkUnit?.pluralName ?? `${containerName}s`;
+    const containerName = customForms?.singular || bulkUnit?.name || 'Pack';
+    const containerPlural = customForms?.plural || bulkUnit?.pluralName || `${containerName}s`;
     const looseUnitLabel = unitCode || bulkUnit?.short || 'unit';
 
     const packLabel = fullBags === 1 ? containerName : containerPlural;
@@ -279,28 +415,29 @@ export const formatStockDisplay = (stock, bagWeight = 1, unit = '', looseKg = 0)
     }
   }
 
-  // Standard non-bulk item (or bagWeight <= 1): Display exact stock amount + exact UOM code (e.g. "100 ltr", "40 kgs")
+  // Standard non-bulk item (or bagWeight <= 1): Display exact stock amount + unitName (or UOM code)
   const totalStock = validStock + Math.max(passedLoose, 0);
-  const displayUnit = unitCode || 'pcs';
+  const displayUnit = customForms
+    ? (totalStock === 1 ? customForms.singular : customForms.plural)
+    : (unitCode || 'pcs');
   return `${totalStock} ${displayUnit}`;
 };
 
-export const formatStockDisplayFromBase = (totalBaseQty, bagWeight = 1, unit = '') => {
+export const formatStockDisplayFromBase = (totalBaseQty, bagWeight = 1, unit = '', unitName = '') => {
   if (totalBaseQty === undefined || totalBaseQty === null) return '0';
   const total = Number.parseFloat(totalBaseQty);
   if (Number.isNaN(total)) return '0';
 
   const bw = Number.parseFloat(bagWeight) || 1;
-  const rawUnit = String(unit || '').trim();
-  const uLow = rawUnit.toLowerCase();
-  const unitCode = ['lit', 'lite', 'liter', 'liters', 'litre', 'litres'].includes(uLow) ? 'ltr' : rawUnit;
+  const unitCode = String(unit || '').trim();
+  const customForms = resolveUnitNameForms(unitName);
 
-  if (bw > 1) {
+  if (isContainerUomName(unitName) && bw > 1) {
     const bulkUnit = getBulkUnitDetails(unitCode) || { name: 'Pack', pluralName: 'Packs' };
     const fullBags = Math.floor(total / bw);
     let looseQty = Math.round((total % bw) * 100) / 100;
-    const containerName = bulkUnit.name || 'Pack';
-    const containerPlural = bulkUnit.pluralName || `${containerName}s`;
+    const containerName = customForms?.singular || bulkUnit.name || 'Pack';
+    const containerPlural = customForms?.plural || bulkUnit.pluralName || `${containerName}s`;
     const looseUnitLabel = unitCode || bulkUnit?.short || 'unit';
 
     const packLabel = fullBags === 1 ? containerName : containerPlural;
@@ -316,45 +453,19 @@ export const formatStockDisplayFromBase = (totalBaseQty, bagWeight = 1, unit = '
     }
   }
 
-  const displayUnit = unitCode || 'pcs';
+  const displayUnit = customForms
+    ? (total === 1 ? customForms.singular : customForms.plural)
+    : (unitCode || 'pcs');
   return `${total} ${displayUnit}`;
 };
 
-export const getPackWeightLabel = (unit) => {
-  if (!unit) return 'Package Weight (kg)';
-  const u = String(unit).toLowerCase().trim();
-  if (['litres', 'litre', 'ltr', 'ltrs', 'liter', 'liters', 'l'].includes(u)) {
-    return 'Package Size (L)';
-  }
-  if (['pcs', 'pc', 'piece', 'pieces', 'box', 'boxes', 'pack', 'doz', 'dozen', 'set'].includes(u)) {
-    return 'Items Per Package';
-  }
-  return 'Package Weight (kg)';
-};
+export const getPackageQuantityLabel = (unit) => getDynamicFieldLabels(unit).packageQtyLabel.replace(' *', '');
 
-export const getPriceCoversLabel = (unit) => {
-  if (!unit) return 'Price Covers (kg)';
-  const u = String(unit).toLowerCase().trim();
-  if (['litres', 'litre', 'ltr', 'ltrs', 'liter', 'liters', 'l'].includes(u)) {
-    return 'Price Covers (L)';
-  }
-  if (['pcs', 'pc', 'piece', 'pieces', 'box', 'boxes', 'pack', 'doz', 'dozen', 'set'].includes(u)) {
-    return 'Price Covers (Pieces)';
-  }
-  return 'Price Covers (kg)';
-};
+export const getPackWeightLabel = getPackageQuantityLabel;
 
-export const getStockQuantityLabel = (unit) => {
-  if (!unit) return 'Stock Quantity (Bags)';
-  const u = String(unit).toLowerCase().trim();
-  if (['litres', 'litre', 'ltr', 'ltrs', 'liter', 'liters', 'l'].includes(u)) {
-    return 'Stock Quantity (Cans)';
-  }
-  if (['pcs', 'pc', 'piece', 'pieces', 'box', 'boxes', 'pack', 'doz', 'dozen', 'set'].includes(u)) {
-    return 'Stock Quantity (Boxes)';
-  }
-  return 'Stock Quantity (Bags)';
-};
+export const getPriceCoversLabel = (unit) => getDynamicFieldLabels(unit).priceCoversLabel;
+
+export const getStockQuantityLabel = (unit) => getDynamicFieldLabels(unit).stockQtyLabel;
 
 const BASE_RATE_UNITS = new Set([
   'kg', 'kgs', 'kilogram', 'kilograms', 'gm', 'g', 'gram', 'grams',

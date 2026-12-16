@@ -331,7 +331,7 @@ export default function WorkspaceSettings() {
 
               <form onSubmit={handleSaveWorkspace} style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
                 <div>
-                  <label style={{ display: 'block', fontSize: '0.78rem', fontWeight: 500, color: '#64748b', marginBottom: 6 }}>Workspace / Shop Name *</label>
+                  <label style={{ display: 'block', fontSize: '0.78rem', fontWeight: 500, color: '#64748b', marginBottom: 6 }}>Workspace / Shop Name <span style={{ color: '#dc2626' }}>*</span></label>
                   <input
                     type="text"
                     required

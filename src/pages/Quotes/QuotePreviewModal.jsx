@@ -263,13 +263,13 @@ export default function QuotePreviewModal({ quote, products: initialProducts, on
                                  (item.product_name && productsMap[item.product_name.toLowerCase().trim()]) ||
                                  null
 
-                    const bulkUnit = getBulkUnitDetails(prod?.unit || item.unit)
-                    let uomShort = (bulkUnit?.short || prod?.unit || item.unit || '').toLowerCase().replace(/s$/, '')
-                    if (!uomShort || ['bag', 'pack', 'box', 'unit'].includes(uomShort)) {
+                    const bulkUnit = getBulkUnitDetails(prod?.unit || item.unit, prod?.unit_name || item.unit_name)
+                    let uomShort = prod?.unit || bulkUnit?.short || item.unit || ''
+                    if (!uomShort || ['bag', 'pack', 'unit'].includes(uomShort.toLowerCase())) {
                       uomShort = 'kg'
                     }
                     const pc = Number.parseFloat(prod?.price_covers ?? item.price_covers ?? 0)
-                    const bw = Number.parseFloat(prod?.bag_weight ?? item.bag_weight ?? 1)
+                    const bw = Number.parseFloat(prod?.package_quantity ?? prod?.bag_weight ?? item.package_quantity ?? item.bag_weight ?? 1)
                     const rawP = Number.parseFloat(prod?.updated_price || prod?.price || item.rate || item.price || 0)
 
                     let benchmarkRate = r
@@ -311,6 +311,7 @@ export default function QuotePreviewModal({ quote, products: initialProducts, on
                             <span style={{ fontSize: '0.72rem', color: '#64748b', marginLeft: 4, fontWeight: 500 }}>
                               {(() => {
                                 if (q === 1 || item.unit.endsWith('s')) return item.unit
+                                if (item.unit.toLowerCase() === 'box') return 'boxes'
                                 return `${item.unit}s`
                               })()}
                             </span>

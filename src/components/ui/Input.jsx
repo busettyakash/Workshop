@@ -29,7 +29,13 @@ const Input = forwardRef(({
     <div className={`ws-input-group ${error ? 'ws-input-group--error' : ''} ${className}`}>
       {label && (
         <label htmlFor={inputId} className="ws-input-label">
-          {label}
+          {typeof label === 'string' && label.trim().endsWith('*') ? (
+            <>
+              {label.trimEnd().slice(0, -1).trimEnd()} <span style={{ color: '#dc2626' }}>*</span>
+            </>
+          ) : (
+            label
+          )}
         </label>
       )}
       <div className="ws-input-wrap" style={{ position: 'relative' }}>

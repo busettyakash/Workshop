@@ -7,6 +7,7 @@ import { clearMemoryCachePrefix, deleteCached, deleteCachedPattern } from '../li
 import { clearProductsCache } from '../routes/products.js'
 import { clearProductHsnCache, getProductHsnMap } from '../lib/productCache.js'
 import { clearQuoteCache, dispatchQuoteEmail } from '../routes/quotes.js'
+import { resolvePackageQuantity, parsePackageQuantityInput, withPackageQuantity } from '../lib/packageQuantity.js'
 import {
   generateQuoteNumber,
   resolveValidUntilDate,
@@ -16,7 +17,7 @@ import {
 
 const DATASET_HANDLERS = {
   products: async (userId, searchPattern, status, limit) => {
-    let sql = `SELECT id, name, sku, hsn_code, category, price, updated_price, price_covers, bag_weight, stock, unit, status, description, created_by_name, created_at
+    let sql = `SELECT id, name, sku, hsn_code, category, price, updated_price, price_covers, COALESCE(package_quantity, 1) AS package_quantity, stock, unit, status, description, created_by_name, created_at
                FROM products
                WHERE (user_id::text = $1::text OR user_id = 'default-user' OR $1 = 'default-user')`
     const params = [userId]
@@ -42,7 +43,7 @@ const DATASET_HANDLERS = {
         i.category,
         i.stock,
         i.unit,
-        i.bag_weight,
+        COALESCE(i.package_quantity, 1) AS package_quantity,
         i.buying_price,
         i.price AS selling_price,
         i.updated_price,
@@ -52,12 +53,12 @@ const DATASET_HANDLERS = {
         i.buyer_city,
         i.buyer_state,
         ROUND(
-          (i.stock::numeric * COALESCE(NULLIF(i.bag_weight::numeric, 0), 1) * (COALESCE(i.buying_price::numeric, 0) / COALESCE(NULLIF(i.price_covers::numeric, 0), 1))),
+          (i.stock::numeric * COALESCE(NULLIF(i.package_quantity::numeric, 0), 1) * (COALESCE(i.buying_price::numeric, 0) / COALESCE(NULLIF(i.price_covers::numeric, 0), 1))),
           2
         ) AS total_supplier_cost,
         COALESCE(isp_tot.paid_amount, 0) AS total_paid_to_supplier,
         ROUND(
-          (i.stock::numeric * COALESCE(NULLIF(i.bag_weight::numeric, 0), 1) * (COALESCE(i.buying_price::numeric, 0) / COALESCE(NULLIF(i.price_covers::numeric, 0), 1))) - 
+          (i.stock::numeric * COALESCE(NULLIF(i.package_quantity::numeric, 0), 1) * (COALESCE(i.buying_price::numeric, 0) / COALESCE(NULLIF(i.price_covers::numeric, 0), 1))) - 
           COALESCE(isp_tot.paid_amount, 0),
           2
         ) AS remaining_balance_due,
@@ -410,7 +411,7 @@ function buildUpdatedStockFields(args, primary) {
   const finalUpdatedPrice = parseOptionalNumber(args.updated_price, primary.updated_price)
   const finalStock = parseOptionalNumber(args.stock, Number.parseFloat(primary.stock) || 0)
   const finalUnit = args.unit ? String(args.unit).trim() : (primary.unit || 'pcs')
-  const finalBagWeight = parseOptionalNumber(args.bag_weight, Number.parseFloat(primary.bag_weight) || 1)
+  const finalBagWeight = parsePackageQuantityInput(args, resolvePackageQuantity(primary, 1))
   const finalBuyerName = parseOptionalString(args.buyer_name, primary.buyer_name)
   const finalBuyerPhone = parseOptionalString(args.buyer_phone, primary.buyer_phone)
   const finalBuyerCity = parseOptionalString(args.buyer_city, primary.buyer_city)
@@ -492,7 +493,7 @@ export async function handleUpdateImportStock(args, userId, reqUser) {
   const { rows } = await query(
     `UPDATE import_stock 
      SET name = $1, sku = $2, hsn_code = $3, category = $4, price = $5, buying_price = $6,
-         price_covers = $7, updated_price = $8, stock = $9, unit = $10, bag_weight = $11,
+         price_covers = $7, updated_price = $8, stock = $9, unit = $10, package_quantity = $11,
          buyer_name = $12, buyer_phone = $13, buyer_city = $14, buyer_state = $15,
          status = $16, description = $17, note = $18, total_amount = $19, balance_due = $20,
          updated_at = NOW()
@@ -509,7 +510,7 @@ export async function handleUpdateImportStock(args, userId, reqUser) {
 
   await query(
     `UPDATE products 
-     SET name = $1, category = $2, price = $3, stock = $4, unit = $5, bag_weight = $6, updated_at = NOW()
+     SET name = $1, category = $2, price = $3, stock = $4, unit = $5, package_quantity = $6, updated_at = NOW()
      WHERE user_id = $7 AND (
        (sku IS NOT NULL AND sku <> '' AND sku <> 'N/A' AND sku = $8)
        OR LOWER(TRIM(name)) = LOWER(TRIM($9))
@@ -523,16 +524,16 @@ export async function handleUpdateImportStock(args, userId, reqUser) {
   return {
     success: true,
     action: 'updated',
-    product: rows[0],
+    product: withPackageQuantity(rows[0]),
     message: `Updated product "${rows[0].name}" successfully: Buying Price=₹${f.finalBuyingPrice ?? 0}, Selling Price=₹${f.finalSellingPrice ?? 0}, Category=${f.finalCategory || 'None'}, Stock=${f.finalStock} ${f.finalUnit}, Status=${f.finalStatus}.`
   }
 }
 
 function buildReviewImportNote({
   buyer_name, buyer_phone, buyer_city, buyer_state,
-  name, sku, category, bag_weight, unit, buying_price, price_covers, updated_price, stock
+  name, sku, category, package_quantity, bag_weight, unit, buying_price, price_covers, updated_price, stock
 }) {
-  const bw = Number.parseFloat(bag_weight) || 1
+  const bw = Number.parseFloat(package_quantity ?? bag_weight) || 1
   const pc = Number.parseFloat(price_covers) || 0
   const buyP = Number.parseFloat(buying_price || 0)
   let buyRateValue = buyP
@@ -554,7 +555,7 @@ PRODUCT SPECIFICATIONS:
 Product Name: ${name}
 SKU / Barcode: ${sku || 'N/A'}
 Category: ${category || 'General'}
-Pack Weight: ${bw} ${unit} per pack
+Package Quantity: ${bw} ${unit} per pack
 
 PRICING & UNIT RATE ANALYSIS:
 Buying Price (Supplier): ₹${buyP > 0 ? buyP.toFixed(2) : '—'} (₹${buyRate} / ${unit} cost)
@@ -562,8 +563,8 @@ Updated Market Price: ${updated_price ? `₹${Number.parseFloat(updated_price).t
 
 TOTAL INVENTORY STOCK:
 Total Quantity: ${stock} ${unit}
-Pack Size: ${bw} ${unit} / pack
-Total Volume / Weight: ${(Number.parseFloat(stock || 0) * bw).toLocaleString('en-IN')} ${unit}`
+Package Quantity: ${bw} ${unit} / pack
+Total Volume / Quantity: ${(Number.parseFloat(stock || 0) * bw).toLocaleString('en-IN')} ${unit}`
 }
 
 /**
@@ -572,7 +573,7 @@ Total Volume / Weight: ${(Number.parseFloat(stock || 0) * bw).toLocaleString('en
 export async function handleAddImportStock(args, userId, reqUser) {
   const {
     name, sku, hsn_code, category, price, selling_price, buying_price, price_covers,
-    updated_price, stock, status, unit, bag_weight,
+    updated_price, stock, status, unit,
     buyer_name, buyer_phone, buyer_city, buyer_state, description, note
   } = args || {}
 
@@ -608,7 +609,7 @@ export async function handleAddImportStock(args, userId, reqUser) {
   }
 
   const stockQty = Number.parseFloat(stock) || 0
-  const bagWeightVal = Number.parseFloat(bag_weight) || 1
+  const bagWeightVal = parsePackageQuantityInput(args, 1)
   const unitVal = unit ? String(unit).trim() : 'pcs'
   const statusVal = status || 'pending'
 
@@ -634,7 +635,7 @@ export async function handleAddImportStock(args, userId, reqUser) {
   const { rows } = await query(
     `INSERT INTO import_stock (
       name, sku, hsn_code, category, price, buying_price, price_covers, updated_price,
-      stock, status, unit, description, bag_weight,
+      stock, status, unit, description, package_quantity,
       buyer_name, buyer_phone, buyer_city, buyer_state, note,
       total_amount, balance_due, amount_paid, paid_amount,
       created_by_name, created_by_email, created_by_role, user_id, created_at, updated_at
@@ -676,7 +677,7 @@ export async function handleAddImportStock(args, userId, reqUser) {
 
   clearProductHsnCache(userId)
   await invalidateStockAndProductCaches(userId)
-  return { success: true, action: 'created', product: rows[0] }
+  return { success: true, action: 'created', product: withPackageQuantity(rows[0]) }
 }
 
 /**

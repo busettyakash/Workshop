@@ -310,8 +310,8 @@ function renderInvoiceItemRow(li, i, { items, grossSubtotal, lineDiscounts, tota
   const dbUnit = dbProd?.unit || ''
 
   let bagWeight = Number.parseFloat(
-    li.bag_weight ?? li.bagWeight ?? li.pack_weight ?? li.packWeight ??
-    dbProd?.bag_weight ?? dbProd?.bagWeight ?? dbProd?.pack_weight ?? dbProd?.packWeight ?? 0
+    li.package_quantity ?? li.packageQuantity ?? li.bag_weight ?? li.bagWeight ?? li.pack_weight ?? li.packWeight ??
+    dbProd?.package_quantity ?? dbProd?.packageQuantity ?? dbProd?.bag_weight ?? dbProd?.bagWeight ?? dbProd?.pack_weight ?? dbProd?.packWeight ?? 0
   )
 
   if (Number.isNaN(bagWeight) || bagWeight <= 0) {
@@ -328,7 +328,7 @@ function renderInvoiceItemRow(li, i, { items, grossSubtotal, lineDiscounts, tota
   const pc = Number.parseFloat(dbProd?.price_covers ?? li.price_covers ?? 0)
   const rawP = Number.parseFloat(dbProd?.updated_price || dbProd?.price || price || 0)
   let uomShort = String(dbProd?.unit || rawUnit || '').toLowerCase().replace(/s$/, '')
-  if (!uomShort || ['bag', 'pack', 'box', 'unit'].includes(uomShort)) {
+  if (!uomShort || ['bag', 'pack', 'unit'].includes(uomShort)) {
     uomShort = 'kg'
   }
 
@@ -975,7 +975,7 @@ export async function generatePdfKitFallback({ quote = {}, bill = {}, billItems 
 
         const pId = it.product_id || it.productId || it.id
         const dbProd = (pId && catalogMap[String(pId)]) || null
-        const bw = Number.parseFloat(it.bag_weight ?? it.bagWeight ?? dbProd?.bag_weight ?? 0)
+        const bw = Number.parseFloat(it.package_quantity ?? it.packageQuantity ?? it.bag_weight ?? it.bagWeight ?? dbProd?.package_quantity ?? dbProd?.bag_weight ?? 0)
         const packInfo = resolvePackDisplay(it.unit || dbProd?.unit, qty, bw, dbProd?.unit, name, hasQuoteRef)
         let fallbackUnit = 'kgs'
         if (bw > 1 && hasQuoteRef) {

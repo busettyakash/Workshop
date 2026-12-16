@@ -72,14 +72,15 @@ dotenv.config();
         unit VARCHAR(50) DEFAULT 'pcs',
         status VARCHAR(50) DEFAULT 'active',
         description TEXT,
-        bag_weight NUMERIC DEFAULT 1,
+        package_quantity NUMERIC DEFAULT 1,
         created_at TIMESTAMP DEFAULT NOW(),
         updated_at TIMESTAMP DEFAULT NOW()
       );
 
       ALTER TABLE products ADD COLUMN IF NOT EXISTS unit VARCHAR(50) DEFAULT 'pcs';
+      ALTER TABLE products ADD COLUMN IF NOT EXISTS unit_name VARCHAR(100);
       ALTER TABLE products ADD COLUMN IF NOT EXISTS user_id TEXT;
-      ALTER TABLE products ADD COLUMN IF NOT EXISTS bag_weight NUMERIC DEFAULT 1;
+      ALTER TABLE products ADD COLUMN IF NOT EXISTS package_quantity NUMERIC DEFAULT 1;
       ALTER TABLE products ADD COLUMN IF NOT EXISTS loose_kg NUMERIC(10, 2) DEFAULT 0;
       ALTER TABLE products ADD COLUMN IF NOT EXISTS hsn_code VARCHAR(50);
       ALTER TABLE products ADD COLUMN IF NOT EXISTS next_restock_time TEXT DEFAULT 'TBD';
@@ -128,14 +129,15 @@ dotenv.config();
         unit VARCHAR(50) DEFAULT 'pcs',
         status VARCHAR(50) DEFAULT 'pending',
         description TEXT,
-        bag_weight NUMERIC DEFAULT 1,
+        package_quantity NUMERIC DEFAULT 1,
         created_at TIMESTAMP DEFAULT NOW(),
         updated_at TIMESTAMP DEFAULT NOW()
       );
 
       ALTER TABLE import_stock ADD COLUMN IF NOT EXISTS unit VARCHAR(50) DEFAULT 'pcs';
+      ALTER TABLE import_stock ADD COLUMN IF NOT EXISTS unit_name VARCHAR(100);
       ALTER TABLE import_stock ADD COLUMN IF NOT EXISTS user_id TEXT;
-      ALTER TABLE import_stock ADD COLUMN IF NOT EXISTS bag_weight NUMERIC DEFAULT 1;
+      ALTER TABLE import_stock ADD COLUMN IF NOT EXISTS package_quantity NUMERIC DEFAULT 1;
       ALTER TABLE import_stock ADD COLUMN IF NOT EXISTS loose_kg NUMERIC(10, 2) DEFAULT 0;
       ALTER TABLE import_stock ADD COLUMN IF NOT EXISTS hsn_code VARCHAR(50);
       ALTER TABLE import_stock ADD COLUMN IF NOT EXISTS buyer_name TEXT;
@@ -153,6 +155,39 @@ dotenv.config();
       ALTER TABLE import_stock ADD COLUMN IF NOT EXISTS created_by_name VARCHAR(255);
       ALTER TABLE import_stock ADD COLUMN IF NOT EXISTS created_by_email VARCHAR(255);
       ALTER TABLE import_stock ADD COLUMN IF NOT EXISTS created_by_role VARCHAR(50);
+
+      DO $$
+      BEGIN
+        IF EXISTS (
+          SELECT 1 FROM information_schema.columns
+          WHERE table_schema = 'public' AND table_name = 'products' AND column_name = 'bag_weight'
+        ) THEN
+          IF NOT EXISTS (
+            SELECT 1 FROM information_schema.columns
+            WHERE table_schema = 'public' AND table_name = 'products' AND column_name = 'package_quantity'
+          ) THEN
+            ALTER TABLE products RENAME COLUMN bag_weight TO package_quantity;
+          ELSE
+            UPDATE products SET package_quantity = COALESCE(package_quantity, bag_weight, 1);
+            ALTER TABLE products DROP COLUMN bag_weight;
+          END IF;
+        END IF;
+
+        IF EXISTS (
+          SELECT 1 FROM information_schema.columns
+          WHERE table_schema = 'public' AND table_name = 'import_stock' AND column_name = 'bag_weight'
+        ) THEN
+          IF NOT EXISTS (
+            SELECT 1 FROM information_schema.columns
+            WHERE table_schema = 'public' AND table_name = 'import_stock' AND column_name = 'package_quantity'
+          ) THEN
+            ALTER TABLE import_stock RENAME COLUMN bag_weight TO package_quantity;
+          ELSE
+            UPDATE import_stock SET package_quantity = COALESCE(package_quantity, bag_weight, 1);
+            ALTER TABLE import_stock DROP COLUMN bag_weight;
+          END IF;
+        END IF;
+      END $$;
 
       CREATE TABLE IF NOT EXISTS people (
         id           SERIAL PRIMARY KEY,
@@ -554,6 +589,7 @@ dotenv.config();
         "CREATE INDEX IF NOT EXISTS idx_shop_profiles_email_trim ON shop_profiles(LOWER(TRIM(email)))",
         "CREATE INDEX IF NOT EXISTS idx_workspace_members_owner_lower ON workspace_members(LOWER(workspace_owner_id))",
         "CREATE INDEX IF NOT EXISTS idx_workspace_members_email_created ON workspace_members(LOWER(member_email), created_at ASC)",
+        "CREATE INDEX IF NOT EXISTS idx_removed_members_email_lower ON removed_members(LOWER(email))",
 
         // products
         "CREATE INDEX IF NOT EXISTS idx_products_user_status_created ON products(user_id, status, created_at DESC, id DESC)",
@@ -684,8 +720,8 @@ dotenv.config();
           0 AS loose_kg_after,
           CASE WHEN i.id IS NOT NULL THEN 'Stock Import' ELSE 'Initial Base Stock' END AS source,
           CASE 
-            WHEN i.id IS NOT NULL THEN CONCAT('Imported ', TRIM(TRAILING '.' FROM TRIM(TRAILING '0' FROM orig.original_stock::numeric::text)), ' ', CASE WHEN COALESCE(p.bag_weight, 1) > 1 THEN 'Bags' ELSE COALESCE(p.unit, 'pcs') END, ' via Stock Import', CASE WHEN i.buyer_name IS NOT NULL AND i.buyer_name <> '' THEN CONCAT(' (Supplier: ', i.buyer_name, ')') ELSE '' END)
-            ELSE CONCAT('Initial base stock of ', TRIM(TRAILING '.' FROM TRIM(TRAILING '0' FROM orig.original_stock::numeric::text)), ' ', CASE WHEN COALESCE(p.bag_weight, 1) > 1 THEN 'Bags' ELSE COALESCE(p.unit, 'pcs') END)
+            WHEN i.id IS NOT NULL THEN CONCAT('Imported ', TRIM(TRAILING '.' FROM TRIM(TRAILING '0' FROM orig.original_stock::numeric::text)), ' ', CASE WHEN COALESCE(p.package_quantity, 1) > 1 THEN CASE WHEN LOWER(COALESCE(p.unit, '')) IN ('mtr', 'mtrs', 'meter', 'meters', 'm') THEN 'Rolls' WHEN LOWER(COALESCE(p.unit, '')) IN ('ft', 'feet', 'foot') THEN 'Bundles' WHEN LOWER(COALESCE(p.unit, '')) IN ('ltr', 'ltrs', 'liter', 'liters', 'litre', 'litres', 'l') THEN 'Drums' WHEN LOWER(COALESCE(p.unit, '')) IN ('box', 'boxes') THEN 'Boxes' ELSE 'Bags' END ELSE COALESCE(p.unit, 'pcs') END, ' via Stock Import', CASE WHEN i.buyer_name IS NOT NULL AND i.buyer_name <> '' THEN CONCAT(' (Supplier: ', i.buyer_name, ')') ELSE '' END)
+            ELSE CONCAT('Initial base stock of ', TRIM(TRAILING '.' FROM TRIM(TRAILING '0' FROM orig.original_stock::numeric::text)), ' ', CASE WHEN COALESCE(p.package_quantity, 1) > 1 THEN CASE WHEN LOWER(COALESCE(p.unit, '')) IN ('mtr', 'mtrs', 'meter', 'meters', 'm') THEN 'Rolls' WHEN LOWER(COALESCE(p.unit, '')) IN ('ft', 'feet', 'foot') THEN 'Bundles' WHEN LOWER(COALESCE(p.unit, '')) IN ('ltr', 'ltrs', 'liter', 'liters', 'litre', 'litres', 'l') THEN 'Drums' WHEN LOWER(COALESCE(p.unit, '')) IN ('box', 'boxes') THEN 'Boxes' ELSE 'Bags' END ELSE COALESCE(p.unit, 'pcs') END)
           END AS notes,
           COALESCE(i.created_at, p.created_at, NOW()) AS created_at
         FROM products p

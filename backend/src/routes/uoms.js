@@ -3,7 +3,10 @@ import { query } from '../lib/db.js'
 import { requireAuth, requireOwnerOrAdmin } from '../middleware/auth.js'
 import { apiLimiter } from '../middleware/rateLimit.js'
 import redis from '../lib/redis.js'
-import { getCached, setCached, deleteCached } from '../lib/fastCache.js'
+import { getCached, setCached, deleteCached, deleteCachedPattern, clearMemoryCachePrefix } from '../lib/fastCache.js'
+import { clearProductsCache } from './products.js'
+import { clearProductHsnCache } from '../lib/productCache.js'
+import { clearBillingCache } from './billing.js'
 
 const router = Router()
 router.use(apiLimiter)
@@ -106,21 +109,139 @@ router.post('/', requireOwnerOrAdmin, async (req, res) => {
   }
 })
 
-/* PUT /api/uoms/:id - Update UOM */
+function cascadeDocumentLineItems(rawItems, { updatedProductIds, oldCode, oldName, newCode, newName, isSingleWithOldCode }) {
+  let items
+  try {
+    items = typeof rawItems === 'string' ? JSON.parse(rawItems) : rawItems
+  } catch {
+    return null
+  }
+  if (!Array.isArray(items) || items.length === 0) return null
+
+  let changed = false
+  const nextItems = items.map((it) => {
+    const pid = String(it?.product_id || it?.id || '')
+    const uLow = String(it?.unit || '').trim().toLowerCase()
+    const uNameLow = String(it?.unit_name || '').trim().toLowerCase()
+    const matchesByProduct = pid && updatedProductIds.has(pid)
+    const matchesByLegacyUnit = uLow === oldCode && (uNameLow === oldName.toLowerCase() || (isSingleWithOldCode && !uNameLow))
+    if (!matchesByProduct && !matchesByLegacyUnit) return it
+
+    changed = true
+    const bw = Number.parseFloat(it.package_quantity ?? it.bag_weight ?? 1)
+    let nextUnit = newCode
+    if (oldName && uLow === oldName.toLowerCase() && uLow !== oldCode) {
+      nextUnit = newName
+    }
+    const nextSub = bw > 1 ? `${newName} (${bw} ${newCode})` : newCode
+    return {
+      ...it,
+      unit: nextUnit,
+      unit_name: newName,
+      ...(it.subtext !== undefined ? { subtext: nextSub } : {}),
+      ...(it.unitLabel !== undefined ? { unitLabel: nextSub } : {}),
+    }
+  })
+
+  return changed ? JSON.stringify(nextItems) : null
+}
+
+/* PUT /api/uoms/:id - Update UOM and cascade unit/unit_name changes to workspace records */
 router.put('/:id', requireOwnerOrAdmin, async (req, res) => {
   const workspaceId = req.workspaceId || req.user?.id
   const { code, name, category, is_bulk, presets, status } = req.body
+  if (!code || !name) return res.status(400).json({ error: 'code and name are required' })
+
+  const newCode = String(code).toLowerCase().trim()
+  const newName = String(name).trim()
+
   try {
     await ensureUomsTable()
+    const existingRes = await query(
+      'SELECT id, code, name FROM uoms WHERE id = $1 AND user_id::text = $2 LIMIT 1',
+      [req.params.id, String(workspaceId)]
+    )
+    if (!existingRes.rows.length) return res.status(404).json({ error: 'UOM not found' })
+
+    const oldCode = String(existingRes.rows[0].code || '').toLowerCase().trim()
+    const oldName = String(existingRes.rows[0].name || '').trim()
+
+    const sameCodeCountRes = await query(
+      'SELECT COUNT(*)::int AS cnt FROM uoms WHERE user_id::text = $1 AND LOWER(TRIM(code)) = LOWER(TRIM($2))',
+      [String(workspaceId), oldCode]
+    )
+    const isSingleWithOldCode = Number(sameCodeCountRes.rows[0]?.cnt || 0) <= 1
+
     const { rows } = await query(
       `UPDATE uoms
        SET code = $1, name = $2, category = $3, is_bulk = $4, presets = $5, status = $6, updated_at = NOW()
        WHERE id = $7 AND user_id::text = $8
        RETURNING *`,
-      [code.toLowerCase().trim(), name.trim(), category, Boolean(is_bulk), presets, status, req.params.id, String(workspaceId)]
+      [newCode, newName, category, Boolean(is_bulk), presets, status, req.params.id, String(workspaceId)]
     )
     if (!rows.length) return res.status(404).json({ error: 'UOM not found' })
-    await deleteCached(redis, `uoms:list:${workspaceId}`)
+
+    if (oldCode !== newCode || oldName.toLowerCase() !== newName.toLowerCase() || oldName !== newName) {
+      const cascadeParams = [newCode, newName, String(workspaceId), oldCode, oldName, isSingleWithOldCode]
+      const [prodUpdateRes] = await Promise.all([
+        query(
+          `UPDATE products
+           SET unit = $1, unit_name = $2, updated_at = NOW()
+           WHERE user_id::text = $3
+             AND LOWER(TRIM(COALESCE(unit, ''))) = LOWER(TRIM($4))
+             AND (
+               LOWER(TRIM(COALESCE(unit_name, ''))) = LOWER(TRIM($5))
+               OR ($6::boolean AND COALESCE(TRIM(unit_name), '') = '')
+             )
+           RETURNING id`,
+          cascadeParams
+        ),
+        query(
+          `UPDATE import_stock
+           SET unit = $1, unit_name = $2, updated_at = NOW()
+           WHERE user_id::text = $3
+             AND LOWER(TRIM(COALESCE(unit, ''))) = LOWER(TRIM($4))
+             AND (
+               LOWER(TRIM(COALESCE(unit_name, ''))) = LOWER(TRIM($5))
+               OR ($6::boolean AND COALESCE(TRIM(unit_name), '') = '')
+             )`,
+          cascadeParams
+        ),
+      ])
+
+      const updatedProductIds = new Set((prodUpdateRes.rows || []).map(r => String(r.id)))
+      const ctx = { updatedProductIds, oldCode, oldName, newCode, newName, isSingleWithOldCode }
+      const [billsRes, quotesRes] = await Promise.all([
+        query('SELECT id, items FROM bills WHERE user_id::text = $1', [String(workspaceId)]),
+        query('SELECT id, line_items FROM quotes WHERE user_id::text = $1', [String(workspaceId)]),
+      ])
+      const docUpdates = []
+      for (const b of billsRes.rows || []) {
+        const nextJson = cascadeDocumentLineItems(b.items, ctx)
+        if (nextJson) {
+          docUpdates.push(query('UPDATE bills SET items = $1, updated_at = NOW() WHERE id = $2 AND user_id::text = $3', [nextJson, b.id, String(workspaceId)]))
+        }
+      }
+      for (const q of quotesRes.rows || []) {
+        const nextJson = cascadeDocumentLineItems(q.line_items, ctx)
+        if (nextJson) {
+          docUpdates.push(query('UPDATE quotes SET line_items = $1, updated_at = NOW() WHERE id = $2 AND user_id::text = $3', [nextJson, q.id, String(workspaceId)]))
+        }
+      }
+      if (docUpdates.length > 0) await Promise.all(docUpdates)
+    }
+
+    clearMemoryCachePrefix(`quotes:${workspaceId}:`)
+    clearMemoryCachePrefix(`orders:${workspaceId}:`)
+    await Promise.all([
+      deleteCached(redis, `uoms:list:${workspaceId}`),
+      clearProductsCache(workspaceId),
+      clearProductHsnCache(workspaceId),
+      clearBillingCache(workspaceId),
+      deleteCachedPattern(redis, `quotes:${workspaceId}:*`),
+      deleteCachedPattern(redis, `orders:${workspaceId}:*`),
+    ]).catch(() => {})
+
     res.json(rows[0])
   } catch (err) {
     res.status(500).json({ error: err.message })

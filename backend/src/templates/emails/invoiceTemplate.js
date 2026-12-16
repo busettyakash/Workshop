@@ -149,7 +149,7 @@ function buildInvoiceItemRow(item, catalogMap, isQuoteFlow, realTaxAmt, halfRate
   const catProd = (item.product_id && catMap[String(item.product_id)])
     || (item.id && catMap[String(item.id)])
     || (prodName && catMap[prodName.toLowerCase().trim()])
-  const bw = Number.parseFloat(item.bag_weight ?? item.bagWeight ?? item.pack_weight ?? item.packWeight ?? catProd?.bag_weight ?? 1)
+  const bw = Number.parseFloat(item.package_quantity ?? item.packageQuantity ?? item.bag_weight ?? item.bagWeight ?? item.pack_weight ?? item.packWeight ?? catProd?.package_quantity ?? catProd?.bag_weight ?? 1)
 
   const rawUnit = item.unit || item.unitLabel || ''
   const { displayQty, displayUnit, subtext } = resolvePackDisplay(rawUnit, qty, bw, isQuoteFlow)
@@ -160,7 +160,7 @@ function buildInvoiceItemRow(item, catalogMap, isQuoteFlow, realTaxAmt, halfRate
   const pc = Number.parseFloat(catProd?.price_covers ?? item.price_covers ?? 0)
   const rawP = rate
   let uomShort = String(catProd?.unit || item.unit || '').toLowerCase().replace(/s$/, '')
-  if (!uomShort || ['bag', 'pack', 'box', 'unit'].includes(uomShort)) {
+  if (!uomShort || ['bag', 'pack', 'unit'].includes(uomShort)) {
     uomShort = 'kg'
   }
 

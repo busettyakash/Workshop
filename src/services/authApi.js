@@ -9,6 +9,26 @@ export const authApi = {
     return res.data
   },
 
+  sendLoginOtp: async (email) => {
+    const res = await apiClient.post('/auth/send-login-otp', { email: normalizeEmail(email) })
+    return res.data
+  },
+
+  loginWithOtp: async ({ email, otp }) => {
+    const res = await apiClient.post('/auth/login-otp', { email: normalizeEmail(email), otp })
+    return res.data
+  },
+
+  googleLogin: async ({ credential, accessToken, inviteToken }) => {
+    const res = await apiClient.post('/auth/google', { credential, accessToken, inviteToken })
+    return res.data
+  },
+
+  completeProfile: async (payload) => {
+    const res = await apiClient.put('/auth/complete-profile', payload)
+    return res.data
+  },
+
   register: async (data) => {
     const res = await apiClient.post('/auth/register', {
       email:           normalizeEmail(data.email),

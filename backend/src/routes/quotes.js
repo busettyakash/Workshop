@@ -244,6 +244,7 @@ const triggerWorkflowForQuote = async (userId, quote, actionName = 'Record creat
     const wfRes = await pool.query(
       `SELECT id, name, is_live FROM workflows 
        WHERE is_live = true 
+         AND COALESCE(nodes->>'workflowType', 'quotation') = 'quotation'
          AND (user_id::text = $1::text OR user_id::text = '00000000-0000-0000-0000-000000000000' OR $1::text = '00000000-0000-0000-0000-000000000000' OR user_id::text = 'default-user' OR $1::text = 'default-user')
        ORDER BY updated_at DESC LIMIT 1`,
       [effectiveUserId]
@@ -428,7 +429,8 @@ const isEmailStepActiveInWorkflow = async (userId, branch = 'accepted') => {
   try {
     const wfRes = await pool.query(
       `SELECT nodes, is_live, name FROM workflows 
-       WHERE (user_id::text = $1::text OR user_id::text = '00000000-0000-0000-0000-000000000000' OR $1::text = '00000000-0000-0000-0000-000000000000' OR user_id::text = 'default-user' OR $1::text = 'default-user')
+       WHERE COALESCE(nodes->>'workflowType', 'quotation') = 'quotation'
+         AND (user_id::text = $1::text OR user_id::text = '00000000-0000-0000-0000-000000000000' OR $1::text = '00000000-0000-0000-0000-000000000000' OR user_id::text = 'default-user' OR $1::text = 'default-user')
        ORDER BY is_live DESC, updated_at DESC LIMIT 1`,
       [userId || 'default-user']
     ).catch(e => { console.error('[Email Check Fetch Error]', e.message); return { rows: [] } })

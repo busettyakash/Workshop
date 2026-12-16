@@ -15,7 +15,7 @@ export default function OtpInput({ value = '', onChange, length = 6, disabled = 
 
   // The page clears the code (for example after a resend), so clear the boxes too.
   useEffect(() => {
-    if (!value) setChars(Array(length).fill(''))
+    if (!value) setChars(new Array(length).fill(''))
   }, [value, length])
 
   const setDigit = (index, digit) => {

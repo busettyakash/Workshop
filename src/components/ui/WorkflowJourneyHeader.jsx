@@ -22,6 +22,7 @@ export default function WorkflowJourneyHeader({
   onStepSelect,
   primaryAction,
   secondaryAction,
+  extraActions,
   onBack,
   backLabel = 'Back',
   compact = false
@@ -65,6 +66,8 @@ export default function WorkflowJourneyHeader({
 
           <div className="ws-wjh-actions">
             <div className="ws-wjh-btn-group">
+              {extraActions}
+
               {onBack && (
                 <button type="button" className="ws-wjh-secondary-btn" onClick={onBack}>
                   <ArrowLeft size={13} aria-hidden="true" />

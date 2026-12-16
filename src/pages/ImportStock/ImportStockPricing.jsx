@@ -7,6 +7,7 @@ import { setActiveNav, selectSidebarOpen, addToast } from '../../redux/slices/ui
 import WorkflowJourneyHeader from '../../components/ui/WorkflowJourneyHeader'
 import PriceHistoryLogTable from '../../components/ui/PriceHistoryLogTable'
 import PageLoader from '../../components/ui/PageLoader'
+import ImportCalculatorButton from '../../components/ui/ImportCalculator'
 import { getSingleLetter } from '../../utils/tableHelpers'
 import { getBulkUnitDetails, formatStockDisplay } from '../../utils/unitHelpers'
 import api from '../../api/client'
@@ -161,9 +162,9 @@ export default function ImportStockPricing() {
   if (!item) return null
 
   // Unit and weight calculations
-  const bulkUnit = getBulkUnitDetails(item.unit)
-  const uomShort = (bulkUnit?.short || item.unit || 'kg').toLowerCase().replace(/s$/, '')
-  const bagWeight = Number.parseFloat(item.bag_weight || 1)
+  const bulkUnit = getBulkUnitDetails(item.unit, item.unit_name)
+  const uomShort = item.unit || bulkUnit?.short || 'unit'
+  const bagWeight = Number.parseFloat(item.package_quantity ?? item.bag_weight ?? 1)
   const pc = Number.parseFloat(item.price_covers || 0)
 
   // Prices
@@ -190,7 +191,7 @@ export default function ImportStockPricing() {
   const buyRatePerUnit = computeBuyRatePerUnit(rawBP, pc, bagWeight)
   const sellRatePerUnit = computeSellRatePerUnit(sellingPriceVal, pc, bagWeight)
   const activeRatePerUnit = (rawUP > 0 && pc > 0) ? (updatedPriceVal / pc).toFixed(2) : sellRatePerUnit
-  const stockDisplay = formatStockDisplay(item.stock, item.bag_weight, item.unit, item.loose_kg)
+  const stockDisplay = formatStockDisplay(item.stock, bagWeight, item.unit, item.loose_kg, item.unit_name)
 
   const renderHistoryTable = () => {
     if (loadingHistory) {
@@ -244,6 +245,7 @@ export default function ImportStockPricing() {
               label: 'Supplier Details & Note',
               onClick: () => navigate(`/import-stock/${item.id}/note`)
             }}
+            extraActions={<ImportCalculatorButton variant="journey" />}
             primaryAction={{
               label: 'Edit Product',
               onClick: () => navigate(`/import-stock/edit/${item.id}`)
@@ -307,14 +309,14 @@ export default function ImportStockPricing() {
             }}>
               <div style={{ marginBottom: 6 }}>
                 <span style={{ fontSize: '0.75rem', fontWeight: 600, color: '#166534', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-                  Per Bag Price
+                  Per {bulkUnit?.name || 'Unit'} Price
                 </span>
               </div>
               <p style={{ margin: 0, fontSize: '1.45rem', fontWeight: 800, color: '#15803d' }}>
                 {perBagPriceVal > 0 ? formatINR(perBagPriceVal) : '—'}
               </p>
               <span style={{ display: 'block', fontSize: '0.75rem', color: '#15803d', marginTop: 4, fontWeight: 500 }}>
-                {bagWeight > 1 ? `Per 1 bag (${bagWeight} ${uomShort})` : `Per single ${uomShort}`}
+                {bagWeight > 1 ? `Per 1 ${(bulkUnit?.name || 'pack').toLowerCase()} (${bagWeight} ${uomShort})` : `Per single ${uomShort}`}
               </span>
             </div>
 

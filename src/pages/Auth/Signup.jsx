@@ -2,13 +2,15 @@ import React, { useState, useEffect, useRef } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router'
 import { Mail, Lock, ArrowLeft, ChevronLeft, Phone, CreditCard, User } from 'lucide-react'
 import OtpInput from '../../components/auth/OtpInput'
+import GoogleSignInButton from '../../components/auth/GoogleSignInButton'
 import WorkshopLogo from '../../components/WorkshopLogo'
 import Notification from '../../components/Notification'
 import AuthLayout from '../../components/layout/AuthLayout'
 import Input from '../../components/ui/Input'
 import { authApi } from '../../services/authApi'
 import { useAppDispatch } from '../../redux/hooks'
-import { registerThunk } from '../../redux/slices/authSlice'
+import { googleLoginThunk, registerThunk } from '../../redux/slices/authSlice'
+import { addToast } from '../../redux/slices/uiSlice'
 import { getFirstAccessibleRoute } from '../../utils/permissionUtils'
 import './Auth.css'
 
@@ -48,6 +50,36 @@ export default function Signup() {
 
   const showNotif = (message, type = 'info') => setNotification({ message, type })
   const clearNotif = () => setNotification(null)
+
+  const handleGoogleSignup = async (googlePayload) => {
+    setIsLoading(true)
+    clearNotif()
+    try {
+      const resultAction = await dispatch(
+        googleLoginThunk({ ...(googlePayload || {}), inviteToken: inviteToken || undefined })
+      )
+      if (googleLoginThunk.fulfilled.match(resultAction)) {
+        dispatch(
+          addToast({
+            message: resultAction.payload?.successMessage || 'Signed in with Google!',
+            type: 'success',
+          })
+        )
+        const needsProfile = Boolean(resultAction.payload?.needsProfileCompletion)
+        const role = resultAction.payload?.activeRole
+        const perms = resultAction.payload?.activePermissions
+        const targetRoute = needsProfile ? '/complete-profile' : getFirstAccessibleRoute(perms, role)
+        navigate(targetRoute, { replace: true })
+      } else {
+        showNotif(resultAction.payload || 'Google sign-in failed.', 'error')
+      }
+    } catch (err) {
+      console.error(err)
+      showNotif('Google sign-in failed. Please try again.', 'error')
+    } finally {
+      setIsLoading(false)
+    }
+  }
 
   const normalizeEmail = (value) => value.trim().toLowerCase()
   const formatCountdown = (seconds) => `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`
@@ -552,6 +584,18 @@ export default function Signup() {
                 {isLoading ? 'Joining Workspace…' : `Join ${inviteWorkspace || 'Workspace'}`}
               </button>
 
+              <div className="ws-auth-divider" style={{ margin: '10px 0 4px' }}>
+                <div className="ws-auth-divider-line" />
+                <span className="ws-auth-divider-text">or</span>
+                <div className="ws-auth-divider-line" />
+              </div>
+              <GoogleSignInButton
+                onCredential={handleGoogleSignup}
+                onError={(msg) => showNotif(msg, 'error')}
+                disabled={isLoading}
+                text="continue_with"
+              />
+
               <div className="ws-auth-switch" style={{ marginTop: '14px' }}>
                 Already have an account? <Link to={`/login?email=${encodeURIComponent(form.email)}`}>Log in</Link>
               </div>
@@ -624,6 +668,17 @@ export default function Signup() {
                   <button type="submit" className="ws-auth-submit-btn" disabled={isLoading}>
                     {isLoading ? 'Sending code…' : 'Continue'}
                   </button>
+                  <div className="ws-auth-divider" style={{ margin: '10px 0 4px' }}>
+                    <div className="ws-auth-divider-line" />
+                    <span className="ws-auth-divider-text">or</span>
+                    <div className="ws-auth-divider-line" />
+                  </div>
+                  <GoogleSignInButton
+                    onCredential={handleGoogleSignup}
+                    onError={(msg) => showNotif(msg, 'error')}
+                    disabled={isLoading}
+                    text="signup_with"
+                  />
                   <div className="ws-auth-switch">
                     Already have an account? <Link to="/login">Log in</Link>
                   </div>
@@ -730,11 +785,11 @@ export default function Signup() {
         {/* ── STEP 3: Workspace ── */}
         {step === 3 && (
           <form className="ws-auth-form" onSubmit={handleStep3} noValidate style={{ gap: '16px' }}>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '8px' }}>
-              <button type="button" onClick={() => setStep(2)} className="ws-auth-back-btn">
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '4px' }}>
+              <div className="ws-auth-stepper" style={{ margin: 0 }}>3/5</div>
+              <button type="button" onClick={() => setStep(2)} className="ws-auth-back-btn" style={{ padding: '4px' }}>
                 <ArrowLeft size={16} />
               </button>
-              <div className="ws-auth-stepper" style={{ margin: 0 }}>3/5</div>
             </div>
             <h1 className="ws-auth-step-title" style={{ textAlign: 'left' }}>Create your workspace</h1>
 
@@ -822,11 +877,11 @@ export default function Signup() {
         {/* ── STEP 4: Business details ── */}
         {step === 4 && (
           <form className="ws-auth-form" onSubmit={handleStep4} noValidate style={{ gap: '16px' }}>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '8px' }}>
-              <button type="button" onClick={() => setStep(3)} className="ws-auth-back-btn">
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '4px' }}>
+              <div className="ws-auth-stepper" style={{ margin: 0 }}>4/5</div>
+              <button type="button" onClick={() => setStep(3)} className="ws-auth-back-btn" style={{ padding: '4px' }}>
                 <ArrowLeft size={16} />
               </button>
-              <div className="ws-auth-stepper" style={{ margin: 0 }}>4/5</div>
             </div>
             <h1 className="ws-auth-step-title" style={{ textAlign: 'left' }}>Customize your workspace</h1>
             <p className="ws-auth-step-subtitle" style={{ textAlign: 'left' }}>Tell us how you'll use Workshop and add your business details.</p>
@@ -848,25 +903,25 @@ export default function Signup() {
 
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
               <div className="ws-form-field">
-                <label className="ws-field-label">First name *</label>
+                <label className="ws-field-label">First name <span style={{ color: '#dc2626' }}>*</span></label>
                 <Input name="firstName" type="text" placeholder="Enter first name" icon={User}
                   value={form.firstName} onChange={handleChange} error={errors.firstName} />
               </div>
               <div className="ws-form-field">
-                <label className="ws-field-label">Last name *</label>
+                <label className="ws-field-label">Last name <span style={{ color: '#dc2626' }}>*</span></label>
                 <Input name="lastName" type="text" placeholder="Enter last name" icon={User}
                   value={form.lastName} onChange={handleChange} error={errors.lastName} />
               </div>
             </div>
 
             <div className="ws-form-field">
-              <label className="ws-field-label">Phone number *</label>
+              <label className="ws-field-label">Phone number <span style={{ color: '#dc2626' }}>*</span></label>
               <Input name="phone" type="tel" placeholder="Enter phone number" icon={Phone}
                 value={form.phone} onChange={handleChange} error={errors.phone} />
             </div>
 
             <div className="ws-form-field">
-              <label className="ws-field-label">GSTIN *</label>
+              <label className="ws-field-label">GSTIN <span style={{ color: '#dc2626' }}>*</span></label>
               <Input name="gstin" type="text" placeholder="Enter GST number" icon={CreditCard}
                 value={form.gstin}
                 onChange={e => {
@@ -887,11 +942,11 @@ export default function Signup() {
         {/* ── STEP 5: Team invite ── */}
         {step === 5 && (
           <form className="ws-auth-form" onSubmit={handleSubmit} noValidate style={{ gap: '16px' }}>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '8px' }}>
-              <button type="button" onClick={() => setStep(4)} className="ws-auth-back-btn">
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '4px' }}>
+              <div className="ws-auth-stepper" style={{ margin: 0 }}>5/5</div>
+              <button type="button" onClick={() => setStep(4)} className="ws-auth-back-btn" style={{ padding: '4px' }}>
                 <ArrowLeft size={16} />
               </button>
-              <div className="ws-auth-stepper" style={{ margin: 0 }}>5/5</div>
             </div>
             <h1 className="ws-auth-step-title" style={{ textAlign: 'left' }}>Collaborate with your team</h1>
             <p className="ws-auth-step-subtitle" style={{ textAlign: 'left' }}>The more your teammates use Workshop, the more powerful it becomes.</p>

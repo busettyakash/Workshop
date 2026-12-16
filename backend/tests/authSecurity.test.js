@@ -9,7 +9,7 @@ process.env.JWT_SECRET = process.env.JWT_SECRET || 'dev_secret'
 
 const [
   { isWorkspaceOwnerOrAdmin, requireOwnerOrAdmin },
-  { default: authRouter, issueSignupVerificationGrant, consumeSignupVerificationGrant, consumeInviteGrantOnce }
+  { default: authRouter, issueSignupVerificationGrant, consumeSignupVerificationGrant, consumeInviteGrantOnce, validateGoogleTokenClaims }
 ] = await Promise.all([
   import('../src/middleware/auth.js'),
   import('../src/routes/auth.js')
@@ -172,4 +172,77 @@ test('invite and member permissions endpoints reject non-manager mock or invalid
   })
   assert.equal(badPermRoleRes.status, 400)
   assert.match(badPermRoleRes.body, /Invalid role/)
+})
+
+test('validateGoogleTokenClaims enforces issuer, audience, verified email, and name fallback', () => {
+  const clientId = '1051912376998-pg36crq33hiklpik4777r4luiir7s0il.apps.googleusercontent.com'
+  const validClaims = validateGoogleTokenClaims({
+    iss: 'https://accounts.google.com',
+    aud: clientId,
+    email_verified: true,
+    email: 'User.Test@Gmail.com ',
+    given_name: 'Akash',
+    family_name: '',
+    name: 'Akash Kumar',
+    picture: 'https://lh3.googleusercontent.com/avatar.png',
+    sub: 'google-sub-123'
+  }, clientId)
+
+  assert.equal(validClaims.email, 'user.test@gmail.com')
+  assert.equal(validClaims.firstName, 'Akash')
+  assert.equal(validClaims.lastName, 'Kumar')
+  assert.equal(validClaims.avatarUrl, 'https://lh3.googleusercontent.com/avatar.png')
+
+  assert.throws(() => validateGoogleTokenClaims({
+    iss: 'https://evil.example.com',
+    aud: clientId,
+    email_verified: true,
+    email: 'a@b.com'
+  }, clientId), /Untrusted Google token issuer/)
+
+  assert.throws(() => validateGoogleTokenClaims({
+    iss: 'accounts.google.com',
+    aud: 'wrong-client-id',
+    email_verified: true,
+    email: 'a@b.com'
+  }, clientId), /audience mismatch/)
+
+  assert.throws(() => validateGoogleTokenClaims({
+    iss: 'https://accounts.google.com',
+    aud: clientId,
+    email_verified: false,
+    email: 'a@b.com'
+  }, clientId), /not verified/)
+})
+
+test('POST /google rejects missing credentials and PUT /complete-profile requires authentication', async () => {
+  const missingCred = await invokeAuthRoute(authRouter, {
+    method: 'POST',
+    url: '/google',
+    body: {}
+  })
+  assert.equal(missingCred.status, 401)
+
+  const unauthComplete = await invokeAuthRoute(authRouter, {
+    method: 'PUT',
+    url: '/complete-profile',
+    body: { firstName: 'Akash', lastName: 'B' }
+  })
+  assert.equal(unauthComplete.status, 401)
+})
+
+test('POST /send-login-otp and POST /login-otp validate required inputs', async () => {
+  const missingEmail = await invokeAuthRoute(authRouter, {
+    method: 'POST',
+    url: '/send-login-otp',
+    body: {}
+  })
+  assert.equal(missingEmail.status, 400)
+
+  const missingOtp = await invokeAuthRoute(authRouter, {
+    method: 'POST',
+    url: '/login-otp',
+    body: { email: 'user@example.com' }
+  })
+  assert.equal(missingOtp.status, 400)
 })

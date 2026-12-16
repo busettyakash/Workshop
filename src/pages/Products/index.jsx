@@ -7,7 +7,7 @@ import { setActiveNav, selectSidebarOpen, addToast } from '../../redux/slices/ui
 import { Filter, ArrowUpDown, X, Trash2, Search, Eye, ArrowLeftRight } from 'lucide-react'
 import { drawBarcode } from '../../utils/barcode'
 import { getAvatarColor, getSingleLetter, getCategoryTagStyle } from '../../utils/tableHelpers'
-import { getBulkUnitDetails, formatStockDisplay } from '../../utils/unitHelpers'
+import { getBulkUnitDetails, formatStockDisplay, getPackageQuantity, isContainerUomName } from '../../utils/unitHelpers'
 import api from '../../api/client'
 import '../Dashboard/Dashboard.css'
 import './Products.css'
@@ -116,10 +116,10 @@ function ProductComparisonModal({ products, onClose, onRemoveProduct, onClearAll
   if (!products || products.length === 0) return null
 
   const productData = products.map(p => {
-    const bulkUnit = getBulkUnitDetails(p.unit)
-    const uomShort = (bulkUnit?.short || p.unit || 'kg').toLowerCase().replace(/s$/, '')
+    const bulkUnit = getBulkUnitDetails(p.unit, p.unit_name)
+    const uomShort = p.unit || bulkUnit?.short || 'unit'
     const pc = Number.parseFloat(p.price_covers || 0)
-    const bw = Number.parseFloat(p.bag_weight || 1)
+    const bw = getPackageQuantity(p, 1)
     const rawP = Number.parseFloat(p.price || 0)
     const rawUP = Number.parseFloat(p.updated_price || 0)
 
@@ -148,7 +148,8 @@ function ProductComparisonModal({ products, onClose, onRemoveProduct, onClearAll
 
     const stockQty = Number.parseFloat(p.stock || 0)
     const looseQty = Number.parseFloat(p.loose_kg || 0)
-    const totalBaseUnits = (bw > 1 ? stockQty * bw : stockQty) + looseQty
+    const stockFactor = (isContainerUomName(p.unit_name) && bw > 1) ? bw : 1
+    const totalBaseUnits = (stockQty * stockFactor) + looseQty
     const activeRate = effectiveUpdatedUnitPrice !== null ? effectiveUpdatedUnitPrice : effectiveUnitPrice
     const stockValuation = totalBaseUnits * activeRate
 
@@ -359,8 +360,8 @@ function ProductComparisonModal({ products, onClose, onRemoveProduct, onClearAll
                   <td className="attr-cell">Stock on Hand</td>
                   {productData.map(p => (
                     <td key={p.id} className="product-col">
-                      <span className={`attio-stock-badge ${getStockBadgeClass(p.stock, p.loose_kg, p.bag_weight)}`}>
-                        {formatStockDisplay(p.stock, p.bag_weight, p.unit, p.loose_kg)}
+                      <span className={`attio-stock-badge ${getStockBadgeClass(p.stock, p.loose_kg, p.package_quantity ?? p.bag_weight)}`}>
+                        {formatStockDisplay(p.stock, p.package_quantity ?? p.bag_weight, p.unit, p.loose_kg, p.unit_name)}
                       </span>
                       <div style={{ fontSize: '0.72rem', color: '#64748b', marginTop: 4 }}>
                         Total: {p.totalBaseUnits.toLocaleString('en-IN')} {p.uomShort}
@@ -792,10 +793,10 @@ export default function Products() {
                                 )
                               }
                               case 'selling_price': {
-                                const bulkUnit = getBulkUnitDetails(row.unit)
-                                const uomShort = (bulkUnit?.short || row.unit || 'kg').toLowerCase().replace(/s$/, '')
+                                const bulkUnit = getBulkUnitDetails(row.unit, row.unit_name)
+                                const uomShort = row.unit || bulkUnit?.short || 'unit'
                                 const pc = Number.parseFloat(row.price_covers || 0)
-                                const bw = Number.parseFloat(row.bag_weight || 1)
+                                const bw = getPackageQuantity(row, 1)
                                 const rawP = Number.parseFloat(row.price || 0)
                                 let priceVal = rawP
                                 if (pc > 0 && bw > 0 && pc !== bw) {
@@ -819,10 +820,10 @@ export default function Products() {
                               }
                               case 'updated_price': {
                                 if (!row.updated_price) return <td key={colKey}><span style={{ color: '#9ca3af' }}>—</span></td>
-                                const bulkUnit = getBulkUnitDetails(row.unit)
-                                const uomShort = (bulkUnit?.short || row.unit || 'kg').toLowerCase().replace(/s$/, '')
+                                const bulkUnit = getBulkUnitDetails(row.unit, row.unit_name)
+                                const uomShort = row.unit || bulkUnit?.short || 'unit'
                                 const pc = Number.parseFloat(row.price_covers || 0)
-                                const bw = Number.parseFloat(row.bag_weight || 1)
+                                const bw = getPackageQuantity(row, 1)
                                 const rawUP = Number.parseFloat(row.updated_price || 0)
                                 let updatedPriceVal = rawUP
                                 if (pc > 0 && bw > 0 && pc !== bw) {
@@ -847,8 +848,8 @@ export default function Products() {
                               case 'stock':
                                 return (
                                   <td key={colKey}>
-                                    <span className={`attio-stock-badge ${getStockBadgeClass(row.stock, row.loose_kg, row.bag_weight)}`}>
-                                      {formatStockDisplay(row.stock, row.bag_weight, row.unit, row.loose_kg)}
+                                    <span className={`attio-stock-badge ${getStockBadgeClass(row.stock, row.loose_kg, getPackageQuantity(row, 1))}`}>
+                                      {formatStockDisplay(row.stock, getPackageQuantity(row, 1), row.unit, row.loose_kg, row.unit_name)}
                                     </span>
                                   </td>
                                 )
@@ -880,7 +881,7 @@ export default function Products() {
                                   </td>
                                 )
                               case 'next_restock': {
-                                const bwVal = Number.parseFloat(row.bag_weight || 1)
+                                const bwVal = getPackageQuantity(row, 1)
                                 const bwMultiplier = Math.max(bwVal, 1)
                                 const computedStock = (Number.parseFloat(row.stock || 0) * bwMultiplier) + Number.parseFloat(row.loose_kg || 0)
                                 return (

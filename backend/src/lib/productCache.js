@@ -1,5 +1,6 @@
 import redis from './redis.js'
 import { query, dbLocalStorage } from './db.js'
+import { resolvePackageQuantity } from './packageQuantity.js'
 
 // In-Memory Fast Cache with TTL to minimize Redis and DB calls completely
 const localCache = new Map()
@@ -9,7 +10,7 @@ function buildProductMap(rows) {
   const map = {}
   for (const p of rows) {
     const hsn = p.hsn_code || p.sku || `1006${String(p.id || 1000).padStart(4, '0')}`
-    const bw = Number.parseFloat(p.bag_weight || 1)
+    const pkgQty = resolvePackageQuantity(p, 1)
     const pc = Number.parseFloat(p.price_covers || 0)
     const price = Number.parseFloat(p.price || 0)
     const updatedPrice = Number.parseFloat(p.updated_price || p.price || 0)
@@ -18,7 +19,9 @@ function buildProductMap(rows) {
       hsn,
       name: p.name,
       unit: p.unit,
-      bag_weight: bw,
+      unit_name: p.unit_name || '',
+      package_quantity: pkgQty,
+      bag_weight: pkgQty,
       price_covers: pc,
       price,
       updated_price: updatedPrice
@@ -65,7 +68,7 @@ export async function getProductHsnMap(workspaceId) {
   // Single batch fetch from Postgres DB scoped to workspace only
   try {
     const { rows } = await query(
-      'SELECT id, name, hsn_code, sku, unit, bag_weight, price_covers, price, updated_price FROM products WHERE user_id::text = $1',
+      'SELECT id, name, hsn_code, sku, unit, COALESCE(package_quantity, 1) AS package_quantity, price_covers, price, updated_price FROM products WHERE user_id::text = $1',
       [wsKey]
     )
     const map = buildProductMap(rows)
@@ -129,7 +132,7 @@ function resolveHsnCode(rawHsn, catProd, catalogMap, cleanName, pId, idx) {
 
 function resolveBagWeight(item, catProd, name) {
   let bagWeight = Number.parseFloat(
-    item.bag_weight ?? item.bagWeight ?? item.pack_weight ?? catProd?.bag_weight ?? 0
+    item.package_quantity ?? item.packageQuantity ?? item.bag_weight ?? item.bagWeight ?? item.pack_weight ?? catProd?.package_quantity ?? catProd?.bag_weight ?? 0
   )
 
   if (Number.isNaN(bagWeight) || bagWeight <= 0) {
@@ -153,9 +156,10 @@ export function enrichItemsWithCache(items, catalogMap = {}) {
     const hsnCode = resolveHsnCode(item.hsn_code || item.hsn || item.sku || '', catProd, catalogMap, cleanName, pId, idx)
     const bagWeight = resolveBagWeight(item, catProd, name)
     const rawUnit = item.unit || catProd?.unit || ''
+    const rawUnitName = item.unit_name || catProd?.unit_name || ''
 
     const unitStr = (bagWeight > 1)
-      ? `Bag (${bagWeight}kg)`
+      ? `${rawUnitName || 'Bag'} (${bagWeight} ${rawUnit || 'kg'})`
       : (item.unitLabel || item.subtext || rawUnit || '')
 
     const priceCovers = Number.parseFloat(item.price_covers ?? catProd?.price_covers ?? 0)
@@ -170,6 +174,8 @@ export function enrichItemsWithCache(items, catalogMap = {}) {
       hsn_code: hsnCode,
       hsn: hsnCode,
       unit: rawUnit,
+      unit_name: rawUnitName,
+      package_quantity: bagWeight,
       bag_weight: bagWeight,
       bagWeight,
       pack_weight: bagWeight,

@@ -4,6 +4,7 @@ import { requireAuth } from '../middleware/auth.js'
 import { apiLimiter } from '../middleware/rateLimit.js'
 import redis from '../lib/redis.js'
 import { getCached, setCached } from '../lib/fastCache.js'
+import { resolvePackageQuantity, isContainerUomName } from '../lib/packageQuantity.js'
 
 const router = express.Router()
 
@@ -43,7 +44,8 @@ function computeItemProfitMargin(r) {
   const rawSellerPrice = Number.parseFloat(r.seller_price) || 0
   const stock = Number.parseFloat(r.stock) || 0
   const looseKg = Number.parseFloat(r.loose_kg) || 0
-  const bw = Number.parseFloat(r.bag_weight) || 1
+  const pkgQty = resolvePackageQuantity(r, 1)
+  const bw = pkgQty
   const pc = Number.parseFloat(r.price_covers) || 1
 
   const buyRatePerUnit = calculateBuyRatePerUnit(rawBuyerPrice, pc, bw)
@@ -72,13 +74,14 @@ function computeItemProfitMargin(r) {
   const profitPerPack = sellerPackPrice - buyerPackPrice
 
   // Present stock remaining (reduces as sales happen in Billing)
-  const fullBagUnits = stock * Math.max(bw, 1)
+  const stockFactor = isContainerUomName(r.unit_name) ? Math.max(bw, 1) : 1
+  const fullBagUnits = stock * stockFactor
   const presentUnits = fullBagUnits + looseKg
   const presentProfit = Math.round(marginPerUnit * presentUnits)
 
   // Full stock imported lot (initial total batch)
   const fullLotStock = Number.parseFloat(r.initial_full_stock) || stock
-  const fullUnits = fullLotStock * Math.max(bw, 1)
+  const fullUnits = fullLotStock * stockFactor
   const fullStockProfit = Math.round(marginPerUnit * fullUnits)
 
   return {
@@ -88,9 +91,11 @@ function computeItemProfitMargin(r) {
     hsn_code: r.hsn_code,
     category: r.category,
     unit: r.unit,
+    unit_name: r.unit_name || null,
     stock,
     loose_kg: looseKg,
-    bag_weight: bw,
+    package_quantity: pkgQty,
+    bag_weight: pkgQty,
     price_covers: pc,
     buyer_price: Number(effectiveBuyerPrice.toFixed(2)),
     seller_price: Number(effectiveSellerPrice.toFixed(2)),
@@ -137,10 +142,24 @@ router.get(['/', '/profit-margins'], async (req, res) => {
         COALESCE(p.hsn_code, i.hsn_code, p.sku, i.sku, '—') as hsn_code,
         COALESCE(p.category, i.category, 'Others') as category,
         COALESCE(p.unit, i.unit, 'kgs') as unit,
+        COALESCE(p.unit_name, i.unit_name) as unit_name,
         COALESCE(p.stock, i.stock, 0) as stock,
         COALESCE(p.loose_kg, i.loose_kg, 0) as loose_kg,
         COALESCE(i.stock, p.stock, 0) as initial_full_stock,
-        COALESCE(NULLIF(p.bag_weight, 1), NULLIF(i.bag_weight, 1), p.bag_weight, i.bag_weight, 1) as bag_weight,
+        COALESCE(
+          NULLIF(p.package_quantity, 1),
+          NULLIF(i.package_quantity, 1),
+          p.package_quantity,
+          i.package_quantity,
+          1
+        ) as package_quantity,
+        COALESCE(
+          NULLIF(p.package_quantity, 1),
+          NULLIF(i.package_quantity, 1),
+          p.package_quantity,
+          i.package_quantity,
+          1
+        ) as bag_weight,
         COALESCE(NULLIF(p.price_covers, 1), NULLIF(i.price_covers, 1), p.price_covers, i.price_covers, 1) as price_covers,
         COALESCE(i.buying_price, 0) as buyer_price,
         COALESCE(NULLIF(p.updated_price, 0), NULLIF(p.price, 0), NULLIF(i.updated_price, 0), NULLIF(i.price, 0), 0) as seller_price,

@@ -5,7 +5,7 @@ import { sendEmail } from '../lib/smtp.js'
 import { syncGmailInbox } from '../lib/imap.js'
 import redis from '../lib/redis.js'
 import { apiLimiter } from '../middleware/rateLimit.js'
-import { getCached, setCached, deleteCachedPattern } from '../lib/fastCache.js'
+import { getCached, setCached, deleteCachedPattern, getMemoryCache, setMemoryCache, clearMemoryCachePrefix } from '../lib/fastCache.js'
 
 const router = Router()
 router.use(apiLimiter)
@@ -21,77 +21,39 @@ const escapeHtml = (unsafe) => {
 }
 
 const clearEmailsCache = async (userId) => {
+  clearMemoryCachePrefix(`emails:${userId}:`)
   await deleteCachedPattern(redis, `emails:${userId}:*`).catch(() => {})
-}
-
-/* Ensure table exists */
-const ensureTable = async () => {
-  const checkRes = await query(`
-    SELECT COUNT(*) AS cols
-    FROM information_schema.columns
-    WHERE table_schema = 'public'
-      AND table_name = 'emails'
-      AND column_name IN ('attachment_name', 'attachment_data', 'to_email')
-  `).catch(() => ({ rows: [] }))
-
-  if (Number(checkRes.rows[0]?.cols) === 3) {
-    return
-  }
-
-  await query(`
-    CREATE TABLE IF NOT EXISTS emails (
-      id               SERIAL PRIMARY KEY,
-      from_name        TEXT NOT NULL,
-      from_email       TEXT NOT NULL,
-      subject          TEXT NOT NULL,
-      body             TEXT DEFAULT '',
-      preview          TEXT DEFAULT '',
-      is_read          BOOLEAN DEFAULT false,
-      starred          BOOLEAN DEFAULT false,
-      direction        TEXT DEFAULT 'inbox',
-      attachment_name  TEXT,
-      attachment_data  TEXT,
-      to_email         TEXT,
-      user_id          TEXT NOT NULL,
-      created_at       TIMESTAMPTZ DEFAULT NOW(),
-      updated_at       TIMESTAMPTZ DEFAULT NOW()
-    );
-    ALTER TABLE emails ADD COLUMN IF NOT EXISTS attachment_name TEXT;
-    ALTER TABLE emails ADD COLUMN IF NOT EXISTS attachment_data TEXT;
-    ALTER TABLE emails ADD COLUMN IF NOT EXISTS to_email TEXT;
-    CREATE INDEX IF NOT EXISTS emails_user_id_idx ON emails (user_id);
-    CREATE INDEX IF NOT EXISTS idx_emails_user_dir_created ON emails (user_id, direction, created_at DESC);
-  `).catch(err => console.warn('[Emails Table Init Warning]', err.message))
 }
 
 let ensureTablePromise
 router.use((_req, _res, next) => {
   if (!ensureTablePromise) {
-    ensureTablePromise = ensureTable().catch((err) => {
+    ensureTablePromise = query(
+      `CREATE INDEX IF NOT EXISTS idx_emails_user_dir_created ON emails (user_id, direction, created_at DESC)`
+    ).catch((err) => {
       ensureTablePromise = null
-      console.warn('[Emails Table Init Warning]', err.message)
+      console.warn('[Emails Index Init Warning]', err.message)
     })
   }
   next()
 })
-
-const lastCleanupPerUser = new Map()
 
 async function fetchWorkshopKnownEntities(userId) {
   const workshopEmails = new Set()
   const quoteNumbers = new Set()
   const billNumbers = new Set()
 
-  const peopleRes = await query(`SELECT LOWER(email) as email FROM people WHERE user_id = $1 AND email IS NOT NULL AND email != ''`, [userId]).catch(() => ({ rows: [] }))
-  peopleRes.rows.forEach(r => workshopEmails.add(r.email.trim()))
+  const [peopleRes, quotesRes, billsRes] = await Promise.all([
+    query(`SELECT LOWER(email) as email FROM people WHERE user_id = $1 AND email IS NOT NULL AND email != ''`, [userId]).catch(() => ({ rows: [] })),
+    query(`SELECT LOWER(customer_email) as email, quote_number FROM quotes WHERE user_id = $1`, [userId]).catch(() => ({ rows: [] })),
+    query(`SELECT bill_number FROM bills WHERE user_id = $1`, [userId]).catch(() => ({ rows: [] })),
+  ])
 
-  const quotesRes = await query(`SELECT LOWER(customer_email) as email, quote_number FROM quotes WHERE user_id = $1`, [userId]).catch(() => ({ rows: [] }))
+  peopleRes.rows.forEach(r => workshopEmails.add(r.email.trim()))
   quotesRes.rows.forEach(r => {
     if (r.email) workshopEmails.add(r.email.trim())
     if (r.quote_number) quoteNumbers.add(r.quote_number.toLowerCase().trim())
   })
-
-  const billsRes = await query(`SELECT bill_number FROM bills WHERE user_id = $1`, [userId]).catch(() => ({ rows: [] }))
   billsRes.rows.forEach(r => {
     if (r.bill_number) billNumbers.add(r.bill_number.toLowerCase().trim())
   })
@@ -139,11 +101,21 @@ function isEmailWorkshopRelated(email, { workshopEmails, quoteNumbers, billNumbe
   return isWorkshopSubject
 }
 
-/* Helper to purge non-Workshop emails from inbox */
+/* Helper to purge non-Workshop emails from inbox (bounded scan, runs on sync/manual cleanup) */
 const cleanupInbox = async (userId) => {
   try {
-    const knownEntities = await fetchWorkshopKnownEntities(userId)
-    const inboxRes = await query(`SELECT id, LOWER(from_email) as from_email, LOWER(subject) as subject, LOWER(body) as body FROM emails WHERE user_id = $1 AND direction = 'inbox'`, [userId])
+    const [knownEntities, inboxRes] = await Promise.all([
+      fetchWorkshopKnownEntities(userId),
+      query(
+        `SELECT id, LOWER(from_email) as from_email, LOWER(subject) as subject,
+                LOWER(LEFT(COALESCE(body, preview, ''), 1200)) as body
+         FROM emails
+         WHERE user_id = $1 AND direction = 'inbox'
+         ORDER BY created_at DESC
+         LIMIT 200`,
+        [userId]
+      ),
+    ])
 
     const idsToDelete = inboxRes.rows
       .filter(email => !isEmailWorkshopRelated(email, knownEntities))
@@ -170,38 +142,44 @@ router.get('/', async (req, res) => {
   const cacheVariant = isSummary ? 'summary' : 'list'
   const cacheKey = (!search && !_t) ? `emails:${userId}:${direction}:${cacheVariant}` : null
 
-  // Perform inbox cleanup in background without blocking response (throttled to once every 5m)
-  if (direction === 'inbox') {
-    const now = Date.now()
-    const last = lastCleanupPerUser.get(userId) || 0
-    if (now - last > 5 * 60 * 1000) {
-      lastCleanupPerUser.set(userId, now)
-      cleanupInbox(userId).catch(() => {})
-    }
-  }
-
   const searchPattern = search ? `%${search}%` : null
 
   try {
     if (cacheKey) {
+      const memCached = getMemoryCache(cacheKey)
+      if (memCached) return res.json(memCached)
       const cached = await getCached(redis, cacheKey, 350)
-      if (cached) return res.json(cached)
+      if (cached) {
+        setMemoryCache(cacheKey, cached, 60)
+        return res.json(cached)
+      }
     }
 
     if (isSummary) {
-      const { rows } = await query(
-        `SELECT id, from_name, from_email, to_email, subject, preview, is_read, starred, direction, created_at,
-                COUNT(*) OVER()::int AS _total
-         FROM emails
-         WHERE user_id = $1 AND direction = $2
-         ORDER BY created_at DESC
-         LIMIT 3`,
-        [userId, direction]
-      )
-      const total = rows[0]?._total ?? 0
-      const cleanRows = rows.map(({ _total, ...rest }) => rest)
-      const summaryPayload = { data: cleanRows, total }
-      if (cacheKey) void setCached(redis, cacheKey, summaryPayload, 30)
+      const [listRes, countRes] = await Promise.all([
+        query(
+          `SELECT id, from_name, from_email, to_email, subject, preview, is_read, starred, direction, created_at
+           FROM emails
+           WHERE user_id = $1 AND direction = $2
+           ORDER BY created_at DESC
+           LIMIT 3`,
+          [userId, direction]
+        ),
+        query(
+          `SELECT COUNT(*)::int AS total
+           FROM emails
+           WHERE user_id = $1 AND direction = $2`,
+          [userId, direction]
+        ),
+      ])
+      const summaryPayload = {
+        data: listRes.rows,
+        total: countRes.rows[0]?.total ?? listRes.rows.length,
+      }
+      if (cacheKey) {
+        setMemoryCache(cacheKey, summaryPayload, 60)
+        void setCached(redis, cacheKey, summaryPayload, 120)
+      }
       return res.json(summaryPayload)
     }
 
@@ -209,11 +187,15 @@ router.get('/', async (req, res) => {
       `SELECT * FROM emails
        WHERE user_id = $1 AND direction = $2
          AND ($3::text IS NULL OR from_name ILIKE $3 OR from_email ILIKE $3 OR subject ILIKE $3 OR body ILIKE $3)
-       ORDER BY created_at DESC`,
+       ORDER BY created_at DESC
+       LIMIT 100`,
       [userId, direction, searchPattern]
     )
     const resultPayload = { data: rows, total: rows.length }
-    if (cacheKey) void setCached(redis, cacheKey, resultPayload, 30)
+    if (cacheKey) {
+      setMemoryCache(cacheKey, resultPayload, 60)
+      void setCached(redis, cacheKey, resultPayload, 120)
+    }
     res.json(resultPayload)
   } catch (err) {
     res.status(500).json({ error: err.message })
@@ -248,6 +230,9 @@ router.post('/sync', async (req, res) => {
 
   try {
     const result = await syncGmailInbox(userId, { limit: 50 }).catch(err => ({ synced: 0, error: err.message }))
+    if ((result.synced || 0) > 0) {
+      await cleanupInbox(userId).catch(() => {})
+    }
     await clearEmailsCache(userId).catch(() => {})
     res.json({ message: 'Inbox sync completed', synced: result.synced || 0, error: result.error || null })
   } catch (_err) {

@@ -4,6 +4,7 @@ import { requireAuth, requirePermission } from '../middleware/auth.js'
 import { apiLimiter } from '../middleware/rateLimit.js'
 import redis from '../lib/redis.js'
 import { getCached, setCached } from '../lib/fastCache.js'
+import { isContainerUomName } from '../lib/packageQuantity.js'
 
 const router = Router()
 router.use(apiLimiter)
@@ -725,14 +726,15 @@ async function queryCategoryDonutData({ params, isProductFiltered, filteredProds
        p.id AS product_id,
        p.name AS label,
        COALESCE(NULLIF(TRIM(p.unit), ''), 'pcs') AS unit,
-       COALESCE(p.bag_weight, 1) AS bag_weight,
+       COALESCE(p.package_quantity, 1) AS package_quantity,
+       COALESCE(p.package_quantity, 1) AS bag_weight,
        COUNT(DISTINCT b.id) AS count,
        COALESCE(SUM(bi.quantity), 0) AS total_units,
-       COALESCE(SUM(CASE WHEN p.bag_weight > 1 AND bi.price >= p.price * 0.5 THEN bi.quantity ELSE 0 END), 0) AS total_bags,
-       COALESCE(SUM(CASE WHEN p.bag_weight > 1 AND bi.price < p.price * 0.5 THEN bi.quantity ELSE 0 END), 0) AS total_loose_kg,
+       COALESCE(SUM(CASE WHEN COALESCE(p.package_quantity, 1) > 1 AND bi.price >= p.price * 0.5 THEN bi.quantity ELSE 0 END), 0) AS total_bags,
+       COALESCE(SUM(CASE WHEN COALESCE(p.package_quantity, 1) > 1 AND bi.price < p.price * 0.5 THEN bi.quantity ELSE 0 END), 0) AS total_loose_kg,
        COALESCE(SUM(CASE 
-         WHEN p.bag_weight > 1 AND bi.price >= p.price * 0.5 THEN bi.quantity * p.bag_weight 
-         WHEN p.bag_weight > 1 AND bi.price < p.price * 0.5 THEN bi.quantity 
+         WHEN COALESCE(p.package_quantity, 1) > 1 AND bi.price >= p.price * 0.5 THEN bi.quantity * COALESCE(p.package_quantity, 1) 
+         WHEN COALESCE(p.package_quantity, 1) > 1 AND bi.price < p.price * 0.5 THEN bi.quantity 
          ELSE bi.quantity 
        END), 0) AS total_weight_kg,
        COALESCE(SUM(bi.quantity * bi.price), 0) AS total_revenue,
@@ -765,7 +767,7 @@ async function queryCategoryDonutData({ params, isProductFiltered, filteredProds
        AND ($8::text IS NULL OR c.name = $8 OR c.name ILIKE $8)
        AND ($9::text IS NULL OR p.name = $9 OR p.name ILIKE $9)
        AND ($10::text IS NULL OR b.status = $10)
-     GROUP BY p.id, p.name, p.unit, p.bag_weight, p.price
+     GROUP BY p.id, p.name, p.unit, COALESCE(p.package_quantity, 1), p.price
      ORDER BY total_revenue DESC`,
     params
   )
@@ -781,6 +783,7 @@ async function queryCategoryDonutData({ params, isProductFiltered, filteredProds
         id: selProd.id,
         label: selProd.name,
         unit: selProd.unit,
+        package_quantity: 1,
         bag_weight: 1,
         count: 0,
         units_sold: 0,
@@ -800,7 +803,7 @@ async function queryCategoryDonutData({ params, isProductFiltered, filteredProds
     const revWithGst = Number.parseFloat(r.total_revenue_with_gst) || rev
     const pct = totalRevAll > 0 ? Math.round((rev / totalRevAll) * 100) : 0
     const matchedSeries = series.find(s => String(s.id) === String(r.product_id))
-    const bw = Number.parseFloat(r.bag_weight) || 1
+    const pkgQty = Number.parseFloat(r.package_quantity ?? r.bag_weight) || 1
     const totalWeight = Number.parseFloat(r.total_weight_kg) || 0
     const totalBags = Number.parseFloat(r.total_bags) || 0
     const totalLoose = Number.parseFloat(r.total_loose_kg) || 0
@@ -809,7 +812,8 @@ async function queryCategoryDonutData({ params, isProductFiltered, filteredProds
       id: r.product_id,
       label: r.label,
       unit: r.unit,
-      bag_weight: bw,
+      package_quantity: pkgQty,
+      bag_weight: pkgQty,
       count: Number.parseInt(r.count, 10),
       units_sold: Number.parseFloat(r.total_units) || 0,
       total_bags: totalBags,
@@ -1209,15 +1213,37 @@ function resolveInventoryPackMeta(rawUnit) {
   return { normalizedUnit: unitCode || 'pcs', name: 'Pack', plural: 'Packs', looseShort: unitCode || 'pcs' }
 }
 
-function formatInventoryStockLabels(stock, bagWeight, unit, looseKg) {
+function resolveCustomUnitNameForms(unitName) {
+  const clean = String(unitName || '').trim()
+  if (!clean) return null
+  const low = clean.toLowerCase()
+  const irregular = {
+    box: ['Box', 'Boxes'],
+    boxes: ['Box', 'Boxes'],
+    dozen: ['Dozen', 'Dozen'],
+    pcs: ['Piece', 'Pieces'],
+    pieces: ['Piece', 'Pieces'],
+    piece: ['Piece', 'Pieces']
+  }
+  if (irregular[low]) return { singular: irregular[low][0], plural: irregular[low][1] }
+  if (low.endsWith('s') && low.length > 2) {
+    return { singular: clean.slice(0, -1), plural: clean }
+  }
+  return { singular: clean, plural: `${clean}s` }
+}
+
+function formatInventoryStockLabels(stock, bagWeight, unit, looseKg, unitName = '') {
   const bw = Number.parseFloat(bagWeight) || 1
   const loose = Math.round((Number.parseFloat(looseKg) || 0) * 100) / 100
   const meta = resolveInventoryPackMeta(unit)
+  const customForms = resolveCustomUnitNameForms(unitName)
 
-  if (bw > 1 || loose > 0) {
+  if ((isContainerUomName(unitName) && bw > 1) || loose > 0) {
     const fullPacks = Math.floor(stock)
     const derivedLoose = loose > 0 ? loose : Math.round((stock - fullPacks) * bw * 100) / 100
-    const packLabel = fullPacks === 1 ? meta.name : meta.plural
+    const singular = customForms?.singular || meta.name
+    const plural = customForms?.plural || meta.plural
+    const packLabel = fullPacks === 1 ? singular : plural
     return {
       qtyLabel: `${fullPacks} ${packLabel}`,
       looseVal: derivedLoose,
@@ -1225,8 +1251,13 @@ function formatInventoryStockLabels(stock, bagWeight, unit, looseKg) {
     }
   }
 
+  let scalarUnitLabel = meta.normalizedUnit
+  if (customForms) {
+    scalarUnitLabel = Number(stock) === 1 ? customForms.singular : customForms.plural
+  }
+
   return {
-    qtyLabel: `${stock} ${meta.normalizedUnit}`,
+    qtyLabel: `${stock} ${scalarUnitLabel}`,
     looseVal: 0,
     looseLabel: `0 ${meta.looseShort}`
   }
@@ -1237,8 +1268,10 @@ async function buildInventoryOverview(userId) {
     `SELECT id, name, COALESCE(NULLIF(TRIM(sku), ''), NULLIF(TRIM(hsn_code), ''), '—') AS sku_ref,
             COALESCE(NULLIF(TRIM(category), ''), 'Uncategorized') AS category,
             COALESCE(price, 0) AS price, COALESCE(stock, 0) AS stock,
-            COALESCE(bag_weight, 1) AS bag_weight,
+            COALESCE(package_quantity, 1) AS package_quantity,
+            COALESCE(package_quantity, 1) AS bag_weight,
             COALESCE(loose_kg, 0) AS loose_kg, COALESCE(NULLIF(TRIM(unit), ''), 'pcs') AS unit,
+            unit_name,
             COALESCE(status, 'active') AS prod_status, updated_at
      FROM products
      WHERE (user_id::text = $1::text OR user_id = 'default-user' OR $1 = 'default-user')
@@ -1297,7 +1330,7 @@ async function buildInventoryOverview(userId) {
       catMap[p.category].barA += val
     }
 
-    const stockLabels = formatInventoryStockLabels(stock, p.bag_weight, p.unit, p.loose_kg)
+    const stockLabels = formatInventoryStockLabels(stock, p.package_quantity ?? p.bag_weight, p.unit, p.loose_kg, p.unit_name)
 
     return {
       id: p.id,

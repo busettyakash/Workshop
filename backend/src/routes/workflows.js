@@ -865,12 +865,33 @@ export const DEFAULT_WORKFLOW_TEMPLATE = {
   ]
 }
 
+function isQuotationWorkflow(wf) {
+  if (!wf) return false
+  let n = wf.nodes
+  if (typeof n === 'string') {
+    try { n = JSON.parse(n) } catch { n = {} }
+  }
+  const wt = String(n?.workflowType || '').trim().toLowerCase()
+  const tt = String(n?.triggerType || '').trim().toLowerCase()
+  const nm = String(wf.name || '').trim()
+  if (wt && wt !== 'quotation') return false
+  if (tt === 'low_stock' || tt === 'overdue_bills') return false
+  if (nm === 'Product Low Stock Alert' || nm === 'Unpaid Dues Over Bill Date') return false
+  return true
+}
+
 let workflowMaintenancePromise = null
 
 async function ensureWorkflowMaintenance() {
   try {
     const checkRes = await query(`
       SELECT
+        EXISTS (
+          SELECT 1 FROM workflows
+          WHERE COALESCE(nodes->>'workflowType', 'quotation') <> 'quotation'
+             OR COALESCE(nodes->>'triggerType', '') IN ('low_stock', 'overdue_bills')
+             OR name IN ('Product Low Stock Alert', 'Unpaid Dues Over Bill Date')
+        ) AS has_non_quote,
         EXISTS (
           SELECT 1 FROM workflows
           WHERE nodes IS NULL
@@ -883,6 +904,27 @@ async function ensureWorkflowMaintenance() {
 
     const checkRow = checkRes.rows[0]
     if (!checkRow) return
+
+    let shouldPurgeCache = false
+
+    if (checkRow.has_non_quote) {
+      await query(`
+        DELETE FROM workflow_runs
+        WHERE workflow_id IN (
+          SELECT id FROM workflows
+          WHERE COALESCE(nodes->>'workflowType', 'quotation') <> 'quotation'
+             OR COALESCE(nodes->>'triggerType', '') IN ('low_stock', 'overdue_bills')
+             OR name IN ('Product Low Stock Alert', 'Unpaid Dues Over Bill Date')
+        )
+      `).catch(() => { })
+      await query(`
+        DELETE FROM workflows
+        WHERE COALESCE(nodes->>'workflowType', 'quotation') <> 'quotation'
+           OR COALESCE(nodes->>'triggerType', '') IN ('low_stock', 'overdue_bills')
+           OR name IN ('Product Low Stock Alert', 'Unpaid Dues Over Bill Date')
+      `).catch(() => { })
+      shouldPurgeCache = true
+    }
 
     if (checkRow.needs_backfill) {
       await query(
@@ -907,6 +949,11 @@ async function ensureWorkflowMaintenance() {
         SET is_live = false, updated_at = NOW()
         WHERE id IN (SELECT id FROM ranked_live WHERE rn > 1)
       `).catch(e => console.warn('[Workflow Single-Live Migration Notice]', e.message))
+      shouldPurgeCache = true
+    }
+
+    if (shouldPurgeCache) {
+      clearMemoryCachePrefix('workflows:list:')
       const wfListKeys = await redis.keys('workflows:list:*').catch(() => [])
       if (wfListKeys?.length) {
         await redis.del(wfListKeys).catch(() => { })
@@ -935,7 +982,13 @@ router.get('/', async (req, res) => {
   try {
     if (cacheKey) {
       const cached = await getCached(redis, cacheKey, 200)
-      if (cached) return res.json(cached)
+      if (Array.isArray(cached)) {
+        const cleanCached = cached.filter(isQuotationWorkflow)
+        if (cleanCached.length !== cached.length) {
+          void setCached(redis, cacheKey, cleanCached, 120)
+        }
+        return res.json(cleanCached)
+      }
     }
 
     const { rows } = await query(
@@ -954,6 +1007,9 @@ router.get('/', async (req, res) => {
        FROM workflows w 
        LEFT JOIN workflow_runs r ON w.id = r.workflow_id 
        WHERE w.user_id::text = $1::text
+         AND COALESCE(w.nodes->>'workflowType', 'quotation') = 'quotation'
+         AND COALESCE(w.nodes->>'triggerType', '') NOT IN ('low_stock', 'overdue_bills')
+         AND w.name NOT IN ('Product Low Stock Alert', 'Unpaid Dues Over Bill Date')
        GROUP BY w.id 
        ORDER BY w.is_starred DESC, w.created_at DESC`,
       [req.workspaceId]
@@ -1093,22 +1149,23 @@ router.put('/:id', async (req, res) => {
 
 /* PATCH /api/workflows/:id/toggle-star */
 router.patch('/:id/toggle-star', async (req, res) => {
+  const userId = String(req.workspaceId)
+  const explicitStar = req.body?.is_starred !== undefined ? Boolean(req.body.is_starred) : null
   try {
-    const wfRes = await query('SELECT id, is_starred FROM workflows WHERE id = $1', [req.params.id])
-    if (!wfRes.rows.length) {
+    const { rows } = await query(
+      `UPDATE workflows
+       SET is_starred = COALESCE($1::boolean, NOT COALESCE(is_starred, false)),
+           updated_at = NOW()
+       WHERE id = $2 AND user_id = $3
+       RETURNING *`,
+      [explicitStar, req.params.id, userId]
+    )
+    if (!rows.length) {
       return res.status(404).json({ error: 'Workflow not found' })
     }
 
-    const currentStarred = Boolean(wfRes.rows[0].is_starred)
-    const nextStarred = req.body.is_starred !== undefined ? Boolean(req.body.is_starred) : !currentStarred
-
-    const { rows } = await query(
-      'UPDATE workflows SET is_starred = $1, updated_at = NOW() WHERE id = $2 RETURNING *',
-      [nextStarred, req.params.id]
-    )
-
-    await redis.del(`workflows:list:${req.workspaceId}`).catch(() => { })
-    deleteMemoryCache(`workflows:list:${req.workspaceId}`)
+    deleteMemoryCache(`workflows:list:${userId}`)
+    void redis.del(`workflows:list:${userId}`).catch(() => { })
 
     console.log('[WORKFLOW STAR TOGGLE] Workflow star status toggled')
     res.json(rows[0])
@@ -1119,48 +1176,57 @@ router.patch('/:id/toggle-star', async (req, res) => {
 
 /* PATCH /api/workflows/:id/toggle-live */
 router.patch('/:id/toggle-live', async (req, res) => {
-  const userId = req.workspaceId
+  const userId = String(req.workspaceId)
+  const explicitLive = req.body?.is_live !== undefined ? Boolean(req.body.is_live) : null
   try {
-    const wfRes = await query('SELECT * FROM workflows WHERE id = $1', [req.params.id])
-    if (!wfRes.rows.length) {
+    const { rows } = await query(
+      `WITH target AS (
+         SELECT id, is_live
+         FROM workflows
+         WHERE id = $1 AND user_id = $2
+         LIMIT 1
+       ),
+       desired AS (
+         SELECT id, COALESCE($3::boolean, NOT COALESCE(is_live, false)) AS next_live
+         FROM target
+       ),
+       deactivated AS (
+         UPDATE workflows
+         SET is_live = false, updated_at = NOW()
+         WHERE user_id = $2
+           AND id <> $1
+           AND is_live = true
+           AND EXISTS (SELECT 1 FROM desired WHERE next_live = true)
+         RETURNING id
+       ),
+       updated AS (
+         UPDATE workflows w
+         SET is_live = d.next_live, updated_at = NOW()
+         FROM desired d
+         WHERE w.id = d.id AND w.user_id = $2
+         RETURNING w.*, (SELECT array_agg(id) FROM deactivated) AS deactivated_ids
+       )
+       SELECT * FROM updated`,
+      [req.params.id, userId, explicitLive]
+    )
+
+    if (!rows.length) {
       return res.status(404).json({ error: 'Workflow not found' })
     }
 
-    const currentLive = Boolean(wfRes.rows[0].is_live)
-    const nextLive = req.body.is_live !== undefined ? Boolean(req.body.is_live) : !currentLive
+    const { deactivated_ids: deactivatedIdsRaw, ...updatedWorkflow } = rows[0]
+    const deactivatedIds = Array.isArray(deactivatedIdsRaw) ? deactivatedIdsRaw.filter(Boolean) : []
+    const nextLive = Boolean(updatedWorkflow.is_live)
 
-    if (nextLive) {
-      // Deactivate all other workflows for this workspace so only ONE is Live at any given time
-      await query(
-        `UPDATE workflows 
-         SET is_live = false, updated_at = NOW() 
-         WHERE (user_id::text = $1::text OR user_id = 'default-user' OR $1 = 'default-user') 
-           AND id <> $2`,
-        [userId, req.params.id]
-      ).catch(() => { })
-
-      // Sync Redis keys for other workflows in parallel
-      const otherWfs = await query(
-        `SELECT id FROM workflows WHERE (user_id::text = $1::text OR user_id = 'default-user' OR $1 = 'default-user') AND id <> $2`,
-        [userId, req.params.id]
-      ).catch(() => ({ rows: [] }))
-      await Promise.all(
-        otherWfs.rows.map(other => redis.set(`workflow:${other.id}:is_live`, '0').catch(() => { }))
-      )
-    }
-
-    const { rows } = await query(
-      'UPDATE workflows SET is_live = $1, updated_at = NOW() WHERE id = $2 RETURNING *',
-      [nextLive, req.params.id]
-    )
-
-    // Sync to Redis
-    await redis.set(`workflow:${req.params.id}:is_live`, nextLive ? '1' : '0').catch(() => { })
-    await redis.del(`workflows:list:${userId}`).catch(() => { })
     deleteMemoryCache(`workflows:list:${userId}`)
+    await Promise.allSettled([
+      redis.set(`workflow:${req.params.id}:is_live`, nextLive ? '1' : '0'),
+      redis.del(`workflows:list:${userId}`),
+      ...deactivatedIds.map(id => redis.set(`workflow:${id}:is_live`, '0')),
+    ])
 
     console.log('[WORKFLOW LIVE TOGGLE] Single Live workflow enforced')
-    res.json(rows[0])
+    res.json(updatedWorkflow)
   } catch (err) {
     res.status(500).json({ error: err.message })
   }
@@ -1170,8 +1236,8 @@ router.patch('/:id/toggle-live', async (req, res) => {
 router.delete('/:id', async (req, res) => {
   try {
     const { rows } = await query(
-      'DELETE FROM workflows WHERE id = $1 RETURNING *',
-      [req.params.id]
+      'DELETE FROM workflows WHERE id = $1 AND user_id::text = $2::text RETURNING *',
+      [req.params.id, req.workspaceId]
     )
     if (!rows.length) {
       return res.status(404).json({ error: 'Workflow not found or unauthorized' })

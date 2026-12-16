@@ -5,6 +5,7 @@ import { apiLimiter } from '../middleware/rateLimit.js'
 import { clearProductHsnCache } from '../lib/productCache.js'
 import redis from '../lib/redis.js'
 import { getCached, setCached, deleteCachedPattern, clearMemoryCachePrefix } from '../lib/fastCache.js'
+import { resolvePackageQuantity, parsePackageQuantityInput, withPackageQuantity, resolveContainerUnitLabel } from '../lib/packageQuantity.js'
 
 const router = Router()
 router.use(apiLimiter)
@@ -46,7 +47,10 @@ async function ensureProductsSchema() {
     SELECT
       (SELECT COUNT(*) FROM information_schema.columns
        WHERE table_schema = 'public' AND table_name = 'products'
-         AND column_name IN ('next_restock_time','updated_price','updated_price_date','hsn_code','price_covers','created_by_name','created_by_email','created_by_role')) AS p_cols,
+         AND column_name IN ('next_restock_time','updated_price','updated_price_date','hsn_code','price_covers','package_quantity','unit_name','created_by_name','created_by_email','created_by_role')) AS p_cols,
+      (SELECT COUNT(*) FROM information_schema.columns
+       WHERE table_schema = 'public' AND table_name = 'products'
+         AND column_name = 'bag_weight') AS p_legacy_col,
       (SELECT COUNT(*) FROM information_schema.columns
        WHERE table_schema = 'public' AND table_name = 'product_stock_history'
          AND column_name = 'loose_kg_after') AS psh_col,
@@ -55,16 +59,35 @@ async function ensureProductsSchema() {
   `).catch(() => ({ rows: [] }))
 
   const row = checkRes.rows[0]
-  if (Number(row?.p_cols) === 8 && Number(row?.psh_col) === 1 && Number(row?.pph_tbl) === 1) {
+  if (Number(row?.p_cols) === 10 && Number(row?.p_legacy_col) === 0 && Number(row?.psh_col) === 1 && Number(row?.pph_tbl) === 1) {
     return
   }
 
   await query(`
+    DO $$
+    BEGIN
+      IF EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = 'public' AND table_name = 'products' AND column_name = 'bag_weight'
+      ) THEN
+        IF NOT EXISTS (
+          SELECT 1 FROM information_schema.columns
+          WHERE table_schema = 'public' AND table_name = 'products' AND column_name = 'package_quantity'
+        ) THEN
+          ALTER TABLE products RENAME COLUMN bag_weight TO package_quantity;
+        ELSE
+          UPDATE products SET package_quantity = COALESCE(package_quantity, bag_weight, 1);
+          ALTER TABLE products DROP COLUMN bag_weight;
+        END IF;
+      END IF;
+    END $$;
     ALTER TABLE products ADD COLUMN IF NOT EXISTS next_restock_time TEXT DEFAULT 'TBD';
     ALTER TABLE products ADD COLUMN IF NOT EXISTS updated_price DECIMAL(10, 2);
     ALTER TABLE products ADD COLUMN IF NOT EXISTS updated_price_date DATE DEFAULT CURRENT_DATE;
     ALTER TABLE products ADD COLUMN IF NOT EXISTS hsn_code VARCHAR(50);
     ALTER TABLE products ADD COLUMN IF NOT EXISTS price_covers DECIMAL(10, 2);
+    ALTER TABLE products ADD COLUMN IF NOT EXISTS package_quantity NUMERIC DEFAULT 1;
+    ALTER TABLE products ADD COLUMN IF NOT EXISTS unit_name VARCHAR(100);
     ALTER TABLE products ADD COLUMN IF NOT EXISTS created_by_name VARCHAR(255);
     ALTER TABLE products ADD COLUMN IF NOT EXISTS created_by_email VARCHAR(255);
     ALTER TABLE products ADD COLUMN IF NOT EXISTS created_by_role VARCHAR(50);
@@ -204,7 +227,7 @@ async function fetchProductsWithCursor(res, { userId, searchPattern, categoryFil
     ? encodeCursor({ created_at: rows[rows.length - 1].created_at, id: rows[rows.length - 1].id })
     : null
 
-  return res.json({ data: rows, limit, hasNextPage, nextCursor })
+  return res.json({ data: rows.map(withPackageQuantity), limit, hasNextPage, nextCursor })
 }
 
 async function fetchProductsWithOffset({ userId, searchPattern, categoryFilter, finalStatus, page, limit, offset, sortMode }) {
@@ -236,7 +259,7 @@ async function fetchProductsWithOffset({ userId, searchPattern, categoryFilter, 
   )
 
   const total = rawRows.length > 0 ? Number.parseInt(rawRows[0]._total_count, 10) : 0
-  const rows = rawRows.map(r => { const { _total_count, ...rest } = r; return rest })
+  const rows = rawRows.map(r => { const { _total_count, ...rest } = r; return withPackageQuantity(rest) })
   const totalPages = Math.ceil(total / limit) || 1
   const hasNextPage = page < totalPages
   const lastRow = rows.length > 0 ? rows[rows.length - 1] : null
@@ -376,9 +399,9 @@ router.get('/:id/price-history', async (req, res) => {
 
 function resolveInitialStockMeta(prod, impItem, initialQty) {
   const isImport = Boolean(impItem)
-  let unitLabel = prod.unit || 'pcs'
-  if (Number(prod.bag_weight || 1) > 1) {
-    unitLabel = initialQty === 1 ? 'Bag' : 'Bags'
+  let unitLabel = prod.unit_name || prod.unit || 'pcs'
+  if (!prod.unit_name && resolvePackageQuantity(prod, 1) > 1) {
+    unitLabel = resolveContainerUnitLabel(prod.unit, initialQty)
   }
   const initialSource = isImport ? 'Stock Import' : 'Initial Base Stock'
   const supplierName = impItem?.buyer_name
@@ -460,7 +483,7 @@ router.get('/:id', async (req, res) => {
   try {
     const { rows } = await query('SELECT * FROM products WHERE id = $1 AND user_id = $2', [req.params.id, userId])
     if (!rows.length) return res.status(404).json({ error: 'Product not found' })
-    res.json(rows[0])
+    res.json(withPackageQuantity(rows[0]))
   } catch (err) {
     res.status(500).json({ error: err.message })
   }
@@ -469,7 +492,8 @@ router.get('/:id', async (req, res) => {
 /* POST /api/products */
 router.post('/', async (req, res) => {
   const userId = req.workspaceId
-  const { name, sku, hsn_code, category, price, price_covers, updated_price, updated_price_date, stock, status, description, next_restock_time, bag_weight } = req.body
+  const { name, sku, hsn_code, category, price, price_covers, updated_price, updated_price_date, stock, unit, unit_name, status, description, next_restock_time } = req.body
+  const packageQty = parsePackageQuantityInput(req.body, 1)
   if (!name || !price) return res.status(400).json({ error: 'name and price are required' })
   const finalHsn = hsn_code || sku || '10064000'
   const creatorName = (req.user?.firstName || req.user?.first_name)
@@ -480,18 +504,18 @@ router.post('/', async (req, res) => {
 
   try {
     const { rows } = await query(
-      `INSERT INTO products (name, sku, hsn_code, category, price, price_covers, updated_price, updated_price_date, stock, status, description, next_restock_time, user_id, bag_weight, created_by_name, created_by_email, created_by_role, created_at, updated_at)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,NOW(),NOW()) RETURNING *`,
+      `INSERT INTO products (name, sku, hsn_code, category, price, price_covers, updated_price, updated_price_date, stock, unit, unit_name, status, description, next_restock_time, user_id, package_quantity, created_by_name, created_by_email, created_by_role, created_at, updated_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,NOW(),NOW()) RETURNING *`,
       [
         name, sku || finalHsn, finalHsn, category, price,
         price_covers ? Number.parseFloat(price_covers) : null,
         updated_price ? Number.parseFloat(updated_price) : null,
         updated_price_date || new Date().toISOString().split('T')[0],
-        stock || 0, status || 'active', description, next_restock_time || 'TBD', userId, Number.parseFloat(bag_weight) || 1,
+        stock || 0, unit || 'pcs', unit_name ? String(unit_name).trim() : null, status || 'active', description, next_restock_time || 'TBD', userId, packageQty,
         creatorName, creatorEmail, creatorRole
       ]
     )
-    const newProduct = rows[0]
+    const newProduct = withPackageQuantity(rows[0])
     clearProductHsnCache(userId)
     await clearProductsCache(userId)
     await logPriceHistory(newProduct.id, userId, null, newProduct.price, new Date().toISOString().split('T')[0], 'Initial Base Price')
@@ -501,10 +525,10 @@ router.post('/', async (req, res) => {
 
     if (Number.parseFloat(newProduct.stock || 0) > 0) {
       const initialQty = Number.parseFloat(newProduct.stock)
-      const bagWeight = Number.parseFloat(newProduct.bag_weight || 1)
-      let unitName = newProduct.unit || 'pcs'
-      if (bagWeight > 1) {
-        unitName = initialQty === 1 ? 'Bag' : 'Bags'
+      const pkgQty = resolvePackageQuantity(newProduct, 1)
+      let unitName = newProduct.unit_name || newProduct.unit || 'pcs'
+      if (!newProduct.unit_name && pkgQty > 1) {
+        unitName = resolveContainerUnitLabel(newProduct.unit, initialQty)
       }
       await query(
         `INSERT INTO product_stock_history (product_id, user_id, change_type, qty_change, stock_before, stock_after, source, notes, created_at)
@@ -590,12 +614,13 @@ async function recordProductStockAndPriceUpdates(updatedProd, oldProduct, userId
 /* PUT /api/products/:id */
 router.put('/:id', async (req, res) => {
   const userId = req.workspaceId
-  const { name, sku, hsn_code, category, price, price_covers, updated_price, updated_price_date, stock, status, description, next_restock_time, bag_weight } = req.body
+  const { name, sku, hsn_code, category, price, price_covers, updated_price, updated_price_date, stock, unit, unit_name, status, description, next_restock_time } = req.body
   const finalHsn = hsn_code || sku || '10064000'
   try {
     const { rows: existingRows } = await query('SELECT * FROM products WHERE id = $1 AND user_id = $2', [req.params.id, userId])
     if (!existingRows.length) return res.status(404).json({ error: 'Product not found' })
     const oldProduct = existingRows[0]
+    const nextPkgQty = parsePackageQuantityInput(req.body, resolvePackageQuantity(oldProduct, 1))
 
     const isUpdatedPriceChanged = updated_price !== undefined && updated_price !== null && String(updated_price) !== String(oldProduct?.updated_price)
     const isPriceChanged = price !== undefined && price !== null && String(price) !== String(oldProduct?.price)
@@ -608,6 +633,11 @@ router.put('/:id', async (req, res) => {
     let finalUpdatedPrice = oldProduct?.updated_price
     if (updated_price !== undefined && updated_price !== null && updated_price !== '') {
       finalUpdatedPrice = Number.parseFloat(updated_price)
+    }
+
+    let nextUnitName = oldProduct?.unit_name ?? null
+    if (unit_name !== undefined) {
+      nextUnitName = unit_name ? String(unit_name).trim() : null
     }
 
     const { rows } = await query(
@@ -624,20 +654,23 @@ router.put('/:id', async (req, res) => {
          status=COALESCE($10,status),
          description=COALESCE($11,description),
          next_restock_time=COALESCE($12,next_restock_time),
-         bag_weight=COALESCE($13,bag_weight),
+         package_quantity=COALESCE($13,package_quantity),
+         unit=COALESCE($14,unit),
+         unit_name=COALESCE($15,unit_name),
          updated_at=NOW()
-       WHERE id=$14 AND user_id=$15 RETURNING *`,
+       WHERE id=$16 AND user_id=$17 RETURNING *`,
       [
         name, sku || finalHsn, finalHsn, category, price,
         price_covers !== undefined && price_covers !== null && price_covers !== '' ? Number.parseFloat(price_covers) : oldProduct?.price_covers,
         finalUpdatedPrice,
         finalUpdatedPriceDate,
-        stock, status, description, next_restock_time, bag_weight ? Number.parseFloat(bag_weight) : oldProduct?.bag_weight,
+        stock, status, description, next_restock_time, nextPkgQty, unit || oldProduct?.unit,
+        nextUnitName,
         req.params.id, userId
       ]
     )
 
-    const updatedProd = rows[0]
+    const updatedProd = withPackageQuantity(rows[0])
     clearProductHsnCache(userId)
     await clearProductsCache(userId)
 
@@ -710,7 +743,7 @@ router.patch('/:id/stock', requirePermission('products', 'edit'), async (req, re
 
     // Note: import_stock table is NOT synced here so it preserves the original purchased quantity
 
-    res.json(rows[0])
+    res.json(withPackageQuantity(rows[0]))
   } catch (err) {
     res.status(500).json({ error: err.message })
   }

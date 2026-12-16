@@ -7,7 +7,7 @@ import { setActiveNav, selectSidebarOpen, addToast } from '../../redux/slices/ui
 import { ArrowLeft, Loader2, Plus, Minus, Trash2, Search, UserPlus, X, ChevronDown, ArrowRight, User } from 'lucide-react'
 import WorkflowJourneyHeader from '../../components/ui/WorkflowJourneyHeader'
 import api from '../../api/client'
-import { getBulkUnitDetails, formatStockDisplayFromBase } from '../../utils/unitHelpers'
+import { getBulkUnitDetails, formatStockDisplayFromBase, getPackageQuantity, resolveProductUnitDisplay, isContainerUomName } from '../../utils/unitHelpers'
 import { getRandomInt } from '../../utils/cryptoUtils'
 import '../Dashboard/Dashboard.css'
 
@@ -51,7 +51,7 @@ function QuickAddPersonModal({ onClose, onSaved }) {
         <h3 style={{ margin: '0 0 16px', fontSize: '1.125rem', fontWeight: 600 }}>Quick Add Person</h3>
         <form onSubmit={handleSubmit}>
           <div style={{ marginBottom: 16 }}>
-            <label style={S.label}>Name *</label>
+            <label style={S.label}>Name <span style={{ color: '#dc2626' }}>*</span></label>
             <input value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} style={S.input} />
           </div>
           <div style={{ marginBottom: 16 }}>
@@ -69,21 +69,31 @@ function QuickAddPersonModal({ onClose, onSaved }) {
 }
 
 function QuickAddProductModal({ onClose, onSaved }) {
-  const [form, setForm] = useState({ name: '', sku: '', category: '', price: '', stock: 0, unit: 'pcs', description: '', bag_weight: 100 })
+  const [form, setForm] = useState({ name: '', sku: '', category: '', price: '', stock: 0, unit: 'pcs', unit_name: '', description: '', package_quantity: 1, bag_weight: 1 })
   const [saving, setSaving] = useState(false)
   const [uomOptions, setUomOptions] = useState([])
+  const [selectedUomKey, setSelectedUomKey] = useState('')
   const dispatch = useAppDispatch()
 
   useEffect(() => {
     api.get('/uoms').then(res => {
       if (Array.isArray(res.data) && res.data.length > 0) {
         const activeUnits = res.data.filter(u => u.status !== 'Inactive')
-        const opts = activeUnits.map(u => ({ value: u.code, label: `${u.name} (${u.code})`, category: u.category }))
+        const opts = activeUnits.map(u => ({
+          value: String(u.id ?? `${u.code}::${u.name}`),
+          code: u.code,
+          name: u.name,
+          label: `${u.name} (${u.code})`,
+          category: u.category
+        }))
         setUomOptions(opts)
         if (opts.length > 0) {
+          const matched = opts.find(o => o.code === form.unit) || opts[0]
+          setSelectedUomKey(matched.value)
           setForm(prev => ({
             ...prev,
-            unit: opts.some(o => o.value === prev.unit) ? prev.unit : opts[0].value
+            unit: matched.code,
+            unit_name: matched.name || ''
           }))
         }
       }
@@ -95,7 +105,8 @@ function QuickAddProductModal({ onClose, onSaved }) {
     if (!form.name.trim() || !form.price) return
     setSaving(true)
     try {
-      const res = await api.post('/products', form)
+      const pkgQty = Number.parseFloat(form.package_quantity ?? form.bag_weight ?? 1) || 1
+      const res = await api.post('/products', { ...form, package_quantity: pkgQty, bag_weight: pkgQty })
       dispatch(addToast({ message: 'Product added', type: 'success' }))
       onSaved(res.data)
       onClose()
@@ -106,7 +117,7 @@ function QuickAddProductModal({ onClose, onSaved }) {
     }
   }
 
-  const bulkUnit = getBulkUnitDetails(form.unit)
+  const bulkUnit = getBulkUnitDetails(form.unit, form.unit_name)
 
   return (
     <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, background: 'rgba(0,0,0,0.4)', zIndex: 100, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
@@ -115,7 +126,7 @@ function QuickAddProductModal({ onClose, onSaved }) {
         <form onSubmit={handleSubmit}>
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14 }}>
             <div style={{ gridColumn: 'span 2' }}>
-              <label style={S.label}>Product Name *</label>
+              <label style={S.label}>Product Name <span style={{ color: '#dc2626' }}>*</span></label>
               <input value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} style={S.input} />
             </div>
             <div>
@@ -133,7 +144,16 @@ function QuickAddProductModal({ onClose, onSaved }) {
             </div>
             <div>
               <label style={S.label}>Unit of Measure</label>
-              <select value={form.unit} onChange={e => setForm({ ...form, unit: e.target.value })} style={S.input}>
+              <select
+                value={selectedUomKey}
+                onChange={e => {
+                  const nextKey = e.target.value
+                  const matched = uomOptions.find(o => o.value === nextKey)
+                  setSelectedUomKey(nextKey)
+                  if (matched) setForm({ ...form, unit: matched.code, unit_name: matched.name || '' })
+                }}
+                style={S.input}
+              >
                 {uomOptions.length === 0 ? (
                   <option value="">-- No UOM found (Create in Settings) --</option>
                 ) : (
@@ -150,7 +170,7 @@ function QuickAddProductModal({ onClose, onSaved }) {
                   value={form.price_100 ?? ''}
                   onChange={e => {
                     const val = e.target.value
-                    const bw = Number.parseFloat(form.bag_weight || 100)
+                    const bw = getPackageQuantity(form, 100)
                     const packPrice = val ? ((Number.parseFloat(val) / 100) * bw).toFixed(2) : ''
                     setForm(prev => ({ ...prev, price_100: val, price: packPrice }))
                   }}
@@ -160,38 +180,40 @@ function QuickAddProductModal({ onClose, onSaved }) {
               </div>
             ) : (
               <div>
-                <label style={S.label}>Price (₹) *</label>
+                <label style={S.label}>Price (₹) <span style={{ color: '#dc2626' }}>*</span></label>
                 <input type="number" step="any" value={form.price} onChange={e => setForm({ ...form, price: e.target.value })} style={S.input} />
               </div>
             )}
             {bulkUnit && (
               <div style={{ gridColumn: 'span 2' }}>
-                <label style={S.label}>Package / Bag Weight ({bulkUnit.short})</label>
+                <label style={S.label}>Package Quantity ({bulkUnit.short})</label>
                 <input
                   type="number"
                   step="any"
-                  value={form.bag_weight}
+                  value={form.package_quantity ?? form.bag_weight}
                   onChange={e => {
                     const bw = Number.parseFloat(e.target.value || 1)
-                    const p100 = Number.parseFloat(form.price_100 || (form.price ? ((Number.parseFloat(form.price) / Number.parseFloat(form.bag_weight || 100)) * 100).toFixed(2) : 0))
+                    const curBw = getPackageQuantity(form, 100)
+                    const p100 = Number.parseFloat(form.price_100 || (form.price ? ((Number.parseFloat(form.price) / curBw) * 100).toFixed(2) : 0))
                     const packPrice = p100 ? ((p100 / 100) * bw).toFixed(2) : form.price
-                    setForm(prev => ({ ...prev, bag_weight: e.target.value, price: packPrice }))
+                    setForm(prev => ({ ...prev, package_quantity: e.target.value, bag_weight: e.target.value, price: packPrice }))
                   }}
-                  placeholder="Package / Bag Weight"
+                  placeholder="Package Quantity (e.g. 50 for roll, 25 for bag, 1 for box)"
                   style={S.input}
                 />
                 {bulkUnit.quickSizes && (
                   <div style={{ display: 'flex', gap: 5, marginTop: 6, flexWrap: 'wrap' }}>
                     {bulkUnit.quickSizes.map(size => {
-                      const isSelected = Number(form.bag_weight) === size
+                      const isSelected = Number(form.package_quantity ?? form.bag_weight) === size
                       return (
                         <button
                           key={size}
                           type="button"
                           onClick={() => {
-                            const p100 = Number.parseFloat(form.price_100 || (form.price ? ((Number.parseFloat(form.price) / Number.parseFloat(form.bag_weight || 100)) * 100).toFixed(2) : 0))
+                            const curBw = getPackageQuantity(form, 100)
+                            const p100 = Number.parseFloat(form.price_100 || (form.price ? ((Number.parseFloat(form.price) / curBw) * 100).toFixed(2) : 0))
                             const calculatedPrice = p100 ? ((p100 / 100) * size).toFixed(2) : form.price
-                            setForm(prev => ({ ...prev, bag_weight: size, price: calculatedPrice }))
+                            setForm(prev => ({ ...prev, package_quantity: size, bag_weight: size, price: calculatedPrice }))
                           }}
                           style={{
                             padding: '2px 7px',
@@ -205,7 +227,7 @@ function QuickAddProductModal({ onClose, onSaved }) {
                             transition: 'all 0.12s'
                           }}
                         >
-                          {size}{bulkUnit.short}
+                          {size} {bulkUnit.short}
                         </button>
                       )
                     })}
@@ -221,9 +243,9 @@ function QuickAddProductModal({ onClose, onSaved }) {
                   readOnly
                   value={
                     (() => {
-                      const p100 = Number.parseFloat(form.price_100 || (form.price ? ((Number.parseFloat(form.price) / Number.parseFloat(form.bag_weight || 100)) * 100).toFixed(2) : 0))
-                      const bw = Number.parseFloat(form.bag_weight || 100)
-                      return p100 > 0 ? `₹${((p100 / 100) * bw).toFixed(2)}` : '₹0.00'
+                      const curBw = getPackageQuantity(form, 100)
+                      const p100 = Number.parseFloat(form.price_100 || (form.price ? ((Number.parseFloat(form.price) / curBw) * 100).toFixed(2) : 0))
+                      return p100 > 0 ? `₹${((p100 / 100) * curBw).toFixed(2)}` : '₹0.00'
                     })()
                   }
                   style={{ ...S.input, background: '#f8fafc', color: '#10b981', fontWeight: 700 }}
@@ -232,17 +254,17 @@ function QuickAddProductModal({ onClose, onSaved }) {
             )}
             <div>
               <label style={S.label}>
-                {bulkUnit && Number.parseFloat(form.bag_weight) > 1
+                {bulkUnit && getPackageQuantity(form, 1) > 1
                   ? `Stock Quantity (${bulkUnit.pluralName})`
                   : `Stock Quantity (${bulkUnit?.short || form.unit || 'pcs'})`}
               </label>
               <input type="number" value={form.stock} onChange={e => setForm({ ...form, stock: e.target.value })} style={S.input} />
             </div>
           </div>
-          {bulkUnit && (form.price_100 || form.price) && form.bag_weight && (
+          {bulkUnit && (form.price_100 || form.price) && getPackageQuantity(form, 0) > 0 && (
             <div style={{ marginTop: 12, fontSize: '0.8125rem', color: '#10b981', fontWeight: 600 }}>
-              Calculated Unit Rate: ₹{(Number.parseFloat(form.price_100 || (form.price ? ((Number.parseFloat(form.price) / Number.parseFloat(form.bag_weight || 100)) * 100) : 0)) / 100).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} / {bulkUnit.short}
-              • {form.bag_weight}{bulkUnit.short} {bulkUnit.name} Price: ₹{(((Number.parseFloat(form.price_100 || (form.price ? ((Number.parseFloat(form.price) / Number.parseFloat(form.bag_weight || 100)) * 100) : 0)) / 100) * Number.parseFloat(form.bag_weight))).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+              Calculated Unit Rate: ₹{(Number.parseFloat(form.price_100 || (form.price ? ((Number.parseFloat(form.price) / getPackageQuantity(form, 100)) * 100) : 0)) / 100).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} / {bulkUnit.short}
+              • {getPackageQuantity(form, 1)}{bulkUnit.short} {bulkUnit.name} Price: ₹{(((Number.parseFloat(form.price_100 || (form.price ? ((Number.parseFloat(form.price) / getPackageQuantity(form, 100)) * 100) : 0)) / 100) * getPackageQuantity(form, 1))).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
             </div>
           )}
         </form>
@@ -379,7 +401,7 @@ export default function BillForm() {
   function calcProductPrices(prod) {
     if (!prod) return { perUnitRate: 0, perKgRate: 0, perPackPrice: 0 }
 
-    const bw = Number.parseFloat(prod?.bag_weight) || 1
+    const bw = getPackageQuantity(prod, 1)
     const rawP = Number.parseFloat(prod?.price || 0)
     const rawUP = Number.parseFloat(prod?.updated_price || 0)
 
@@ -405,8 +427,8 @@ export default function BillForm() {
   const addLineItem = (prod) => {
     const prices = calcProductPrices(prod)
     const priceToUse = prices.perUnitRate > 0 ? prices.perUnitRate : (prod.price || 0)
-    const bulkUnit = getBulkUnitDetails(prod.unit)
-    const baseUnitStr = bulkUnit?.short || prod.unit || 'pcs'
+    const unitDisplay = resolveProductUnitDisplay(prod)
+    const baseUnitStr = prod.unit || unitDisplay.code || 'pcs'
 
     const existingIdx = lineItems.findIndex(item => String(item.product_id) === String(prod.id))
     if (existingIdx >= 0) {
@@ -447,7 +469,8 @@ export default function BillForm() {
           price: priceToUse,
           qty: 1,
           discount: 0,
-          unit: baseUnitStr
+          unit: baseUnitStr,
+          unit_name: prod.unit_name || ''
         }
       ])
 
@@ -481,26 +504,30 @@ export default function BillForm() {
   const calcMaxStock = (prod, itemUnit) => {
     if (prod?.stock === undefined || prod?.stock === null) return null
     const stockBags = Number.parseFloat(prod.stock) || 0
-    const bw = Number.parseFloat(prod.bag_weight) || 1
-    const bulkUnit = getBulkUnitDetails(prod.unit)
-    const unitStr = String(itemUnit || prod.unit || '').toLowerCase()
+    const bw = getPackageQuantity(prod, 1)
+    const isContainer = isContainerUomName(prod.unit_name)
+    const effectiveBw = (isContainer && bw > 1) ? bw : 1
+    const unitDisplay = resolveProductUnitDisplay(prod)
+    const prodUnitLower = String(prod.unit || '').toLowerCase().trim()
+    const unitStr = String(itemUnit || prod.unit || '').toLowerCase().trim()
 
-    const isBaseUnit = bulkUnit && (
-      unitStr === bulkUnit.short?.toLowerCase() ||
-      unitStr === 'kgs' || unitStr === 'kg' || unitStr === 'ltr' || unitStr === 'mtr'
+    const isBaseUnit = (unitDisplay.bulk || prodUnitLower) && (
+      (prodUnitLower && unitStr === prodUnitLower) ||
+      unitStr === unitDisplay.code?.toLowerCase() ||
+      unitStr === 'kgs' || unitStr === 'kg' || unitStr === 'ltr' || unitStr === 'mtr' || unitStr === 'meter'
     )
 
-    if (isBaseUnit && bw > 1) {
-      const maxBase = (stockBags * bw) + Number.parseFloat(prod.loose_kg || 0)
+    if (isBaseUnit && effectiveBw > 1) {
+      const maxBase = (stockBags * effectiveBw) + Number.parseFloat(prod.loose_kg || 0)
       return {
         maxStock: maxBase,
-        displayLabel: `${maxBase} ${bulkUnit.short || 'kg'} (${stockBags} ${bulkUnit.name || 'Bags'})`
+        displayLabel: `${maxBase} ${unitDisplay.code} (${stockBags} ${unitDisplay.pluralName})`
       }
     } else {
-      const maxBags = stockBags + (bw > 1 ? (Number.parseFloat(prod.loose_kg || 0) / bw) : 0)
-      const label = (bulkUnit && bw > 1)
-        ? `${bulkUnit.name || 'Bag'} (${bw}${bulkUnit.short || 'kg'})`
-        : (bulkUnit?.short || prod.unit || 'pcs')
+      const maxBags = stockBags + (effectiveBw > 1 ? (Number.parseFloat(prod.loose_kg || 0) / effectiveBw) : 0)
+      const label = effectiveBw > 1
+        ? `${unitDisplay.name} (${effectiveBw} ${unitDisplay.code})`
+        : unitDisplay.code
       return {
         maxStock: maxBags,
         displayLabel: `${stockBags} ${label}`
@@ -722,17 +749,19 @@ export default function BillForm() {
                       </div>
                       {lineItems.map((li, idx) => {
                         const productObj = products.find(p => p.id === li.product_id)
-                        const bulkUnit = getBulkUnitDetails(li.unit)
+                        const unitDisplay = resolveProductUnitDisplay(productObj || li)
+                        const cartIsContainer = isContainerUomName(productObj?.unit_name ?? li.unit_name)
+                        const cartBw = getPackageQuantity(productObj, 1)
 
                         return (
                           <div key={li.product_id || `line-${idx}`} className="ws-bill-cart-row" style={{ display: 'grid', gridTemplateColumns: '1fr 110px 100px 80px 100px 32px', gap: 10, padding: '10px 0', borderBottom: '1px solid #f9fafb', alignItems: 'center' }}>
                             <div className="ws-bill-cell-name">
                               <span style={{ fontSize: '0.84rem', fontWeight: 500, color: '#111827', display: 'block' }}>{li.name}</span>
-                              {bulkUnit && productObj && (
+                              {productObj && unitDisplay.hasExplicitUnit && (
                                 <span style={{ fontSize: '0.69rem', color: '#059669', display: 'block', marginTop: 2, fontWeight: 500 }}>
-                                  {productObj.bag_weight > 1
-                                    ? `${bulkUnit.name || 'Pack'}: ₹${calcProductPrices(productObj).perPackPrice.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} (${productObj.bag_weight}${bulkUnit.short})`
-                                    : `${bulkUnit.name || 'Unit'}: ₹${calcProductPrices(productObj).perUnitRate.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}/${bulkUnit.short}`
+                                  {cartIsContainer && cartBw > 1
+                                    ? `${unitDisplay.name}: ₹${calcProductPrices(productObj).perPackPrice.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} (${cartBw} ${unitDisplay.code})`
+                                    : `${unitDisplay.name}: ₹${calcProductPrices(productObj).perUnitRate.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}/${unitDisplay.code}`
                                   }
                                 </span>
                               )}
@@ -1087,17 +1116,21 @@ export default function BillForm() {
                         const lineItem = lineItems.find(li => li.product_id === p.id)
                         const qtyAdded = lineItem ? Number.parseFloat(lineItem.qty || 0) : 0
                         const alreadyAdded = qtyAdded > 0
-                        const bulkUnit = getBulkUnitDetails(p.unit)
-                        const bw = Number.parseFloat(p.bag_weight || 1)
-                        const unitStr = String(lineItem?.unit || p.unit || '').toLowerCase()
+                        const unitDisplay = resolveProductUnitDisplay(p)
+                        const bw = getPackageQuantity(p, 1)
+                        const isContainer = isContainerUomName(p.unit_name)
+                        const effectiveBw = (isContainer && bw > 1) ? bw : 1
+                        const prodUnitLower = String(p.unit || '').toLowerCase().trim()
+                        const unitStr = String(lineItem?.unit || p.unit || '').toLowerCase().trim()
 
-                        const isBaseUnit = bulkUnit && (
-                          unitStr === bulkUnit.short?.toLowerCase() ||
-                          unitStr === 'kgs' || unitStr === 'kg' || unitStr === 'ltr' || unitStr === 'mtr'
+                        const isBaseUnit = (unitDisplay.bulk || prodUnitLower) && (
+                          (prodUnitLower && unitStr === prodUnitLower) ||
+                          unitStr === unitDisplay.code?.toLowerCase() ||
+                          unitStr === 'kgs' || unitStr === 'kg' || unitStr === 'ltr' || unitStr === 'mtr' || unitStr === 'meter'
                         )
 
-                        const totalAvailableBase = ((Number.parseFloat(p.stock || 0)) * (bulkUnit && bw > 1 ? bw : 1)) + Number.parseFloat(p.loose_kg || 0)
-                        const qtyAddedBase = isBaseUnit ? qtyAdded : (qtyAdded * bw)
+                        const totalAvailableBase = ((Number.parseFloat(p.stock || 0)) * effectiveBw) + Number.parseFloat(p.loose_kg || 0)
+                        const qtyAddedBase = isBaseUnit ? qtyAdded : (qtyAdded * effectiveBw)
                         const remainingBaseQty = Math.max(0, totalAvailableBase - qtyAddedBase)
 
                         const hasNoStock = totalAvailableBase <= 0
@@ -1134,13 +1167,14 @@ export default function BillForm() {
                               </div>
 
                               <div style={{ fontSize: '0.72rem', color: '#64748b', marginTop: 2 }}>
-                                {bulkUnit && p.bag_weight > 1 ? (
+                                {isContainer && bw > 1 ? (
                                   <span>
-                                    {bulkUnit.name}: {INR(prices.perPackPrice)} ({p.bag_weight}{bulkUnit.short}) • <span style={{ fontWeight: 600, color: '#334155' }}>{INR(prices.perUnitRate)}/{bulkUnit.short}</span>
+                                    {unitDisplay.name}: {INR(prices.perPackPrice)} ({bw} {unitDisplay.code}) • <span style={{ fontWeight: 600, color: '#334155' }}>{INR(prices.perUnitRate)}/{unitDisplay.code}</span>
                                   </span>
                                 ) : (
                                   <span>
-                                    Price: <span style={{ fontWeight: 600, color: '#334155' }}>{INR(prices.perUnitRate)}/{p.unit || 'pcs'}</span>
+                                    {p.unit_name ? `${unitDisplay.name}: ` : 'Price: '}
+                                    <span style={{ fontWeight: 600, color: '#334155' }}>{INR(prices.perUnitRate)}/{unitDisplay.code}</span>
                                   </span>
                                 )}
                               </div>
@@ -1169,7 +1203,7 @@ export default function BillForm() {
                                     display: 'inline-block',
                                     border: '1px solid #d1fae5'
                                   }}>
-                                    Stock: {formatStockDisplayFromBase(remainingBaseQty, p.bag_weight, p.unit)}
+                                    Stock: {formatStockDisplayFromBase(remainingBaseQty, bw, p.unit, p.unit_name)}
                                   </span>
                                 )}
                               </div>

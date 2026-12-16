@@ -36,6 +36,7 @@ test('normalizeQuoteLineItems calculates explicit item price and totals accurate
     product_id: null,
     name: 'Pasalu',
     unit: 'Bags',
+    package_quantity: null,
     bag_weight: null,
     quantity: 5,
     rate: 3000,
@@ -47,7 +48,7 @@ test('normalizeQuoteLineItems calculates explicit item price and totals accurate
 
 test('normalizeQuoteLineItems resolves catalog product price and unit when omitted', () => {
   const catalog = {
-    'basmati rice': { id: 42, name: 'Basmati Rice', unit: 'Bag', bag_weight: 25, price: 2400, updated_price: 2500 }
+    'basmati rice': { id: 42, name: 'Basmati Rice', unit: 'Bag', package_quantity: 25, bag_weight: 25, price: 2400, updated_price: 2500 }
   }
   const result = normalizeQuoteLineItems(
     [{ name: 'Basmati-Rice', quantity: 4, discount: 10 }],

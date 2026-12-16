@@ -4,7 +4,7 @@ import api from '../../api/client'
 import WorkflowJourneyHeader from './WorkflowJourneyHeader'
 import PriceHistoryLogTable from './PriceHistoryLogTable'
 import { getSingleLetter } from '../../utils/tableHelpers'
-import { getBulkUnitDetails, formatStockDisplay } from '../../utils/unitHelpers'
+import { getBulkUnitDetails, formatStockDisplay, getPackageQuantity } from '../../utils/unitHelpers'
 
 const formatINR = (val) => `₹${Number.parseFloat(val || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
 
@@ -20,9 +20,9 @@ export default function PricingPreviewModal({ product, onClose, titleLabel = 'Pr
   const [loadingHistory, setLoadingHistory] = useState(true)
 
   const targetId = product?.product_id || product?.id
-  const bulkUnit = getBulkUnitDetails(product?.unit)
-  const bagWeight = Number.parseFloat(product?.bag_weight || 1)
-  const uomShort = (bulkUnit?.short || product?.unit || 'kg').toLowerCase().replace(/s$/, '')
+  const bulkUnit = getBulkUnitDetails(product?.unit, product?.unit_name)
+  const bagWeight = getPackageQuantity(product, 1)
+  const uomShort = product?.unit || bulkUnit?.short || 'unit'
   const rawBuying = Number.parseFloat(product?.buying_price || 0)
   const rawBase = Number.parseFloat(product?.price || 0)
   const rawUpdated = Number.parseFloat(product?.updated_price || 0)
@@ -92,7 +92,7 @@ export default function PricingPreviewModal({ product, onClose, titleLabel = 'Pr
     badgeBorder = '#fde68a'
   }
 
-  const stockLabel = formatStockDisplay(product.stock, product.bag_weight, product.unit, product.loose_kg)
+  const stockLabel = formatStockDisplay(product.stock, bagWeight, product.unit, product.loose_kg, product.unit_name)
 
   return (
     <div

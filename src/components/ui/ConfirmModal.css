@@ -47,6 +47,13 @@
   to { transform: scale(1); opacity: 1; }
 }
 
+@media (prefers-reduced-motion: reduce) {
+  .ws-confirm-modal-backdrop,
+  .ws-confirm-modal-card {
+    animation: none;
+  }
+}
+
 @media (max-width: 480px) {
   .ws-confirm-modal-backdrop {
     padding: 16px;

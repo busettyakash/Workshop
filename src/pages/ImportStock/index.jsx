@@ -14,6 +14,7 @@ import ConfirmModal from '../../components/ui/ConfirmModal'
 import PageLoader from '../../components/ui/PageLoader'
 import PricingPreviewModal from '../../components/ui/PricingPreviewModal'
 import TablePagination from '../../components/ui/TablePagination'
+import ImportCalculatorButton from '../../components/ui/ImportCalculator'
 import { getFirstAccessibleRoute, usePermissions } from '../../utils/permissionUtils'
 import { useColumnReorder } from '../../hooks/useColumnReorder'
 import { useDebouncedValue, isRequestCanceled } from '../../hooks/useDebouncedValue'
@@ -152,19 +153,19 @@ export default function ImportStock() {
           'Selling Price Unit',
           'Updated Price (INR)',
           'Stock Display',
-          'Bags / Stock',
+          'Packages / Stock',
           'Loose Qty',
-          'Bag Weight',
+          'Package Quantity',
           'Unit',
           'Status',
           'Supplier Name'
         ]
 
         const rows = exportItems.map(p => {
-          const bulkUnit = getBulkUnitDetails(p.unit)
-          const uomShort = (bulkUnit?.short || p.unit || 'kg').toLowerCase().replace(/s$/, '')
+          const bulkUnit = getBulkUnitDetails(p.unit, p.unit_name)
+          const uomShort = p.unit || bulkUnit?.short || 'unit'
           const pc = Number.parseFloat(p.price_covers || 0)
-          const bw = Number.parseFloat(p.bag_weight || 1)
+          const bw = Number.parseFloat(p.package_quantity ?? p.bag_weight ?? 1)
           const rawBP = Number.parseFloat(p.buying_price || 0)
           let bpSubtext = `Per ${uomShort} price`
           if (pc > 0) {
@@ -186,7 +187,7 @@ export default function ImportStock() {
           }
 
           const rawUP = Number.parseFloat(p.updated_price || 0)
-          const stockText = formatStockDisplay(p.stock, p.bag_weight, p.unit, p.loose_kg)
+          const stockText = formatStockDisplay(p.stock, bw, p.unit, p.loose_kg, p.unit_name)
 
           return [
             `"${(p.name || '').replaceAll('"', '""')}"`,
@@ -200,7 +201,7 @@ export default function ImportStock() {
             `"${stockText}"`,
             p.stock || 0,
             p.loose_kg || 0,
-            p.bag_weight || 1,
+            bw || 1,
             `"${p.unit || ''}"`,
             `"${p.status || ''}"`,
             `"${(p.buyer_name || '').replaceAll('"', '""')}"`
@@ -344,6 +345,8 @@ export default function ImportStock() {
                   >
                     <Download size={13} style={{ marginRight: '4px' }} /> Export CSV
                   </button>
+
+                  <ImportCalculatorButton variant="toolbar" />
 
                   {canCreate && (
                     <button className="attio-btn attio-btn-primary" onClick={() => navigate('/import-stock/add')}>
@@ -490,9 +493,9 @@ export default function ImportStock() {
                               case 'buying_price': {
                                 const rawBP = Number.parseFloat(row.buying_price || 0)
                                 if (rawBP <= 0) return <td key={colKey} className="ws-td-price"><span style={{ color: '#9ca3af' }}>—</span></td>
-                                const bulkUnit = getBulkUnitDetails(row.unit)
-                                const uomShort = (bulkUnit?.short || row.unit || 'kg').toLowerCase().replace(/s$/, '')
-                                const subtext = getPriceSubtext(row.price_covers, row.bag_weight, uomShort)
+                                const bulkUnit = getBulkUnitDetails(row.unit, row.unit_name)
+                                const uomShort = row.unit || bulkUnit?.short || 'unit'
+                                const subtext = getPriceSubtext(row.price_covers, row.package_quantity ?? row.bag_weight, uomShort)
                                 return (
                                   <td key={colKey} className="ws-td-price">
                                     <div style={{ display: 'flex', flexDirection: 'column' }}>
@@ -507,16 +510,16 @@ export default function ImportStock() {
                                 )
                               }
                               case 'selling_price': {
-                                const bulkUnit = getBulkUnitDetails(row.unit)
-                                const uomShort = (bulkUnit?.short || row.unit || 'kg').toLowerCase().replace(/s$/, '')
+                                const bulkUnit = getBulkUnitDetails(row.unit, row.unit_name)
+                                const uomShort = row.unit || bulkUnit?.short || 'unit'
                                 const pc = Number.parseFloat(row.price_covers || 0)
-                                const bw = Number.parseFloat(row.bag_weight || 1)
+                                const bw = Number.parseFloat(row.package_quantity ?? row.bag_weight ?? 1)
                                 const rawP = Number.parseFloat(row.price || 0)
                                 let priceVal = rawP
                                 if (pc > 0 && bw > 0 && pc !== bw) {
                                   priceVal = (rawP / bw) * pc
                                 }
-                                const subtext = getPriceSubtext(row.price_covers, row.bag_weight, uomShort)
+                                const subtext = getPriceSubtext(row.price_covers, bw, uomShort)
                                 return (
                                   <td key={colKey} className="ws-td-price">
                                     <div style={{ display: 'flex', flexDirection: 'column' }}>
@@ -532,16 +535,16 @@ export default function ImportStock() {
                               }
                               case 'updated_price': {
                                 if (!row.updated_price) return <td key={colKey} className="ws-td-price"><span style={{ color: '#9ca3af' }}>—</span></td>
-                                const bulkUnit = getBulkUnitDetails(row.unit)
-                                const uomShort = (bulkUnit?.short || row.unit || 'kg').toLowerCase().replace(/s$/, '')
+                                const bulkUnit = getBulkUnitDetails(row.unit, row.unit_name)
+                                const uomShort = row.unit || bulkUnit?.short || 'unit'
                                 const pc = Number.parseFloat(row.price_covers || 0)
-                                const bw = Number.parseFloat(row.bag_weight || 1)
+                                const bw = Number.parseFloat(row.package_quantity ?? row.bag_weight ?? 1)
                                 const rawUP = Number.parseFloat(row.updated_price || 0)
                                 let updatedPriceVal = rawUP
                                 if (pc > 0 && bw > 0 && pc !== bw) {
                                   updatedPriceVal = (rawUP / bw) * pc
                                 }
-                                const subtext = getPriceSubtext(row.price_covers, row.bag_weight, uomShort)
+                                const subtext = getPriceSubtext(row.price_covers, bw, uomShort)
                                 return (
                                   <td key={colKey} className="ws-td-price">
                                     <div style={{ display: 'flex', flexDirection: 'column' }}>
@@ -558,9 +561,9 @@ export default function ImportStock() {
                               case 'stock': {
                                 const s = Number.parseFloat(row.stock || 0)
                                 const l = Number.parseFloat(row.loose_kg || 0)
-                                const bw = Number.parseFloat(row.bag_weight || 1)
+                                const bw = Number.parseFloat(row.package_quantity ?? row.bag_weight ?? 1)
                                 const totalBase = (bw > 1 ? s * bw : s) + l
-                                const labelText = formatStockDisplay(row.stock, row.bag_weight, row.unit, row.loose_kg)
+                                const labelText = formatStockDisplay(row.stock, bw, row.unit, row.loose_kg, row.unit_name)
                                 const isOut = totalBase <= 0
                                 const isLow = totalBase > 0 && totalBase <= 10
                                 const badgeStyle = getStockBadgeStyle(isOut, isLow)

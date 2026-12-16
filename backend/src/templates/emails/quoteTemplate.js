@@ -167,7 +167,7 @@ function buildQuoteItemRow(li, catalogMap, totalsContext = {}) {
   const catProd = (li.product_id && catMap[String(li.product_id)])
     || (li.id && catMap[String(li.id)])
     || (prodName && catMap[prodName.toLowerCase().trim()])
-  const bw = Number.parseFloat(li.bag_weight ?? li.bagWeight ?? li.pack_weight ?? catProd?.bag_weight ?? 1)
+  const bw = Number.parseFloat(li.package_quantity ?? li.packageQuantity ?? li.bag_weight ?? li.bagWeight ?? li.pack_weight ?? catProd?.package_quantity ?? catProd?.bag_weight ?? 1)
   const rawUnit = li.unit || li.unitLabel || ''
   const { displayQty, displayUnit, subtext } = resolvePackDisplay(rawUnit, qty, bw)
 
@@ -177,7 +177,7 @@ function buildQuoteItemRow(li, catalogMap, totalsContext = {}) {
   const pc = Number.parseFloat(catProd?.price_covers ?? li.price_covers ?? 0)
   const rawP = rate
   let uomShort = String(catProd?.unit || li.unit || '').toLowerCase().replace(/s$/, '')
-  if (!uomShort || ['bag', 'pack', 'box', 'unit'].includes(uomShort)) {
+  if (!uomShort || ['bag', 'pack', 'unit'].includes(uomShort)) {
     uomShort = 'kg'
   }
 

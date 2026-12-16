@@ -573,15 +573,16 @@ export default function Workflows() {
                                 <td key={colKey} className="ws-wfl-col--created_by">
                                   <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                                     <div
-                                      className="attio-avatar"
                                       style={{
-                                        background: '#f1f5f9',
-                                        color: '#475569',
+                                        background: '#eff6ff',
+                                        color: '#1d4ed8',
+                                        border: '1px solid #dbeafe',
                                         width: 22, height: 22,
                                         fontSize: '0.68rem',
                                         fontWeight: 700,
                                         borderRadius: 11,
-                                        display: 'grid', placeItems: 'center'
+                                        display: 'grid', placeItems: 'center',
+                                        flexShrink: 0
                                       }}
                                     >
                                       {initials}
@@ -698,9 +699,10 @@ export default function Workflows() {
                                               background: 'transparent',
                                               textAlign: 'left',
                                               fontFamily: 'inherit',
-                                              display: 'flex',
+                                              display: 'grid',
+                                              gridTemplateColumns: 'minmax(240px, 1.5fr) 205px 225px',
                                               alignItems: 'center',
-                                              justifyContent: 'space-between',
+                                              gap: 16,
                                               padding: '6px 12px',
                                               borderRadius: 6,
                                               cursor: 'pointer',
@@ -711,25 +713,25 @@ export default function Workflows() {
                                             onMouseLeave={(e) => e.currentTarget.style.background = 'transparent'}
                                           >
                                             {/* Left: Monospace ID, Customer name & value */}
-                                            <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 260 }}>
+                                            <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
                                               <span style={{
                                                 fontFamily: 'monospace', fontWeight: 700, fontSize: '0.72rem',
-                                                color: '#64748b'
+                                                color: '#64748b', flexShrink: 0
                                               }}>
                                                 #{runItem.id}
                                               </span>
-                                              <span style={{ fontWeight: 600, color: '#1e293b' }}>
+                                              <span style={{ fontWeight: 600, color: '#1e293b', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                                                 {runItem.test_company || 'Quotation'}
                                               </span>
                                               {runItem.test_value !== undefined && (
-                                                <span style={{ color: '#059669', fontWeight: 600, fontSize: '0.72rem' }}>
+                                                <span style={{ color: '#059669', fontWeight: 600, fontSize: '0.72rem', flexShrink: 0 }}>
                                                   ₹{Number.parseFloat(runItem.test_value || 0).toLocaleString('en-IN')}
                                                 </span>
                                               )}
                                             </div>
 
                                             {/* Center: Status Badge & Step Progress */}
-                                            <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
+                                            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                                               {(() => {
                                                 if (isComplete) {
                                                   return (
@@ -764,24 +766,24 @@ export default function Workflows() {
                                                 )
                                               })()}
 
-                                              <span style={{ color: '#64748b', fontSize: '0.7rem', minWidth: 110 }}>
+                                              <span style={{ color: '#64748b', fontSize: '0.7rem', whiteSpace: 'nowrap' }}>
                                                 {Number(runItem?.current_step) >= 4 ? 'Step 4/4: Complete' : `Step ${runItem?.current_step || 0}/4 In Progress`}
                                               </span>
                                             </div>
 
                                             {/* Right: Date, Duration & Logs button */}
-                                            <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-                                              <span style={{ color: '#94a3b8', fontSize: '0.7rem' }}>
+                                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 12 }}>
+                                              <span style={{ color: '#94a3b8', fontSize: '0.7rem', whiteSpace: 'nowrap' }}>
                                                 {runDate}
                                               </span>
-                                              <span style={{ color: '#64748b', fontSize: '0.7rem', width: 36, textAlign: 'right' }}>
+                                              <span style={{ color: '#64748b', fontSize: '0.7rem', width: 42, textAlign: 'right', whiteSpace: 'nowrap' }}>
                                                 {displayDuration}
                                               </span>
                                               <span
                                                 className="ws-table-btn ws-table-btn--secondary"
                                                 style={{
                                                   padding: '2px 8px', fontSize: '0.68rem', display: 'inline-flex',
-                                                  alignItems: 'center', gap: 4, height: 22, borderRadius: 4
+                                                  alignItems: 'center', gap: 4, height: 22, borderRadius: 4, flexShrink: 0
                                                 }}
                                               >
                                                 <Terminal size={9} /> Logs

@@ -3,33 +3,126 @@ import { authApi } from '../../services/authApi'
 import { clearCache } from '../../utils/apiCache'
 
 // ── Async Thunks ──────────────────────────────────────────
+function buildStoredUser(rawUser = {}, extraFlags = {}) {
+  return {
+    shopName: rawUser.shopName || '',
+    email: rawUser.email || '',
+    firstName: rawUser.firstName || rawUser.first_name || '',
+    lastName: rawUser.lastName || rawUser.last_name || '',
+    phone: rawUser.phone || '',
+    gstin: rawUser.gstin || '',
+    address: rawUser.address || '',
+    billingCountry: rawUser.billingCountry || 'India',
+    usageType: rawUser.usageType || 'Sales',
+    workspaceHandle: rawUser.workspaceHandle || '',
+    logoUrl: rawUser.logoUrl || '',
+    avatarUrl: rawUser.avatarUrl || '',
+    needsProfileCompletion: Boolean(extraFlags.needsProfileCompletion ?? rawUser.needsProfileCompletion),
+  }
+}
+
+function persistSessionData(data, userObj) {
+  sessionStorage.setItem('ws_token', data.token)
+  sessionStorage.setItem('ws_user', JSON.stringify(userObj))
+  if (userObj.logoUrl) {
+    sessionStorage.setItem('ws_active_workspace_logo', userObj.logoUrl)
+  } else {
+    sessionStorage.removeItem('ws_active_workspace_logo')
+  }
+  if (data.activeWorkspaceId || data.user?.id) {
+    sessionStorage.setItem('ws_active_workspace_id', data.activeWorkspaceId || data.user.id)
+  }
+  if (data.activeWorkspaceName || data.user?.shopName) {
+    sessionStorage.setItem('ws_active_workspace_name', data.activeWorkspaceName || data.user.shopName)
+  }
+  if (data.activeRole) {
+    sessionStorage.setItem('ws_active_role', data.activeRole)
+  }
+  if (data.activePermissions) {
+    sessionStorage.setItem('ws_active_permissions', JSON.stringify(data.activePermissions))
+  } else if (data.activePermissions === null) {
+    sessionStorage.removeItem('ws_active_permissions')
+  }
+}
+
 export const loginThunk = createAsyncThunk(
   'auth/login',
   async ({ email, password }, { rejectWithValue }) => {
     try {
       clearCache()
       const data = await authApi.login({ email, password })
-      const userObj = {
-        shopName: data.user.shopName,
-        email: data.user.email,
-        firstName: data.user.firstName || data.user.first_name || '',
-        lastName: data.user.lastName || data.user.last_name || '',
-        phone: data.user.phone || '',
-        gstin: data.user.gstin || ''
-      }
-      sessionStorage.setItem('ws_token', data.token)
-      sessionStorage.setItem('ws_user', JSON.stringify(userObj))
-      sessionStorage.setItem('ws_active_workspace_id', data.activeWorkspaceId || data.user.id)
-      sessionStorage.setItem('ws_active_workspace_name', data.activeWorkspaceName || data.user.shopName)
-      sessionStorage.setItem('ws_active_role', data.activeRole || 'Member')
-      if (data.activePermissions) {
-        sessionStorage.setItem('ws_active_permissions', JSON.stringify(data.activePermissions))
-      } else {
-        sessionStorage.removeItem('ws_active_permissions')
-      }
-      return { ...data, successMessage: 'Welcome back! Login successful.' }
+      const userObj = buildStoredUser(data.user)
+      persistSessionData(data, userObj)
+      return { ...data, userObj, successMessage: 'Welcome back! Login successful.' }
     } catch (err) {
       return rejectWithValue(err.response?.data?.message || 'Invalid email or password.')
+    }
+  }
+)
+
+export const loginWithOtpThunk = createAsyncThunk(
+  'auth/loginWithOtp',
+  async ({ email, otp }, { rejectWithValue }) => {
+    try {
+      clearCache()
+      const data = await authApi.loginWithOtp({ email, otp })
+      const userObj = buildStoredUser(data.user, { needsProfileCompletion: data.needsProfileCompletion })
+      persistSessionData(data, userObj)
+      return {
+        ...data,
+        userObj,
+        successMessage: data.needsProfileCompletion
+          ? 'Signed in! Please complete your business details.'
+          : 'Welcome back! Login successful.',
+      }
+    } catch (err) {
+      return rejectWithValue(err.response?.data?.message || 'Invalid or expired OTP code.')
+    }
+  }
+)
+
+export const googleLoginThunk = createAsyncThunk(
+  'auth/googleLogin',
+  async ({ credential, accessToken, inviteToken }, { rejectWithValue }) => {
+    try {
+      clearCache()
+      const data = await authApi.googleLogin({ credential, accessToken, inviteToken })
+      const userObj = buildStoredUser(data.user, { needsProfileCompletion: data.needsProfileCompletion })
+      persistSessionData(data, userObj)
+      return {
+        ...data,
+        userObj,
+        successMessage: data.needsProfileCompletion
+          ? 'Signed in with Google! Please complete your business details.'
+          : 'Welcome back! Signed in with Google.',
+      }
+    } catch (err) {
+      return rejectWithValue(err.response?.data?.message || 'Google sign-in failed.')
+    }
+  }
+)
+
+export const completeProfileThunk = createAsyncThunk(
+  'auth/completeProfile',
+  async (payload, { rejectWithValue }) => {
+    try {
+      const data = await authApi.completeProfile(payload)
+      clearCache()
+      const userObj = buildStoredUser(data.user, { needsProfileCompletion: false })
+      if (data.token) {
+        sessionStorage.setItem('ws_token', data.token)
+      }
+      sessionStorage.setItem('ws_user', JSON.stringify(userObj))
+      sessionStorage.setItem('ws_show_welcome_banner', '1')
+      if (data.activeWorkspaceName) {
+        sessionStorage.setItem('ws_active_workspace_name', data.activeWorkspaceName)
+      }
+      if (userObj.logoUrl) {
+        sessionStorage.setItem('ws_active_workspace_logo', userObj.logoUrl)
+      }
+      return { ...data, userObj }
+    } catch (err) {
+      return rejectWithValue(err.response?.data?.message || 'Failed to save profile details.')
     }
   }
 )
@@ -52,6 +145,7 @@ export const registerThunk = createAsyncThunk(
       }
       sessionStorage.setItem('ws_token', data.token)
       sessionStorage.setItem('ws_user', JSON.stringify(userObj))
+      sessionStorage.setItem('ws_show_welcome_banner', '1')
 
       // Prefer the backend-resolved active workspace (especially for invited
       // members), then fall back to the pending/default workspace.
@@ -113,6 +207,8 @@ const authSlice = createSlice({
       sessionStorage.removeItem('ws_active_permissions')
       sessionStorage.removeItem('ws_perms_synced')
       sessionStorage.removeItem('ws_favorites')
+      sessionStorage.removeItem('ws_active_workspace_logo')
+      sessionStorage.removeItem('ws_show_welcome_banner')
       // Wipe in-memory API cache so no data leaks to the next user/workspace
       clearCache()
     },
@@ -172,6 +268,47 @@ const authSlice = createSlice({
       .addCase(registerThunk.rejected, (state, action) => {
         state.status = 'failed'
         state.error  = action.payload
+      })
+
+    // Google Login
+    builder
+      .addCase(googleLoginThunk.pending, (state) => {
+        state.status = 'loading'
+        state.error  = null
+      })
+      .addCase(googleLoginThunk.fulfilled, (state, action) => {
+        state.status = 'succeeded'
+        state.user   = action.payload.userObj
+        state.token  = action.payload.token
+      })
+      .addCase(googleLoginThunk.rejected, (state, action) => {
+        state.status = 'failed'
+        state.error  = action.payload
+      })
+
+    // Email OTP Login
+    builder
+      .addCase(loginWithOtpThunk.pending, (state) => {
+        state.status = 'loading'
+        state.error  = null
+      })
+      .addCase(loginWithOtpThunk.fulfilled, (state, action) => {
+        state.status = 'succeeded'
+        state.user   = action.payload.userObj
+        state.token  = action.payload.token
+      })
+      .addCase(loginWithOtpThunk.rejected, (state, action) => {
+        state.status = 'failed'
+        state.error  = action.payload
+      })
+
+    // Complete Profile after Google Login
+    builder
+      .addCase(completeProfileThunk.fulfilled, (state, action) => {
+        state.user = action.payload.userObj
+        if (action.payload.token) {
+          state.token = action.payload.token
+        }
       })
   },
 })

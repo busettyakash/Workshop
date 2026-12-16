@@ -1,4 +1,5 @@
 import { query as defaultQuery } from './db.js'
+import { resolvePackageQuantity, resolveContainerUnitLabel, isContainerUomName } from './packageQuantity.js'
 
 const CONTAINER_KEYWORDS = [
   'bag', 'bags', 'drum', 'drums', 'can', 'cans',
@@ -44,17 +45,15 @@ function buildDeductionNote({ isBaseUnit, bw, qty, rawUnit, prodUnit, actionLabe
     return `Deducted ${qty} ${rawUnit} for ${actionLabel}`
   }
   const uomLower = (prodUnit || '').toLowerCase()
-  let containerLabel = 'Bag'
-  if (uomLower.includes('liter')) containerLabel = 'Drum'
-  else if (uomLower.includes('meter')) containerLabel = 'Roll'
-  else if (uomLower.includes('box') || uomLower.includes('pc')) containerLabel = 'Box'
+  const containerLabel = resolveContainerUnitLabel(prodUnit, 1)
 
   let baseShort = 'kg'
-  if (uomLower.includes('liter')) baseShort = 'ltr'
-  else if (uomLower.includes('meter')) baseShort = 'mtr'
+  if (uomLower.includes('liter') || uomLower.includes('ltr')) baseShort = 'ltr'
+  else if (uomLower.includes('meter') || uomLower.includes('mtr')) baseShort = 'mtr'
+  else if (uomLower === 'ft' || uomLower.includes('feet')) baseShort = 'ft'
   else if (uomLower.includes('box') || uomLower.includes('pc')) baseShort = 'pc'
 
-  const totalBase = (qty * bw).toFixed(0)
+  const totalBase = +(qty * bw).toFixed(2)
   return `Deducted ${qty} ${containerLabel} (${bw}${baseShort}) (${totalBase} ${baseShort}) for ${actionLabel}`
 }
 
@@ -114,7 +113,7 @@ export async function deductStockForItemsBatch({
 
   const effectiveUser = userId || 'default-user'
   const prodRes = await dbQuery(
-    `SELECT id, name, sku, hsn_code, stock, loose_kg, bag_weight, unit
+    `SELECT id, name, sku, hsn_code, stock, loose_kg, COALESCE(package_quantity, 1) AS package_quantity, unit, unit_name
      FROM products
      WHERE (user_id::text = $1::text OR user_id = 'default-user' OR $1 = 'default-user')
        AND (
@@ -137,7 +136,8 @@ export async function deductStockForItemsBatch({
     if (!prod) continue
 
     const qty = Number.parseFloat(item.qty || item.quantity || 0)
-    const bw = Number.parseFloat(prod.bag_weight || 1)
+    const bw = resolvePackageQuantity(prod, 1)
+    const effectiveStockBw = isContainerUomName(prod.unit_name) ? bw : 1
     const itemUnitStr = String(item.unit || item.unitLabel || '').trim().toLowerCase()
     const prodUnitStr = String(prod.unit || 'pcs').trim().toLowerCase()
     const isBaseUnit = isBaseUnitItem(itemUnitStr, prodUnitStr)
@@ -145,7 +145,7 @@ export async function deductStockForItemsBatch({
 
     const currentStock = Number.parseFloat(prod.stock || 0)
     const currentLoose = Number.parseFloat(prod.loose_kg || 0)
-    const { newStock, newLooseKg } = calculateStockDeduction(currentStock, currentLoose, bw, qty, isBaseUnit)
+    const { newStock, newLooseKg } = calculateStockDeduction(currentStock, currentLoose, effectiveStockBw, qty, isBaseUnit)
 
     // Mutate in-memory product so repeated items in the same bill/quote accumulate properly
     prod.stock = newStock
@@ -162,7 +162,7 @@ export async function deductStockForItemsBatch({
       looseKgAfter: newLooseKg,
       source,
       sourceRef: sourceRef ? String(sourceRef) : null,
-      notes: buildDeductionNote({ isBaseUnit, bw, qty, rawUnit, prodUnit: prod.unit, actionLabel })
+      notes: buildDeductionNote({ isBaseUnit, bw: effectiveStockBw, qty, rawUnit, prodUnit: prod.unit, actionLabel })
     })
   }
 

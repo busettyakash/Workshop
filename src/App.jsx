@@ -6,6 +6,7 @@ import {
   Login,
   AiChatDrawer,
   Signup,
+  CompleteProfile,
   ForgotPassword,
   PrivacyPolicy,
   TermsOfService,
@@ -41,12 +42,15 @@ import PageLoader from './components/ui/PageLoader'
 
 // Redux
 import { useAppSelector } from './redux/hooks'
-import { selectIsAuth } from './redux/slices/authSlice'
+import { selectIsAuth, selectUser } from './redux/slices/authSlice'
 
 /* ── Private Route Guard ── */
 function PrivateRoute({ children }) {
   const isAuth = useAppSelector(selectIsAuth)
-  return isAuth ? children : <Navigate to="/login" replace />
+  const user = useAppSelector(selectUser)
+  if (!isAuth) return <Navigate to="/login" replace />
+  if (user?.needsProfileCompletion) return <Navigate to="/complete-profile" replace />
+  return children
 }
 
 /* ── Scroll To Top On Route Change ── */
@@ -70,9 +74,10 @@ function AppRoutes() {
         <Route path="/"               element={<Landing />} />
         <Route path="/privacy"        element={<PrivacyPolicy />} />
         <Route path="/terms"          element={<TermsOfService />} />
-        <Route path="/login"          element={<Login />} />
-        <Route path="/signup"         element={<Signup />} />
-        <Route path="/forgot-password" element={<ForgotPassword />} />
+        <Route path="/login"            element={<Login />} />
+        <Route path="/signup"           element={<Signup />} />
+        <Route path="/complete-profile" element={<CompleteProfile />} />
+        <Route path="/forgot-password"  element={<ForgotPassword />} />
 
         {/* Private App Routes */}
         <Route path="/dashboard"   element={<PrivateRoute><Dashboard /></PrivateRoute>} />

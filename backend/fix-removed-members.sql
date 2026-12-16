@@ -7,5 +7,13 @@ CREATE TABLE IF NOT EXISTS removed_members (
   removed_at TIMESTAMPTZ DEFAULT NOW()
 );
 
+ALTER TABLE public.removed_members ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.removed_members FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS removed_members_backend_policy ON public.removed_members;
+CREATE POLICY removed_members_backend_policy ON public.removed_members
+  FOR ALL
+  USING ((select current_setting('app.bypass_rls', true)) = 'on')
+  WITH CHECK ((select current_setting('app.bypass_rls', true)) = 'on');
+
 -- Check the result.
 SELECT * FROM removed_members ORDER BY removed_at DESC LIMIT 20;

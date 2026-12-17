@@ -16,6 +16,12 @@ function getStockPillStyle(stockBase, stock) {
   return { bg: '#dcfce7', color: '#15803d', border: '#bbf7d0' }
 }
 
+function formatSalesItemSubtext(r) {
+  if (r.sku && r.sku !== '—') return `SKU: ${r.sku}`
+  if (r.hsnCode && r.hsnCode !== '—') return `HSN: ${r.hsnCode}`
+  return 'Catalog item'
+}
+
 const PRODUCT_COLUMNS = [
   {
     key: 'productName',
@@ -31,7 +37,7 @@ const PRODUCT_COLUMNS = [
             {r.productName}
           </span>
           <span style={{ fontSize: '0.72rem', color: '#64748b', fontWeight: 500 }}>
-            {r.sku !== '—' ? `SKU: ${r.sku}` : (r.hsnCode !== '—' ? `HSN: ${r.hsnCode}` : 'Catalog item')}
+            {formatSalesItemSubtext(r)}
           </span>
         </div>
       </div>

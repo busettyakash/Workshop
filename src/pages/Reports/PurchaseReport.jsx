@@ -15,6 +15,12 @@ function getCatalogStockBadgeStyle(stockBase) {
   return { bg: '#dcfce7', color: '#15803d', border: '#bbf7d0' }
 }
 
+function formatItemCodeSubtext(r, fallback) {
+  if (r.sku && r.sku !== '—') return `SKU: ${r.sku}`
+  if (r.hsnCode && r.hsnCode !== '—') return `HSN: ${r.hsnCode}`
+  return fallback
+}
+
 const ITEM_SUMMARY_COLUMNS = [
   {
     key: 'productName',
@@ -30,7 +36,7 @@ const ITEM_SUMMARY_COLUMNS = [
             {r.productName}
           </span>
           <span style={{ fontSize: '0.72rem', color: '#64748b', fontWeight: 500 }}>
-            {r.sku !== '—' ? `SKU: ${r.sku}` : (r.hsnCode !== '—' ? `HSN: ${r.hsnCode}` : 'Import stock item')}
+            {formatItemCodeSubtext(r, 'Import stock item')}
           </span>
         </div>
       </div>
@@ -149,7 +155,7 @@ const PURCHASE_ENTRY_COLUMNS = [
       <div>
         <div className="ws-rep-ref-cell">{r.productName}</div>
         <div className="ws-rep-subtext">
-          {r.sku !== '—' ? `SKU: ${r.sku}` : (r.hsnCode !== '—' ? `HSN: ${r.hsnCode}` : 'Import lot')}
+          {formatItemCodeSubtext(r, 'Import lot')}
         </div>
       </div>
     )

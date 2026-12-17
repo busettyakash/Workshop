@@ -69,6 +69,19 @@ function formatInr(amount) {
   return `₹${Number(amount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
 }
 
+function getNextSortOrder(prev) {
+  if (prev === 'name_asc') return 'name_desc'
+  if (prev === 'name_desc') return ''
+  return 'name_asc'
+}
+
+function formatPaymentLogsLabel(fin) {
+  if (!fin || fin.paymentsCount <= 0) return 'No logs'
+  const logWord = fin.paymentsCount === 1 ? 'log' : 'logs'
+  const modeSuffix = fin.lastPaymentMode ? ` · ${fin.lastPaymentMode}` : ''
+  return `${fin.paymentsCount} ${logWord}${modeSuffix}`
+}
+
 export default function PurchasePayments() {
   const dispatch = useAppDispatch()
   const sidebarOpen = useAppSelector(selectSidebarOpen)
@@ -220,7 +233,7 @@ export default function PurchasePayments() {
         r.fin.lastPaymentMode || '',
         r.created_at ? new Date(r.created_at).toLocaleDateString('en-IN') : ''
       ]
-      csvRows.push(vals.map(v => `"${String(v ?? '').replace(/"/g, '""')}"`).join(','))
+      csvRows.push(vals.map(v => `"${String(v ?? '').replaceAll('"', '""')}"`).join(','))
     }
     const blob = new Blob([csvRows.join('\n')], { type: 'text/csv;charset=utf-8;' })
     const url = URL.createObjectURL(blob)
@@ -271,22 +284,29 @@ export default function PurchasePayments() {
                   />
                 </div>
 
-                <button
-                  type="button"
-                  className="attio-btn"
-                  onClick={() => {
-                    setSort(prev => prev === 'name_asc' ? 'name_desc' : prev === 'name_desc' ? '' : 'name_asc')
-                    setPage(1)
-                  }}
-                  style={{
-                    background: sort ? '#f1f5f9' : '#ffffff',
-                    borderColor: sort ? '#0f172a' : '#cbd5e1',
-                    fontWeight: sort ? 600 : 500
-                  }}
-                >
-                  <ArrowUpDown size={13} />
-                  Sort {sort === 'name_asc' ? 'A-Z' : sort === 'name_desc' ? 'Z-A' : ''}
-                </button>
+                {(() => {
+                  let sortBadge = ''
+                  if (sort === 'name_asc') sortBadge = 'A-Z'
+                  else if (sort === 'name_desc') sortBadge = 'Z-A'
+                  return (
+                    <button
+                      type="button"
+                      className="attio-btn"
+                      onClick={() => {
+                        setSort(getNextSortOrder)
+                        setPage(1)
+                      }}
+                      style={{
+                        background: sort ? '#f1f5f9' : '#ffffff',
+                        borderColor: sort ? '#0f172a' : '#cbd5e1',
+                        fontWeight: sort ? 600 : 500
+                      }}
+                    >
+                      <ArrowUpDown size={13} />
+                      Sort {sortBadge}
+                    </button>
+                  )
+                })()}
 
                 <button
                   type="button"
@@ -329,7 +349,11 @@ export default function PurchasePayments() {
                   label: 'Total Purchase Cost',
                   value: formatInr(summary.totalCost),
                   icon: <IndianRupee size={16} color="#0f172a" />,
-                  change: selectedIds.length > 0 ? `${summaryRows.length} selected batch${summaryRows.length === 1 ? '' : 'es'}` : `${enrichedRows.length} loaded batches`,
+                  change: (() => {
+                    if (selectedIds.length <= 0) return `${enrichedRows.length} loaded batches`
+                    const batchWord = summaryRows.length === 1 ? 'batch' : 'batches'
+                    return `${summaryRows.length} selected ${batchWord}`
+                  })(),
                   changeClass: 'up',
                 },
                 {
@@ -529,9 +553,7 @@ export default function PurchasePayments() {
                                       {formatInr(row.fin.paidAmount)}
                                     </span>
                                     <span style={{ fontSize: '0.72rem', color: '#64748b', fontWeight: 500 }}>
-                                      {row.fin.paymentsCount > 0
-                                        ? `${row.fin.paymentsCount} log${row.fin.paymentsCount === 1 ? '' : 's'}${row.fin.lastPaymentMode ? ` · ${row.fin.lastPaymentMode}` : ''}`
-                                        : 'No logs'}
+                                      {formatPaymentLogsLabel(row.fin)}
                                     </span>
                                   </div>
                                 </td>

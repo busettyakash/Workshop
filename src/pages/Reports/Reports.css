@@ -272,12 +272,12 @@
 
 .ws-rep-kpi-badge.green {
   background: #ecfdf5;
-  color: #16a34a;
+  color: #15803d;
 }
 
 .ws-rep-kpi-badge.amber {
   background: #fffbeb;
-  color: #d97706;
+  color: #b45309;
 }
 
 .ws-rep-kpi-badge.violet {
@@ -731,7 +731,7 @@
   font-size: 0.7rem !important;
   font-weight: 600 !important;
   text-transform: uppercase !important;
-  letter-spacing: 0.03em !important;
+  letter-spacing: 0.03em;
   color: #64748b !important;
   background: #ffffff !important;
   border-bottom: 1px solid #f1f5f9 !important;

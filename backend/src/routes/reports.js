@@ -1238,7 +1238,7 @@ function formatInventoryStockLabels(stock, bagWeight, unit, looseKg, unitName = 
   if ((isContainerUomName(unitName) && bw > 1) || loose > 0) {
     const fullPacks = Math.floor(numericStock)
     const derivedLoose = loose > 0 ? loose : Math.max(0, Math.round((numericStock - fullPacks) * bw * 100) / 100)
-    const totalBaseLeft = Math.round(((fullPacks * (bw > 1 ? bw : 1)) + derivedLoose) * 100) / 100
+    const totalBaseLeft = Math.round(((fullPacks * Math.max(bw, 1)) + derivedLoose) * 100) / 100
     const singular = customForms?.singular || meta.name
     const plural = customForms?.plural || meta.plural
     const packLabel = fullPacks === 1 ? singular : plural
@@ -2312,7 +2312,7 @@ async function buildPurchaseReportPayload(userId, dateBounds) {
 
     const qtyDisplay = formatQtyWithUnit(qtyPurchased, unit, unitName, pkgMultiplier)
     const qtyDetail = formatBaseTotalNote(qtyPurchased, unit, unitName, pkgMultiplier)
-    const coversQty = priceCovers > 1 ? priceCovers : 1
+    const coversQty = Math.max(priceCovers, 1)
     const rateSubtext = buyingPrice > 0 ? `per ${coversQty} ${unit}` : ''
     const aggKey = r.catalog_product_id ? `pid:${r.catalog_product_id}` : `name:${productName.toLowerCase()}`
 

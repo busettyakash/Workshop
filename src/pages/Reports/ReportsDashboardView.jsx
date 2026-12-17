@@ -8,12 +8,10 @@ import {
   Download,
   ChevronRight,
   Wallet,
-  TrendingUp,
   AlertTriangle,
   CheckCircle2,
   BarChart3,
   Target,
-  Calendar,
 } from 'lucide-react'
 import '../Dashboard/Dashboard.css'
 import '../Products/Products.css'

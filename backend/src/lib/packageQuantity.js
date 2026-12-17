@@ -45,7 +45,7 @@ export function resolveContainerUnitLabel(rawUnit, qty = 1) {
   return isPlural ? 'Bags' : 'Bag'
 }
 
-const DIRECT_MEASURE_UNIT_NAMES = new Set([
+export const DIRECT_MEASURE_UNIT_LIST = [
   'kilogram', 'kilograms', 'kg', 'kgs',
   'gram', 'grams', 'g', 'gm',
   'liter', 'liters', 'litre', 'litres', 'ltr', 'ltrs', 'l',
@@ -54,7 +54,9 @@ const DIRECT_MEASURE_UNIT_NAMES = new Set([
   'feet', 'foot', 'ft',
   'piece', 'pieces', 'pc', 'pcs',
   'unit', 'units'
-])
+]
+
+const DIRECT_MEASURE_UNIT_NAMES = new Set(DIRECT_MEASURE_UNIT_LIST)
 
 /**
  * Returns true when `stock` counts multi-unit containers (e.g. Bags, Boxes, Rolls, Drums),

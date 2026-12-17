@@ -3,7 +3,7 @@ import { query } from '../lib/db.js'
 import { requireAuth, requirePermission } from '../middleware/auth.js'
 import { apiLimiter } from '../middleware/rateLimit.js'
 import redis from '../lib/redis.js'
-import { getCached, setCached } from '../lib/fastCache.js'
+import { getCached, setCached, withTimeout } from '../lib/fastCache.js'
 import { isContainerUomName, resolvePackageQuantity } from '../lib/packageQuantity.js'
 import {
   resolveHistoryDeductionBaseQty,
@@ -18,19 +18,38 @@ router.use(requireAuth)
 let salesReportIndexesPromise = null
 function ensureSalesReportIndexes() {
   if (!salesReportIndexesPromise) {
-    salesReportIndexesPromise = Promise.all([
-      query('CREATE INDEX IF NOT EXISTS idx_import_stock_user_created_at ON import_stock (user_id, created_at DESC)'),
-      query('CREATE INDEX IF NOT EXISTS idx_import_stock_user_created_at_text ON import_stock ((user_id::text), created_at DESC)'),
-      query('CREATE INDEX IF NOT EXISTS idx_import_stock_payments_user_import_text ON import_stock_payments ((user_id::text), import_stock_id)'),
-      query('CREATE INDEX IF NOT EXISTS idx_stock_history_sales_lookup ON product_stock_history (user_id, source, change_type, created_at, product_id)'),
-      query('CREATE INDEX IF NOT EXISTS idx_stock_history_sales_lookup_text ON product_stock_history ((user_id::text), source, change_type, created_at, product_id)'),
-      query('CREATE INDEX IF NOT EXISTS idx_bills_user_created_at_text ON bills ((user_id::text), created_at DESC)'),
-      query('CREATE INDEX IF NOT EXISTS idx_bill_items_bill_id ON bill_items (bill_id)'),
-      query('CREATE INDEX IF NOT EXISTS idx_products_user_name_lower ON products ((user_id::text), (LOWER(TRIM(name))))')
-    ]).catch((err) => {
-      salesReportIndexesPromise = null
-      console.warn('[Reports] Sales report index setup failed:', err.message)
-    })
+    salesReportIndexesPromise = (async () => {
+      try {
+        const idxCheck = await query(`
+          SELECT COUNT(*) AS cnt FROM pg_indexes
+          WHERE schemaname = 'public'
+            AND indexname IN (
+              'idx_import_stock_user_created_at',
+              'idx_import_stock_user_created_at_text',
+              'idx_import_stock_payments_user_import_text',
+              'idx_stock_history_sales_lookup',
+              'idx_stock_history_sales_lookup_text',
+              'idx_bills_user_created_at_text',
+              'idx_bill_items_bill_id',
+              'idx_products_user_name_lower'
+            )
+        `)
+        if (Number(idxCheck.rows[0]?.cnt) === 8) return
+        await Promise.all([
+          query('CREATE INDEX IF NOT EXISTS idx_import_stock_user_created_at ON import_stock (user_id, created_at DESC)'),
+          query('CREATE INDEX IF NOT EXISTS idx_import_stock_user_created_at_text ON import_stock ((user_id::text), created_at DESC)'),
+          query('CREATE INDEX IF NOT EXISTS idx_import_stock_payments_user_import_text ON import_stock_payments ((user_id::text), import_stock_id)'),
+          query('CREATE INDEX IF NOT EXISTS idx_stock_history_sales_lookup ON product_stock_history (user_id, source, change_type, created_at, product_id)'),
+          query('CREATE INDEX IF NOT EXISTS idx_stock_history_sales_lookup_text ON product_stock_history ((user_id::text), source, change_type, created_at, product_id)'),
+          query('CREATE INDEX IF NOT EXISTS idx_bills_user_created_at_text ON bills ((user_id::text), created_at DESC)'),
+          query('CREATE INDEX IF NOT EXISTS idx_bill_items_bill_id ON bill_items (bill_id)'),
+          query('CREATE INDEX IF NOT EXISTS idx_products_user_name_lower ON products ((user_id::text), (LOWER(TRIM(name))))')
+        ])
+      } catch (err) {
+        salesReportIndexesPromise = null
+        console.warn('[Reports] Sales report index setup failed:', err.message)
+      }
+    })()
   }
   return salesReportIndexesPromise
 }
@@ -1771,7 +1790,9 @@ async function buildSalesReportPayload(userId, dateBounds) {
          GROUP BY bi.bill_id
        )
        SELECT fb.id, fb.bill_number, fb.order_number, fb.amount, fb.discount,
-              fb.status, fb.due_date, fb.created_at, fb.items, fb.notes,
+              fb.status, fb.due_date, fb.created_at,
+              CASE WHEN bg.db_items IS NULL THEN fb.items ELSE NULL END AS items,
+              fb.notes,
               COALESCE(NULLIF(TRIM(c.name), ''), 'Walk-in Customer') AS customer_name,
               COALESCE(c.phone, '') AS customer_phone,
               bg.db_items
@@ -1789,11 +1810,13 @@ async function buildSalesReportPayload(userId, dateBounds) {
       prodParams
     ),
     query(
-      `SELECT name, sku, hsn_code, stock, add_stock_qty
+      `SELECT name, sku, hsn_code,
+              SUM(COALESCE(stock, add_stock_qty, 0)) AS purchased_qty
        FROM import_stock i
        WHERE i.user_id::text = $1::text
          AND ($2::timestamptz IS NULL OR i.created_at >= $2::timestamptz)
-         AND ($3::timestamptz IS NULL OR i.created_at < $3::timestamptz)`,
+         AND ($3::timestamptz IS NULL OR i.created_at < $3::timestamptz)
+       GROUP BY name, sku, hsn_code`,
       params
     ),
     query(
@@ -1819,7 +1842,7 @@ async function buildSalesReportPayload(userId, dateBounds) {
     purchasedByKey.set(key, (purchasedByKey.get(key) || 0) + qty)
   }
   for (const purchase of purchasesRes.rows) {
-    const qty = Number.parseFloat(purchase.stock ?? purchase.add_stock_qty ?? 0) || 0
+    const qty = Number.parseFloat(purchase.purchased_qty ?? purchase.stock ?? purchase.add_stock_qty ?? 0) || 0
     if (qty <= 0) continue
     const skuKey = String(purchase.sku || purchase.hsn_code || '').trim().toLowerCase()
     const nameKey = normalizeNameKey(purchase.name)
@@ -1975,7 +1998,6 @@ async function buildSalesReportPayload(userId, dateBounds) {
       categorySet.add(category)
       billCategories.add(category)
       billTotalQty += qty
-      totalQtySold += qty
 
       const share = billGrossSubtotal > 0 ? (grossLine / billGrossSubtotal) : (1 / Math.max(lines.length, 1))
       const netLine = billAmt * share
@@ -2472,7 +2494,6 @@ router.get('/sales-report', requirePermission('reports', 'read'), async (req, re
     : null
 
   try {
-    void ensureSalesReportIndexes()
     if (cacheKey) {
       const cached = await getCached(redis, cacheKey, 150)
       if (cached) return res.json(cached)
@@ -2486,7 +2507,13 @@ router.get('/sales-report', requirePermission('reports', 'read'), async (req, re
       ...payload
     }
 
-    if (cacheKey) void setCached(redis, cacheKey, result, 180)
+    if (cacheKey) {
+      if (process.env.VERCEL) {
+        await withTimeout(setCached(redis, cacheKey, result, 180), 300)
+      } else {
+        void setCached(redis, cacheKey, result, 180)
+      }
+    }
     res.json(result)
   } catch (err) {
     console.error('[SALES REPORT ERROR]', err)
@@ -2522,7 +2549,13 @@ router.get('/purchase-report', requirePermission('reports', 'read'), async (req,
       ...payload
     }
 
-    if (cacheKey) void setCached(redis, cacheKey, result, 180)
+    if (cacheKey) {
+      if (process.env.VERCEL) {
+        await withTimeout(setCached(redis, cacheKey, result, 180), 300)
+      } else {
+        void setCached(redis, cacheKey, result, 180)
+      }
+    }
     res.json(result)
   } catch (err) {
     console.error('[PURCHASE REPORT ERROR]', err)
@@ -2572,7 +2605,13 @@ router.get('/overview', requirePermission('reports', 'read'), async (req, res) =
       ...payload
     }
 
-    if (cacheKey) void setCached(redis, cacheKey, result, 180)
+    if (cacheKey) {
+      if (process.env.VERCEL) {
+        await withTimeout(setCached(redis, cacheKey, result, 180), 300)
+      } else {
+        void setCached(redis, cacheKey, result, 180)
+      }
+    }
     res.json(result)
   } catch (err) {
     console.error('[REPORTS OVERVIEW ERROR]', err)

@@ -626,6 +626,7 @@ export default function BillForm() {
         due_date: form.status === 'unpaid' ? form.due_date : null,
         discount: Number.parseFloat(totalDiscount || 0),
         tax_rate: Number.parseFloat(form.tax_rate || 0),
+        tax_amount: Number(taxAmount.toFixed(2)),
         notes: form.notes,
         items: lineItems.map(li => ({
           product_id: li.product_id,
@@ -1358,16 +1359,61 @@ export default function BillForm() {
                       </div>
                     </div>
 
+                    {/* Bill Type (GST vs Non-GST) */}
+                    <div>
+                      <label style={{ ...S.label, fontSize: '0.78rem', marginBottom: 4 }}>Bill Type</label>
+                      <div style={{ display: 'flex', gap: 0, border: '1px solid #d1d5db', borderRadius: '6px', overflow: 'hidden' }}>
+                        {[
+                          { key: 'non_gst', label: 'Non-GST Bill' },
+                          { key: 'gst', label: 'GST Bill' }
+                        ].map(opt => {
+                          const active = opt.key === 'gst' ? Number(form.tax_rate) > 0 : Number(form.tax_rate) === 0
+                          const activeBg = opt.key === 'gst' ? '#eff6ff' : '#f1f5f9'
+                          const activeColor = opt.key === 'gst' ? '#1d4ed8' : '#0f172a'
+                          return (
+                            <button
+                              key={opt.key}
+                              type="button"
+                              onClick={() => {
+                                if (opt.key === 'non_gst') {
+                                  setForm(prev => ({ ...prev, tax_rate: 0 }))
+                                } else {
+                                  setForm(prev => ({ ...prev, tax_rate: Number(prev.tax_rate) > 0 ? prev.tax_rate : 18 }))
+                                }
+                              }}
+                              style={{
+                                flex: 1, height: 30, border: 'none', cursor: 'pointer', fontFamily: 'inherit',
+                                fontSize: '0.8125rem', fontWeight: 600, transition: 'all 0.15s',
+                                background: active ? activeBg : '#fff',
+                                color: active ? activeColor : '#6b7280',
+                              }}
+                            >
+                              {opt.label}
+                            </button>
+                          )
+                        })}
+                      </div>
+                    </div>
+
                     {/* GST Selector */}
                     <div>
                       <label style={{ ...S.label, fontSize: '0.78rem', marginBottom: 4 }}>GST Tax Rate</label>
                       <select
                         name="tax_rate"
                         value={form.tax_rate}
-                        onChange={e => setForm(prev => ({ ...prev, tax_rate: Number.parseInt(e.target.value) }))}
-                        style={{ ...S.input, height: 30, padding: '0 8px', fontSize: '0.8125rem' }}
+                        disabled={Number(form.tax_rate) === 0}
+                        onChange={e => setForm(prev => ({ ...prev, tax_rate: Number.parseInt(e.target.value, 10) }))}
+                        style={{
+                          ...S.input,
+                          height: 30,
+                          padding: '0 8px',
+                          fontSize: '0.8125rem',
+                          background: Number(form.tax_rate) === 0 ? '#f8fafc' : '#fff',
+                          color: Number(form.tax_rate) === 0 ? '#64748b' : '#111827',
+                          cursor: Number(form.tax_rate) === 0 ? 'not-allowed' : 'pointer'
+                        }}
                       >
-                        <option value="0">0% (GST Exempt / Nil Rated)</option>
+                        <option value="0">0% (Non-GST Bill)</option>
                         <option value="5">5% GST (CGST 2.5%, SGST 2.5%)</option>
                         <option value="12">12% GST (CGST 6%, SGST 6%)</option>
                         <option value="18">18% GST (CGST 9%, SGST 9%)</option>
@@ -1403,8 +1449,19 @@ export default function BillForm() {
               {/* ── RIGHT COLUMN (Cart Summary & Checkout) ── */}
               <div className="ws-bill-side" style={{ display: 'flex', flexDirection: 'column', gap: 14, borderLeft: '1px solid #f1f5f9', paddingLeft: 16 }}>
                 <div style={{ background: '#fff', overflow: 'hidden' }}>
-                  <div style={{ padding: '6px 0 10px', borderBottom: '1px solid #f1f5f9' }}>
+                  <div style={{ padding: '6px 0 10px', borderBottom: '1px solid #f1f5f9', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
                     <p style={{ fontWeight: 600, color: '#111827', fontSize: '0.875rem', margin: 0 }}>Invoice Summary</p>
+                    <span style={{
+                      fontSize: '0.68rem',
+                      fontWeight: 600,
+                      padding: '2px 8px',
+                      borderRadius: 999,
+                      background: Number(form.tax_rate) > 0 ? '#eff6ff' : '#f1f5f9',
+                      color: Number(form.tax_rate) > 0 ? '#1d4ed8' : '#475569',
+                      border: `1px solid ${Number(form.tax_rate) > 0 ? '#bfdbfe' : '#e2e8f0'}`
+                    }}>
+                      {Number(form.tax_rate) > 0 ? `GST Bill (${form.tax_rate}%)` : 'Non-GST Bill'}
+                    </span>
                   </div>
 
                   <div style={{ padding: '10px 0', borderBottom: '1px solid #f3f4f6' }}>

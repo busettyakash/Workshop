@@ -20,6 +20,16 @@ import '../Dashboard/Dashboard.css'
 import '../Products/Products.css'
 import './Reports.css'
 
+// Module-level view cache so reopening Sales/Purchase Report paints immediately
+const reportViewCache = new Map()
+const REPORT_VIEW_TTL_MS = 2 * 60 * 1000
+
+function buildReportViewCacheKey(endpoint, dayFilter, customStart, customEnd) {
+  const wsId = typeof sessionStorage !== 'undefined' ? (sessionStorage.getItem('ws_active_workspace_id') || 'default') : 'default'
+  const datePart = dayFilter === 'Custom date' ? `${customStart}:${customEnd}` : ''
+  return `${wsId}::${endpoint}::${dayFilter}::${datePart}`
+}
+
 /**
  * Shared graph-free tabular report page shell used by Sales Report and Purchase Report.
  */
@@ -56,8 +66,14 @@ export default function TabularReportShell({
   const [pageSize, setPageSize] = useState(25)
   const [page, setPage] = useState(1)
 
-  const [reportData, setReportData] = useState(null)
-  const [loading, setLoading] = useState(true)
+  const initialCacheKey = buildReportViewCacheKey(endpoint, 'Last 6 months', '', '')
+  const initialCachedEntry = reportViewCache.get(initialCacheKey)
+  const initialCachedData = initialCachedEntry && (Date.now() - initialCachedEntry.ts < REPORT_VIEW_TTL_MS)
+    ? initialCachedEntry.data
+    : null
+
+  const [reportData, setReportData] = useState(() => initialCachedData)
+  const [loading, setLoading] = useState(() => !initialCachedData)
   const [error, setError] = useState('')
   const [refreshTick, setRefreshTick] = useState(0)
 
@@ -88,8 +104,18 @@ export default function TabularReportShell({
 
   const loadReport = useCallback(async (forceFresh = false) => {
     const seq = ++requestSeqRef.current
-    setLoading(true)
+    const viewKey = buildReportViewCacheKey(endpoint, dayFilter, customStart, customEnd)
+    const cachedEntry = !forceFresh ? reportViewCache.get(viewKey) : null
+    const hasFreshCache = Boolean(cachedEntry && (Date.now() - cachedEntry.ts < REPORT_VIEW_TTL_MS))
+
+    if (hasFreshCache) {
+      setReportData(cachedEntry.data)
+      setLoading(false)
+    } else {
+      setLoading(true)
+    }
     setError('')
+
     try {
       const params = { dayFilter }
       if (dayFilter === 'Custom date') {
@@ -98,11 +124,12 @@ export default function TabularReportShell({
       }
       if (forceFresh) params._t = Date.now()
       const res = await api.get(endpoint, { params })
+      reportViewCache.set(viewKey, { data: res.data, ts: Date.now() })
       if (seq === requestSeqRef.current) {
         setReportData(res.data)
       }
     } catch (err) {
-      if (seq === requestSeqRef.current) {
+      if (seq === requestSeqRef.current && !hasFreshCache) {
         setError(err.response?.data?.error || err.message || 'Failed to load report data')
       }
     } finally {

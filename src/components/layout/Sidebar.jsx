@@ -1006,7 +1006,7 @@ export default function Sidebar() {
     const next = !reportsOpen
     setReportsOpen(next)
     if (next) {
-      preloadRoutes([ROUTES.REPORTS, ROUTES.REPORTS_SALES, ROUTES.REPORTS_PURCHASE], { warmData: false })
+      preloadRoutes([ROUTES.REPORTS, ROUTES.REPORTS_SALES, ROUTES.REPORTS_PURCHASE], { warmData: true })
       setAutomationsOpen(false)
       setRecordsOpen(false)
       setBillingOpen(false)

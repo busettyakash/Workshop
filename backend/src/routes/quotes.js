@@ -35,14 +35,14 @@ async function initSchema() {
          AND column_name IN ('product_name','line_total')) AS bi_cols,
       (SELECT COUNT(*) FROM information_schema.columns
        WHERE table_schema = 'public' AND table_name = 'bills'
-         AND column_name = 'order_number') AS b_col,
+         AND column_name IN ('order_number','tax_rate','tax_amount')) AS b_col,
       (SELECT COUNT(*) FROM information_schema.columns
        WHERE table_schema = 'public' AND table_name = 'emails'
          AND column_name = 'to_email') AS e_col
   `).catch(() => ({ rows: [] }))
 
   const row = checkRes.rows[0]
-  if (Number(row?.q_cols) === 5 && Number(row?.bi_cols) === 2 && Number(row?.b_col) === 1 && Number(row?.e_col) === 1) {
+  if (Number(row?.q_cols) === 5 && Number(row?.bi_cols) === 2 && Number(row?.b_col) === 3 && Number(row?.e_col) === 1) {
     return
   }
 
@@ -65,6 +65,8 @@ async function initSchema() {
     ALTER TABLE quotes ADD COLUMN IF NOT EXISTS created_by_email VARCHAR(255);
     ALTER TABLE quotes ADD COLUMN IF NOT EXISTS created_by_role VARCHAR(50);
     ALTER TABLE bills ADD COLUMN IF NOT EXISTS order_number VARCHAR(50);
+    ALTER TABLE bills ADD COLUMN IF NOT EXISTS tax_rate NUMERIC(5,2) DEFAULT 0;
+    ALTER TABLE bills ADD COLUMN IF NOT EXISTS tax_amount NUMERIC(12,2) DEFAULT 0;
     ALTER TABLE emails ADD COLUMN IF NOT EXISTS to_email TEXT;
     CREATE INDEX IF NOT EXISTS idx_quotes_user_created ON quotes (user_id, created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_quotes_number ON quotes (quote_number);
@@ -912,8 +914,8 @@ async function handleQuoteAcceptedResponse(quote, generatedOrderNum) {
     const numericDiscount = lineSum > quoteTotal ? (lineSum - quoteTotal) : 0
 
     const billRes = await pool.query(
-      `INSERT INTO bills (customer_id, bill_number, order_number, items, amount, discount, status, due_date, notes, user_id, paid_at, created_at)
-       VALUES ($1, $2, $3, $4, $5, $6, 'unpaid', NOW() + INTERVAL '15 days', $7, $8, NULL, NOW())
+      `INSERT INTO bills (customer_id, bill_number, order_number, items, amount, discount, tax_rate, tax_amount, status, due_date, notes, user_id, paid_at, created_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'unpaid', NOW() + INTERVAL '15 days', $9, $10, NULL, NOW())
        RETURNING *`,
       [
         customerId,
@@ -922,6 +924,8 @@ async function handleQuoteAcceptedResponse(quote, generatedOrderNum) {
         JSON.stringify(enrichedItems),
         quoteTotal,
         numericDiscount,
+        Number.parseFloat(quote.tax_rate || 0),
+        Number.parseFloat(quote.tax_amount || 0),
         `Generated from Quotation #${quote.quote_number} (Order ${generatedOrderNum})`,
         quote.user_id || 'default-user'
       ]
@@ -1034,14 +1038,16 @@ async function convertQuoteToBillRecord(quote, userId) {
   const numericDiscount = lineSum > quoteTotal ? (lineSum - quoteTotal) : 0
 
   const billRes = await pool.query(
-    `INSERT INTO bills (customer_id, items, amount, discount, status, due_date, notes, user_id, paid_at, created_at)
-     VALUES ($1, $2, $3, $4, 'unpaid', NOW() + INTERVAL '15 days', $5, $6, NULL, NOW())
+    `INSERT INTO bills (customer_id, items, amount, discount, tax_rate, tax_amount, status, due_date, notes, user_id, paid_at, created_at)
+     VALUES ($1, $2, $3, $4, $5, $6, 'unpaid', NOW() + INTERVAL '15 days', $7, $8, NULL, NOW())
      RETURNING *`,
     [
       customerId,
       JSON.stringify(items),
       quoteTotal,
       numericDiscount,
+      Number.parseFloat(quote.tax_rate || 0),
+      Number.parseFloat(quote.tax_amount || 0),
       `Generated from Quotation #${quote.quote_number}`,
       userId
     ]
@@ -1365,13 +1371,15 @@ async function handleQuoteUpdateAccepted(updatedQuote, userId) {
     const autoBillNum = `INV-${crypto.randomInt(100000, 1000000)}`
     const quoteTotal = Number.parseFloat(updatedQuote.total_amount || 0)
     await pool.query(
-      `INSERT INTO bills (bill_number, order_number, items, amount, status, due_date, notes, user_id, created_at)
-       VALUES ($1, $2, $3, $4, 'unpaid', NOW() + INTERVAL '15 days', $5, $6, NOW())`,
+      `INSERT INTO bills (bill_number, order_number, items, amount, tax_rate, tax_amount, status, due_date, notes, user_id, created_at)
+       VALUES ($1, $2, $3, $4, $5, $6, 'unpaid', NOW() + INTERVAL '15 days', $7, $8, NOW())`,
       [
         autoBillNum,
         orderNum,
         JSON.stringify(itemsToDeduct),
         quoteTotal,
+        Number.parseFloat(updatedQuote.tax_rate || 0),
+        Number.parseFloat(updatedQuote.tax_amount || 0),
         `Generated from Quotation #${updatedQuote.quote_number} (Order ${orderNum})`,
         userId
       ]
@@ -1540,13 +1548,15 @@ router.patch('/:id/status', requirePermission('quotes', 'edit'), async (req, res
         const autoBillNum = `INV-${crypto.randomInt(100000, 1000000)}`
         const quoteTotal = Number.parseFloat(quote.total_amount || 0)
         await pool.query(
-          `INSERT INTO bills (bill_number, order_number, items, amount, status, due_date, notes, user_id, created_at)
-           VALUES ($1, $2, $3, $4, 'unpaid', NOW() + INTERVAL '15 days', $5, $6, NOW())`,
+          `INSERT INTO bills (bill_number, order_number, items, amount, tax_rate, tax_amount, status, due_date, notes, user_id, created_at)
+           VALUES ($1, $2, $3, $4, $5, $6, 'unpaid', NOW() + INTERVAL '15 days', $7, $8, NOW())`,
           [
             autoBillNum,
             orderNum,
             JSON.stringify(itemsToDeduct),
             quoteTotal,
+            Number.parseFloat(quote.tax_rate || 0),
+            Number.parseFloat(quote.tax_amount || 0),
             `Generated from Quotation #${quote.quote_number} (Order ${orderNum})`,
             userId
           ]

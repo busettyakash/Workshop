@@ -45,7 +45,7 @@ export default function Login() {
     const needsProfile = Boolean(payload?.needsProfileCompletion)
     const role = payload?.activeRole
     const perms = payload?.activePermissions
-    navigate(needsProfile ? '/complete-profile' : getFirstAccessibleRoute(perms, role))
+    navigate(needsProfile ? '/complete-profile' : getFirstAccessibleRoute(perms, role), { replace: true })
   }
 
   const switchAuthMethod = (method) => {

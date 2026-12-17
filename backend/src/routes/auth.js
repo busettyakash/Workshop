@@ -2259,19 +2259,18 @@ router.delete('/members/:id', apiLimiter, requireAuth, requireOwnerOrAdmin, asyn
 
   // New rows store the owner as a user id, old rows store his email.
   // Accept both, so every row of this workspace is in scope.
-  const ownerScope = `LOWER(workspace_owner_id) IN (
-    SELECT LOWER($2::text)
-    UNION
-    SELECT LOWER(user_id::text) FROM shop_profiles WHERE user_id::text = $2 OR LOWER(email) = LOWER($2)
-    UNION
-    SELECT LOWER(email) FROM shop_profiles WHERE user_id::text = $2 OR LOWER(email) = LOWER($2)
-  )`
-
   try {
     // 1. Find the member in this workspace only.
     const { rows: memberRows } = await query(
       `SELECT LOWER(member_email) AS email FROM workspace_members
-       WHERE (id::text = $1 OR LOWER(member_email) = LOWER($1)) AND ${ownerScope}
+       WHERE (id::text = $1 OR LOWER(member_email) = LOWER($1))
+         AND LOWER(workspace_owner_id) IN (
+           SELECT LOWER($2::text)
+           UNION
+           SELECT LOWER(user_id::text) FROM shop_profiles WHERE user_id::text = $2 OR LOWER(email) = LOWER($2)
+           UNION
+           SELECT LOWER(email) FROM shop_profiles WHERE user_id::text = $2 OR LOWER(email) = LOWER($2)
+         )
        LIMIT 1`,
       [memberId, req.workspaceId]
     )
@@ -2288,7 +2287,15 @@ router.delete('/members/:id', apiLimiter, requireAuth, requireOwnerOrAdmin, asyn
 
     // 2. Delete every row for him in this workspace. Other workspaces stay.
     const { rowCount } = await query(
-      `DELETE FROM workspace_members WHERE LOWER(member_email) = $1 AND ${ownerScope}`,
+      `DELETE FROM workspace_members
+       WHERE LOWER(member_email) = $1
+         AND LOWER(workspace_owner_id) IN (
+           SELECT LOWER($2::text)
+           UNION
+           SELECT LOWER(user_id::text) FROM shop_profiles WHERE user_id::text = $2 OR LOWER(email) = LOWER($2)
+           UNION
+           SELECT LOWER(email) FROM shop_profiles WHERE user_id::text = $2 OR LOWER(email) = LOWER($2)
+         )`,
       [targetEmail, req.workspaceId]
     )
 
@@ -2349,21 +2356,32 @@ router.delete('/members/:id', apiLimiter, requireAuth, requireOwnerOrAdmin, asyn
     //    If the check fails, keep the row: a kept row is safe, a lost record is not.
     let ownsData = true
     try {
-      const { rows: tables } = await query(
-        `SELECT table_name FROM information_schema.columns
-         WHERE table_schema = 'public' AND column_name = 'user_id'
-           AND table_name <> 'shop_profiles'`
+      const { rows } = await query(
+        `SELECT 1 FROM shop_profiles sp
+         WHERE LOWER(sp.email) = $1
+           AND (
+             EXISTS (SELECT 1 FROM products t WHERE t.user_id::text = sp.user_id::text)
+             OR EXISTS (SELECT 1 FROM product_price_history t WHERE t.user_id::text = sp.user_id::text)
+             OR EXISTS (SELECT 1 FROM product_stock_history t WHERE t.user_id::text = sp.user_id::text)
+             OR EXISTS (SELECT 1 FROM import_stock t WHERE t.user_id::text = sp.user_id::text)
+             OR EXISTS (SELECT 1 FROM import_stock_payments t WHERE t.user_id::text = sp.user_id::text)
+             OR EXISTS (SELECT 1 FROM people t WHERE t.user_id::text = sp.user_id::text)
+             OR EXISTS (SELECT 1 FROM bills t WHERE t.user_id::text = sp.user_id::text)
+             OR EXISTS (SELECT 1 FROM quotes t WHERE t.user_id::text = sp.user_id::text)
+             OR EXISTS (SELECT 1 FROM notifications t WHERE t.user_id::text = sp.user_id::text)
+             OR EXISTS (SELECT 1 FROM workflows t WHERE t.user_id::text = sp.user_id::text)
+             OR EXISTS (SELECT 1 FROM workflow_runs t WHERE t.user_id::text = sp.user_id::text)
+             OR EXISTS (SELECT 1 FROM workflow_outbox t WHERE t.user_id::text = sp.user_id::text)
+             OR EXISTS (SELECT 1 FROM chat_sessions t WHERE t.user_id::text = sp.user_id::text)
+             OR EXISTS (SELECT 1 FROM notes t WHERE t.user_id::text = sp.user_id::text)
+             OR EXISTS (SELECT 1 FROM emails t WHERE t.user_id::text = sp.user_id::text)
+             OR EXISTS (SELECT 1 FROM bill_templates t WHERE t.user_id::text = sp.user_id::text)
+             OR EXISTS (SELECT 1 FROM uoms t WHERE t.user_id::text = sp.user_id::text)
+           )
+         LIMIT 1`,
+        [targetEmail]
       )
-      const checks = tables.map(({ table_name: t }) =>
-        `EXISTS (SELECT 1 FROM "${t}" t WHERE t.user_id::text = sp.user_id::text)`)
-      if (checks.length > 0) {
-        const { rows } = await query(
-          `SELECT 1 FROM shop_profiles sp
-           WHERE LOWER(sp.email) = $1 AND (${checks.join(' OR ')}) LIMIT 1`,
-          [targetEmail]
-        )
-        ownsData = rows.length > 0
-      }
+      ownsData = rows.length > 0
     } catch (err) {
       console.error('[MEMBER DATA CHECK ERROR]', err.message)
     }

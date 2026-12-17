@@ -91,25 +91,18 @@ const PRODUCT_COLUMNS = [
     )
   },
   {
-    key: 'avgSellPrice',
-    label: 'Avg Rate',
-    cellClassName: 'ws-td-price',
-    csvValue: r => r.avgSellPrice,
-    render: r => <span style={{ fontWeight: 600, color: '#1e293b' }}>{formatReportINR(r.avgSellPrice)}</span>
-  },
-  {
-    key: 'grossSales',
-    label: 'Gross Sales',
-    cellClassName: 'ws-td-price',
-    csvValue: r => r.grossSales,
-    render: r => <span style={{ fontWeight: 600, color: '#1e293b' }}>{formatReportINR(r.grossSales)}</span>
-  },
-  {
     key: 'netRevenue',
-    label: 'Net Revenue',
+    label: 'Total Billed (With GST)',
     cellClassName: 'ws-td-price',
     csvValue: r => r.netRevenue,
     render: r => <span style={{ fontWeight: 600, color: '#1e293b' }}>{formatReportINR(r.netRevenue)}</span>
+  },
+  {
+    key: 'grossSales',
+    label: 'Total Billed (Without GST)',
+    cellClassName: 'ws-td-price',
+    csvValue: r => r.grossSales,
+    render: r => <span style={{ fontWeight: 600, color: '#1e293b' }}>{formatReportINR(r.grossSales)}</span>
   },
   {
     key: 'purchasedQtyDisplay',

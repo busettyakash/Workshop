@@ -211,6 +211,11 @@ const authSlice = createSlice({
       sessionStorage.removeItem('ws_show_welcome_banner')
       // Wipe in-memory API cache so no data leaks to the next user/workspace
       clearCache()
+      try {
+        window.google?.accounts?.id?.disableAutoSelect?.()
+      } catch {
+        // Ignore if GIS script is not loaded
+      }
     },
     clearError(state) {
       state.error = null

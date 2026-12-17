@@ -20,7 +20,11 @@ export const authApi = {
   },
 
   googleLogin: async ({ credential, accessToken, inviteToken }) => {
-    const res = await apiClient.post('/auth/google', { credential, accessToken, inviteToken })
+    const res = await apiClient.post(
+      '/auth/google',
+      { credential, accessToken, inviteToken },
+      { timeout: 30000 }
+    )
     return res.data
   },
 

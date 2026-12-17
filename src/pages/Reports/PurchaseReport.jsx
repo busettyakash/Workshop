@@ -95,25 +95,27 @@ const ITEM_SUMMARY_COLUMNS = [
   },
   {
     key: 'totalSpend',
-    label: 'Total Spend',
+    label: 'Total Amount',
     cellClassName: 'ws-td-price',
     csvValue: r => r.totalSpend,
     render: r => <span style={{ fontWeight: 600, color: '#1e293b' }}>{formatReportINR(r.totalSpend)}</span>
   },
   {
     key: 'totalPaid',
-    label: 'Paid / Balance',
+    label: 'Paid',
     cellClassName: 'ws-td-price',
-    csvValue: r => `${r.totalPaid} / ${r.balanceDue}`,
+    csvValue: r => r.totalPaid,
+    render: r => <span style={{ color: '#15803d', fontWeight: 600 }}>{formatReportINR(r.totalPaid)}</span>
+  },
+  {
+    key: 'balanceDue',
+    label: 'Balance',
+    cellClassName: 'ws-td-price',
+    csvValue: r => r.balanceDue,
     render: r => (
-      <div style={{ display: 'flex', flexDirection: 'column' }}>
-        <span style={{ color: '#15803d', fontWeight: 600 }}>{formatReportINR(r.totalPaid)}</span>
-        {r.balanceDue > 0 && (
-          <span style={{ fontSize: '0.72rem', color: '#dc2626', fontWeight: 500 }}>
-            Due: {formatReportINR(r.balanceDue)}
-          </span>
-        )}
-      </div>
+      <span style={{ color: r.balanceDue > 0 ? '#dc2626' : '#475569', fontWeight: 600 }}>
+        {formatReportINR(r.balanceDue)}
+      </span>
     )
   },
   {

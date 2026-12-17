@@ -113,14 +113,13 @@ export async function deleteCachedPattern(redis, pattern) {
   }
 }
 
-// Run multiple queries on the SAME db connection to avoid repeated pool.connect + set_config overhead
-export async function queryBatch(dbQuery, queries) {
-  const results = []
-  await queries.reduce(
-    (chain, { text, params }) => chain.then(async () => {
-      results.push(await dbQuery(text, params))
-    }),
-    Promise.resolve()
-  )
-  return results
+/**
+ * Flush async cache invalidation tasks: fire-and-forget on single-process Node,
+ * or bounded-await on serverless (Vercel) so mutations don't stall responses.
+ */
+export async function flushCacheTasks(tasks, timeoutMs = 250) {
+  const flushPromise = Promise.all(tasks).catch(() => {})
+  if (process.env.VERCEL) {
+    await withTimeout(flushPromise, timeoutMs)
+  }
 }

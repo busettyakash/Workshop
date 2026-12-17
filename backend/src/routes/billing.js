@@ -4,7 +4,7 @@ import pool, { query } from '../lib/db.js'
 import { requireAuth } from '../middleware/auth.js'
 import { apiLimiter } from '../middleware/rateLimit.js'
 import redis from '../lib/redis.js'
-import { getCached, setCached, deleteCachedPattern, clearMemoryCachePrefix } from '../lib/fastCache.js'
+import { getCached, setCached, deleteCachedPattern, clearMemoryCachePrefix, flushCacheTasks } from '../lib/fastCache.js'
 import { getProductHsnMap, enrichItemsWithCache } from '../lib/productCache.js'
 import { clearProductsCache } from './products.js'
 import { deductStockForItemsBatch, insertBillItemsBatch } from '../lib/batchHelpers.js'
@@ -37,13 +37,7 @@ export async function clearBillingCache(userId) {
         deleteCachedPattern(redis, 'orders:*'),
       )
     }
-    // Clear Redis in background on single-process Node; cap await on Vercel serverless
-    const redisFlush = Promise.all(tasks)
-    if (process.env.VERCEL) {
-      await Promise.race([redisFlush, new Promise(resolve => setTimeout(resolve, 250))])
-    } else {
-      void redisFlush.catch(() => {})
-    }
+    await flushCacheTasks(tasks)
   } catch (err) {
     console.warn('[Billing Cache Clear Warning]', err.message)
   }
@@ -61,7 +55,7 @@ async function ensureBillingSchema() {
     SELECT
       (SELECT COUNT(*) FROM information_schema.columns
        WHERE table_schema = 'public' AND table_name = 'bills'
-         AND column_name IN ('bill_number','created_by_name','created_by_email','created_by_role')) AS b_cols,
+         AND column_name IN ('bill_number','created_by_name','created_by_email','created_by_role','tax_rate','tax_amount')) AS b_cols,
       (SELECT COUNT(*) FROM information_schema.columns
        WHERE table_schema = 'public' AND table_name = 'shop_profiles'
          AND column_name = 'address') AS sp_col,
@@ -71,7 +65,7 @@ async function ensureBillingSchema() {
   `).catch(() => ({ rows: [] }))
 
   const row = checkRes.rows[0]
-  if (Number(row?.b_cols) === 4 && Number(row?.sp_col) === 1 && Number(row?.p_col) === 1) {
+  if (Number(row?.b_cols) === 6 && Number(row?.sp_col) === 1 && Number(row?.p_col) === 1) {
     return
   }
 
@@ -82,12 +76,15 @@ async function ensureBillingSchema() {
     ALTER TABLE bills ADD COLUMN IF NOT EXISTS created_by_name VARCHAR(255);
     ALTER TABLE bills ADD COLUMN IF NOT EXISTS created_by_email VARCHAR(255);
     ALTER TABLE bills ADD COLUMN IF NOT EXISTS created_by_role VARCHAR(50);
+    ALTER TABLE bills ADD COLUMN IF NOT EXISTS tax_rate NUMERIC(5, 2) DEFAULT 0;
+    ALTER TABLE bills ADD COLUMN IF NOT EXISTS tax_amount NUMERIC(12, 2) DEFAULT 0;
     ALTER TABLE bills DROP CONSTRAINT IF EXISTS bills_customer_id_fkey;
     ALTER TABLE products ADD COLUMN IF NOT EXISTS loose_kg NUMERIC(10, 2) DEFAULT 0;
     CREATE INDEX IF NOT EXISTS idx_bills_user_id_status ON bills (user_id, status);
     CREATE INDEX IF NOT EXISTS idx_bills_user_id_created_at ON bills (user_id, created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_bill_items_bill_id ON bill_items (bill_id);
     CREATE INDEX IF NOT EXISTS idx_products_user_id_name ON products (user_id, name);
+    CREATE INDEX IF NOT EXISTS idx_quotes_order_number ON quotes (order_number);
   `)
 }
 
@@ -113,8 +110,14 @@ function parseOptionalInt(val) {
   return Number.isFinite(parsed) ? parsed : null
 }
 
+function normalizeGstType(gstType) {
+  const raw = String(gstType || '').trim().toLowerCase()
+  if (raw === 'gst' || raw === 'non_gst') return raw
+  return null
+}
+
 function buildBillingFilterValues(queryObj, includeStatus = true) {
-  const { status, search, date, month, year, startDate, endDate } = queryObj
+  const { status, search, date, month, year, startDate, endDate, gstType, gst } = queryObj
   const statusFilter = (includeStatus && status && status !== 'all') ? status : null
   const searchPattern = search?.trim() ? `%${search.trim()}%` : null
   const exactDate = date || null
@@ -122,7 +125,8 @@ function buildBillingFilterValues(queryObj, includeStatus = true) {
   const monthInt = exactDate ? null : parseOptionalInt(month)
   const startDateVal = exactDate ? null : (startDate || null)
   const endDateVal = exactDate ? null : (endDate || null)
-  return [statusFilter, searchPattern, exactDate, yearInt, monthInt, startDateVal, endDateVal]
+  const gstFilter = normalizeGstType(gstType ?? gst)
+  return [statusFilter, searchPattern, exactDate, yearInt, monthInt, startDateVal, endDateVal, gstFilter]
 }
 
 function normalizeBillingSort(sort) {
@@ -131,7 +135,7 @@ function normalizeBillingSort(sort) {
 }
 
 async function fetchBillsWithCursor({ userId, filterValues, cursor, limit, sortMode }) {
-  const [statusFilter, searchPattern, exactDate, yearInt, monthInt, startDateVal, endDateVal] = filterValues
+  const [statusFilter, searchPattern, exactDate, yearInt, monthInt, startDateVal, endDateVal, gstFilter] = filterValues
   const cursorCreatedAt = cursor.created_at || null
   const cursorId = cursor.id || null
   const cursorAmount = cursor.amount ?? null
@@ -145,10 +149,42 @@ async function fetchBillsWithCursor({ userId, filterValues, cursor, limit, sortM
        COALESCE(b.created_by_email, sp.email, '') AS created_by_email,
        sp.shop_name,
        sp.gstin AS shop_gstin,
-       sp.phone AS shop_phone
+       sp.phone AS shop_phone,
+       COALESCE(NULLIF(b.tax_rate, 0), NULLIF(qt_gst.quote_tax_rate, 0), 0) AS effective_tax_rate,
+       COALESCE(
+         NULLIF(b.tax_amount, 0),
+         NULLIF(qt_gst.quote_tax_amount, 0),
+         CASE
+           WHEN COALESCE(bi_tot.items_subtotal, 0) > 0
+             AND COALESCE(b.amount, 0) > GREATEST(0, COALESCE(bi_tot.items_subtotal, 0) - COALESCE(b.discount, 0)) + 0.01
+           THEN ROUND((COALESCE(b.amount, 0) - GREATEST(0, COALESCE(bi_tot.items_subtotal, 0) - COALESCE(b.discount, 0)))::numeric, 2)
+           ELSE 0
+         END
+       ) AS effective_tax_amount,
+       (
+         COALESCE(b.tax_amount, 0) > 0
+         OR COALESCE(b.tax_rate, 0) > 0
+         OR COALESCE(qt_gst.quote_tax_amount, 0) > 0
+         OR COALESCE(qt_gst.quote_tax_rate, 0) > 0
+         OR (
+           COALESCE(bi_tot.items_subtotal, 0) > 0
+           AND COALESCE(b.amount, 0) > GREATEST(0, COALESCE(bi_tot.items_subtotal, 0) - COALESCE(b.discount, 0)) + 0.01
+         )
+       ) AS is_gst_bill
      FROM bills b
      LEFT JOIN people p ON b.customer_id = p.id
      LEFT JOIN shop_profiles sp ON b.user_id::text = sp.user_id::text
+     LEFT JOIN LATERAL (
+       SELECT COALESCE(SUM(bi.quantity * bi.price), 0) AS items_subtotal
+       FROM bill_items bi
+       WHERE bi.bill_id = b.id
+     ) bi_tot ON true
+     LEFT JOIN LATERAL (
+       SELECT COALESCE(q.tax_amount, 0) AS quote_tax_amount, COALESCE(q.tax_rate, 0) AS quote_tax_rate
+       FROM quotes q
+       WHERE b.order_number IS NOT NULL AND b.order_number <> '' AND q.order_number = b.order_number
+       LIMIT 1
+     ) qt_gst ON true
      WHERE (b.user_id::text = $1::text OR b.user_id = 'default-user' OR $1 = 'default-user')
        AND ($2::text IS NULL OR b.status = $2)
        AND ($3::text IS NULL OR COALESCE(p.name, '') ILIKE $3 OR COALESCE(b.bill_number, '') ILIKE $3 OR COALESCE(b.order_number, '') ILIKE $3 OR CAST(b.id AS TEXT) ILIKE $3)
@@ -157,6 +193,33 @@ async function fetchBillsWithCursor({ userId, filterValues, cursor, limit, sortM
        AND ($6::integer IS NULL OR EXTRACT(MONTH FROM (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')) = $6)
        AND ($7::date IS NULL OR (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date >= $7)
        AND ($8::date IS NULL OR (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date <= $8)
+       AND (
+         $14::text IS NULL
+         OR (
+           $14 = 'gst' AND (
+             COALESCE(b.tax_amount, 0) > 0
+             OR COALESCE(b.tax_rate, 0) > 0
+             OR COALESCE(qt_gst.quote_tax_amount, 0) > 0
+             OR COALESCE(qt_gst.quote_tax_rate, 0) > 0
+             OR (
+               COALESCE(bi_tot.items_subtotal, 0) > 0
+               AND COALESCE(b.amount, 0) > GREATEST(0, COALESCE(bi_tot.items_subtotal, 0) - COALESCE(b.discount, 0)) + 0.01
+             )
+           )
+         )
+         OR (
+           $14 = 'non_gst' AND NOT (
+             COALESCE(b.tax_amount, 0) > 0
+             OR COALESCE(b.tax_rate, 0) > 0
+             OR COALESCE(qt_gst.quote_tax_amount, 0) > 0
+             OR COALESCE(qt_gst.quote_tax_rate, 0) > 0
+             OR (
+               COALESCE(bi_tot.items_subtotal, 0) > 0
+               AND COALESCE(b.amount, 0) > GREATEST(0, COALESCE(bi_tot.items_subtotal, 0) - COALESCE(b.discount, 0)) + 0.01
+             )
+           )
+         )
+       )
        AND (
          $9::text IS NULL
          OR ($9 = 'id_asc' AND b.id > $11::integer)
@@ -173,7 +236,7 @@ async function fetchBillsWithCursor({ userId, filterValues, cursor, limit, sortM
        CASE WHEN $9::text = 'default' THEN b.created_at END DESC,
        CASE WHEN $9::text IN ('amount_asc', 'amount_desc', 'default') THEN b.id END DESC
      LIMIT $13`,
-    [userId, statusFilter, searchPattern, exactDate, yearInt, monthInt, startDateVal, endDateVal, sortMode, cursorCreatedAt, cursorId, cursorAmount, limit + 1]
+    [userId, statusFilter, searchPattern, exactDate, yearInt, monthInt, startDateVal, endDateVal, sortMode, cursorCreatedAt, cursorId, cursorAmount, limit + 1, gstFilter]
   )
 
   const hasNextPage = rows.length > limit
@@ -186,13 +249,24 @@ async function fetchBillsWithCursor({ userId, filterValues, cursor, limit, sortM
 }
 
 async function fetchBillsWithOffset({ userId, filterValues, page, limit, offset, sortMode }) {
-  const [statusFilter, searchPattern, exactDate, yearInt, monthInt, startDateVal, endDateVal] = filterValues
-  const filterParams = [userId, statusFilter, searchPattern, exactDate, yearInt, monthInt, startDateVal, endDateVal]
+  const [statusFilter, searchPattern, exactDate, yearInt, monthInt, startDateVal, endDateVal, gstFilter] = filterValues
+  const filterParams = [userId, statusFilter, searchPattern, exactDate, yearInt, monthInt, startDateVal, endDateVal, gstFilter]
 
   const [count, listRes] = await Promise.all([
     query(
-      `SELECT COUNT(*) FROM bills b 
+      `SELECT COUNT(*) FROM bills b
        LEFT JOIN people p ON b.customer_id = p.id
+       LEFT JOIN LATERAL (
+         SELECT COALESCE(SUM(bi.quantity * bi.price), 0) AS items_subtotal
+         FROM bill_items bi
+         WHERE bi.bill_id = b.id
+       ) bi_tot ON true
+       LEFT JOIN LATERAL (
+         SELECT COALESCE(q.tax_amount, 0) AS quote_tax_amount, COALESCE(q.tax_rate, 0) AS quote_tax_rate
+         FROM quotes q
+         WHERE b.order_number IS NOT NULL AND b.order_number <> '' AND q.order_number = b.order_number
+         LIMIT 1
+       ) qt_gst ON true
        WHERE (b.user_id::text = $1::text OR b.user_id = 'default-user' OR $1 = 'default-user')
          AND ($2::text IS NULL OR b.status = $2)
          AND ($3::text IS NULL OR COALESCE(p.name, '') ILIKE $3 OR COALESCE(b.bill_number, '') ILIKE $3 OR COALESCE(b.order_number, '') ILIKE $3 OR CAST(b.id AS TEXT) ILIKE $3)
@@ -200,7 +274,34 @@ async function fetchBillsWithOffset({ userId, filterValues, page, limit, offset,
          AND ($5::integer IS NULL OR EXTRACT(YEAR FROM (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')) = $5)
          AND ($6::integer IS NULL OR EXTRACT(MONTH FROM (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')) = $6)
          AND ($7::date IS NULL OR (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date >= $7)
-         AND ($8::date IS NULL OR (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date <= $8)`,
+         AND ($8::date IS NULL OR (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date <= $8)
+         AND (
+           $9::text IS NULL
+           OR (
+             $9 = 'gst' AND (
+               COALESCE(b.tax_amount, 0) > 0
+               OR COALESCE(b.tax_rate, 0) > 0
+               OR COALESCE(qt_gst.quote_tax_amount, 0) > 0
+               OR COALESCE(qt_gst.quote_tax_rate, 0) > 0
+               OR (
+                 COALESCE(bi_tot.items_subtotal, 0) > 0
+                 AND COALESCE(b.amount, 0) > GREATEST(0, COALESCE(bi_tot.items_subtotal, 0) - COALESCE(b.discount, 0)) + 0.01
+               )
+             )
+           )
+           OR (
+             $9 = 'non_gst' AND NOT (
+               COALESCE(b.tax_amount, 0) > 0
+               OR COALESCE(b.tax_rate, 0) > 0
+               OR COALESCE(qt_gst.quote_tax_amount, 0) > 0
+               OR COALESCE(qt_gst.quote_tax_rate, 0) > 0
+               OR (
+                 COALESCE(bi_tot.items_subtotal, 0) > 0
+                 AND COALESCE(b.amount, 0) > GREATEST(0, COALESCE(bi_tot.items_subtotal, 0) - COALESCE(b.discount, 0)) + 0.01
+               )
+             )
+           )
+         )`,
       filterParams
     ),
     query(
@@ -212,10 +313,42 @@ async function fetchBillsWithOffset({ userId, filterValues, page, limit, offset,
          COALESCE(b.created_by_email, sp.email, '') AS created_by_email,
          sp.shop_name,
          sp.gstin AS shop_gstin,
-         sp.phone AS shop_phone
+         sp.phone AS shop_phone,
+         COALESCE(NULLIF(b.tax_rate, 0), NULLIF(qt_gst.quote_tax_rate, 0), 0) AS effective_tax_rate,
+         COALESCE(
+           NULLIF(b.tax_amount, 0),
+           NULLIF(qt_gst.quote_tax_amount, 0),
+           CASE
+             WHEN COALESCE(bi_tot.items_subtotal, 0) > 0
+               AND COALESCE(b.amount, 0) > GREATEST(0, COALESCE(bi_tot.items_subtotal, 0) - COALESCE(b.discount, 0)) + 0.01
+             THEN ROUND((COALESCE(b.amount, 0) - GREATEST(0, COALESCE(bi_tot.items_subtotal, 0) - COALESCE(b.discount, 0)))::numeric, 2)
+             ELSE 0
+           END
+         ) AS effective_tax_amount,
+         (
+           COALESCE(b.tax_amount, 0) > 0
+           OR COALESCE(b.tax_rate, 0) > 0
+           OR COALESCE(qt_gst.quote_tax_amount, 0) > 0
+           OR COALESCE(qt_gst.quote_tax_rate, 0) > 0
+           OR (
+             COALESCE(bi_tot.items_subtotal, 0) > 0
+             AND COALESCE(b.amount, 0) > GREATEST(0, COALESCE(bi_tot.items_subtotal, 0) - COALESCE(b.discount, 0)) + 0.01
+           )
+         ) AS is_gst_bill
        FROM bills b
        LEFT JOIN people p ON b.customer_id = p.id
        LEFT JOIN shop_profiles sp ON b.user_id::text = sp.user_id::text
+       LEFT JOIN LATERAL (
+         SELECT COALESCE(SUM(bi.quantity * bi.price), 0) AS items_subtotal
+         FROM bill_items bi
+         WHERE bi.bill_id = b.id
+       ) bi_tot ON true
+       LEFT JOIN LATERAL (
+         SELECT COALESCE(q.tax_amount, 0) AS quote_tax_amount, COALESCE(q.tax_rate, 0) AS quote_tax_rate
+         FROM quotes q
+         WHERE b.order_number IS NOT NULL AND b.order_number <> '' AND q.order_number = b.order_number
+         LIMIT 1
+       ) qt_gst ON true
        WHERE (b.user_id::text = $1::text OR b.user_id = 'default-user' OR $1 = 'default-user')
          AND ($2::text IS NULL OR b.status = $2)
          AND ($3::text IS NULL OR COALESCE(p.name, '') ILIKE $3 OR COALESCE(b.bill_number, '') ILIKE $3 OR COALESCE(b.order_number, '') ILIKE $3 OR CAST(b.id AS TEXT) ILIKE $3)
@@ -224,14 +357,41 @@ async function fetchBillsWithOffset({ userId, filterValues, page, limit, offset,
          AND ($6::integer IS NULL OR EXTRACT(MONTH FROM (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')) = $6)
          AND ($7::date IS NULL OR (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date >= $7)
          AND ($8::date IS NULL OR (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date <= $8)
+         AND (
+           $9::text IS NULL
+           OR (
+             $9 = 'gst' AND (
+               COALESCE(b.tax_amount, 0) > 0
+               OR COALESCE(b.tax_rate, 0) > 0
+               OR COALESCE(qt_gst.quote_tax_amount, 0) > 0
+               OR COALESCE(qt_gst.quote_tax_rate, 0) > 0
+               OR (
+                 COALESCE(bi_tot.items_subtotal, 0) > 0
+                 AND COALESCE(b.amount, 0) > GREATEST(0, COALESCE(bi_tot.items_subtotal, 0) - COALESCE(b.discount, 0)) + 0.01
+               )
+             )
+           )
+           OR (
+             $9 = 'non_gst' AND NOT (
+               COALESCE(b.tax_amount, 0) > 0
+               OR COALESCE(b.tax_rate, 0) > 0
+               OR COALESCE(qt_gst.quote_tax_amount, 0) > 0
+               OR COALESCE(qt_gst.quote_tax_rate, 0) > 0
+               OR (
+                 COALESCE(bi_tot.items_subtotal, 0) > 0
+                 AND COALESCE(b.amount, 0) > GREATEST(0, COALESCE(bi_tot.items_subtotal, 0) - COALESCE(b.discount, 0)) + 0.01
+               )
+             )
+           )
+         )
        ORDER BY
-         CASE WHEN $9::text = 'id_asc' THEN b.id END ASC,
-         CASE WHEN $9::text = 'id_desc' THEN b.id END DESC,
-         CASE WHEN $9::text = 'amount_asc' THEN b.amount END ASC,
-         CASE WHEN $9::text = 'amount_desc' THEN b.amount END DESC,
-         CASE WHEN $9::text = 'default' THEN b.created_at END DESC,
-         CASE WHEN $9::text IN ('amount_asc', 'amount_desc', 'default') THEN b.id END DESC
-       LIMIT $10 OFFSET $11`,
+         CASE WHEN $10::text = 'id_asc' THEN b.id END ASC,
+         CASE WHEN $10::text = 'id_desc' THEN b.id END DESC,
+         CASE WHEN $10::text = 'amount_asc' THEN b.amount END ASC,
+         CASE WHEN $10::text = 'amount_desc' THEN b.amount END DESC,
+         CASE WHEN $10::text = 'default' THEN b.created_at END DESC,
+         CASE WHEN $10::text IN ('amount_asc', 'amount_desc', 'default') THEN b.id END DESC
+       LIMIT $11 OFFSET $12`,
       [...filterParams, sortMode, limit, offset]
     )
   ])
@@ -262,9 +422,10 @@ router.get('/', async (req, res) => {
   res.set('Cache-Control', 'no-store')
   const userId = req.workspaceId
   const { page, limit, offset, cursor } = parsePaginationParams(req.query, 20)
-  const { sort, status, search, date, month, year, startDate, endDate, _t } = req.query
+  const { sort, status, search, date, month, year, startDate, endDate, gstType, gst, _t } = req.query
+  const resolvedGstType = normalizeGstType(gstType ?? gst) || 'all'
   const cacheKey = (!search && !cursor && !_t)
-    ? `billing:list:${userId}:${status || 'all'}:${sort || 'default'}:${date || ''}:${month || ''}:${year || ''}:${startDate || ''}:${endDate || ''}:${page}:${limit}`
+    ? `billing:list:${userId}:${status || 'all'}:${resolvedGstType}:${sort || 'default'}:${date || ''}:${month || ''}:${year || ''}:${startDate || ''}:${endDate || ''}:${page}:${limit}`
     : null
 
   const filterValues = buildBillingFilterValues(req.query, true)
@@ -290,24 +451,36 @@ router.get('/', async (req, res) => {
   }
 })
 
-/* GET /api/billing/summary — paid/unpaid totals with optional date/month/year filters */
+/* GET /api/billing/summary — paid/unpaid totals with optional date/month/year/gst filters */
 router.get('/summary', async (req, res) => {
   res.set('Cache-Control', 'no-store')
   const userId = req.workspaceId
-  const { search, date, month, year, startDate, endDate, _t } = req.query
+  const { search, date, month, year, startDate, endDate, gstType, gst, _t } = req.query
+  const resolvedGstType = normalizeGstType(gstType ?? gst) || 'all'
   const cacheKey = (!search && !_t)
-    ? `billing:summary:${userId}:${date || ''}:${month || ''}:${year || ''}:${startDate || ''}:${endDate || ''}`
+    ? `billing:summary:${userId}:${resolvedGstType}:${date || ''}:${month || ''}:${year || ''}:${startDate || ''}:${endDate || ''}`
     : null
   try {
     if (cacheKey) {
       const cached = await getCached(redis, cacheKey, 200)
       if (cached) return res.json(cached)
     }
-    const [, searchPattern, exactDate, yearInt, monthInt, startDateVal, endDateVal] = buildBillingFilterValues(req.query, false)
+    const [, searchPattern, exactDate, yearInt, monthInt, startDateVal, endDateVal, gstFilter] = buildBillingFilterValues(req.query, false)
     const { rows } = await query(
       `SELECT b.status, COUNT(*) AS count, COALESCE(SUM(b.amount),0) AS total
        FROM bills b
        LEFT JOIN people p ON b.customer_id = p.id
+       LEFT JOIN LATERAL (
+         SELECT COALESCE(SUM(bi.quantity * bi.price), 0) AS items_subtotal
+         FROM bill_items bi
+         WHERE bi.bill_id = b.id
+       ) bi_tot ON true
+       LEFT JOIN LATERAL (
+         SELECT COALESCE(q.tax_amount, 0) AS quote_tax_amount, COALESCE(q.tax_rate, 0) AS quote_tax_rate
+         FROM quotes q
+         WHERE b.order_number IS NOT NULL AND b.order_number <> '' AND q.order_number = b.order_number
+         LIMIT 1
+       ) qt_gst ON true
        WHERE (b.user_id::text = $1::text OR b.user_id = 'default-user' OR $1 = 'default-user')
          AND ($2::text IS NULL OR COALESCE(p.name, '') ILIKE $2 OR COALESCE(b.bill_number, '') ILIKE $2 OR COALESCE(b.order_number, '') ILIKE $2 OR CAST(b.id AS TEXT) ILIKE $2)
          AND ($3::date IS NULL OR (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date = $3)
@@ -315,8 +488,35 @@ router.get('/summary', async (req, res) => {
          AND ($5::integer IS NULL OR EXTRACT(MONTH FROM (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')) = $5)
          AND ($6::date IS NULL OR (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date >= $6)
          AND ($7::date IS NULL OR (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date <= $7)
+         AND (
+           $8::text IS NULL
+           OR (
+             $8 = 'gst' AND (
+               COALESCE(b.tax_amount, 0) > 0
+               OR COALESCE(b.tax_rate, 0) > 0
+               OR COALESCE(qt_gst.quote_tax_amount, 0) > 0
+               OR COALESCE(qt_gst.quote_tax_rate, 0) > 0
+               OR (
+                 COALESCE(bi_tot.items_subtotal, 0) > 0
+                 AND COALESCE(b.amount, 0) > GREATEST(0, COALESCE(bi_tot.items_subtotal, 0) - COALESCE(b.discount, 0)) + 0.01
+               )
+             )
+           )
+           OR (
+             $8 = 'non_gst' AND NOT (
+               COALESCE(b.tax_amount, 0) > 0
+               OR COALESCE(b.tax_rate, 0) > 0
+               OR COALESCE(qt_gst.quote_tax_amount, 0) > 0
+               OR COALESCE(qt_gst.quote_tax_rate, 0) > 0
+               OR (
+                 COALESCE(bi_tot.items_subtotal, 0) > 0
+                 AND COALESCE(b.amount, 0) > GREATEST(0, COALESCE(bi_tot.items_subtotal, 0) - COALESCE(b.discount, 0)) + 0.01
+               )
+             )
+           )
+         )
        GROUP BY b.status`,
-      [userId, searchPattern, exactDate, yearInt, monthInt, startDateVal, endDateVal]
+      [userId, searchPattern, exactDate, yearInt, monthInt, startDateVal, endDateVal, gstFilter]
     )
     if (cacheKey) void setCached(redis, cacheKey, rows, 30)
     res.json(rows)
@@ -329,9 +529,11 @@ router.get('/summary', async (req, res) => {
 router.get('/daily-stats', async (req, res) => {
   res.set('Cache-Control', 'no-store')
   const userId = req.workspaceId
-  const { month, year, startDate, endDate, _t } = req.query
+  const { month, year, startDate, endDate, gstType, gst, _t } = req.query
+  const gstFilter = normalizeGstType(gstType ?? gst)
+  const resolvedGstType = gstFilter || 'all'
   const cacheKey = !_t
-    ? `billing:daily-stats:${userId}:${month || ''}:${year || ''}:${startDate || ''}:${endDate || ''}`
+    ? `billing:daily-stats:${userId}:${resolvedGstType}:${month || ''}:${year || ''}:${startDate || ''}:${endDate || ''}`
     : null
 
   const startDateVal = startDate || null
@@ -355,15 +557,53 @@ router.get('/daily-stats', async (req, res) => {
          COUNT(*) FILTER (WHERE b.status = 'unpaid') AS pending_count,
          COALESCE(SUM(b.amount) FILTER (WHERE b.status = 'unpaid'), 0) AS pending_revenue
        FROM bills b
+       LEFT JOIN LATERAL (
+         SELECT COALESCE(SUM(bi.quantity * bi.price), 0) AS items_subtotal
+         FROM bill_items bi
+         WHERE bi.bill_id = b.id
+       ) bi_tot ON true
+       LEFT JOIN LATERAL (
+         SELECT COALESCE(q.tax_amount, 0) AS quote_tax_amount, COALESCE(q.tax_rate, 0) AS quote_tax_rate
+         FROM quotes q
+         WHERE b.order_number IS NOT NULL AND b.order_number <> '' AND q.order_number = b.order_number
+         LIMIT 1
+       ) qt_gst ON true
        WHERE (b.user_id::text = $1::text OR b.user_id = 'default-user' OR $1 = 'default-user')
          AND ($2::date IS NULL OR (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date >= $2)
          AND ($3::date IS NULL OR (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date <= $3)
          AND ($4::integer IS NULL OR EXTRACT(YEAR FROM (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')) = $4)
          AND ($5::integer IS NULL OR EXTRACT(MONTH FROM (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')) = $5)
          AND ($6::boolean = false OR (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date >= (CURRENT_DATE - INTERVAL '29 days'))
+         AND (
+           $7::text IS NULL
+           OR (
+             $7 = 'gst' AND (
+               COALESCE(b.tax_amount, 0) > 0
+               OR COALESCE(b.tax_rate, 0) > 0
+               OR COALESCE(qt_gst.quote_tax_amount, 0) > 0
+               OR COALESCE(qt_gst.quote_tax_rate, 0) > 0
+               OR (
+                 COALESCE(bi_tot.items_subtotal, 0) > 0
+                 AND COALESCE(b.amount, 0) > GREATEST(0, COALESCE(bi_tot.items_subtotal, 0) - COALESCE(b.discount, 0)) + 0.01
+               )
+             )
+           )
+           OR (
+             $7 = 'non_gst' AND NOT (
+               COALESCE(b.tax_amount, 0) > 0
+               OR COALESCE(b.tax_rate, 0) > 0
+               OR COALESCE(qt_gst.quote_tax_amount, 0) > 0
+               OR COALESCE(qt_gst.quote_tax_rate, 0) > 0
+               OR (
+                 COALESCE(bi_tot.items_subtotal, 0) > 0
+                 AND COALESCE(b.amount, 0) > GREATEST(0, COALESCE(bi_tot.items_subtotal, 0) - COALESCE(b.discount, 0)) + 0.01
+               )
+             )
+           )
+         )
        GROUP BY (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date
        ORDER BY (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date DESC`,
-      [userId, startDateVal, endDateVal, yearInt, monthInt, useDefaultRange]
+      [userId, startDateVal, endDateVal, yearInt, monthInt, useDefaultRange, gstFilter]
     )
     if (cacheKey) void setCached(redis, cacheKey, rows, 60)
     res.json(rows)
@@ -386,10 +626,42 @@ router.get('/:id', async (req, res) => {
          COALESCE(p.phone, '') AS customer_phone,
          sp.shop_name,
          sp.gstin AS shop_gstin,
-         sp.phone AS shop_phone
+         sp.phone AS shop_phone,
+         COALESCE(NULLIF(b.tax_rate, 0), NULLIF(qt_gst.quote_tax_rate, 0), 0) AS effective_tax_rate,
+         COALESCE(
+           NULLIF(b.tax_amount, 0),
+           NULLIF(qt_gst.quote_tax_amount, 0),
+           CASE
+             WHEN COALESCE(bi_tot.items_subtotal, 0) > 0
+               AND COALESCE(b.amount, 0) > GREATEST(0, COALESCE(bi_tot.items_subtotal, 0) - COALESCE(b.discount, 0)) + 0.01
+             THEN ROUND((COALESCE(b.amount, 0) - GREATEST(0, COALESCE(bi_tot.items_subtotal, 0) - COALESCE(b.discount, 0)))::numeric, 2)
+             ELSE 0
+           END
+         ) AS effective_tax_amount,
+         (
+           COALESCE(b.tax_amount, 0) > 0
+           OR COALESCE(b.tax_rate, 0) > 0
+           OR COALESCE(qt_gst.quote_tax_amount, 0) > 0
+           OR COALESCE(qt_gst.quote_tax_rate, 0) > 0
+           OR (
+             COALESCE(bi_tot.items_subtotal, 0) > 0
+             AND COALESCE(b.amount, 0) > GREATEST(0, COALESCE(bi_tot.items_subtotal, 0) - COALESCE(b.discount, 0)) + 0.01
+           )
+         ) AS is_gst_bill
        FROM bills b
        LEFT JOIN people p ON b.customer_id = p.id
        LEFT JOIN shop_profiles sp ON b.user_id::text = sp.user_id::text
+       LEFT JOIN LATERAL (
+         SELECT COALESCE(SUM(bi.quantity * bi.price), 0) AS items_subtotal
+         FROM bill_items bi
+         WHERE bi.bill_id = b.id
+       ) bi_tot ON true
+       LEFT JOIN LATERAL (
+         SELECT COALESCE(q.tax_amount, 0) AS quote_tax_amount, COALESCE(q.tax_rate, 0) AS quote_tax_rate
+         FROM quotes q
+         WHERE b.order_number IS NOT NULL AND b.order_number <> '' AND q.order_number = b.order_number
+         LIMIT 1
+       ) qt_gst ON true
        WHERE b.id=$1 AND (b.user_id::text = $2::text OR b.user_id = 'default-user' OR $2 = 'default-user')`,
       [req.params.id, userId]
     )
@@ -401,14 +673,37 @@ router.get('/:id', async (req, res) => {
   }
 })
 
-function calculateBillAmount(items, amount, discount) {
+function calculateBillAmount(items, amount, discount, taxRate = 0) {
   const computedAmount = (items || []).reduce((acc, item) => {
     const qty = Number.parseFloat(item.qty || 1)
     const price = Number.parseFloat(item.price || 0)
     const itemDisc = Number.parseFloat(item.discount || 0)
     return acc + Math.max(0, (qty * price) - itemDisc)
   }, 0)
-  return amount !== undefined ? Number.parseFloat(amount) : Math.max(0, computedAmount - Number.parseFloat(discount || 0))
+  if (amount !== undefined) return Number.parseFloat(amount)
+  const taxableBase = Math.max(0, computedAmount - Number.parseFloat(discount || 0))
+  const rate = Math.max(0, Number.parseFloat(taxRate || 0) || 0)
+  return Number((taxableBase + (taxableBase * (rate / 100))).toFixed(2))
+}
+
+function resolveBillTaxFields(items, rawTaxRate, rawTaxAmount, discount) {
+  const parsedTaxRate = Math.max(0, Number.parseFloat(rawTaxRate || 0) || 0)
+  if (rawTaxAmount !== undefined && rawTaxAmount !== null && rawTaxAmount !== '') {
+    const parsedAmt = Math.max(0, Number.parseFloat(rawTaxAmount) || 0)
+    return { taxRate: parsedTaxRate, taxAmount: Number(parsedAmt.toFixed(2)) }
+  }
+  if (parsedTaxRate <= 0) {
+    return { taxRate: 0, taxAmount: 0 }
+  }
+  const itemsTotal = (items || []).reduce((acc, item) => {
+    const qty = Number.parseFloat(item.qty || item.quantity || 1)
+    const price = Number.parseFloat(item.price || item.rate || 0)
+    const itemDisc = Number.parseFloat(item.discount || 0)
+    return acc + Math.max(0, (qty * price) - itemDisc)
+  }, 0)
+  const taxableBase = Math.max(0, itemsTotal - Math.max(0, Number.parseFloat(discount || 0) || 0))
+  const computedTax = (taxableBase * parsedTaxRate) / 100
+  return { taxRate: parsedTaxRate, taxAmount: Number(computedTax.toFixed(2)) }
 }
 
 async function generateUniqueBillNumber(customBillNum) {
@@ -431,6 +726,8 @@ async function insertBillRecord({
   finalItemsJson,
   finalAmount,
   discount,
+  taxRate,
+  taxAmount,
   due_date,
   notes,
   status,
@@ -441,8 +738,8 @@ async function insertBillRecord({
   dbQuery = query
 }) {
   const resDb = await dbQuery(
-    `INSERT INTO bills (customer_id, bill_number, items, amount, discount, due_date, notes, status, user_id, created_by_name, created_by_email, created_by_role, created_at, updated_at)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, NOW(), NOW())
+    `INSERT INTO bills (customer_id, bill_number, items, amount, discount, tax_rate, tax_amount, due_date, notes, status, user_id, created_by_name, created_by_email, created_by_role, created_at, updated_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, NOW(), NOW())
      RETURNING *`,
     [
       parsedCustomerId,
@@ -450,6 +747,8 @@ async function insertBillRecord({
       finalItemsJson,
       finalAmount,
       Number.parseFloat(discount || 0),
+      Number.parseFloat(taxRate || 0),
+      Number.parseFloat(taxAmount || 0),
       due_date || null,
       notes || '',
       status || 'unpaid',
@@ -480,9 +779,9 @@ async function insertBillItems(billId, items, dbQuery = query) {
 /* POST /api/billing */
 router.post('/', async (req, res) => {
   const userId = req.workspaceId
-  const { customer_id, bill_number: customBillNum, items, amount, due_date, notes, discount, status } = req.body
+  const { customer_id, bill_number: customBillNum, items, amount, due_date, notes, discount, status, tax_rate, tax_amount } = req.body
 
-  const finalAmount = calculateBillAmount(items, amount, discount)
+  const finalAmount = calculateBillAmount(items, amount, discount, tax_rate)
   const parsedCustomerId = Number.isInteger(Number(customer_id)) && Number(customer_id) > 0 ? Number.parseInt(customer_id, 10) : null
   const billNumber = await generateUniqueBillNumber(customBillNum)
 
@@ -499,6 +798,7 @@ router.post('/', async (req, res) => {
   const lineDiscountsSum = (items || []).reduce((acc, it) => acc + (Number.parseFloat(it.discount) || 0), 0)
   const orderDiscount = Number.parseFloat(discount || 0)
   const finalDiscount = orderDiscount >= lineDiscountsSum ? orderDiscount : (orderDiscount + lineDiscountsSum)
+  const { taxRate: finalTaxRate, taxAmount: finalTaxAmount } = resolveBillTaxFields(items, tax_rate, tax_amount, discount)
 
   let client
   let hasTxError = false
@@ -521,6 +821,8 @@ router.post('/', async (req, res) => {
       finalItemsJson,
       finalAmount,
       discount: finalDiscount,
+      taxRate: finalTaxRate,
+      taxAmount: finalTaxAmount,
       due_date,
       notes,
       status,
@@ -542,16 +844,11 @@ router.post('/', async (req, res) => {
     if (userId) {
       clearMemoryCachePrefix(`import_stock:${userId}`)
       clearMemoryCachePrefix(`import_stock_note:${userId}`)
-      clearProductsCache(userId).catch(() => {})
-      const postTasks = Promise.all([
+      clearProductsCache(userId).catch(() => { })
+      await flushCacheTasks([
         deleteCachedPattern(redis, `import_stock:${userId}*`),
         deleteCachedPattern(redis, `import_stock_note:${userId}*`),
       ])
-      if (process.env.VERCEL) {
-        await Promise.race([postTasks, new Promise(resolve => setTimeout(resolve, 250))])
-      } else {
-        void postTasks.catch(() => {})
-      }
     }
     await clearBillingCache(userId)
 

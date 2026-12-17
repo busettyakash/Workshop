@@ -208,11 +208,19 @@ export default function BillPreview({ bill, quote, type, shopName, shopGstin, sh
   const explicitDiscount = Number.parseFloat(doc.discount || doc.discount_amount || quote?.discount || bill?.discount || 0)
   const explicitTotalAmount = Number.parseFloat(doc.amount || doc.total_amount || 0)
 
-  const rawTaxAmt = doc.tax_amount ?? doc.taxAmount ?? quote?.tax_amount ?? bill?.tax_amount
+  const rawTaxAmt = (Number(doc.tax_amount) > 0 ? doc.tax_amount : null)
+    ?? (Number(doc.taxAmount) > 0 ? doc.taxAmount : null)
+    ?? quote?.tax_amount
+    ?? bill?.tax_amount
+    ?? doc.effective_tax_amount
   const hasExplicitTaxAmt = rawTaxAmt !== undefined && rawTaxAmt !== null && rawTaxAmt !== '' && !Number.isNaN(Number.parseFloat(rawTaxAmt))
   const explicitTaxAmt = hasExplicitTaxAmt ? Number.parseFloat(rawTaxAmt) : 0
 
-  const rawTaxRate = doc.tax_rate ?? doc.taxRate ?? quote?.tax_rate ?? bill?.tax_rate
+  const rawTaxRate = (Number(doc.tax_rate) > 0 ? doc.tax_rate : null)
+    ?? (Number(doc.taxRate) > 0 ? doc.taxRate : null)
+    ?? quote?.tax_rate
+    ?? bill?.tax_rate
+    ?? doc.effective_tax_rate
   const explicitTaxRate = (rawTaxRate !== undefined && rawTaxRate !== null && rawTaxRate !== '' && !Number.isNaN(Number.parseFloat(rawTaxRate)))
     ? Number.parseFloat(rawTaxRate)
     : null

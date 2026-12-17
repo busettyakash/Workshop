@@ -48,6 +48,20 @@ function resolveLocalJwt(token) {
 }
 
 const inFlightTokenLookups = new Map()
+let ensureAuthIndexesPromise = null
+
+function ensureAuthIndexes() {
+  if (!ensureAuthIndexesPromise && process.env.NODE_ENV !== 'test') {
+    ensureAuthIndexesPromise = Promise.all([
+      query('CREATE INDEX IF NOT EXISTS idx_shop_profiles_email_lower ON shop_profiles ((LOWER(email)))'),
+      query('CREATE INDEX IF NOT EXISTS idx_shop_profiles_user_id_text ON shop_profiles ((user_id::text))'),
+      query('CREATE INDEX IF NOT EXISTS idx_removed_members_email_lower ON removed_members ((LOWER(email)))'),
+      query('CREATE INDEX IF NOT EXISTS idx_workspace_members_email_lower ON workspace_members ((LOWER(member_email)))'),
+    ]).catch(() => {
+      ensureAuthIndexesPromise = null
+    })
+  }
+}
 
 /**
  * Verify token against InsForge auth service (cached briefly in memory by token digest).
@@ -309,6 +323,7 @@ async function handleCrossWorkspaceAccess(req, res, next, requestedWorkspaceId, 
 
 /* Verify token and enforce workspace isolation on every protected request */
 export async function requireAuth(req, res, next) {
+  ensureAuthIndexes()
   const auth = req.headers.authorization
   if (!auth?.startsWith('Bearer ')) {
     return res.status(401).json({ error: 'Missing or invalid Authorization header' })

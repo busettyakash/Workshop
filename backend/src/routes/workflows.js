@@ -31,12 +31,23 @@ function invalidateWorkflowRunCaches(workflowId, runId) {
 
 function triggerBackgroundRecoveryIfDue() {
   const now = Date.now()
-  if (now - lastRecoveryCheckAt < 15000) return
+  if (now - lastRecoveryCheckAt < 60000) return
   lastRecoveryCheckAt = now
   setImmediate(() => {
     void recoverStalledWorkflowRuns()
     void processPendingOutboxBatch(3)
   })
+}
+
+let ensureWorkflowRunIndexPromise = null
+function ensureWorkflowRunIndex() {
+  if (!ensureWorkflowRunIndexPromise && process.env.NODE_ENV !== 'test') {
+    ensureWorkflowRunIndexPromise = query(
+      'CREATE INDEX IF NOT EXISTS idx_workflow_runs_status_created ON workflow_runs (status, created_at)'
+    ).catch(() => {
+      ensureWorkflowRunIndexPromise = null
+    })
+  }
 }
 
 /**
@@ -760,6 +771,7 @@ async function recoverSingleStalledRun(run) {
 
 export async function recoverStalledWorkflowRuns() {
   try {
+    ensureWorkflowRunIndex()
     const { rows } = await query(
       `SELECT r.*, w.nodes
          FROM workflow_runs r

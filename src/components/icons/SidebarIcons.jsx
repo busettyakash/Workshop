@@ -253,3 +253,51 @@ export function SettingsIcon({ size = 16, strokeWidth = 1.35, className = "" }) 
     </svg>
   )
 }
+
+/** Reports Overview: 4-panel dashboard grid */
+export function ReportsOverviewIcon({ size = 16, strokeWidth = 1.35, className = "" }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
+      <rect x="2.5" y="2.5" width="4.5" height="4.5" rx="1.2" />
+      <rect x="9" y="2.5" width="4.5" height="4.5" rx="1.2" />
+      <rect x="2.5" y="9" width="4.5" height="4.5" rx="1.2" />
+      <rect x="9" y="9" width="4.5" height="4.5" rx="1.2" />
+    </svg>
+  )
+}
+
+/** Sales Report: Ascending bars with growth arrow */
+export function SalesReportIcon({ size = 16, strokeWidth = 1.35, className = "" }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
+      <path d="M3 13.5h10" />
+      <path d="M4.5 11.5v-2.5" />
+      <path d="M8 11.5V7" />
+      <path d="M11.5 11.5V4.5" />
+      <path d="M3.5 6.5L7 3.5l2.2 1.8L12.5 2.5" />
+    </svg>
+  )
+}
+
+/** Purchase Report: Inbound tote bag */
+export function PurchaseReportIcon({ size = 16, strokeWidth = 1.35, className = "" }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
+      <path d="M3.2 5.5h9.6l-.8 8H4l-.8-8z" />
+      <path d="M5.8 5.5V4.2a2.2 2.2 0 0 1 4.4 0v1.3" />
+      <path d="M8 8v3M6.6 9.6L8 11l1.4-1.4" />
+    </svg>
+  )
+}
+
+/** Payments: Minimal wallet / ledger card */
+export function PaymentsIcon({ size = 16, strokeWidth = 1.35, className = "" }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
+      <rect x="2" y="3.5" width="12" height="9" rx="1.6" />
+      <path d="M2 6.5h12" />
+      <path d="M5 9.8h2.5" />
+      <circle cx="11.2" cy="9.8" r="0.8" fill="currentColor" stroke="none" />
+    </svg>
+  )
+}

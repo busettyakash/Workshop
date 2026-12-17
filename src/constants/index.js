@@ -16,6 +16,8 @@ export const ROUTES = {
   CUSTOMERS_EDIT: '/people/edit/:id',
   CATEGORIES: '/categories',
   REPORTS: '/reports',
+  REPORTS_SALES: '/reports/sales',
+  REPORTS_PURCHASE: '/reports/purchase',
   HISTORY: '/history',
   SETTINGS: '/settings',
   TASKS: '/tasks',
@@ -30,6 +32,7 @@ export const ROUTES = {
   IMPORT_STOCK: '/import-stock',
   IMPORT_STOCK_ADD: '/import-stock/add',
   IMPORT_STOCK_EDIT: '/import-stock/edit/:id',
+  PAYMENTS: '/payments',
   ORDERS: '/orders',
 }
 

@@ -243,7 +243,7 @@ export default function ImportStockPricing() {
             ]}
             secondaryAction={{
               label: 'Supplier Details & Note',
-              onClick: () => navigate(`/import-stock/${item.id}/note`)
+              onClick: () => navigate(`/payments/${item.id}`)
             }}
             extraActions={<ImportCalculatorButton variant="journey" />}
             primaryAction={{

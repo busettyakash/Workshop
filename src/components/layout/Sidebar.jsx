@@ -31,7 +31,11 @@ import {
   UnpaidIcon,
   ImportStockIcon,
   ProfitMarginIcon,
-  SettingsIcon
+  SettingsIcon,
+  ReportsOverviewIcon,
+  SalesReportIcon,
+  PurchaseReportIcon,
+  PaymentsIcon
 } from '../icons/SidebarIcons'
 import {
   selectActiveNav, toggleSidebar, selectSidebarOpen, setSidebarOpen, isPhoneScreen,
@@ -60,6 +64,9 @@ const ICON_MAP = {
   Emails: <EmailsIcon size={16} />,
   Calls: <CallsIcon size={16} />,
   Reports: <ReportsIcon size={16} />,
+  ReportsOverview: <ReportsOverviewIcon size={16} />,
+  SalesReport: <SalesReportIcon size={16} />,
+  PurchaseReport: <PurchaseReportIcon size={16} />,
   Automations: <WorkflowsIcon size={16} />,
   Sequences: <SequencesIcon size={16} />,
   Workflows: <WorkflowsIcon size={16} />,
@@ -77,6 +84,7 @@ const ICON_MAP = {
   Settings: <SettingsIcon size={16} />,
   Pipeline: <Briefcase size={16} strokeWidth={1.35} />,
   ImportStock: <ImportStockIcon size={16} />,
+  Payments: <PaymentsIcon size={16} />,
   ProfitMargin: <ProfitMarginIcon size={16} />,
   LogOut: <LogOut size={16} strokeWidth={1.35} />,
 }
@@ -87,6 +95,8 @@ const ALL_NAV_ITEMS = {
   'Notes': { icon: 'Notes', path: ROUTES.NOTES },
   'Emails': { icon: 'Emails', path: ROUTES.EMAILS },
   'Reports': { icon: 'Reports', path: ROUTES.REPORTS },
+  'Sales Report': { icon: 'SalesReport', path: ROUTES.REPORTS_SALES },
+  'Purchase Report': { icon: 'PurchaseReport', path: ROUTES.REPORTS_PURCHASE },
   'Workflows': { icon: 'Workflows', path: '/workflows' },
   'Products': { icon: 'Products', path: ROUTES.PRODUCTS },
   'People': { icon: 'People', path: '/people' },
@@ -98,6 +108,7 @@ const ALL_NAV_ITEMS = {
   'Paid': { icon: 'Paid', path: ROUTES.PAID },
   'Unpaid': { icon: 'Unpaid', path: ROUTES.UNPAID },
   'Import Stock': { icon: 'ImportStock', path: ROUTES.IMPORT_STOCK },
+  'Payments': { icon: 'Payments', path: ROUTES.PAYMENTS },
   'Profit Margin': { icon: 'ProfitMargin', path: '/profit-margin' },
   'Settings': { icon: 'Settings', path: '/settings' },
 }
@@ -107,6 +118,8 @@ const NAV_MODULE_MAP = {
   'Notes': 'notes',
   'Emails': 'emails',
   'Reports': 'reports',
+  'Sales Report': 'reports',
+  'Purchase Report': 'reports',
   'Workflows': 'workflows',
   'Automations': 'workflows',
   'Products': 'products',
@@ -116,6 +129,7 @@ const NAV_MODULE_MAP = {
   'Quotes': 'quotes',
   'Orders': 'orders',
   'Import Stock': 'import_stock',
+  'Payments': 'import_stock',
   'Profit Margin': 'profit_margin',
   'Billing': 'billing',
   'Paid': 'paid',
@@ -127,7 +141,6 @@ const MAIN_NAV = [
   { label: 'Home', icon: 'Home', path: ROUTES.DASHBOARD },
   { label: 'Notes', icon: 'Notes', path: ROUTES.NOTES },
   { label: 'Emails', icon: 'Emails', path: ROUTES.EMAILS },
-  { label: 'Reports', icon: 'Reports', path: ROUTES.REPORTS },
 ]
 
 const RECORDS_NAV = [
@@ -137,6 +150,7 @@ const RECORDS_NAV = [
   { label: 'Quotes', icon: 'Quotes', path: '/quotes' },
   { label: 'Orders', icon: 'Orders', path: '/orders' },
   { label: 'Import Stock', icon: 'ImportStock', path: ROUTES.IMPORT_STOCK },
+  { label: 'Payments', icon: 'Payments', path: ROUTES.PAYMENTS },
   { label: 'Profit Margin', icon: 'ProfitMargin', path: '/profit-margin' },
 ]
 
@@ -150,13 +164,16 @@ const SEARCH_ITEMS = [
   { label: 'Home', path: ROUTES.DASHBOARD, icon: 'Home', module: 'dashboard', category: 'Navigation', keywords: 'dashboard main overview start' },
   { label: 'Notes', path: ROUTES.NOTES, icon: 'Notes', module: 'notes', category: 'Navigation', keywords: 'memo text' },
   { label: 'Emails', path: ROUTES.EMAILS, icon: 'Emails', module: 'emails', category: 'Navigation', keywords: 'messages mail send inbox' },
-  { label: 'Reports', path: ROUTES.REPORTS, icon: 'Reports', module: 'reports', category: 'Navigation', keywords: 'analytics stats metrics chart' },
+  { label: 'Reports', path: ROUTES.REPORTS, icon: 'Reports', module: 'reports', category: 'Navigation', keywords: 'analytics stats metrics overview' },
+  { label: 'Sales Report', path: ROUTES.REPORTS_SALES, icon: 'SalesReport', module: 'reports', category: 'Reports', keywords: 'sales product sold revenue invoices billing' },
+  { label: 'Purchase Report', path: ROUTES.REPORTS_PURCHASE, icon: 'PurchaseReport', module: 'reports', category: 'Reports', keywords: 'purchase import stock supplier items bought' },
   { label: 'Products', path: ROUTES.PRODUCTS, icon: 'Products', module: 'products', category: 'Records', keywords: 'inventory item stock goods' },
   { label: 'People', path: '/people', icon: 'People', module: 'people', category: 'Records', keywords: 'customers contacts client users' },
   { label: 'Product History', path: '/price-history', icon: 'PriceHistory', module: 'price_history', category: 'Records', keywords: 'price changes log track history' },
   { label: 'Quotes', path: '/quotes', icon: 'Quotes', module: 'quotes', category: 'Records', keywords: 'estimates proposal vendor customer' },
   { label: 'Orders', path: '/orders', icon: 'Orders', module: 'orders', category: 'Records', keywords: 'sales purchases transactions' },
   { label: 'Import Stock', path: ROUTES.IMPORT_STOCK, icon: 'ImportStock', module: 'import_stock', category: 'Records', keywords: 'upload csv inventory bulk' },
+  { label: 'Payments', path: ROUTES.PAYMENTS, icon: 'Payments', module: 'import_stock', category: 'Records', keywords: 'purchase order supplier payment note due balance' },
   { label: 'Profit Margin', path: '/profit-margin', icon: 'ProfitMargin', module: 'profit_margin', category: 'Records', keywords: 'profit margin buyer seller rate markup earnings' },
   { label: 'Billing', path: ROUTES.BILLING, icon: 'Billing', module: 'billing', category: 'Invoices & Finance', keywords: 'payment invoices money finance' },
   { label: 'Paid Invoices', path: ROUTES.PAID, icon: 'Paid', module: 'paid', category: 'Invoices & Finance', keywords: 'completed payment settled' },
@@ -860,6 +877,7 @@ export default function Sidebar() {
   const filteredRecordsNav = RECORDS_NAV.filter(item => canAccessNav(item.label))
   const filteredInvoicesNav = INVOICES_NAV.filter(item => canAccessNav(item.label))
   const showAutomations = canAccessNav('Workflows')
+  const showReports = canAccessNav('Reports')
 
   const isHoverPeek = !sidebarOpen && (sidebarTriggerHovered || sidebarContentHovered)
   const isVisible = sidebarOpen || isHoverPeek
@@ -876,12 +894,15 @@ export default function Sidebar() {
     }
   }
 
+  const [reportsOpen, setReportsOpen] = useState(() => {
+    return window.location.pathname.startsWith('/reports')
+  })
   const [automationsOpen, setAutomationsOpen] = useState(() => {
     return window.location.pathname.startsWith('/workflows')
   })
   const [favoritesOpen, setFavoritesOpen] = useState(false)
   const [recordsOpen, setRecordsOpen] = useState(() => {
-    return ['/products', '/people', '/price-history', '/quotes', '/orders', '/import-stock', '/profit-margin'].some(path => window.location.pathname.startsWith(path))
+    return ['/products', '/people', '/price-history', '/quotes', '/orders', '/import-stock', '/payments', '/profit-margin'].some(path => window.location.pathname.startsWith(path))
   })
   const [billingOpen, setBillingOpen] = useState(() => {
     return ['/billing', '/paid', '/unpaid'].some(path => window.location.pathname.startsWith(path))
@@ -981,11 +1002,23 @@ export default function Sidebar() {
     }
   }
 
+  const toggleReports = () => {
+    const next = !reportsOpen
+    setReportsOpen(next)
+    if (next) {
+      preloadRoutes([ROUTES.REPORTS, ROUTES.REPORTS_SALES, ROUTES.REPORTS_PURCHASE], { warmData: false })
+      setAutomationsOpen(false)
+      setRecordsOpen(false)
+      setBillingOpen(false)
+    }
+  }
+
   const toggleAutomations = () => {
     const next = !automationsOpen
     setAutomationsOpen(next)
     if (next) {
       preloadRoute('/workflows')
+      setReportsOpen(false)
       setRecordsOpen(false)
       setBillingOpen(false)
     }
@@ -996,6 +1029,7 @@ export default function Sidebar() {
     setRecordsOpen(next)
     if (next) {
       preloadRoutes(RECORDS_NAV.map(i => i.path), { warmData: false })
+      setReportsOpen(false)
       setBillingOpen(false)
       setAutomationsOpen(false)
     }
@@ -1006,6 +1040,7 @@ export default function Sidebar() {
     setBillingOpen(next)
     if (next) {
       preloadRoutes(INVOICES_NAV.map(i => i.path), { warmData: false })
+      setReportsOpen(false)
       setRecordsOpen(false)
       setAutomationsOpen(false)
     }
@@ -1014,11 +1049,14 @@ export default function Sidebar() {
   const location = useLocation()
 
   useEffect(() => {
-    if (['/products', '/people', '/price-history', '/quotes', '/orders', '/import-stock', '/profit-margin'].some(path => location.pathname.startsWith(path))) {
+    if (['/products', '/people', '/price-history', '/quotes', '/orders', '/import-stock', '/payments', '/profit-margin'].some(path => location.pathname.startsWith(path))) {
       setRecordsOpen(true)
     }
     if (['/billing', '/paid', '/unpaid'].some(path => location.pathname.startsWith(path))) {
       setBillingOpen(true)
+    }
+    if (location.pathname.startsWith('/reports')) {
+      setReportsOpen(true)
     }
     if (location.pathname.startsWith('/workflows')) {
       setAutomationsOpen(true)
@@ -1508,6 +1546,89 @@ export default function Sidebar() {
                 onToggleFav={toggleFavorite}
               />
             ))}
+
+            {/* Collapsible Reports Item */}
+            {showReports && (
+              <div className="ws-sb-collapsible-item">
+                <div className={`ws-sb-nav-item-wrapper ${['Reports', 'Sales Report', 'Purchase Report'].includes(activeNav) ? 'active' : ''}`}>
+                  <button
+                    className="ws-sb-nav-item-btn"
+                    onClick={toggleReports}
+                  >
+                    {ICON_MAP.Reports}
+                    <span>Reports</span>
+                  </button>
+                  <button
+                    className={`ws-sb-arrow-btn ${reportsOpen ? 'rotated' : ''}`}
+                    onClick={toggleReports}
+                    aria-label="Toggle Reports sublist"
+                  >
+                    <ChevronRight size={12} className="ws-sb-arrow" />
+                  </button>
+                </div>
+
+                {reportsOpen && (
+                  <div className="ws-sb-sublist">
+                    <Link
+                      to={ROUTES.REPORTS}
+                      style={{ textDecoration: 'none' }}
+                      onMouseEnter={() => preloadRoute(ROUTES.REPORTS)}
+                      onFocus={() => preloadRoute(ROUTES.REPORTS)}
+                      onClick={handleNav}
+                    >
+                      <div className={`ws-sb-subitem ${activeNav === 'Reports' ? 'active' : ''}`}>
+                        {ICON_MAP.ReportsOverview}
+                        <span>Overview</span>
+                        <button
+                          className={`ws-sb-star-btn ${favorites.includes('Reports') ? 'favorited' : ''}`}
+                          onClick={(e) => toggleFavorite('Reports', e)}
+                        >
+                          <Star size={12} fill="none" stroke="currentColor" strokeWidth={1.8} />
+                        </button>
+                      </div>
+                    </Link>
+
+                    <Link
+                      to={ROUTES.REPORTS_SALES}
+                      style={{ textDecoration: 'none' }}
+                      onMouseEnter={() => preloadRoute(ROUTES.REPORTS_SALES)}
+                      onFocus={() => preloadRoute(ROUTES.REPORTS_SALES)}
+                      onClick={handleNav}
+                    >
+                      <div className={`ws-sb-subitem ${activeNav === 'Sales Report' ? 'active' : ''}`}>
+                        {ICON_MAP.SalesReport}
+                        <span>Sales Report</span>
+                        <button
+                          className={`ws-sb-star-btn ${favorites.includes('Sales Report') ? 'favorited' : ''}`}
+                          onClick={(e) => toggleFavorite('Sales Report', e)}
+                        >
+                          <Star size={12} fill="none" stroke="currentColor" strokeWidth={1.8} />
+                        </button>
+                      </div>
+                    </Link>
+
+                    <Link
+                      to={ROUTES.REPORTS_PURCHASE}
+                      style={{ textDecoration: 'none' }}
+                      onMouseEnter={() => preloadRoute(ROUTES.REPORTS_PURCHASE)}
+                      onFocus={() => preloadRoute(ROUTES.REPORTS_PURCHASE)}
+                      onClick={handleNav}
+                    >
+                      <div className={`ws-sb-subitem ${activeNav === 'Purchase Report' ? 'active' : ''}`}>
+                        {ICON_MAP.PurchaseReport}
+                        <span>Purchase Report</span>
+                        <button
+                          className={`ws-sb-star-btn ${favorites.includes('Purchase Report') ? 'favorited' : ''}`}
+                          onClick={(e) => toggleFavorite('Purchase Report', e)}
+                        >
+                          <Star size={12} fill="none" stroke="currentColor" strokeWidth={1.8} />
+                        </button>
+                      </div>
+                    </Link>
+                  </div>
+                )}
+              </div>
+            )}
 
             {/* Collapsible Automations Item */}
             {showAutomations && (

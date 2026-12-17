@@ -136,15 +136,15 @@ router.get(['/', '/profit-margins'], async (req, res) => {
     if (cached) return res.json(cached)
     const { rows } = await query(
       `SELECT 
-        COALESCE(p.id, i.id) as id,
-        COALESCE(p.name, i.name) as name,
+        p.id as id,
+        p.name as name,
         COALESCE(p.sku, i.sku, '—') as sku,
         COALESCE(p.hsn_code, i.hsn_code, p.sku, i.sku, '—') as hsn_code,
         COALESCE(p.category, i.category, 'Others') as category,
         COALESCE(p.unit, i.unit, 'kgs') as unit,
         COALESCE(p.unit_name, i.unit_name) as unit_name,
-        COALESCE(p.stock, i.stock, 0) as stock,
-        COALESCE(p.loose_kg, i.loose_kg, 0) as loose_kg,
+        COALESCE(p.stock, 0) as stock,
+        COALESCE(p.loose_kg, 0) as loose_kg,
         COALESCE(i.stock, p.stock, 0) as initial_full_stock,
         COALESCE(
           NULLIF(p.package_quantity, 1),
@@ -167,13 +167,21 @@ router.get(['/', '/profit-margins'], async (req, res) => {
         COALESCE(p.price, i.price, 0) as base_price,
         COALESCE(i.buyer_name, '—') as buyer_name
        FROM products p
-       FULL OUTER JOIN import_stock i 
-         ON (LOWER(TRIM(p.name)) = LOWER(TRIM(i.name)) 
-             AND (p.user_id::text = i.user_id::text OR p.user_id = 'default-user' OR i.user_id = 'default-user'))
-       WHERE (p.user_id::text = $1::text OR p.user_id = 'default-user' OR $1 = 'default-user' 
-              OR i.user_id::text = $1::text OR i.user_id = 'default-user')
-         AND (p.name IS NOT NULL OR i.name IS NOT NULL)
-       ORDER BY COALESCE(p.name, i.name) ASC`,
+       LEFT JOIN LATERAL (
+         SELECT im.*
+         FROM import_stock im
+         WHERE im.user_id::text = p.user_id::text
+           AND (
+             (p.sku IS NOT NULL AND p.sku <> '' AND p.sku <> 'N/A' AND (im.sku = p.sku OR im.hsn_code = p.sku))
+             OR LOWER(TRIM(im.name)) = LOWER(TRIM(p.name))
+           )
+         ORDER BY im.created_at DESC, im.id DESC
+         LIMIT 1
+       ) i ON true
+       WHERE (p.user_id::text = $1::text OR p.user_id = 'default-user' OR $1 = 'default-user')
+         AND COALESCE(p.status, 'active') = 'active'
+         AND p.name IS NOT NULL
+       ORDER BY p.name ASC`,
       [userId]
     )
 

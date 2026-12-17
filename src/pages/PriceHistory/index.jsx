@@ -614,7 +614,7 @@ export default function PriceHistory() {
     { key: 'selling_price', label: 'SELLING PRICE', dragLabel: 'Selling Price' },
     { key: 'updated_price', label: 'UPDATED PRICE', dragLabel: 'Updated Price' },
     { key: 'price_trend', label: 'PRICE TREND', dragLabel: 'Price Trend' },
-    { key: 'stock', label: 'STOCK', dragLabel: 'Stock' },
+    { key: 'stock', label: 'CURRENT STOCK', dragLabel: 'Current Stock' },
     { key: 'created_by', label: 'CREATED BY', dragLabel: 'Created By' },
   ], [])
   const { orderedColumns: orderedHistoryCols, getHeaderDragProps } = useColumnReorder('price-history', priceHistoryColumns)

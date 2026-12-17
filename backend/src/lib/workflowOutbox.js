@@ -280,11 +280,11 @@ export function startWorkflowOutboxWorker({ onTick } = {}) {
 
   const initialTimer = setTimeout(() => {
     void runRecoveryPass()
-  }, 3000)
+  }, 15000)
   initialTimer.unref()
 
   workerTimer = setInterval(() => {
     void runRecoveryPass()
-  }, 15000)
+  }, 60000)
   workerTimer.unref()
 }

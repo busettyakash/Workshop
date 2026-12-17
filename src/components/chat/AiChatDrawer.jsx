@@ -63,7 +63,7 @@ export default function AiChatDrawer() {
   }, [isOpen])
 
   // Don't show drawer on landing/auth pages or when already on the full chat page
-  const isPublicPage = ['/', '/login', '/signup', '/forgot-password', '/privacy', '/terms'].includes(location.pathname)
+  const isPublicPage = ['/', '/login', '/signup', '/complete-profile', '/forgot-password', '/privacy', '/terms'].includes(location.pathname)
   const isFullChatPage = location.pathname === '/dashboard' && (location.search.includes('chat=true') || location.search.includes('session='))
   if (isPublicPage || isFullChatPage) return null
 

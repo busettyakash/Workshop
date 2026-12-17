@@ -44,7 +44,7 @@ export async function getCached(redis, key, timeoutMs = 400) {
   if (memoryValue !== null) return memoryValue
 
   // 2. Redis cache — distributed across all containers/instances
-  const effectiveTimeout = Math.max(Number(timeoutMs) || 400, 350)
+  const effectiveTimeout = Math.max(Number(timeoutMs) || 350, 200)
   const redisValue = await withTimeout(redis.get(key).catch(() => null), effectiveTimeout)
   if (redisValue !== null && redisValue !== undefined) {
     // Parse JSON if string, store as object in memory with short TTL (15s)
@@ -60,8 +60,8 @@ export async function getCached(redis, key, timeoutMs = 400) {
 }
 
 export async function setCached(redis, key, value, ttlSeconds = 300) {
-  // Keep warm hits in local RAM (up to 60s) for sub-2ms reads; mutations invalidate memory + Redis
-  const memTtl = Math.min(ttlSeconds, 60)
+  // Keep warm hits in local RAM (up to 60s on multi-container serverless, full TTL on single-process Node)
+  const memTtl = process.env.VERCEL ? Math.min(ttlSeconds, 60) : ttlSeconds
   setMemoryCache(key, value, memTtl)
   // Store JSON string in Redis
   const str = typeof value === 'string' ? value : JSON.stringify(value)
@@ -91,7 +91,7 @@ export async function deleteCachedPattern(redis, pattern) {
     clearMemoryCachePrefix(prefix.slice(6))
   }
   try {
-    const keys = await withTimeout(redis.keys(pattern).catch(() => []), 600)
+    const keys = await withTimeout(redis.keys(pattern).catch(() => []), 300)
     if (keys && keys.length > 0) {
       for (const k of keys) {
         deleteMemoryCache(k)
@@ -106,7 +106,7 @@ export async function deleteCachedPattern(redis, pattern) {
         const chunk = keys.slice(i, i + chunkSize)
         delTasks.push(redis.del(...chunk).catch(() => { }))
       }
-      await withTimeout(Promise.all(delTasks), 600)
+      await withTimeout(Promise.all(delTasks), 300)
     }
   } catch (_err) {
     // Intentionally ignored: cache invalidation failure should not disrupt the request flow

@@ -17,10 +17,13 @@ import {
   BillForm,
   Workflows,
   ReportsPage,
+  SalesReport,
+  PurchaseReport,
   ImportStock,
   ImportStockForm,
-  ImportStockNote,
   ImportStockPricing,
+  PurchasePayments,
+  PaymentDetails,
   Paid,
   Unpaid,
   People,
@@ -90,7 +93,9 @@ function AppRoutes() {
         <Route path="/quotes"      element={<PrivateRoute><Quotes /></PrivateRoute>} />
         <Route path="/orders"      element={<PrivateRoute><Orders /></PrivateRoute>} />
         <Route path="/workflows"   element={<PrivateRoute><Workflows /></PrivateRoute>} />
-        <Route path="/reports"     element={<PrivateRoute><ReportsPage /></PrivateRoute>} />
+        <Route path="/reports"          element={<PrivateRoute><ReportsPage /></PrivateRoute>} />
+        <Route path="/reports/sales"    element={<PrivateRoute><SalesReport /></PrivateRoute>} />
+        <Route path="/reports/purchase" element={<PrivateRoute><PurchaseReport /></PrivateRoute>} />
         <Route path="/notes"       element={<PrivateRoute><Notes /></PrivateRoute>} />
         <Route path="/emails"      element={<PrivateRoute><Emails /></PrivateRoute>} />
         <Route path="/settings"           element={<PrivateRoute><Settings /></PrivateRoute>} />
@@ -100,9 +105,10 @@ function AppRoutes() {
         <Route path="/import-stock"          element={<PrivateRoute><ImportStock /></PrivateRoute>} />
         <Route path="/import-stock/add"      element={<PrivateRoute><ImportStockForm /></PrivateRoute>} />
         <Route path="/import-stock/edit/:id" element={<PrivateRoute><ImportStockForm /></PrivateRoute>} />
-        <Route path="/import-stock/:id/note" element={<PrivateRoute><ImportStockNote /></PrivateRoute>} />
         <Route path="/import-stock/:id/pricing" element={<PrivateRoute><ImportStockPricing /></PrivateRoute>} />
         <Route path="/import-stock/:id/view" element={<PrivateRoute><ImportStockPricing /></PrivateRoute>} />
+        <Route path="/payments" element={<PrivateRoute><PurchasePayments /></PrivateRoute>} />
+        <Route path="/payments/:id" element={<PrivateRoute><PaymentDetails /></PrivateRoute>} />
         <Route path="/paid"      element={<PrivateRoute><Paid /></PrivateRoute>} />
         <Route path="/unpaid"    element={<PrivateRoute><Unpaid /></PrivateRoute>} />
         <Route path="/people"    element={<PrivateRoute><People /></PrivateRoute>} />

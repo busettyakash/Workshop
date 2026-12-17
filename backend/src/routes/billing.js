@@ -37,7 +37,13 @@ export async function clearBillingCache(userId) {
         deleteCachedPattern(redis, 'orders:*'),
       )
     }
-    await Promise.all(tasks)
+    // Clear Redis in background on single-process Node; cap await on Vercel serverless
+    const redisFlush = Promise.all(tasks)
+    if (process.env.VERCEL) {
+      await Promise.race([redisFlush, new Promise(resolve => setTimeout(resolve, 250))])
+    } else {
+      void redisFlush.catch(() => {})
+    }
   } catch (err) {
     console.warn('[Billing Cache Clear Warning]', err.message)
   }
@@ -534,11 +540,18 @@ router.post('/', async (req, res) => {
     await client.query('COMMIT')
 
     if (userId) {
-      await Promise.all([
+      clearMemoryCachePrefix(`import_stock:${userId}`)
+      clearMemoryCachePrefix(`import_stock_note:${userId}`)
+      clearProductsCache(userId).catch(() => {})
+      const postTasks = Promise.all([
         deleteCachedPattern(redis, `import_stock:${userId}*`),
         deleteCachedPattern(redis, `import_stock_note:${userId}*`),
-        clearProductsCache(userId),
-      ]).catch(() => {})
+      ])
+      if (process.env.VERCEL) {
+        await Promise.race([postTasks, new Promise(resolve => setTimeout(resolve, 250))])
+      } else {
+        void postTasks.catch(() => {})
+      }
     }
     await clearBillingCache(userId)
 

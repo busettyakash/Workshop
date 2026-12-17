@@ -4,11 +4,42 @@ import { requireAuth, requirePermission } from '../middleware/auth.js'
 import { apiLimiter } from '../middleware/rateLimit.js'
 import redis from '../lib/redis.js'
 import { getCached, setCached } from '../lib/fastCache.js'
-import { isContainerUomName } from '../lib/packageQuantity.js'
+import { isContainerUomName, resolvePackageQuantity } from '../lib/packageQuantity.js'
+import {
+  resolveHistoryDeductionBaseQty,
+  resolveLineBaseQty,
+  formatSalesQtyLabels
+} from '../lib/salesReportQty.js'
 
 const router = Router()
 router.use(apiLimiter)
 router.use(requireAuth)
+
+let salesReportIndexesPromise = null
+function ensureSalesReportIndexes() {
+  if (!salesReportIndexesPromise) {
+    salesReportIndexesPromise = Promise.all([
+      query('CREATE INDEX IF NOT EXISTS idx_import_stock_user_created_at ON import_stock (user_id, created_at DESC)'),
+      query('CREATE INDEX IF NOT EXISTS idx_import_stock_user_created_at_text ON import_stock ((user_id::text), created_at DESC)'),
+      query('CREATE INDEX IF NOT EXISTS idx_import_stock_payments_user_import_text ON import_stock_payments ((user_id::text), import_stock_id)'),
+      query('CREATE INDEX IF NOT EXISTS idx_stock_history_sales_lookup ON product_stock_history (user_id, source, change_type, created_at, product_id)'),
+      query('CREATE INDEX IF NOT EXISTS idx_stock_history_sales_lookup_text ON product_stock_history ((user_id::text), source, change_type, created_at, product_id)'),
+      query('CREATE INDEX IF NOT EXISTS idx_bills_user_created_at_text ON bills ((user_id::text), created_at DESC)'),
+      query('CREATE INDEX IF NOT EXISTS idx_bill_items_bill_id ON bill_items (bill_id)'),
+      query('CREATE INDEX IF NOT EXISTS idx_products_user_name_lower ON products ((user_id::text), (LOWER(TRIM(name))))')
+    ]).catch((err) => {
+      salesReportIndexesPromise = null
+      console.warn('[Reports] Sales report index setup failed:', err.message)
+    })
+  }
+  return salesReportIndexesPromise
+}
+
+router.use((_req, _res, next) => {
+  void ensureSalesReportIndexes()
+  next()
+})
+
 router.get('/sales', async (req, res) => {
   const userId = req.workspaceId
   const { from, to, status, _t } = req.query
@@ -295,7 +326,7 @@ async function queryBarData({ timeConfig, series, params }) {
 
   const barRes = groupBy === 'day'
     ? await query(
-        `SELECT 
+      `SELECT
            (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date::text AS date_str,
            COALESCE(NULLIF(TRIM(p.category), ''), 'Others') AS category,
            COALESCE(SUM(bi.quantity * bi.price), 0) AS category_revenue,
@@ -328,10 +359,10 @@ async function queryBarData({ timeConfig, series, params }) {
            AND ($8::text IS NULL OR p.name = $8 OR p.name ILIKE $8)
            AND ($9::text IS NULL OR b.status = $9)
          GROUP BY (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date, COALESCE(NULLIF(TRIM(p.category), ''), 'Others')`,
-        params
-      )
+      params
+    )
     : await query(
-        `SELECT 
+      `SELECT
            EXTRACT(MONTH FROM (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')) AS month_num,
            EXTRACT(YEAR FROM (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')) AS year_num,
            COALESCE(NULLIF(TRIM(p.category), ''), 'Others') AS category,
@@ -365,8 +396,8 @@ async function queryBarData({ timeConfig, series, params }) {
            AND ($8::text IS NULL OR p.name = $8 OR p.name ILIKE $8)
            AND ($9::text IS NULL OR b.status = $9)
          GROUP BY EXTRACT(MONTH FROM (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')), EXTRACT(YEAR FROM (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')), COALESCE(NULLIF(TRIM(p.category), ''), 'Others')`,
-        params
-      )
+      params
+    )
 
   const barDataMap = {}
   buckets.forEach(b => {
@@ -639,7 +670,7 @@ async function queryCategoryBarData({ timeConfig, series, params }) {
   const { buckets, groupBy } = timeConfig
   const barRes = groupBy === 'day'
     ? await query(
-        `SELECT 
+      `SELECT
            (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date::text AS date_str,
            p.id AS product_id,
            p.name AS product_name,
@@ -675,10 +706,10 @@ async function queryCategoryBarData({ timeConfig, series, params }) {
            AND ($9::text IS NULL OR p.name = $9 OR p.name ILIKE $9)
            AND ($10::text IS NULL OR b.status = $10)
          GROUP BY (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date, p.id, p.name`,
-        params
-      )
+      params
+    )
     : await query(
-        `SELECT 
+      `SELECT
            EXTRACT(MONTH FROM (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')) AS month_num,
            EXTRACT(YEAR FROM (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')) AS year_num,
            p.id AS product_id,
@@ -715,8 +746,8 @@ async function queryCategoryBarData({ timeConfig, series, params }) {
            AND ($9::text IS NULL OR p.name = $9 OR p.name ILIKE $9)
            AND ($10::text IS NULL OR b.status = $10)
          GROUP BY EXTRACT(MONTH FROM (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')), EXTRACT(YEAR FROM (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')), p.id, p.name`,
-        params
-      )
+      params
+    )
   return aggregateCategoryBarRows(barRes.rows, buckets, groupBy, series)
 }
 
@@ -889,18 +920,27 @@ function getRateTone(val, highThreshold, midThreshold) {
   return 'red'
 }
 
-function formatPeriodBucketKey(row, groupBy, buckets) {
+const KOLKATA_DAY_FMT = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'Asia/Kolkata',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit'
+})
+
+function resolveKolkataBucketKey(createdAt, groupBy, buckets) {
+  if (!createdAt) return null
+  const dt = new Date(createdAt)
+  if (Number.isNaN(dt.getTime())) return null
+  const dateStr = KOLKATA_DAY_FMT.format(dt)
   if (groupBy === 'day') {
-    const rowDate = row.date_str
-    const matched = buckets.find(b =>
-      (b.type === 'day' && b.dateStr === rowDate) ||
-      (b.type === 'range' && rowDate >= b.startDateStr && rowDate <= b.endDateStr)
+    const found = buckets.find(b =>
+      (b.type === 'day' && b.dateStr === dateStr)
+      || (b.type === 'range' && dateStr >= b.startDateStr && dateStr <= b.endDateStr)
     )
-    return matched?.key || null
+    return found ? found.key : null
   }
-  const m = Number.parseInt(row.month_num, 10)
-  const y = Number.parseInt(row.year_num, 10)
-  return `${y}-${m}`
+  const [yStr, mStr] = dateStr.split('-')
+  return `${Number.parseInt(yStr, 10)}-${Number.parseInt(mStr, 10)}`
 }
 
 async function buildBillingOverview(userId, timeConfig) {
@@ -908,24 +948,12 @@ async function buildBillingOverview(userId, timeConfig) {
   const params = [userId, customStart, customEnd, daysBack, monthsBack]
   const { buckets, groupBy } = timeConfig
 
-  const [billsRes, monthlyRes, spreadRes, quotesOpenRes] = await Promise.all([
-    query(
-      `SELECT b.id, b.bill_number, b.order_number, b.amount, COALESCE(b.discount, 0) AS discount,
+  const billsRes = await query(
+    `WITH filtered_bills AS (
+       SELECT b.id, b.bill_number, b.order_number, b.amount, COALESCE(b.discount, 0) AS discount,
               COALESCE(b.status, 'unpaid') AS status, b.due_date, b.paid_at, b.created_at,
-              COALESCE(NULLIF(TRIM(c.name), ''), 'Walk-in Customer') AS customer_name,
-              COALESCE(c.company, c.company_name, '') AS customer_company,
-              COALESCE(bi_agg.subtotal, b.amount) AS net_amount,
-              COALESCE(bi_agg.primary_category, 'General') AS primary_category
+              b.customer_id
        FROM bills b
-       LEFT JOIN people c ON b.customer_id = c.id
-       LEFT JOIN (
-         SELECT bi.bill_id,
-                SUM(bi.quantity * bi.price) AS subtotal,
-                MAX(NULLIF(TRIM(p.category), '')) AS primary_category
-         FROM bill_items bi
-         LEFT JOIN products p ON bi.product_id = p.id
-         GROUP BY bi.bill_id
-       ) bi_agg ON bi_agg.bill_id = b.id
        WHERE (b.user_id::text = $1::text OR b.user_id = 'default-user' OR $1 = 'default-user')
          AND (
            CASE
@@ -938,86 +966,42 @@ async function buildBillingOverview(userId, timeConfig) {
              ELSE TRUE
            END
          )
-       ORDER BY
-         CASE WHEN LOWER(COALESCE(b.status, 'unpaid')) <> 'paid' THEN 0 ELSE 1 END ASC,
-         b.created_at DESC
-       LIMIT 300`,
-      params
-    ),
-    groupBy === 'day'
-      ? query(
-          `SELECT (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date::text AS date_str,
-                  COALESCE(SUM(CASE WHEN LOWER(b.status) = 'paid' THEN b.amount ELSE 0 END), 0) AS paid_amount,
-                  COALESCE(SUM(CASE WHEN LOWER(COALESCE(b.status, 'unpaid')) <> 'paid' THEN b.amount ELSE 0 END), 0) AS unpaid_amount
-           FROM bills b
-           WHERE (b.user_id::text = $1::text OR b.user_id = 'default-user' OR $1 = 'default-user')
-             AND (
-               CASE
-                 WHEN $2::date IS NOT NULL AND $3::date IS NOT NULL
-                   THEN (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date BETWEEN $2::date AND $3::date
-                 WHEN $4::integer IS NOT NULL
-                   THEN (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata') >= ((NOW() AT TIME ZONE 'Asia/Kolkata')::date - make_interval(days => COALESCE($4::integer, 0)))
-                 WHEN $5::integer IS NOT NULL
-                   THEN (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata') >= DATE_TRUNC('month', (NOW() AT TIME ZONE 'Asia/Kolkata') - make_interval(months => COALESCE($5::integer, 0)))
-                 ELSE TRUE
-               END
-             )
-           GROUP BY 1`,
-          params
-        )
-      : query(
-          `SELECT EXTRACT(MONTH FROM (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')) AS month_num,
-                  EXTRACT(YEAR FROM (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')) AS year_num,
-                  COALESCE(SUM(CASE WHEN LOWER(b.status) = 'paid' THEN b.amount ELSE 0 END), 0) AS paid_amount,
-                  COALESCE(SUM(CASE WHEN LOWER(COALESCE(b.status, 'unpaid')) <> 'paid' THEN b.amount ELSE 0 END), 0) AS unpaid_amount
-           FROM bills b
-           WHERE (b.user_id::text = $1::text OR b.user_id = 'default-user' OR $1 = 'default-user')
-             AND (
-               CASE
-                 WHEN $2::date IS NOT NULL AND $3::date IS NOT NULL
-                   THEN (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date BETWEEN $2::date AND $3::date
-                 WHEN $4::integer IS NOT NULL
-                   THEN (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata') >= ((NOW() AT TIME ZONE 'Asia/Kolkata')::date - make_interval(days => COALESCE($4::integer, 0)))
-                 WHEN $5::integer IS NOT NULL
-                   THEN (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata') >= DATE_TRUNC('month', (NOW() AT TIME ZONE 'Asia/Kolkata') - make_interval(months => COALESCE($5::integer, 0)))
-                 ELSE TRUE
-               END
-             )
-           GROUP BY 1, 2`,
-          params
-        ),
-    query(
-      `SELECT COALESCE(NULLIF(TRIM(c.name), ''), 'Walk-in Customer') AS account_name,
-              COALESCE(SUM(b.amount), 0) AS total_billed,
-              COALESCE(SUM(CASE WHEN LOWER(b.status) = 'paid' THEN b.amount ELSE 0 END), 0) AS paid_amount,
-              BOOL_OR(LOWER(COALESCE(b.status, 'unpaid')) <> 'paid') AS has_unpaid
-       FROM bills b
-       LEFT JOIN people c ON b.customer_id = c.id
-       WHERE (b.user_id::text = $1::text OR b.user_id = 'default-user' OR $1 = 'default-user')
-         AND (
-           CASE
-             WHEN $2::date IS NOT NULL AND $3::date IS NOT NULL
-               THEN (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date BETWEEN $2::date AND $3::date
-             WHEN $4::integer IS NOT NULL
-               THEN (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata') >= ((NOW() AT TIME ZONE 'Asia/Kolkata')::date - make_interval(days => COALESCE($4::integer, 0)))
-             WHEN $5::integer IS NOT NULL
-               THEN (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata') >= DATE_TRUNC('month', (NOW() AT TIME ZONE 'Asia/Kolkata') - make_interval(months => COALESCE($5::integer, 0)))
-             ELSE TRUE
-           END
-         )
-       GROUP BY 1`,
-      params
-    ),
-    query(
-      `SELECT COUNT(*) AS open_quotes
+     ),
+     bi_agg AS (
+       SELECT bi.bill_id,
+              SUM(bi.quantity * bi.price) AS subtotal,
+              MAX(NULLIF(TRIM(p.category), '')) AS primary_category
+       FROM bill_items bi
+       JOIN filtered_bills fb ON fb.id = bi.bill_id
+       LEFT JOIN products p ON bi.product_id = p.id
+       GROUP BY bi.bill_id
+     ),
+     open_q AS (
+       SELECT COUNT(*)::int AS open_quotes
        FROM quotes q
        WHERE (q.user_id::text = $1::text OR q.user_id = 'default-user' OR $1 = 'default-user')
-         AND LOWER(COALESCE(q.status, 'draft')) NOT IN ('accepted', 'declined', 'rejected')`,
-      [userId]
-    ).catch(() => ({ rows: [{ open_quotes: 0 }] }))
-  ])
+         AND LOWER(COALESCE(q.status, 'draft')) NOT IN ('accepted', 'declined', 'rejected')
+     )
+     SELECT fb.id, fb.bill_number, fb.order_number, fb.amount, fb.discount,
+            fb.status, fb.due_date, fb.paid_at, fb.created_at, fb.customer_id,
+            COALESCE(NULLIF(TRIM(c.name), ''), 'Walk-in Customer') AS customer_name,
+            COALESCE(c.company, c.company_name, '') AS customer_company,
+            COALESCE(ba.subtotal, fb.amount) AS net_amount,
+            COALESCE(ba.primary_category, 'General') AS primary_category,
+            oq.open_quotes
+     FROM open_q oq
+     LEFT JOIN filtered_bills fb ON true
+     LEFT JOIN people c ON fb.customer_id = c.id
+     LEFT JOIN bi_agg ba ON ba.bill_id = fb.id
+     ORDER BY
+       CASE WHEN LOWER(COALESCE(fb.status, 'unpaid')) <> 'paid' THEN 0 ELSE 1 END ASC,
+       fb.created_at DESC`,
+    params
+  )
 
-  const bills = billsRes.rows || []
+  const openQuotesCount = Number.parseInt(billsRes.rows?.[0]?.open_quotes, 10) || 0
+  const bills = (billsRes.rows || []).filter(b => b.id !== null)
+
   let grossRevenue = 0
   let netRevenue = 0
   let paidAmount = 0
@@ -1026,8 +1010,15 @@ async function buildBillingOverview(userId, timeConfig) {
   let paidCount = 0
   let unpaidCount = 0
   const customerSet = new Set()
+  const accountSpreadMap = new Map()
+  const bucketMap = {}
+  buckets.forEach(b => {
+    bucketMap[b.key] = { label: b.label, barA: 0, barB: 0, barC: 0, pct: 0 }
+  })
 
-  const rows = bills.map(b => {
+  const tableRows = []
+
+  for (const b of bills) {
     const amt = Number.parseFloat(b.amount) || 0
     const netAmt = Number.parseFloat(b.net_amount) || amt
     const disc = Number.parseFloat(b.discount) || 0
@@ -1039,9 +1030,7 @@ async function buildBillingOverview(userId, timeConfig) {
     totalDiscount += disc
     customerSet.add(b.customer_name)
 
-    let derivedStatus = 'Unpaid'
     if (isPaid) {
-      derivedStatus = 'Paid'
       paidAmount += amt
       paidCount += 1
     } else {
@@ -1049,30 +1038,36 @@ async function buildBillingOverview(userId, timeConfig) {
       unpaidCount += 1
     }
 
-    return {
-      id: b.id,
-      ref: b.bill_number || `INV-${b.id}`,
-      secondary: b.primary_category || 'General',
-      account: b.customer_name,
-      primaryValue: Math.round(amt),
-      secondaryValue: isPaid ? 0 : Math.round(amt),
-      status: derivedStatus,
-      extraMetric: Math.round(disc),
-      dateLabel: dueStr || (b.created_at ? new Date(b.created_at).toISOString().slice(0, 10) : '—')
+    const bucketKey = resolveKolkataBucketKey(b.created_at, groupBy, buckets)
+    if (bucketKey && bucketMap[bucketKey]) {
+      if (isPaid) bucketMap[bucketKey].barA += Math.round(amt)
+      else bucketMap[bucketKey].barB += Math.round(amt)
     }
-  })
 
-  const bucketMap = {}
-  buckets.forEach(b => {
-    bucketMap[b.key] = { label: b.label, barA: 0, barB: 0, barC: 0, pct: 0 }
-  })
-  monthlyRes.rows.forEach(r => {
-    const key = formatPeriodBucketKey(r, groupBy, buckets)
-    if (key && bucketMap[key]) {
-      bucketMap[key].barA += Math.round(Number.parseFloat(r.paid_amount) || 0)
-      bucketMap[key].barB += Math.round(Number.parseFloat(r.unpaid_amount) || 0)
+    const accKey = b.customer_id ? `cid:${b.customer_id}` : `name:${b.customer_name}`
+    if (!accountSpreadMap.has(accKey)) {
+      accountSpreadMap.set(accKey, { total_billed: 0, paid_amount: 0, has_unpaid: false })
     }
-  })
+    const accEntry = accountSpreadMap.get(accKey)
+    accEntry.total_billed += amt
+    if (isPaid) accEntry.paid_amount += amt
+    else accEntry.has_unpaid = true
+
+    if (tableRows.length < 300) {
+      tableRows.push({
+        id: b.id,
+        ref: b.bill_number || `INV-${b.id}`,
+        secondary: b.primary_category || 'General',
+        account: b.customer_name,
+        primaryValue: Math.round(amt),
+        secondaryValue: isPaid ? 0 : Math.round(amt),
+        status: isPaid ? 'Paid' : 'Unpaid',
+        extraMetric: Math.round(disc),
+        dateLabel: dueStr || (b.created_at ? new Date(b.created_at).toISOString().slice(0, 10) : '—')
+      })
+    }
+  }
+
   const monthlySeries = buckets.map(b => {
     const entry = bucketMap[b.key]
     const total = entry.barA + entry.barB
@@ -1087,16 +1082,14 @@ async function buildBillingOverview(userId, timeConfig) {
     { label: '100% Paid', count: 0, tone: 'green' },
     { label: 'Has Unpaid', count: 0, tone: 'red' }
   ]
-  spreadRes.rows.forEach(r => {
-    const tot = Number.parseFloat(r.total_billed) || 0
-    const paid = Number.parseFloat(r.paid_amount) || 0
-    const pct = tot > 0 ? (paid / tot) * 100 : 100
+  for (const r of accountSpreadMap.values()) {
+    const pct = r.total_billed > 0 ? (r.paid_amount / r.total_billed) * 100 : 100
     if (r.has_unpaid) spreadBuckets[4].count += 1
     else if (pct < 50) spreadBuckets[0].count += 1
     else if (pct < 80) spreadBuckets[1].count += 1
     else if (pct < 100) spreadBuckets[2].count += 1
     else spreadBuckets[3].count += 1
-  })
+  }
 
   const totalBills = bills.length
   const gstAmount = Math.max(0, grossRevenue - netRevenue)
@@ -1134,7 +1127,7 @@ async function buildBillingOverview(userId, timeConfig) {
           { label: 'Paid', value: paidCount, format: 'number', tone: 'green' },
           { label: 'Unpaid', value: unpaidCount, format: 'number', tone: unpaidCount > 0 ? 'red' : 'neutral' },
           { label: 'Avg bill', value: totalBills > 0 ? Math.round(grossRevenue / totalBills) : 0, format: 'currency', tone: 'neutral' },
-          { label: 'Open quotes', value: Number.parseInt(quotesOpenRes.rows[0]?.open_quotes, 10) || 0, format: 'number', tone: 'neutral' }
+          { label: 'Open quotes', value: openQuotesCount, format: 'number', tone: 'neutral' }
         ]
       },
       card4: {
@@ -1169,14 +1162,14 @@ async function buildBillingOverview(userId, timeConfig) {
     },
     table: {
       title: 'Bills needing action',
-      subtitle: `Unpaid first, then paid · ${rows.length} invoices`,
+      subtitle: `Unpaid first, then paid · ${tableRows.length} invoices`,
       tabs: [
-        { key: 'All', label: 'All', count: rows.length },
+        { key: 'All', label: 'All', count: tableRows.length },
         { key: 'Unpaid', label: 'Unpaid', count: unpaidCount },
         { key: 'Paid', label: 'Paid', count: paidCount }
       ],
       columns: ['Bill', 'Category', 'Customer', 'Billed', 'Unpaid', 'Status', 'Discount', 'Date / Due'],
-      rows
+      rows: tableRows
     }
   }
 }
@@ -1186,20 +1179,23 @@ function resolveInventoryPackMeta(rawUnit) {
   const u = raw.toLowerCase()
   const unitCode = ['lit', 'lite', 'liter', 'liters', 'litre', 'litres'].includes(u) ? 'ltr' : raw
 
+  if (['bag', 'bags'].includes(u)) {
+    return { normalizedUnit: raw, name: 'Bag', plural: 'Bags', looseShort: 'kgs' }
+  }
   if (['kg', 'kgs', 'kilogram', 'kilograms', 'ton', 'tons', 'quintal', 'qtl'].includes(u)) {
-    return { normalizedUnit: raw || 'kgs', name: 'Bag', plural: 'Bags', looseShort: 'kg' }
+    return { normalizedUnit: raw || 'kgs', name: 'Bag', plural: 'Bags', looseShort: u.startsWith('k') ? (raw || 'kgs') : 'kgs' }
   }
   if (['g', 'gm', 'gram', 'grams'].includes(u)) {
-    return { normalizedUnit: raw, name: 'Pack', plural: 'Packs', looseShort: 'g' }
+    return { normalizedUnit: raw, name: 'Pack', plural: 'Packs', looseShort: raw || 'g' }
   }
   if (['litres', 'litre', 'ltr', 'ltrs', 'liter', 'liters', 'l'].some(k => u.includes(k))) {
-    return { normalizedUnit: unitCode, name: 'Drum', plural: 'Drums', looseShort: 'ltr' }
+    return { normalizedUnit: unitCode, name: 'Drum', plural: 'Drums', looseShort: unitCode || 'ltr' }
   }
   if (['ml', 'milliliter', 'milliliters'].includes(u)) {
-    return { normalizedUnit: raw, name: 'Bottle', plural: 'Bottles', looseShort: 'ml' }
+    return { normalizedUnit: raw, name: 'Bottle', plural: 'Bottles', looseShort: raw || 'ml' }
   }
   if (['meters', 'meter', 'mtr', 'mtrs', 'm'].some(k => u.includes(k))) {
-    return { normalizedUnit: raw, name: 'Roll', plural: 'Rolls', looseShort: 'mtr' }
+    return { normalizedUnit: raw, name: 'Roll', plural: 'Rolls', looseShort: raw || 'mtr' }
   }
   if (['ft', 'feet', 'foot'].includes(u)) {
     return { normalizedUnit: raw, name: 'Bundle', plural: 'Bundles', looseShort: 'ft' }
@@ -1233,33 +1229,49 @@ function resolveCustomUnitNameForms(unitName) {
 }
 
 function formatInventoryStockLabels(stock, bagWeight, unit, looseKg, unitName = '') {
+  const numericStock = Number.parseFloat(stock) || 0
   const bw = Number.parseFloat(bagWeight) || 1
   const loose = Math.round((Number.parseFloat(looseKg) || 0) * 100) / 100
   const meta = resolveInventoryPackMeta(unit)
   const customForms = resolveCustomUnitNameForms(unitName)
 
   if ((isContainerUomName(unitName) && bw > 1) || loose > 0) {
-    const fullPacks = Math.floor(stock)
-    const derivedLoose = loose > 0 ? loose : Math.round((stock - fullPacks) * bw * 100) / 100
+    const fullPacks = Math.floor(numericStock)
+    const derivedLoose = loose > 0 ? loose : Math.max(0, Math.round((numericStock - fullPacks) * bw * 100) / 100)
+    const totalBaseLeft = Math.round(((fullPacks * (bw > 1 ? bw : 1)) + derivedLoose) * 100) / 100
     const singular = customForms?.singular || meta.name
     const plural = customForms?.plural || meta.plural
     const packLabel = fullPacks === 1 ? singular : plural
+
+    let qtyLabel = `0 ${packLabel}`
+    if (fullPacks > 0 && derivedLoose > 0) {
+      qtyLabel = `${fullPacks} ${packLabel} ${derivedLoose} ${meta.looseShort}`
+    } else if (fullPacks > 0) {
+      qtyLabel = `${fullPacks} ${packLabel}`
+    } else if (derivedLoose > 0) {
+      qtyLabel = `${derivedLoose} ${meta.looseShort}`
+    }
+
     return {
-      qtyLabel: `${fullPacks} ${packLabel}`,
+      qtyLabel,
       looseVal: derivedLoose,
-      looseLabel: `${derivedLoose} ${meta.looseShort}`
+      looseLabel: `${derivedLoose} ${meta.looseShort}`,
+      totalBaseLeft,
+      stockDetailLabel: `${totalBaseLeft.toLocaleString('en-IN')} ${meta.looseShort} left`
     }
   }
 
   let scalarUnitLabel = meta.normalizedUnit
   if (customForms) {
-    scalarUnitLabel = Number(stock) === 1 ? customForms.singular : customForms.plural
+    scalarUnitLabel = Number(numericStock) === 1 ? customForms.singular : customForms.plural
   }
 
   return {
-    qtyLabel: `${stock} ${scalarUnitLabel}`,
+    qtyLabel: `${numericStock} ${scalarUnitLabel}`,
     looseVal: 0,
-    looseLabel: `0 ${meta.looseShort}`
+    looseLabel: `0 ${meta.looseShort}`,
+    totalBaseLeft: numericStock,
+    stockDetailLabel: ''
   }
 }
 
@@ -1275,6 +1287,7 @@ async function buildInventoryOverview(userId) {
             COALESCE(status, 'active') AS prod_status, updated_at
      FROM products
      WHERE (user_id::text = $1::text OR user_id = 'default-user' OR $1 = 'default-user')
+       AND COALESCE(status, 'active') = 'active'
      ORDER BY stock ASC, updated_at DESC
      LIMIT 400`,
     [userId]
@@ -1448,79 +1461,32 @@ async function buildQuotesOverview(userId, timeConfig) {
   const params = [userId, customStart, customEnd, daysBack, monthsBack]
   const { buckets, groupBy } = timeConfig
 
-  const [quotesRes, monthlyRes] = await Promise.all([
-    query(
-      `SELECT q.id, q.quote_number, q.order_number, q.customer_name, q.customer_company,
-              COALESCE(q.total_amount, 0) AS total_amount, COALESCE(q.tax_amount, 0) AS tax_amount,
-              COALESCE(q.status, 'Draft') AS status, q.issue_date, q.valid_until, q.line_items, q.created_at
-       FROM quotes q
-       WHERE (q.user_id::text = $1::text OR q.user_id = 'default-user' OR $1 = 'default-user')
-         AND (
-           CASE
-             WHEN $2::date IS NOT NULL AND $3::date IS NOT NULL
-               THEN (q.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date BETWEEN $2::date AND $3::date
-             WHEN $4::integer IS NOT NULL
-               THEN (q.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata') >= ((NOW() AT TIME ZONE 'Asia/Kolkata')::date - make_interval(days => COALESCE($4::integer, 0)))
-             WHEN $5::integer IS NOT NULL
-               THEN (q.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata') >= DATE_TRUNC('month', (NOW() AT TIME ZONE 'Asia/Kolkata') - make_interval(months => COALESCE($5::integer, 0)))
-             ELSE TRUE
-           END
-         )
-       ORDER BY
+  const quotesRes = await query(
+    `SELECT q.id, q.quote_number, q.order_number, q.customer_name, q.customer_company,
+            COALESCE(q.total_amount, 0) AS total_amount, COALESCE(q.tax_amount, 0) AS tax_amount,
+            COALESCE(q.status, 'Draft') AS status, q.issue_date, q.valid_until, q.created_at
+     FROM quotes q
+     WHERE (q.user_id::text = $1::text OR q.user_id = 'default-user' OR $1 = 'default-user')
+       AND (
          CASE
-           WHEN LOWER(COALESCE(q.status, 'draft')) IN ('sent', 'draft', 'pending') THEN 0
-           WHEN LOWER(COALESCE(q.status, '')) IN ('declined', 'rejected') THEN 1
-           ELSE 2
-         END ASC,
-         q.created_at DESC
-       LIMIT 300`,
-      params
-    ),
-    groupBy === 'day'
-      ? query(
-          `SELECT (q.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date::text AS date_str,
-                  COALESCE(SUM(CASE WHEN LOWER(q.status) = 'accepted' THEN q.total_amount ELSE 0 END), 0) AS accepted_amt,
-                  COALESCE(SUM(CASE WHEN LOWER(COALESCE(q.status, 'draft')) NOT IN ('accepted', 'declined', 'rejected') THEN q.total_amount ELSE 0 END), 0) AS pending_amt,
-                  COALESCE(SUM(CASE WHEN LOWER(COALESCE(q.status, '')) IN ('declined', 'rejected') THEN q.total_amount ELSE 0 END), 0) AS declined_amt
-           FROM quotes q
-           WHERE (q.user_id::text = $1::text OR q.user_id = 'default-user' OR $1 = 'default-user')
-             AND (
-               CASE
-                 WHEN $2::date IS NOT NULL AND $3::date IS NOT NULL
-                   THEN (q.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date BETWEEN $2::date AND $3::date
-                 WHEN $4::integer IS NOT NULL
-                   THEN (q.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata') >= ((NOW() AT TIME ZONE 'Asia/Kolkata')::date - make_interval(days => COALESCE($4::integer, 0)))
-                 WHEN $5::integer IS NOT NULL
-                   THEN (q.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata') >= DATE_TRUNC('month', (NOW() AT TIME ZONE 'Asia/Kolkata') - make_interval(months => COALESCE($5::integer, 0)))
-                 ELSE TRUE
-               END
-             )
-           GROUP BY 1`,
-          params
-        )
-      : query(
-          `SELECT EXTRACT(MONTH FROM (q.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')) AS month_num,
-                  EXTRACT(YEAR FROM (q.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')) AS year_num,
-                  COALESCE(SUM(CASE WHEN LOWER(q.status) = 'accepted' THEN q.total_amount ELSE 0 END), 0) AS accepted_amt,
-                  COALESCE(SUM(CASE WHEN LOWER(COALESCE(q.status, 'draft')) NOT IN ('accepted', 'declined', 'rejected') THEN q.total_amount ELSE 0 END), 0) AS pending_amt,
-                  COALESCE(SUM(CASE WHEN LOWER(COALESCE(q.status, '')) IN ('declined', 'rejected') THEN q.total_amount ELSE 0 END), 0) AS declined_amt
-           FROM quotes q
-           WHERE (q.user_id::text = $1::text OR q.user_id = 'default-user' OR $1 = 'default-user')
-             AND (
-               CASE
-                 WHEN $2::date IS NOT NULL AND $3::date IS NOT NULL
-                   THEN (q.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date BETWEEN $2::date AND $3::date
-                 WHEN $4::integer IS NOT NULL
-                   THEN (q.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata') >= ((NOW() AT TIME ZONE 'Asia/Kolkata')::date - make_interval(days => COALESCE($4::integer, 0)))
-                 WHEN $5::integer IS NOT NULL
-                   THEN (q.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata') >= DATE_TRUNC('month', (NOW() AT TIME ZONE 'Asia/Kolkata') - make_interval(months => COALESCE($5::integer, 0)))
-                 ELSE TRUE
-               END
-             )
-           GROUP BY 1, 2`,
-          params
-        )
-  ])
+           WHEN $2::date IS NOT NULL AND $3::date IS NOT NULL
+             THEN (q.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date BETWEEN $2::date AND $3::date
+           WHEN $4::integer IS NOT NULL
+             THEN (q.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata') >= ((NOW() AT TIME ZONE 'Asia/Kolkata')::date - make_interval(days => COALESCE($4::integer, 0)))
+           WHEN $5::integer IS NOT NULL
+             THEN (q.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata') >= DATE_TRUNC('month', (NOW() AT TIME ZONE 'Asia/Kolkata') - make_interval(months => COALESCE($5::integer, 0)))
+           ELSE TRUE
+         END
+       )
+     ORDER BY
+       CASE
+         WHEN LOWER(COALESCE(q.status, 'draft')) IN ('sent', 'draft', 'pending') THEN 0
+         WHEN LOWER(COALESCE(q.status, '')) IN ('declined', 'rejected') THEN 1
+         ELSE 2
+       END ASC,
+       q.created_at DESC`,
+    params
+  )
 
   const quotes = quotesRes.rows || []
   let totalQuoted = 0
@@ -1539,8 +1505,13 @@ async function buildQuotesOverview(userId, timeConfig) {
     { label: '₹1L+', count: 0, tone: 'green' },
     { label: 'Declined', count: 0, tone: 'red' }
   ]
+  const bucketMap = {}
+  buckets.forEach(b => {
+    bucketMap[b.key] = { label: b.label, barA: 0, barB: 0, barC: 0, pct: 0 }
+  })
 
-  const rows = quotes.map(q => {
+  const tableRows = []
+  for (const q of quotes) {
     const amt = Number.parseFloat(q.total_amount) || 0
     const tax = Number.parseFloat(q.tax_amount) || 0
     const st = String(q.status || 'Draft').toLowerCase()
@@ -1570,31 +1541,28 @@ async function buildQuotesOverview(userId, timeConfig) {
       else spreadBuckets[3].count += 1
     }
 
-    return {
-      id: q.id,
-      ref: q.quote_number || `QT-${q.id}`,
-      secondary: q.order_number || 'Quotation',
-      account: q.customer_company || q.customer_name || 'Customer',
-      primaryValue: Math.round(amt),
-      secondaryValue: Math.round(tax),
-      status: normalizedStatus,
-      extraMetric: Math.round(amt - tax),
-      dateLabel: q.valid_until ? new Date(q.valid_until).toISOString().slice(0, 10) : '—'
+    const bucketKey = resolveKolkataBucketKey(q.created_at, groupBy, buckets)
+    if (bucketKey && bucketMap[bucketKey]) {
+      if (normalizedStatus === 'Accepted') bucketMap[bucketKey].barA += Math.round(amt)
+      else if (normalizedStatus === 'Declined') bucketMap[bucketKey].barC += Math.round(amt)
+      else bucketMap[bucketKey].barB += Math.round(amt)
     }
-  })
 
-  const bucketMap = {}
-  buckets.forEach(b => {
-    bucketMap[b.key] = { label: b.label, barA: 0, barB: 0, barC: 0, pct: 0 }
-  })
-  monthlyRes.rows.forEach(r => {
-    const key = formatPeriodBucketKey(r, groupBy, buckets)
-    if (key && bucketMap[key]) {
-      bucketMap[key].barA += Math.round(Number.parseFloat(r.accepted_amt) || 0)
-      bucketMap[key].barB += Math.round(Number.parseFloat(r.pending_amt) || 0)
-      bucketMap[key].barC += Math.round(Number.parseFloat(r.declined_amt) || 0)
+    if (tableRows.length < 300) {
+      tableRows.push({
+        id: q.id,
+        ref: q.quote_number || `QT-${q.id}`,
+        secondary: q.order_number || 'Quotation',
+        account: q.customer_company || q.customer_name || 'Customer',
+        primaryValue: Math.round(amt),
+        secondaryValue: Math.round(tax),
+        status: normalizedStatus,
+        extraMetric: Math.round(amt - tax),
+        dateLabel: q.valid_until ? new Date(q.valid_until).toISOString().slice(0, 10) : '—'
+      })
     }
-  })
+  }
+
   const monthlySeries = buckets.map(b => {
     const entry = bucketMap[b.key]
     const tot = entry.barA + entry.barB + entry.barC
@@ -1673,18 +1641,894 @@ async function buildQuotesOverview(userId, timeConfig) {
     },
     table: {
       title: 'Quotes needing follow-up',
-      subtitle: `Pending first, then declined · ${rows.length} quotes`,
+      subtitle: `Pending first, then declined · ${tableRows.length} quotes`,
       tabs: [
-        { key: 'All', label: 'All', count: rows.length },
+        { key: 'All', label: 'All', count: tableRows.length },
         { key: 'Pending', label: 'Pending', count: pendingCount },
         { key: 'Accepted', label: 'Accepted', count: acceptedCount },
         { key: 'Declined', label: 'Declined', count: declinedCount }
       ],
       columns: ['Quote', 'Order Ref', 'Customer', 'Total', 'Tax', 'Status', 'Subtotal', 'Valid Until'],
-      rows
+      rows: tableRows
     }
   }
 }
+
+/**
+ * Resolve Kolkata calendar date bounds for Sales & Purchase report queries.
+ */
+function resolveReportDateBounds(dayFilter = 'Last 6 months', startDate = '', endDate = '') {
+  if (dayFilter === 'All time') {
+    return { customStart: null, customEnd: null, daysBack: null, monthsBack: null, startLabel: 'All time', endLabel: 'Present' }
+  }
+  if (dayFilter === 'This year') {
+    const now = new Date()
+    const yearStart = `${now.getFullYear()}-01-01`
+    const todayIso = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(now)
+    return {
+      customStart: yearStart,
+      customEnd: todayIso,
+      daysBack: null,
+      monthsBack: null,
+      startLabel: `01 Jan ${now.getFullYear()}`,
+      endLabel: now.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })
+    }
+  }
+  const tc = buildTimeBuckets(dayFilter, new Date(), startDate, endDate)
+  return {
+    ...tc.dateBounds,
+    startLabel: tc.buckets[0]?.label || '',
+    endLabel: tc.buckets.at(-1)?.label || ''
+  }
+}
+
+function parseBillItemsPayload(rawItems) {
+  if (Array.isArray(rawItems)) return rawItems
+  if (typeof rawItems === 'string' && rawItems.trim()) {
+    try {
+      const parsed = JSON.parse(rawItems)
+      return Array.isArray(parsed) ? parsed : []
+    } catch {
+      return []
+    }
+  }
+  return []
+}
+
+function formatQtyWithUnit(qty, unit, unitName, pkgQty = 1) {
+  const rounded = Math.round((Number(qty) || 0) * 100) / 100
+  const baseUnit = String(unit || '').trim() || 'units'
+  const cleanName = String(unitName || '').trim()
+  let label = baseUnit
+  if (cleanName) {
+    const useContainerName = isContainerUomName(cleanName) && (Number(pkgQty) > 1 || cleanName.toLowerCase() !== baseUnit.toLowerCase())
+    if (useContainerName) label = cleanName
+  } else if (Number(pkgQty) > 1) {
+    const packMeta = resolveInventoryPackMeta(baseUnit)
+    label = rounded === 1 ? packMeta.name : packMeta.plural
+  }
+  return `${rounded.toLocaleString('en-IN')} ${label}`
+}
+
+function formatBaseTotalNote(qty, unit, unitName, pkgQty = 1) {
+  const pkg = Number(pkgQty) || 1
+  if (!isContainerUomName(unitName) || pkg <= 1) return ''
+  const totalBase = Math.round((Number(qty) || 0) * pkg * 100) / 100
+  const baseUnit = String(unit || '').trim() || 'units'
+  return `${totalBase.toLocaleString('en-IN')} ${baseUnit}`
+}
+
+function buildUtcBoundsFromReportFilter(dateBounds) {
+  const { customStart, customEnd, daysBack, monthsBack } = dateBounds || {}
+  if (customStart && customEnd) {
+    const startIso = new Date(`${customStart}T00:00:00+05:30`).toISOString()
+    const endIso = new Date(new Date(`${customEnd}T00:00:00+05:30`).getTime() + 86400000).toISOString()
+    return { rangeStartUtc: startIso, rangeEndUtc: endIso }
+  }
+  const todayIst = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date())
+  if (daysBack !== null && daysBack !== undefined) {
+    const todayStartMs = new Date(`${todayIst}T00:00:00+05:30`).getTime()
+    return { rangeStartUtc: new Date(todayStartMs - (Number(daysBack) || 0) * 86400000).toISOString(), rangeEndUtc: null }
+  }
+  if (monthsBack !== null && monthsBack !== undefined) {
+    const [yr, mo] = todayIst.split('-').map(Number)
+    const target = new Date(Date.UTC(yr, mo - 1 - (Number(monthsBack) || 0), 1))
+    const y = target.getUTCFullYear()
+    const m = String(target.getUTCMonth() + 1).padStart(2, '0')
+    return { rangeStartUtc: new Date(`${y}-${m}-01T00:00:00+05:30`).toISOString(), rangeEndUtc: null }
+  }
+  return { rangeStartUtc: null, rangeEndUtc: null }
+}
+
+async function buildSalesReportPayload(userId, dateBounds) {
+  const { rangeStartUtc, rangeEndUtc } = buildUtcBoundsFromReportFilter(dateBounds)
+  const params = [userId, rangeStartUtc, rangeEndUtc]
+  const prodParams = [userId]
+
+  const [billsRes, prodsRes, purchasesRes, stockHistoryRes] = await Promise.all([
+    query(
+      `WITH filtered_bills AS (
+         SELECT b.id, b.bill_number, b.order_number, b.amount, COALESCE(b.discount, 0) AS discount,
+                b.status, b.due_date, b.created_at, b.items, b.customer_id, b.notes
+         FROM bills b
+         WHERE b.user_id::text = $1::text
+           AND ($2::timestamptz IS NULL OR b.created_at >= $2::timestamptz)
+           AND ($3::timestamptz IS NULL OR b.created_at < $3::timestamptz)
+       ),
+       bi_grouped AS (
+         SELECT bi.bill_id,
+                JSON_AGG(
+                  json_build_object(
+                    'product_id', bi.product_id,
+                    'product_name', bi.product_name,
+                    'quantity', bi.quantity,
+                    'price', bi.price,
+                    'line_total', bi.line_total
+                  )
+                ) AS db_items
+         FROM bill_items bi
+         JOIN filtered_bills fb ON fb.id = bi.bill_id
+         GROUP BY bi.bill_id
+       )
+       SELECT fb.id, fb.bill_number, fb.order_number, fb.amount, fb.discount,
+              fb.status, fb.due_date, fb.created_at, fb.items, fb.notes,
+              COALESCE(NULLIF(TRIM(c.name), ''), 'Walk-in Customer') AS customer_name,
+              COALESCE(c.phone, '') AS customer_phone,
+              bg.db_items
+       FROM filtered_bills fb
+       LEFT JOIN people c ON fb.customer_id = c.id
+       LEFT JOIN bi_grouped bg ON bg.bill_id = fb.id
+       ORDER BY fb.created_at DESC`,
+      params
+    ),
+    query(
+      `SELECT id, name, sku, hsn_code, category, unit, unit_name, stock, loose_kg,
+              COALESCE(package_quantity, 1) AS package_quantity
+       FROM products
+       WHERE user_id::text = $1::text`,
+      prodParams
+    ),
+    query(
+      `SELECT name, sku, hsn_code, stock, add_stock_qty
+       FROM import_stock i
+       WHERE i.user_id::text = $1::text
+         AND ($2::timestamptz IS NULL OR i.created_at >= $2::timestamptz)
+         AND ($3::timestamptz IS NULL OR i.created_at < $3::timestamptz)`,
+      params
+    ),
+    query(
+      `SELECT product_id, source, qty_change, stock_before, stock_after, loose_kg_after, notes
+       FROM product_stock_history
+       WHERE user_id::text = $1::text
+         AND change_type = 'deducted'
+         AND source IN ('Bill', 'Quote')
+         AND ($2::timestamptz IS NULL OR created_at >= $2::timestamptz)
+         AND ($3::timestamptz IS NULL OR created_at < $3::timestamptz)`,
+      params
+    )
+  ])
+
+  const productsById = new Map()
+  const productsBySku = new Map()
+  const productsByName = new Map()
+  const productsByNormName = new Map()
+  const normalizeNameKey = (v) => String(v || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
+  const purchasedByKey = new Map()
+  const addPurchasedQty = (key, qty) => {
+    if (!key) return
+    purchasedByKey.set(key, (purchasedByKey.get(key) || 0) + qty)
+  }
+  for (const purchase of purchasesRes.rows) {
+    const qty = Number.parseFloat(purchase.stock ?? purchase.add_stock_qty ?? 0) || 0
+    if (qty <= 0) continue
+    const skuKey = String(purchase.sku || purchase.hsn_code || '').trim().toLowerCase()
+    const nameKey = normalizeNameKey(purchase.name)
+    if (skuKey) addPurchasedQty(`sku:${skuKey}`, qty)
+    if (nameKey) addPurchasedQty(`name:${nameKey}`, qty)
+  }
+  for (const p of prodsRes.rows) {
+    productsById.set(String(p.id), p)
+    if (p.sku && p.sku !== 'N/A') productsBySku.set(String(p.sku).trim().toLowerCase(), p)
+    if (p.hsn_code) productsBySku.set(String(p.hsn_code).trim().toLowerCase(), p)
+    if (p.name) {
+      productsByName.set(String(p.name).trim().toLowerCase(), p)
+      const norm = normalizeNameKey(p.name)
+      if (norm) productsByNormName.set(norm, p)
+    }
+  }
+
+  const soldByProductId = new Map()
+  for (const h of stockHistoryRes.rows) {
+    if (!h.product_id) continue
+    const key = String(h.product_id)
+    const prod = productsById.get(key) || null
+    const { baseQty, isContainerSale, inferredPkgQty } = resolveHistoryDeductionBaseQty(h, prod)
+    if (baseQty <= 0) continue
+    const curr = soldByProductId.get(key) || {
+      billBaseSold: 0,
+      quoteBaseSold: 0,
+      hasContainerSale: false,
+      inferredPkgQty: 1
+    }
+    if (h.source === 'Quote') {
+      curr.quoteBaseSold += baseQty
+    } else {
+      curr.billBaseSold += baseQty
+    }
+    if (isContainerSale) curr.hasContainerSale = true
+    if (inferredPkgQty > curr.inferredPkgQty) curr.inferredPkgQty = inferredPkgQty
+    soldByProductId.set(key, curr)
+  }
+
+  const productAgg = new Map()
+  const categorySet = new Set()
+  const customerSet = new Set()
+
+  let totalRevenue = 0
+  let paidRevenue = 0
+  let unpaidRevenue = 0
+  let totalDiscount = 0
+  let paidBills = 0
+  let unpaidBills = 0
+  let totalQtySold = 0
+
+  const invoiceRows = []
+
+  for (const b of billsRes.rows) {
+    const billAmt = Number.parseFloat(b.amount || 0) || 0
+    const billDiscount = Number.parseFloat(b.discount || 0) || 0
+    const isPaid = String(b.status || '').toLowerCase() === 'paid'
+    const isQuoteBill = String(b.notes || '').toLowerCase().includes('quotation')
+    totalRevenue += billAmt
+    totalDiscount += billDiscount
+    if (isPaid) {
+      paidRevenue += billAmt
+      paidBills += 1
+    } else {
+      unpaidRevenue += billAmt
+      unpaidBills += 1
+    }
+    customerSet.add(b.customer_name)
+
+    const rawJsonItems = parseBillItemsPayload(b.items)
+    let lines = Array.isArray(b.db_items) ? b.db_items : []
+    if (lines.length === 0) {
+      lines = rawJsonItems.map(it => {
+        const prodId = it?.product_id || it?.id || it?.productId || null
+        const rawName = String(it?.name || it?.product_name || it?.productName || 'Item').trim()
+        const rawSku = String(it?.sku || it?.hsn_code || '').trim().toLowerCase()
+        const matched = (prodId && productsById.get(String(prodId)))
+          || (rawSku && productsBySku.get(rawSku))
+          || productsByName.get(rawName.toLowerCase())
+          || productsByNormName.get(normalizeNameKey(rawName))
+          || null
+        const qty = Number.parseFloat(it?.qty ?? it?.quantity ?? 0) || 0
+        const price = Number.parseFloat(it?.price ?? it?.rate ?? 0) || 0
+        const lineTotal = Number.parseFloat(it?.line_total ?? it?.amount ?? (qty * price)) || 0
+        return {
+          product_id: matched?.id || prodId,
+          product_name: matched?.name || rawName,
+          quantity: qty,
+          price,
+          line_total: lineTotal,
+          sku: matched?.sku || it?.sku || '',
+          hsn_code: matched?.hsn_code || it?.hsn_code || '',
+          category: matched?.category || it?.category || 'General',
+          unit: it?.unit || it?.unitLabel || matched?.unit || 'pcs',
+          sold_unit: it?.unit || it?.unitLabel || '',
+          unit_name: it?.unit_name || matched?.unit_name || '',
+          stock: matched?.stock ?? null,
+          loose_kg: matched?.loose_kg ?? 0,
+          package_quantity: matched?.package_quantity ?? 1
+        }
+      })
+    } else if (rawJsonItems.length > 0) {
+      // Backfill missing product names/units on legacy bill_items rows from bills.items JSON
+      lines = lines.map((l, idx) => {
+        const fb = rawJsonItems[idx] || {}
+        return {
+          ...l,
+          product_name: l.product_name || fb.product_name || fb.name || fb.productName || 'Unnamed Item',
+          sku: l.sku || fb.sku || '',
+          hsn_code: l.hsn_code || fb.hsn_code || '',
+          sold_unit: fb.unit || fb.unitLabel || l.sold_unit || '',
+          unit: fb.unit || fb.unitLabel || l.prod_unit || l.unit || 'pcs',
+          unit_name: fb.unit_name || l.prod_unit_name || l.unit_name || '',
+        }
+      })
+    }
+
+    const billGrossSubtotal = lines.reduce((sum, l) => {
+      const q = Number.parseFloat(l.quantity || 0) || 0
+      const pr = Number.parseFloat(l.price || 0) || 0
+      const lt = Number.parseFloat(l.line_total ?? (q * pr)) || 0
+      return sum + lt
+    }, 0)
+
+    const itemSummaryParts = []
+    let billTotalQty = 0
+    const billCategories = new Set()
+
+    for (const line of lines) {
+      const qty = Number.parseFloat(line.quantity || 0) || 0
+      const unitPrice = Number.parseFloat(line.price || 0) || 0
+      const grossLine = Number.parseFloat(line.line_total ?? (qty * unitPrice)) || 0
+      if (qty <= 0 && grossLine <= 0) continue
+
+      const lineSkuKey = String(line.sku || line.hsn_code || '').trim().toLowerCase()
+      const lineNameClean = String(line.product_name || '').trim().toLowerCase()
+      const prod = (line.product_id && productsById.get(String(line.product_id)))
+        || (lineSkuKey && productsBySku.get(lineSkuKey))
+        || (lineNameClean && productsByName.get(lineNameClean))
+        || productsByNormName.get(normalizeNameKey(lineNameClean))
+        || null
+      const productName = prod?.name || String(line.product_name || 'Unnamed Item').trim()
+      const category = String(prod?.category || line.category || 'Uncategorized').trim() || 'Uncategorized'
+      const unit = String(prod?.unit || line.unit || 'pcs').trim() || 'pcs'
+      const unitName = String(prod?.unit_name || line.unit_name || '').trim()
+      const sku = String(prod?.sku || line.sku || '').trim()
+      const hsnCode = String(prod?.hsn_code || line.hsn_code || '').trim()
+      const purchasedQty = purchasedByKey.get(`sku:${(sku || hsnCode).toLowerCase()}`)
+        || purchasedByKey.get(`name:${normalizeNameKey(productName)}`)
+        || 0
+
+      categorySet.add(category)
+      billCategories.add(category)
+      billTotalQty += qty
+      totalQtySold += qty
+
+      const share = billGrossSubtotal > 0 ? (grossLine / billGrossSubtotal) : (1 / Math.max(lines.length, 1))
+      const netLine = billAmt * share
+
+      const soldLineUnit = String(line.sold_unit || line.unit || unit).trim() || unit
+      itemSummaryParts.push(`${productName} (${qty} ${soldLineUnit})`)
+
+      const aggKey = prod?.id ? `id:${prod.id}` : `name:${normalizeNameKey(productName) || productName.toLowerCase()}`
+      if (!productAgg.has(aggKey)) {
+        const stockLabels = prod
+          ? formatInventoryStockLabels(prod.stock || 0, prod.package_quantity || 1, unit, prod.loose_kg || 0, unitName)
+          : { qtyLabel: '—', stockDetailLabel: '', totalBaseLeft: null }
+        productAgg.set(aggKey, {
+          key: aggKey,
+          productId: prod?.id || line.product_id || null,
+          productName,
+          sku: sku || '—',
+          hsnCode: hsnCode || '—',
+          category,
+          unit,
+          unitName,
+          packageQuantity: resolvePackageQuantity(prod, 1),
+          looseKg: Number.parseFloat(prod?.loose_kg || 0) || 0,
+          billIds: new Set(),
+          paidBillIds: new Set(),
+          unpaidBillIds: new Set(),
+          billBaseSold: 0,
+          quoteBaseSold: 0,
+          hasContainerSale: false,
+          purchasedQty: 0,
+          grossSales: 0,
+          netRevenue: 0,
+          paidRevenue: 0,
+          unpaidRevenue: 0,
+          currentStock: prod ? (Number.parseFloat(prod.stock || 0) || 0) : null,
+          currentStockBaseLeft: stockLabels.totalBaseLeft ?? null,
+          currentStockLabel: stockLabels.qtyLabel,
+          currentStockDetail: stockLabels.stockDetailLabel || '',
+          lastSoldAt: b.created_at
+        })
+      }
+
+      const entry = productAgg.get(aggKey)
+      entry.billIds.add(b.id)
+      if (isPaid) {
+        entry.paidBillIds.add(b.id)
+        entry.paidRevenue += netLine
+      } else {
+        entry.unpaidBillIds.add(b.id)
+        entry.unpaidRevenue += netLine
+      }
+      const { baseQty: lineBaseQty, isContainerSale: lineIsContainer } = resolveLineBaseQty(qty, soldLineUnit, prod)
+      if (isQuoteBill) {
+        entry.quoteBaseSold += lineBaseQty
+      } else {
+        entry.billBaseSold += lineBaseQty
+      }
+      if (lineIsContainer) entry.hasContainerSale = true
+      entry.purchasedQty = Math.max(entry.purchasedQty, purchasedQty)
+      entry.grossSales += grossLine
+      entry.netRevenue += netLine
+      if (new Date(b.created_at) > new Date(entry.lastSoldAt)) {
+        entry.lastSoldAt = b.created_at
+      }
+    }
+
+    if (invoiceRows.length < 500) {
+      invoiceRows.push({
+        id: b.id,
+        billNumber: b.bill_number || `INV-${b.id}`,
+        orderNumber: b.order_number || '—',
+        customerName: b.customer_name,
+        customerPhone: b.customer_phone || '',
+        category: Array.from(billCategories).join(', ') || 'General',
+        itemsSummary: itemSummaryParts.length > 0 ? itemSummaryParts.join(', ') : '—',
+        itemCount: lines.length,
+        totalQty: Math.round(billTotalQty * 100) / 100,
+        subtotal: Math.round(billGrossSubtotal * 100) / 100,
+        discount: Math.round(billDiscount * 100) / 100,
+        amount: Math.round(billAmt * 100) / 100,
+        status: isPaid ? 'Paid' : 'Unpaid',
+        dueDate: b.due_date ? new Date(b.due_date).toISOString().slice(0, 10) : '—',
+        createdAt: b.created_at ? new Date(b.created_at).toISOString().slice(0, 10) : '—'
+      })
+    }
+  }
+
+  for (const entry of productAgg.values()) {
+    const history = entry.productId ? soldByProductId.get(String(entry.productId)) : undefined
+    if (history) {
+      if (history.billBaseSold > 0 || entry.billBaseSold === 0) {
+        entry.billBaseSold = history.billBaseSold
+      }
+      if (history.quoteBaseSold > 0 || entry.quoteBaseSold === 0) {
+        entry.quoteBaseSold = history.quoteBaseSold
+      }
+      if (history.hasContainerSale) {
+        entry.hasContainerSale = true
+      }
+      if ((!entry.packageQuantity || entry.packageQuantity <= 1) && history.inferredPkgQty > 1) {
+        entry.packageQuantity = history.inferredPkgQty
+      }
+    }
+    entry.billBaseSold = Math.round(entry.billBaseSold * 100) / 100
+    entry.quoteBaseSold = Math.round(entry.quoteBaseSold * 100) / 100
+    entry.totalBaseSold = Math.round((entry.billBaseSold + entry.quoteBaseSold) * 100) / 100
+  }
+
+  totalQtySold = 0
+  const productSales = Array.from(productAgg.values())
+    .map(p => {
+      const packMeta = resolveInventoryPackMeta(p.unit)
+      const customForms = resolveCustomUnitNameForms(p.unitName)
+      const forcePack = Boolean(p.hasContainerSale || Number(p.looseKg || 0) > 0)
+      const billFmt = formatSalesQtyLabels({
+        baseQty: p.billBaseSold,
+        pkgQty: p.packageQuantity,
+        unit: p.unit,
+        unitName: p.unitName,
+        forceContainerMode: forcePack,
+        packMeta,
+        customForms
+      })
+      const quoteFmt = formatSalesQtyLabels({
+        baseQty: p.quoteBaseSold,
+        pkgQty: p.packageQuantity,
+        unit: p.unit,
+        unitName: p.unitName,
+        forceContainerMode: forcePack,
+        packMeta,
+        customForms
+      })
+      const totalFmt = formatSalesQtyLabels({
+        baseQty: p.totalBaseSold,
+        pkgQty: p.packageQuantity,
+        unit: p.unit,
+        unitName: p.unitName,
+        forceContainerMode: forcePack,
+        packMeta,
+        customForms
+      })
+      totalQtySold += totalFmt.qtyNumeric
+      return {
+        key: p.key,
+        productId: p.productId,
+        productName: p.productName,
+        sku: p.sku,
+        hsnCode: p.hsnCode,
+        category: p.category,
+        unit: p.unit,
+        unitName: p.unitName,
+        ordersCount: p.billIds.size,
+        paidOrdersCount: p.paidBillIds.size,
+        unpaidOrdersCount: p.unpaidBillIds.size,
+        billQtySold: billFmt.qtyNumeric,
+        billQtyDisplay: billFmt.label,
+        billQtyBaseNote: billFmt.baseNote,
+        quoteQtySold: quoteFmt.qtyNumeric,
+        quoteQtyDisplay: quoteFmt.label,
+        quoteQtyBaseNote: quoteFmt.baseNote,
+        qtySold: totalFmt.qtyNumeric,
+        qtyDisplay: totalFmt.label,
+        qtyBaseNote: totalFmt.baseNote,
+        purchasedQty: Math.round(p.purchasedQty * 100) / 100,
+        purchasedQtyDisplay: formatQtyWithUnit(p.purchasedQty, p.unit, p.unitName, p.packageQuantity),
+        avgSellPrice: totalFmt.qtyNumeric > 0 ? Math.round((p.grossSales / totalFmt.qtyNumeric) * 100) / 100 : 0,
+        grossSales: Math.round(p.grossSales * 100) / 100,
+        netRevenue: Math.round(p.netRevenue * 100) / 100,
+        paidRevenue: Math.round(p.paidRevenue * 100) / 100,
+        unpaidRevenue: Math.round(p.unpaidRevenue * 100) / 100,
+        currentStock: p.currentStock,
+        currentStockBaseLeft: p.currentStockBaseLeft,
+        currentStockLabel: p.currentStockLabel,
+        currentStockDetail: p.currentStockDetail,
+        lastSoldAt: p.lastSoldAt ? new Date(p.lastSoldAt).toISOString().slice(0, 10) : '—'
+      }
+    })
+    .sort((a, b) => b.netRevenue - a.netRevenue)
+
+  const topProduct = productSales[0] || null
+
+  return {
+    summary: {
+      totalRevenue: Math.round(totalRevenue * 100) / 100,
+      paidRevenue: Math.round(paidRevenue * 100) / 100,
+      unpaidRevenue: Math.round(unpaidRevenue * 100) / 100,
+      totalDiscount: Math.round(totalDiscount * 100) / 100,
+      totalBills: billsRes.rows.length,
+      paidBills,
+      unpaidBills,
+      totalProductsSold: productSales.length,
+      totalQtySold: Math.round(totalQtySold * 100) / 100,
+      topProduct: topProduct
+        ? {
+          name: topProduct.productName,
+          revenue: topProduct.netRevenue,
+          qtyDisplay: topProduct.qtyDisplay,
+          ordersCount: topProduct.ordersCount
+        }
+        : null
+    },
+    productSales,
+    invoiceRows,
+    filters: {
+      categories: Array.from(categorySet).sort((a, b) => a.localeCompare(b)),
+      customers: Array.from(customerSet).sort((a, b) => a.localeCompare(b))
+    }
+  }
+}
+
+async function buildPurchaseReportPayload(userId, dateBounds) {
+  const { rangeStartUtc, rangeEndUtc } = buildUtcBoundsFromReportFilter(dateBounds)
+  const params = [userId, rangeStartUtc, rangeEndUtc]
+
+  const [importsRes, prodsRes] = await Promise.all([
+    query(
+      `SELECT
+         i.*,
+         COALESCE(pay.payments_sum, 0) AS payments_sum
+       FROM import_stock i
+       LEFT JOIN (
+         SELECT import_stock_id, SUM(amount) AS payments_sum
+         FROM import_stock_payments
+         WHERE user_id::text = $1::text
+         GROUP BY import_stock_id
+       ) pay ON pay.import_stock_id = i.id
+       WHERE i.user_id::text = $1::text
+         AND ($2::timestamptz IS NULL OR i.created_at >= $2::timestamptz)
+         AND ($3::timestamptz IS NULL OR i.created_at < $3::timestamptz)
+       ORDER BY i.created_at DESC, i.id DESC`,
+      params
+    ),
+    query(
+      `SELECT id, name, sku, hsn_code, price, stock, loose_kg, unit, unit_name,
+              COALESCE(package_quantity, 1) AS package_quantity
+       FROM products
+       WHERE user_id::text = $1::text
+       ORDER BY updated_at DESC, created_at DESC`,
+      [userId]
+    )
+  ])
+
+  const catalogBySku = new Map()
+  const catalogByName = new Map()
+  for (const p of prodsRes.rows) {
+    const skuKey = String(p.sku || '').trim().toLowerCase()
+    const hsnKey = String(p.hsn_code || '').trim().toLowerCase()
+    const nameKey = String(p.name || '').trim().toLowerCase()
+    if (skuKey && skuKey !== 'n/a' && !catalogBySku.has(skuKey)) catalogBySku.set(skuKey, p)
+    if (hsnKey && !catalogBySku.has(hsnKey)) catalogBySku.set(hsnKey, p)
+    if (nameKey && !catalogByName.has(nameKey)) catalogByName.set(nameKey, p)
+  }
+
+  const rows = []
+  for (const i of importsRes.rows) {
+    const skuLookup = String(i.sku || '').trim().toLowerCase()
+    const nameLookup = String(i.name || '').trim().toLowerCase()
+    const p = (skuLookup && skuLookup !== 'n/a' ? catalogBySku.get(skuLookup) : null)
+      || (nameLookup ? catalogByName.get(nameLookup) : null)
+      || null
+    if (String(i.status || '').toLowerCase() === 'added' && !p?.id) continue
+    rows.push({
+      ...i,
+      catalog_product_id: p?.id || null,
+      catalog_stock: p?.stock ?? null,
+      catalog_loose_kg: p?.loose_kg ?? null,
+      catalog_price: p?.price ?? null,
+      catalog_unit: p?.unit ?? null,
+      catalog_unit_name: p?.unit_name ?? null,
+      resolved_pkg_qty: p?.package_quantity ?? i.package_quantity ?? 1
+    })
+  }
+
+  const itemAgg = new Map()
+  const categorySet = new Set()
+  const supplierSet = new Set()
+
+  let totalPurchaseValue = 0
+  let totalPaid = 0
+  let totalBalanceDue = 0
+  let addedCount = 0
+  let pendingCount = 0
+  let totalQtyPurchased = 0
+
+  const purchaseRows = []
+
+  for (const r of rows) {
+    const productName = String(r.name || 'Unnamed Item').trim()
+    const category = String(r.category || 'Uncategorized').trim() || 'Uncategorized'
+    const unit = String(r.unit || r.catalog_unit || 'pcs').trim() || 'pcs'
+    const unitName = String(r.unit_name || r.catalog_unit_name || '').trim()
+    const sku = String(r.sku || '').trim()
+    const hsnCode = String(r.hsn_code || '').trim()
+    const supplierName = String(r.buyer_name || '').trim() || 'Direct Supplier'
+    const locationParts = [r.buyer_city, r.buyer_state].filter(v => v && String(v).trim()).map(v => String(v).trim())
+    const supplierLocation = locationParts.join(', ')
+
+    const qtyPurchased = Number.parseFloat(r.stock ?? r.add_stock_qty ?? 0) || 0
+    const rawPkgQty = resolvePackageQuantity(r, 1)
+    const pkgMultiplier = isContainerUomName(unitName) ? rawPkgQty : 1
+    const buyingPrice = Number.parseFloat(r.buying_price || 0) || 0
+    const priceCovers = Number.parseFloat(r.price_covers || 0) || 0
+    // `price` is the product's selling price. `updated_price` is the market-price field.
+    const sellingPrice = Number.parseFloat(r.price ?? r.catalog_price ?? 0) || 0
+
+    let totalCost = Number.parseFloat(r.total_amount || 0) || 0
+    if (totalCost <= 0 && buyingPrice > 0 && qtyPurchased > 0) {
+      totalCost = priceCovers > 0
+        ? qtyPurchased * pkgMultiplier * (buyingPrice / priceCovers)
+        : qtyPurchased * buyingPrice
+    }
+    totalCost = Math.round(totalCost * 100) / 100
+
+    const paidAmt = Math.round(
+      Math.max(
+        Number.parseFloat(r.paid_amount || 0) || 0,
+        Number.parseFloat(r.amount_paid || 0) || 0,
+        Number.parseFloat(r.payments_sum || 0) || 0
+      ) * 100
+    ) / 100
+    const balanceDue = Math.max(0, Math.round((totalCost - paidAmt) * 100) / 100)
+    const isAdded = String(r.status || '').toLowerCase() === 'added'
+
+    if (isAdded) addedCount += 1
+    else pendingCount += 1
+
+    totalPurchaseValue += totalCost
+    totalPaid += paidAmt
+    totalBalanceDue += balanceDue
+    totalQtyPurchased += qtyPurchased
+
+    categorySet.add(category)
+    supplierSet.add(supplierName)
+
+    const qtyDisplay = formatQtyWithUnit(qtyPurchased, unit, unitName, pkgMultiplier)
+    const qtyDetail = formatBaseTotalNote(qtyPurchased, unit, unitName, pkgMultiplier)
+    const coversQty = priceCovers > 1 ? priceCovers : 1
+    const rateSubtext = buyingPrice > 0 ? `per ${coversQty} ${unit}` : ''
+    const aggKey = r.catalog_product_id ? `pid:${r.catalog_product_id}` : `name:${productName.toLowerCase()}`
+
+    if (!itemAgg.has(aggKey)) {
+      const catalogStockLabels = r.catalog_product_id
+        ? formatInventoryStockLabels(r.catalog_stock || 0, r.resolved_pkg_qty || 1, unit, r.catalog_loose_kg || 0, unitName)
+        : { qtyLabel: 'Not synced', stockDetailLabel: '', totalBaseLeft: null }
+      itemAgg.set(aggKey, {
+        key: aggKey,
+        productId: r.catalog_product_id || null,
+        productName,
+        sku: sku || '—',
+        hsnCode: hsnCode || '—',
+        category,
+        unit,
+        unitName,
+        pkgMultiplier,
+        suppliers: new Set(),
+        purchaseCount: 0,
+        addedLots: 0,
+        pendingLots: 0,
+        totalQtyPurchased: 0,
+        weightedBuySum: 0,
+        qtyWithBuyPrice: 0,
+        latestSellPrice: sellingPrice,
+        latestRateSubtext: rateSubtext,
+        totalSpend: 0,
+        totalPaid: 0,
+        balanceDue: 0,
+        currentCatalogStockBaseLeft: catalogStockLabels.totalBaseLeft ?? null,
+        currentCatalogStockLabel: catalogStockLabels.qtyLabel,
+        currentCatalogStockDetail: catalogStockLabels.stockDetailLabel || '',
+        lastPurchasedAt: r.created_at
+      })
+    }
+
+    const entry = itemAgg.get(aggKey)
+    entry.purchaseCount += 1
+    if (isAdded) entry.addedLots += 1
+    else entry.pendingLots += 1
+    entry.suppliers.add(supplierName)
+    entry.totalQtyPurchased += qtyPurchased
+    if (buyingPrice > 0) {
+      entry.weightedBuySum += buyingPrice * Math.max(qtyPurchased, 1)
+      entry.qtyWithBuyPrice += Math.max(qtyPurchased, 1)
+    }
+    entry.totalSpend += totalCost
+    entry.totalPaid += paidAmt
+    entry.balanceDue += balanceDue
+    if (new Date(r.created_at) > new Date(entry.lastPurchasedAt)) {
+      entry.lastPurchasedAt = r.created_at
+      if (sellingPrice > 0) entry.latestSellPrice = sellingPrice
+      if (rateSubtext) entry.latestRateSubtext = rateSubtext
+    }
+
+    if (purchaseRows.length < 500) {
+      purchaseRows.push({
+        id: r.id,
+        productName,
+        sku: sku || '—',
+        hsnCode: hsnCode || '—',
+        category,
+        supplierName,
+        supplierPhone: r.buyer_phone || '',
+        supplierLocation: supplierLocation || '—',
+        qtyPurchased: Math.round(qtyPurchased * 100) / 100,
+        qtyDisplay,
+        qtyDetail,
+        buyingPrice: Math.round(buyingPrice * 100) / 100,
+        rateSubtext,
+        priceCovers: priceCovers || 1,
+        sellingPrice: Math.round(sellingPrice * 100) / 100,
+        totalCost,
+        paidAmount: paidAmt,
+        balanceDue,
+        paymentMode: r.payment_mode || '—',
+        status: isAdded ? 'Added' : 'Pending',
+        createdAt: r.created_at ? new Date(r.created_at).toISOString().slice(0, 10) : '—'
+      })
+    }
+  }
+
+  const itemSummary = Array.from(itemAgg.values())
+    .map(item => ({
+      key: item.key,
+      productId: item.productId,
+      productName: item.productName,
+      sku: item.sku,
+      hsnCode: item.hsnCode,
+      category: item.category,
+      unit: item.unit,
+      unitName: item.unitName,
+      purchaseCount: item.purchaseCount,
+      addedLots: item.addedLots,
+      pendingLots: item.pendingLots,
+      suppliersCount: item.suppliers.size,
+      suppliersLabel: Array.from(item.suppliers).join(', '),
+      totalQtyPurchased: Math.round(item.totalQtyPurchased * 100) / 100,
+      qtyDisplay: formatQtyWithUnit(item.totalQtyPurchased, item.unit, item.unitName, item.pkgMultiplier),
+      qtyDetail: formatBaseTotalNote(item.totalQtyPurchased, item.unit, item.unitName, item.pkgMultiplier),
+      avgBuyingPrice: item.qtyWithBuyPrice > 0 ? Math.round((item.weightedBuySum / item.qtyWithBuyPrice) * 100) / 100 : 0,
+      rateSubtext: item.latestRateSubtext || '',
+      sellingPrice: Math.round((item.latestSellPrice || 0) * 100) / 100,
+      totalSpend: Math.round(item.totalSpend * 100) / 100,
+      totalPaid: Math.round(item.totalPaid * 100) / 100,
+      balanceDue: Math.round(item.balanceDue * 100) / 100,
+      currentCatalogStockBaseLeft: item.currentCatalogStockBaseLeft,
+      currentCatalogStockLabel: item.currentCatalogStockLabel,
+      currentCatalogStockDetail: item.currentCatalogStockDetail,
+      lastPurchasedAt: item.lastPurchasedAt ? new Date(item.lastPurchasedAt).toISOString().slice(0, 10) : '—'
+    }))
+    .sort((a, b) => b.totalSpend - a.totalSpend)
+
+  const topItem = itemSummary[0] || null
+
+  return {
+    summary: {
+      totalPurchaseValue: Math.round(totalPurchaseValue * 100) / 100,
+      totalPaid: Math.round(totalPaid * 100) / 100,
+      totalBalanceDue: Math.round(totalBalanceDue * 100) / 100,
+      totalLots: rows.length,
+      addedCount,
+      pendingCount,
+      uniqueItemsPurchased: itemSummary.length,
+      uniqueSuppliers: supplierSet.size,
+      totalQtyPurchased: Math.round(totalQtyPurchased * 100) / 100,
+      topItem: topItem
+        ? {
+          name: topItem.productName,
+          spend: topItem.totalSpend,
+          qtyDisplay: topItem.qtyDisplay,
+          purchaseCount: topItem.purchaseCount
+        }
+        : null
+    },
+    itemSummary,
+    purchaseRows,
+    filters: {
+      categories: Array.from(categorySet).sort((a, b) => a.localeCompare(b)),
+      suppliers: Array.from(supplierSet).sort((a, b) => a.localeCompare(b))
+    }
+  }
+}
+
+/* GET /api/reports/sales-report — Tabular product-wise & invoice sales report */
+router.get('/sales-report', requirePermission('reports', 'read'), async (req, res) => {
+  const userId = req.workspaceId
+  const {
+    dayFilter = 'Last 6 months',
+    startDate = '',
+    endDate = '',
+    _t = ''
+  } = req.query
+
+  const cacheKey = !_t
+    ? `reports:sales-report:v5:${userId}:${dayFilter}:${startDate}:${endDate}`
+    : null
+
+  try {
+    void ensureSalesReportIndexes()
+    if (cacheKey) {
+      const cached = await getCached(redis, cacheKey, 150)
+      if (cached) return res.json(cached)
+    }
+
+    const dateBounds = resolveReportDateBounds(dayFilter, startDate, endDate)
+    const payload = await buildSalesReportPayload(userId, dateBounds)
+    const result = {
+      dayFilter,
+      periodLabels: { start: dateBounds.startLabel, end: dateBounds.endLabel },
+      ...payload
+    }
+
+    if (cacheKey) void setCached(redis, cacheKey, result, 180)
+    res.json(result)
+  } catch (err) {
+    console.error('[SALES REPORT ERROR]', err)
+    res.status(500).json({ error: err.message })
+  }
+})
+
+/* GET /api/reports/purchase-report — Tabular item-wise & supplier purchase report */
+router.get('/purchase-report', requirePermission('reports', 'read'), async (req, res) => {
+  const userId = req.workspaceId
+  const {
+    dayFilter = 'Last 6 months',
+    startDate = '',
+    endDate = '',
+    _t = ''
+  } = req.query
+
+  const cacheKey = !_t
+    ? `reports:purchase-report:v3:${userId}:${dayFilter}:${startDate}:${endDate}`
+    : null
+
+  try {
+    if (cacheKey) {
+      const cached = await getCached(redis, cacheKey, 150)
+      if (cached) return res.json(cached)
+    }
+
+    const dateBounds = resolveReportDateBounds(dayFilter, startDate, endDate)
+    const payload = await buildPurchaseReportPayload(userId, dateBounds)
+    const result = {
+      dayFilter,
+      periodLabels: { start: dateBounds.startLabel, end: dateBounds.endLabel },
+      ...payload
+    }
+
+    if (cacheKey) void setCached(redis, cacheKey, result, 180)
+    res.json(result)
+  } catch (err) {
+    console.error('[PURCHASE REPORT ERROR]', err)
+    res.status(500).json({ error: err.message })
+  }
+})
 
 /* GET /api/reports/overview — Unified CPQ-style executive reports payload */
 router.get('/overview', requirePermission('reports', 'read'), async (req, res) => {
@@ -1728,7 +2572,7 @@ router.get('/overview', requirePermission('reports', 'read'), async (req, res) =
       ...payload
     }
 
-    if (cacheKey) void setCached(redis, cacheKey, result, 60)
+    if (cacheKey) void setCached(redis, cacheKey, result, 180)
     res.json(result)
   } catch (err) {
     console.error('[REPORTS OVERVIEW ERROR]', err)

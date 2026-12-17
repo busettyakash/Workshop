@@ -3,7 +3,7 @@ import { query, querySerial } from '../lib/db.js'
 import { requireAuth, requirePermission } from '../middleware/auth.js'
 import { apiLimiter } from '../middleware/rateLimit.js'
 import redis from '../lib/redis.js'
-import { getCached, setCached, deleteCached, deleteCachedPattern, clearMemoryCachePrefix } from '../lib/fastCache.js'
+import { getCached, setCached, deleteCachedPattern, clearMemoryCachePrefix, withTimeout } from '../lib/fastCache.js'
 import { clearProductsCache } from './products.js'
 import { clearProductHsnCache } from '../lib/productCache.js'
 import { resolvePackageQuantity, parsePackageQuantityInput, withPackageQuantity, resolveContainerUnitLabel, isContainerUomName } from '../lib/packageQuantity.js'
@@ -18,22 +18,30 @@ import { parsePaginationParams, encodeCursor } from '../utils/pagination.js'
 
 let ensureImportStockSchemaPromise
 
-async function clearImportStockCache(userId, { includeProducts = true } = {}) {
+async function clearImportStockCache(userId, { includeProducts = true, noteId = null } = {}) {
   try {
-    // Use prefix deletion (avoids slow O(N) redis.keys scan)
     clearMemoryCachePrefix(`import_stock:${userId}`)
     clearMemoryCachePrefix(`import_stock_note:${userId}`)
     clearMemoryCachePrefix(`profit_margin:${userId}`)
+    clearMemoryCachePrefix(`reports:purchase-report:v3:${userId}`)
+    clearMemoryCachePrefix('reports:sales-report:')
+
     const tasks = [
-      deleteCached(redis, `profit_margin:${userId}`),
+      withTimeout(redis.del(`profit_margin:${userId}`).catch(() => {}), 250),
       deleteCachedPattern(redis, `import_stock:${userId}*`),
-      deleteCachedPattern(redis, `import_stock_note:${userId}*`),
+      noteId
+        ? withTimeout(redis.del(`import_stock_note:${userId}:${noteId}`).catch(() => {}), 250)
+        : deleteCachedPattern(redis, `import_stock_note:${userId}*`),
+      deleteCachedPattern(redis, `reports:purchase-report:v3:${userId}*`),
     ]
     if (includeProducts) {
       clearProductHsnCache(userId)
       tasks.push(clearProductsCache(userId))
     }
-    await Promise.all(tasks).catch(() => {})
+    const flushPromise = Promise.all(tasks).catch(() => { })
+    if (process.env.VERCEL) {
+      await Promise.race([flushPromise, new Promise(resolve => setTimeout(resolve, 250))])
+    }
   } catch (_err) {
     console.warn('%s Failed to clear import stock cache: %s', LOG_PREFIX, _err?.message || _err)
   }
@@ -122,10 +130,30 @@ async function ensureImportStockSchema() {
   `)
 }
 
+function computeSyncedFinancialValues(item, payRow) {
+  const stockQty = Number.parseFloat(item.stock || 0)
+  const bagWeight = isContainerUomName(item.unit_name) ? resolvePackageQuantity(item, 1) : 1
+  const buyingPrice = Number.parseFloat(item.buying_price || 0)
+  const priceCovers = Number.parseFloat(item.price_covers || 0)
+
+  let totalAmount = 0
+  if (priceCovers > 0) {
+    totalAmount = stockQty * bagWeight * (buyingPrice / priceCovers)
+  } else {
+    totalAmount = stockQty * buyingPrice
+  }
+  totalAmount = Math.round(totalAmount * 100) / 100
+
+  const totalPaid = Math.round(Number.parseFloat(payRow?.total_paid || 0) * 100) / 100
+  const lastPaymentMode = payRow?.last_payment_mode || null
+  const balanceDue = Math.max(0, Math.round((totalAmount - totalPaid) * 100) / 100)
+  return { totalAmount, totalPaid, lastPaymentMode, balanceDue }
+}
+
 async function syncImportStockFinancials(importStockId, userId) {
   try {
-    // Use querySerial to run all 3 statements on ONE db connection
-    // (avoids 2 extra pool.connect() + set_config() round-trips)
+    // Use querySerial to run all statements on ONE db connection
+    // (avoids extra pool.connect() + set_config() round-trips)
     const [itemRes, payRes] = await querySerial([
       {
         text: `SELECT id, stock, unit_name, COALESCE(package_quantity, 1) AS package_quantity, buying_price, price_covers FROM import_stock WHERE id = $1 AND user_id = $2`,
@@ -142,23 +170,7 @@ async function syncImportStockFinancials(importStockId, userId) {
 
     if (!itemRes.rows.length) return
 
-    const item = itemRes.rows[0]
-    const stockQty = Number.parseFloat(item.stock || 0)
-    const bagWeight = isContainerUomName(item.unit_name) ? resolvePackageQuantity(item, 1) : 1
-    const buyingPrice = Number.parseFloat(item.buying_price || 0)
-    const priceCovers = Number.parseFloat(item.price_covers || 0)
-
-    let totalAmount = 0
-    if (priceCovers > 0) {
-      totalAmount = stockQty * bagWeight * (buyingPrice / priceCovers)
-    } else {
-      totalAmount = stockQty * buyingPrice
-    }
-    totalAmount = Math.round(totalAmount * 100) / 100
-
-    const totalPaid = Math.round(Number.parseFloat(payRes.rows[0]?.total_paid || 0) * 100) / 100
-    const lastPaymentMode = payRes.rows[0]?.last_payment_mode || null
-    const balanceDue = Math.max(0, Math.round((totalAmount - totalPaid) * 100) / 100)
+    const { totalAmount, totalPaid, lastPaymentMode, balanceDue } = computeSyncedFinancialValues(itemRes.rows[0], payRes.rows[0])
 
     await query(
       `UPDATE import_stock 
@@ -212,6 +224,12 @@ async function fetchImportStockCursor(res, { userId, searchPattern, statusFilter
        ) AS created_by_name,
        CASE WHEN i.created_by_role ILIKE 'member' THEN 'Member' ELSE 'Admin' END AS created_by_role,
        p.id AS product_id,
+       i.stock AS batch_stock,
+       i.unit_name AS batch_unit_name,
+       i.price_covers AS batch_price_covers,
+       COALESCE(pay_agg.payments_total, 0) AS payments_total,
+       COALESCE(pay_agg.payments_count, 0) AS payments_count,
+       pay_agg.last_payment_mode,
        CASE WHEN i.status = 'added' THEN COALESCE(p.stock, i.stock) ELSE i.stock END AS stock,
        CASE WHEN i.status = 'added' THEN COALESCE(p.loose_kg, i.loose_kg) ELSE i.loose_kg END AS loose_kg,
        CASE WHEN i.status = 'added' THEN COALESCE(p.unit_name, i.unit_name) ELSE i.unit_name END AS unit_name,
@@ -228,6 +246,20 @@ async function fetchImportStockCursor(res, { userId, searchPattern, statusFilter
      FROM import_stock i
      LEFT JOIN shop_profiles sp ON i.user_id::text = sp.user_id::text
      LEFT JOIN LATERAL (
+       SELECT
+         COALESCE(SUM(amount), 0) AS payments_total,
+         COUNT(*)::int AS payments_count,
+         (
+           SELECT payment_mode
+           FROM import_stock_payments ip2
+           WHERE ip2.import_stock_id = i.id AND ip2.user_id = i.user_id
+           ORDER BY ip2.created_at DESC
+           LIMIT 1
+         ) AS last_payment_mode
+       FROM import_stock_payments
+       WHERE import_stock_id = i.id AND user_id = i.user_id
+     ) pay_agg ON true
+     LEFT JOIN LATERAL (
        SELECT id, stock, loose_kg, unit_name, price_covers, updated_price, updated_price_date, updated_at FROM products 
        WHERE (user_id::text = i.user_id::text OR user_id = 'default-user' OR i.user_id = 'default-user') 
          AND (
@@ -237,7 +269,7 @@ async function fetchImportStockCursor(res, { userId, searchPattern, statusFilter
        ORDER BY updated_at DESC, created_at DESC LIMIT 1
      ) p ON true
      WHERE i.user_id = $1
-       AND ($2::text IS NULL OR i.name ILIKE $2 OR i.sku ILIKE $2 OR i.hsn_code ILIKE $2)
+       AND ($2::text IS NULL OR i.name ILIKE $2 OR i.sku ILIKE $2 OR i.hsn_code ILIKE $2 OR i.buyer_name ILIKE $2)
        AND ($3::text IS NULL OR i.status = $3)
        AND ($4::timestamptz IS NULL OR $5::integer IS NULL OR (i.created_at, i.id) < ($4, $5))
      ORDER BY
@@ -271,6 +303,12 @@ async function fetchImportStockOffset(res, { userId, searchPattern, statusFilter
        ) AS created_by_name,
        CASE WHEN i.created_by_role ILIKE 'member' THEN 'Member' ELSE 'Admin' END AS created_by_role,
        p.id AS product_id,
+       i.stock AS batch_stock,
+       i.unit_name AS batch_unit_name,
+       i.price_covers AS batch_price_covers,
+       COALESCE(pay_agg.payments_total, 0) AS payments_total,
+       COALESCE(pay_agg.payments_count, 0) AS payments_count,
+       pay_agg.last_payment_mode,
        CASE WHEN i.status = 'added' THEN COALESCE(p.stock, i.stock) ELSE i.stock END AS stock,
        CASE WHEN i.status = 'added' THEN COALESCE(p.loose_kg, i.loose_kg) ELSE i.loose_kg END AS loose_kg,
        CASE WHEN i.status = 'added' THEN COALESCE(p.unit_name, i.unit_name) ELSE i.unit_name END AS unit_name,
@@ -288,6 +326,20 @@ async function fetchImportStockOffset(res, { userId, searchPattern, statusFilter
      FROM import_stock i
      LEFT JOIN shop_profiles sp ON i.user_id::text = sp.user_id::text
      LEFT JOIN LATERAL (
+       SELECT
+         COALESCE(SUM(amount), 0) AS payments_total,
+         COUNT(*)::int AS payments_count,
+         (
+           SELECT payment_mode
+           FROM import_stock_payments ip2
+           WHERE ip2.import_stock_id = i.id AND ip2.user_id = i.user_id
+           ORDER BY ip2.created_at DESC
+           LIMIT 1
+         ) AS last_payment_mode
+       FROM import_stock_payments
+       WHERE import_stock_id = i.id AND user_id = i.user_id
+     ) pay_agg ON true
+     LEFT JOIN LATERAL (
        SELECT id, stock, loose_kg, unit_name, price_covers, updated_price, updated_price_date, updated_at FROM products 
        WHERE (user_id::text = i.user_id::text OR user_id = 'default-user' OR i.user_id = 'default-user') 
          AND (
@@ -297,7 +349,7 @@ async function fetchImportStockOffset(res, { userId, searchPattern, statusFilter
        ORDER BY updated_at DESC, created_at DESC LIMIT 1
      ) p ON true
      WHERE i.user_id = $1
-       AND ($2::text IS NULL OR i.name ILIKE $2 OR i.sku ILIKE $2 OR i.hsn_code ILIKE $2)
+       AND ($2::text IS NULL OR i.name ILIKE $2 OR i.sku ILIKE $2 OR i.hsn_code ILIKE $2 OR i.buyer_name ILIKE $2)
        AND ($3::text IS NULL OR i.status = $3)
      ORDER BY
        CASE WHEN $4::text = 'name_asc' THEN i.name END ASC,
@@ -313,7 +365,7 @@ async function fetchImportStockOffset(res, { userId, searchPattern, statusFilter
     const countRes = await query(
       `SELECT COUNT(*) FROM import_stock i
        WHERE i.user_id = $1
-         AND ($2::text IS NULL OR i.name ILIKE $2 OR i.sku ILIKE $2 OR i.hsn_code ILIKE $2)
+         AND ($2::text IS NULL OR i.name ILIKE $2 OR i.sku ILIKE $2 OR i.hsn_code ILIKE $2 OR i.buyer_name ILIKE $2)
          AND ($3::text IS NULL OR i.status = $3)`,
       [userId, searchPattern, statusFilter]
     )
@@ -529,7 +581,7 @@ async function logImportStockDelta(prodId, userId, totalStockDelta, currentLiveS
     `INSERT INTO product_stock_history (product_id, user_id, change_type, qty_change, stock_before, stock_after, source, notes, created_at)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NOW())`,
     [prodId, userId, changeType, totalStockDelta, currentLiveStock, finalProductStock, 'Import Stock Update', changeNotes]
-  ).catch(() => {})
+  ).catch(() => { })
 }
 
 async function logImportPriceChange(prodId, userId, oldEffective, newEffective, finalPriceDate) {
@@ -674,57 +726,148 @@ router.patch('/:id/payment', requirePermission('import_stock', 'edit'), async (r
   }
 })
 
+const DIRECT_MEASURE_SQL_LIST = `'kilogram','kilograms','kg','kgs','gram','grams','g','gm','liter','liters','litre','litres','ltr','ltrs','l','milliliter','milliliters','ml','meter','meters','metre','metres','mtr','mtrs','m','feet','foot','ft','piece','pieces','pc','pcs','unit','units'`
+
 /* POST /api/import-stock/:id/payments */
 router.post('/:id/payments', requirePermission('import_stock', 'edit'), async (req, res) => {
   const userId = req.workspaceId
   const { amount, payment_mode, payment_date, note, notes } = req.body
   const paymentNote = note || notes || null
-  if (!amount || Number.parseFloat(amount) <= 0) {
+  const parsedAmount = Number.parseFloat(amount)
+  if (!amount || Number.isNaN(parsedAmount) || parsedAmount <= 0) {
     return res.status(400).json({ error: 'Valid amount is required' })
   }
+  const importStockId = req.params.id
   try {
-    const parentRes = await query(
-      `SELECT id FROM import_stock WHERE id = $1 AND user_id = $2 LIMIT 1`,
-      [req.params.id, userId]
+    // Single-CTE query: verify parent, insert payment, recompute batch financials, and update import_stock in 1 DB round-trip
+    const { rows } = await query(
+      `WITH inserted AS (
+         INSERT INTO import_stock_payments (import_stock_id, user_id, amount, payment_mode, payment_date, note, notes, created_at)
+         SELECT i.id, $2, $3, $4, $5, $6, $6, NOW()
+         FROM import_stock i
+         WHERE i.id = $1 AND i.user_id = $2
+         RETURNING *
+       ),
+       combined AS (
+         SELECT amount, payment_mode, created_at, id
+         FROM import_stock_payments
+         WHERE import_stock_id = $1 AND user_id = $2
+         UNION ALL
+         SELECT amount, payment_mode, created_at, id
+         FROM inserted
+       ),
+       pay_totals AS (
+         SELECT
+           COALESCE(SUM(amount), 0) AS total_paid,
+           (SELECT payment_mode FROM combined ORDER BY created_at DESC, id DESC LIMIT 1) AS last_payment_mode
+         FROM combined
+       ),
+       calc AS (
+         SELECT
+           i.id,
+           ROUND((
+             CASE WHEN COALESCE(i.price_covers, 0) > 0 THEN
+               COALESCE(i.stock, 0)
+               * (CASE
+                    WHEN LOWER(TRIM(COALESCE(i.unit_name, ''))) IN (${DIRECT_MEASURE_SQL_LIST}) THEN 1
+                    ELSE GREATEST(COALESCE(i.package_quantity, 1), 1)
+                  END)
+               * (COALESCE(i.buying_price, 0) / i.price_covers)
+             ELSE
+               COALESCE(i.stock, 0) * COALESCE(i.buying_price, 0)
+             END
+           )::numeric, 2) AS total_amount,
+           ROUND(COALESCE(pt.total_paid, 0)::numeric, 2) AS total_paid,
+           pt.last_payment_mode
+         FROM import_stock i
+         CROSS JOIN pay_totals pt
+         WHERE i.id = $1 AND i.user_id = $2
+           AND EXISTS (SELECT 1 FROM inserted)
+       ),
+       updated AS (
+         UPDATE import_stock i
+         SET total_amount = calc.total_amount,
+             amount_paid = calc.total_paid,
+             paid_amount = calc.total_paid,
+             balance_due = GREATEST(0, ROUND((calc.total_amount - calc.total_paid)::numeric, 2)),
+             payment_mode = COALESCE(calc.last_payment_mode, i.payment_mode)
+         FROM calc
+         WHERE i.id = calc.id AND i.user_id = $2
+       )
+       SELECT * FROM inserted`,
+      [importStockId, userId, parsedAmount, payment_mode || 'Cash', payment_date || getIndianDateStr(), paymentNote]
     )
-    if (parentRes.rows.length === 0) {
+
+    if (!rows.length) {
       return res.status(404).json({ error: 'Import stock record not found' })
     }
 
-    const { rows } = await query(
-      `INSERT INTO import_stock_payments (import_stock_id, user_id, amount, payment_mode, payment_date, note, notes, created_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $6, NOW()) RETURNING *`,
-      [
-        req.params.id,
-        userId,
-        Number.parseFloat(amount),
-        payment_mode || 'Cash',
-        payment_date || getIndianDateStr(),
-        paymentNote
-      ]
-    )
-    await syncImportStockFinancials(req.params.id, userId)
-    await clearImportStockCache(userId)
-    res.status(201).json(rows[0])
+    await clearImportStockCache(userId, { includeProducts: false, noteId: importStockId })
+    return res.status(201).json(rows[0])
   } catch (err) {
-    res.status(500).json({ error: err.message })
+    return res.status(500).json({ error: err.message })
   }
 })
 
 /* DELETE /api/import-stock/:id/payments/:paymentId */
 router.delete('/:id/payments/:paymentId', requirePermission('import_stock', 'delete'), async (req, res) => {
   const userId = req.workspaceId
+  const importStockId = req.params.id
   try {
     await query(
-      `DELETE FROM import_stock_payments 
-       WHERE id = $1 AND import_stock_id = $2 AND user_id = $3`,
-      [req.params.paymentId, req.params.id, userId]
+      `WITH deleted AS (
+         DELETE FROM import_stock_payments
+         WHERE id = $1 AND import_stock_id = $2 AND user_id = $3
+         RETURNING id
+       ),
+       remaining AS (
+         SELECT amount, payment_mode, created_at, id
+         FROM import_stock_payments
+         WHERE import_stock_id = $2 AND user_id = $3
+           AND id NOT IN (SELECT id FROM deleted)
+       ),
+       pay_totals AS (
+         SELECT
+           COALESCE(SUM(amount), 0) AS total_paid,
+           (SELECT payment_mode FROM remaining ORDER BY created_at DESC, id DESC LIMIT 1) AS last_payment_mode
+         FROM remaining
+       ),
+       calc AS (
+         SELECT
+           i.id,
+           ROUND((
+             CASE WHEN COALESCE(i.price_covers, 0) > 0 THEN
+               COALESCE(i.stock, 0)
+               * (CASE
+                    WHEN LOWER(TRIM(COALESCE(i.unit_name, ''))) IN (${DIRECT_MEASURE_SQL_LIST}) THEN 1
+                    ELSE GREATEST(COALESCE(i.package_quantity, 1), 1)
+                  END)
+               * (COALESCE(i.buying_price, 0) / i.price_covers)
+             ELSE
+               COALESCE(i.stock, 0) * COALESCE(i.buying_price, 0)
+             END
+           )::numeric, 2) AS total_amount,
+           ROUND(COALESCE(pt.total_paid, 0)::numeric, 2) AS total_paid,
+           pt.last_payment_mode
+         FROM import_stock i
+         CROSS JOIN pay_totals pt
+         WHERE i.id = $2 AND i.user_id = $3
+       )
+       UPDATE import_stock i
+       SET total_amount = calc.total_amount,
+           amount_paid = calc.total_paid,
+           paid_amount = calc.total_paid,
+           balance_due = GREATEST(0, ROUND((calc.total_amount - calc.total_paid)::numeric, 2)),
+           payment_mode = COALESCE(calc.last_payment_mode, i.payment_mode)
+       FROM calc
+       WHERE i.id = calc.id AND i.user_id = $3`,
+      [req.params.paymentId, importStockId, userId]
     )
-    await syncImportStockFinancials(req.params.id, userId)
-    await clearImportStockCache(userId)
-    res.json({ success: true })
+
+    await clearImportStockCache(userId, { includeProducts: false, noteId: importStockId })
+    return res.json({ success: true })
   } catch (err) {
-    res.status(500).json({ error: err.message })
+    return res.status(500).json({ error: err.message })
   }
 })
 
@@ -954,7 +1097,7 @@ async function bulkSyncOrInsertProductsFromImport(importRows, userId) {
           priceHistory.map(h => h.dateStr),
           priceHistory.map(h => h.notes)
         ]
-      ).catch(() => {})
+      ).catch(() => { })
     )
   }
   if (stockHistory.length > 0) {
@@ -970,10 +1113,10 @@ async function bulkSyncOrInsertProductsFromImport(importRows, userId) {
           stockHistory.map(h => h.stockAfter),
           stockHistory.map(h => h.notes)
         ]
-      ).catch(() => {})
+      ).catch(() => { })
     )
   }
-  Promise.all(historyBatches).catch(() => {})
+  Promise.all(historyBatches).catch(() => { })
   return targetIds
 }
 
@@ -1029,7 +1172,7 @@ router.post('/:id/add-to-products', async (req, res) => {
       return res.status(404).json({ error: 'Pending import stock not found' })
     }
     const item = importRows[0]
-    
+
     if (item.status !== 'active') {
       console.warn('%s POST /:id/add-to-products Not active status', LOG_PREFIX)
       return res.status(400).json({ error: 'Only stock items with "active" status can be added to products' })

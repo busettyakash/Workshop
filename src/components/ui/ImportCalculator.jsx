@@ -286,7 +286,10 @@ export default function ImportCalculatorButton({ variant = 'toolbar' }) {
       <button
         type="button"
         className={triggerClassName}
-        onClick={() => setOpen(v => !v)}
+        onClick={() => {
+          setPosition(null)
+          setOpen(v => !v)
+        }}
         title="Open Import Calculator"
         aria-expanded={open}
         style={
@@ -306,7 +309,9 @@ export default function ImportCalculatorButton({ variant = 'toolbar' }) {
           aria-label="Import Calculator"
           style={{
             position: 'fixed',
-            ...(position ? { left: position.left, top: position.top } : { bottom: 20, right: 20 }),
+            ...(position
+              ? { left: position.left, top: position.top, right: 'auto', bottom: 'auto' }
+              : { left: 'auto', top: 'auto', bottom: 20, right: 20 }),
             margin: 0,
             padding: 0,
             width: 310,

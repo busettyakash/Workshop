@@ -1074,7 +1074,19 @@ router.post('/:id/convert-to-bill', requirePermission('quotes', 'edit'), async (
       return res.status(404).json({ error: 'Quote not found' })
     }
 
-    const bill = await convertQuoteToBillRecord(quoteRes.rows[0], userId)
+    const existingQuote = quoteRes.rows[0]
+    if (String(existingQuote.status || '').trim().toLowerCase() === 'accepted') {
+      const orderNum = existingQuote.order_number || `ORD-${existingQuote.quote_number ? existingQuote.quote_number.replace(/^QT-?/i, '') : existingQuote.id}`
+      const existingBillRes = await pool.query(
+        'SELECT * FROM bills WHERE (notes ILIKE $1 OR order_number = $2) AND (user_id::text = $3::text OR user_id = \'default-user\') ORDER BY id DESC LIMIT 1',
+        [`%Quotation #${existingQuote.quote_number}%`, orderNum, userId]
+      ).catch(() => ({ rows: [] }))
+      if (existingBillRes.rows.length > 0) {
+        return res.json({ message: 'Quote already converted to bill', bill: existingBillRes.rows[0] })
+      }
+    }
+
+    const bill = await convertQuoteToBillRecord(existingQuote, userId)
     await clearQuoteCache(userId)
     res.json({ message: 'Converted to bill successfully and invoice sent to customer', bill })
   } catch (err) {
@@ -1428,6 +1440,12 @@ router.put('/:id', requirePermission('quotes', 'edit'), async (req, res) => {
       line_items
     } = req.body
 
+    const prevQuoteRes = await pool.query(
+      "SELECT status FROM quotes WHERE id = $1 AND (user_id::text = $2::text OR user_id = 'default-user' OR $2 = 'default-user') LIMIT 1",
+      [id, userId]
+    ).catch(() => ({ rows: [] }))
+    const prevStatus = String(prevQuoteRes.rows[0]?.status || '').trim().toLowerCase()
+
     const itemsJson = line_items !== undefined ? JSON.stringify(line_items) : null
 
     const result = await pool.query(
@@ -1464,7 +1482,7 @@ router.put('/:id', requirePermission('quotes', 'edit'), async (req, res) => {
 
     const updatedQuote = result.rows[0]
 
-    if (updatedQuote.status === 'Accepted') {
+    if (updatedQuote.status === 'Accepted' && prevStatus !== 'accepted') {
       await handleQuoteUpdateAccepted(updatedQuote, userId)
     }
 
@@ -1496,9 +1514,10 @@ router.patch('/:id/status', requirePermission('quotes', 'edit'), async (req, res
     }
 
     const quote = quoteRes.rows[0]
+    const prevStatus = String(quote.status || '').trim().toLowerCase()
     let orderNum = quote.order_number
 
-    if (status === 'Accepted') {
+    if (status === 'Accepted' && prevStatus !== 'accepted') {
       if (!orderNum || orderNum === 'null') {
         orderNum = `ORD-${crypto.randomInt(10000, 100000)}`
       }
@@ -1547,7 +1566,7 @@ router.patch('/:id/status', requirePermission('quotes', 'edit'), async (req, res
     const updatedQuote = updateRes.rows[0]
 
     // Persist workflow event durably in PostgreSQL outbox before returning response
-    if (status === 'Accepted') {
+    if (status === 'Accepted' && prevStatus !== 'accepted') {
       await enqueueQuoteWorkflow(userId, updatedQuote, 'Accepted', { waitUntilFinished: Boolean(process.env.VERCEL) })
     }
 

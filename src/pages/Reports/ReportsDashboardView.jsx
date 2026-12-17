@@ -7,15 +7,21 @@ import {
   RefreshCw,
   Download,
   ChevronRight,
-  User,
   Wallet,
   TrendingUp,
   AlertTriangle,
-  Activity
+  CheckCircle2,
+  BarChart3,
+  Target,
+  Calendar,
 } from 'lucide-react'
+import '../Dashboard/Dashboard.css'
+import '../Products/Products.css'
 import './Reports.css'
 import PageLoader from '../../components/ui/PageLoader'
+import TablePagination from '../../components/ui/TablePagination'
 import { useColumnReorder } from '../../hooks/useColumnReorder'
+import { getAvatarColor, getSingleLetter, getCategoryTagStyle } from '../../utils/tableHelpers'
 
 const MODE_TABS = [
   { key: 'billing', title: 'Billing & Sales', sub: 'Revenue & GST', icon: Receipt, route: '/billing', routeLabel: 'Open billing' },
@@ -48,7 +54,7 @@ function formatAxisINR(val) {
 }
 
 function formatExactINR(val) {
-  return `₹${Math.round(Number(val) || 0).toLocaleString('en-IN')}`
+  return `₹${(Number(val) || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
 }
 
 function buildLinearTicks(maxVal, steps = 5) {
@@ -390,8 +396,8 @@ export default function ReportsDashboardView({
           <div className="ws-rep-card">
             <div className="ws-rep-kpi-top">
               <span className="ws-rep-kpi-label">{summary.card1.title}</span>
-              <span className="ws-rep-kpi-badge">
-                <Wallet size={13} aria-hidden="true" />
+              <span className="ws-rep-kpi-badge blue">
+                <Wallet size={14} aria-hidden="true" />
               </span>
             </div>
             <div className="ws-rep-kpi-split">
@@ -414,8 +420,8 @@ export default function ReportsDashboardView({
           <div className="ws-rep-card">
             <div className="ws-rep-kpi-top">
               <span className="ws-rep-kpi-label">{summary.card2.title}</span>
-              <span className="ws-rep-kpi-badge">
-                <TrendingUp size={13} aria-hidden="true" />
+              <span className="ws-rep-kpi-badge green">
+                <CheckCircle2 size={14} aria-hidden="true" />
               </span>
             </div>
             <div className="ws-rep-kpi-val">
@@ -440,8 +446,8 @@ export default function ReportsDashboardView({
           <div className="ws-rep-card">
             <div className="ws-rep-kpi-top">
               <span className="ws-rep-kpi-label">{summary.card3.title}</span>
-              <span className="ws-rep-kpi-badge">
-                <Activity size={13} aria-hidden="true" />
+              <span className="ws-rep-kpi-badge violet">
+                <BarChart3 size={14} aria-hidden="true" />
               </span>
             </div>
             <div className="ws-rep-kpi-val">{summary.card3.value.toLocaleString('en-IN')}</div>
@@ -466,8 +472,8 @@ export default function ReportsDashboardView({
           <div className="ws-rep-card">
             <div className="ws-rep-kpi-top">
               <span className="ws-rep-kpi-label">{summary.card4.title}</span>
-              <span className="ws-rep-kpi-badge">
-                <TrendingUp size={13} aria-hidden="true" />
+              <span className="ws-rep-kpi-badge amber">
+                <Target size={14} aria-hidden="true" />
               </span>
             </div>
             <div className={`ws-rep-kpi-val ${summary.card4.tone}`}>{summary.card4.pct}%</div>
@@ -636,9 +642,9 @@ export default function ReportsDashboardView({
         </div>
       )}
 
-      {/* ── Bottom Actionable Table Card ── */}
+      {/* ── Bottom Actionable Table (Flat like Import Stock) ── */}
       {tableData && (
-        <div className="ws-rep-card">
+        <div className="ws-rep-flat-section">
           <div className="ws-rep-card-head" style={{ marginBottom: 10 }}>
             <div>
               <h3 className="ws-rep-card-title">{tableData.title}</h3>
@@ -721,7 +727,7 @@ export default function ReportsDashboardView({
           </div>
 
           <div className="ws-rep-table-scroll">
-            <table className="ws-rep-table">
+            <table className="attio-table ws-rep-table">
               <thead>
                 <tr>
                   {orderedReportCols.map(col => (
@@ -743,22 +749,51 @@ export default function ReportsDashboardView({
                       switch (colKey) {
                         case 'ref':
                           return <td key={colKey} className="ws-rep-ref-cell">{row.ref}</td>
-                        case 'secondary':
-                          return <td key={colKey} style={{ color: '#475569' }}>{row.secondary}</td>
-                        case 'account':
+                        case 'secondary': {
+                          const isCategoryCol = activeTab !== 'quotes'
+                          if (!isCategoryCol) {
+                            return <td key={colKey} style={{ color: '#475569' }}>{row.secondary}</td>
+                          }
+                          const catStyle = getCategoryTagStyle(row.secondary)
                           return (
                             <td key={colKey}>
-                              <span className="ws-rep-account-pill" title={row.account}>
-                                <User size={12} aria-hidden="true" />
-                                {row.account}
+                              <span
+                                className="attio-category-tag"
+                                style={{
+                                  background: catStyle.bg,
+                                  color: catStyle.text,
+                                  border: `1px solid ${catStyle.border}`,
+                                  borderRadius: 6,
+                                  padding: '3px 10px',
+                                  fontSize: '0.75rem',
+                                  fontWeight: 600,
+                                  display: 'inline-flex',
+                                  alignItems: 'center'
+                                }}
+                              >
+                                {row.secondary || 'Unassigned'}
                               </span>
                             </td>
                           )
+                        }
+                        case 'account':
+                          return (
+                            <td key={colKey}>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                                <div className="attio-avatar" style={{ background: getAvatarColor(row.account) }}>
+                                  {getSingleLetter(row.account)}
+                                </div>
+                                <span style={{ fontWeight: 535, fontSize: '0.89rem', color: '#1e293b' }} title={row.account}>
+                                  {row.account}
+                                </span>
+                              </div>
+                            </td>
+                          )
                         case 'primaryValue':
-                          return <td key={colKey} style={{ fontWeight: 600 }}>{formatExactINR(row.primaryValue)}</td>
+                          return <td key={colKey} className="ws-td-price" style={{ fontWeight: 600, color: '#1e293b' }}>{formatExactINR(row.primaryValue)}</td>
                         case 'secondaryValue':
                           return (
-                            <td key={colKey} style={{ color: row.secondaryValue > 0 && activeTab === 'billing' ? '#dc2626' : '#475569', fontWeight: 600 }}>
+                            <td key={colKey} className="ws-td-price" style={{ color: row.secondaryValue > 0 && activeTab === 'billing' ? '#dc2626' : '#475569', fontWeight: 600 }}>
                               {formatExactINR(row.secondaryValue)}
                             </td>
                           )
@@ -799,30 +834,13 @@ export default function ReportsDashboardView({
           </div>
 
           {!isLandingPreview && filteredRows.length > 0 && (
-            <div className="ws-rep-pagination">
-              <span>
-                Showing {(safePage - 1) * pageSize + 1}–{Math.min(safePage * pageSize, filteredRows.length)} of {filteredRows.length} records
-              </span>
-              <div className="ws-rep-page-btns">
-                <button
-                  type="button"
-                  className="ws-rep-page-btn"
-                  disabled={safePage <= 1}
-                  onClick={() => setPage(p => Math.max(1, p - 1))}
-                >
-                  Previous
-                </button>
-                <span>Page {safePage} of {totalPages}</span>
-                <button
-                  type="button"
-                  className="ws-rep-page-btn"
-                  disabled={safePage >= totalPages}
-                  onClick={() => setPage(p => Math.min(totalPages, p + 1))}
-                >
-                  Next
-                </button>
-              </div>
-            </div>
+            <TablePagination
+              page={safePage}
+              setPage={setPage}
+              total={filteredRows.length}
+              limit={pageSize}
+              totalPages={totalPages}
+            />
           )}
         </div>
       )}

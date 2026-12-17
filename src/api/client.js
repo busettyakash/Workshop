@@ -176,7 +176,7 @@ api.interceptors.response.use(
     }
 
     if (err.response?.status === 401) {
-      const onAuthPage = ['/login', '/signup'].some((p) =>
+      const onAuthPage = ['/login', '/signup', '/complete-profile'].some((p) =>
         window.location.pathname.startsWith(p)
       )
       if (!onAuthPage) {
@@ -200,7 +200,7 @@ const CROSS_RESOURCE_INVALIDATIONS = {
   '/products': ['/products', '/import-stock', '/reports', '/dashboard', '/profit-margin'],
   '/billing': ['/billing', '/products', '/import-stock', '/orders', '/reports', '/dashboard'],
   '/orders': ['/orders', '/quotes', '/billing', '/reports', '/dashboard'],
-  '/quotes': ['/quotes', '/orders', '/billing'],
+  '/quotes': ['/quotes', '/orders', '/billing', '/products', '/reports', '/dashboard'],
   '/people': ['/people', '/reports', '/dashboard'],
   '/notes': ['/notes', '/dashboard'],
   '/emails': ['/emails', '/dashboard'],

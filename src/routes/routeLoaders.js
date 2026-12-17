@@ -82,14 +82,17 @@ const ROUTE_IMPORTERS = {
   '/orders': () => import('../pages/Orders/index'),
   '/workflows': () => import('../pages/Workflows/index'),
   '/reports': () => import('../pages/Reports/index'),
+  '/reports/sales': () => import('../pages/Reports/SalesReport'),
+  '/reports/purchase': () => import('../pages/Reports/PurchaseReport'),
   '/notes': () => import('../pages/Notes/index'),
   '/emails': () => import('../pages/Emails/index'),
   '/settings': () => import('../pages/Settings/index'),
   '/profit-margin': () => import('../pages/ProfitMargin/index'),
   '/import-stock': () => import('../pages/ImportStock/index'),
   '/import-stock/form': () => import('../pages/ImportStock/ImportStockForm'),
-  '/import-stock/note': () => import('../pages/ImportStock/ImportStockNote'),
   '/import-stock/pricing': () => import('../pages/ImportStock/ImportStockPricing'),
+  '/payments': () => import('../pages/Payments/index'),
+  '/payments/details': () => import('../pages/Payments/PaymentDetails'),
   '/paid': () => import('../pages/Paid/index'),
   '/unpaid': () => import('../pages/Unpaid/index'),
   '/people': () => import('../pages/People/index'),
@@ -113,10 +116,13 @@ export const Billing            = lazyWithRetry('/billing', ROUTE_IMPORTERS['/bi
 export const BillForm           = lazyWithRetry('/billing/form', ROUTE_IMPORTERS['/billing/form'])
 export const Workflows          = lazyWithRetry('/workflows', ROUTE_IMPORTERS['/workflows'])
 export const ReportsPage        = lazyWithRetry('/reports', ROUTE_IMPORTERS['/reports'])
+export const SalesReport        = lazyWithRetry('/reports/sales', ROUTE_IMPORTERS['/reports/sales'])
+export const PurchaseReport     = lazyWithRetry('/reports/purchase', ROUTE_IMPORTERS['/reports/purchase'])
 export const ImportStock        = lazyWithRetry('/import-stock', ROUTE_IMPORTERS['/import-stock'])
 export const ImportStockForm    = lazyWithRetry('/import-stock/form', ROUTE_IMPORTERS['/import-stock/form'])
-export const ImportStockNote    = lazyWithRetry('/import-stock/note', ROUTE_IMPORTERS['/import-stock/note'])
 export const ImportStockPricing = lazyWithRetry('/import-stock/pricing', ROUTE_IMPORTERS['/import-stock/pricing'])
+export const PurchasePayments   = lazyWithRetry('/payments', ROUTE_IMPORTERS['/payments'])
+export const PaymentDetails     = lazyWithRetry('/payments/details', ROUTE_IMPORTERS['/payments/details'])
 export const Paid               = lazyWithRetry('/paid', ROUTE_IMPORTERS['/paid'])
 export const Unpaid             = lazyWithRetry('/unpaid', ROUTE_IMPORTERS['/unpaid'])
 export const People             = lazyWithRetry('/people', ROUTE_IMPORTERS['/people'])
@@ -140,10 +146,10 @@ function resolveImporterKey(path) {
   if (clean.startsWith('/billing/')) return '/billing/form'
   if (clean.startsWith('/people/')) return '/people/form'
   if (clean.startsWith('/import-stock/')) {
-    if (clean.endsWith('/note')) return '/import-stock/note'
     if (clean.endsWith('/pricing') || clean.endsWith('/view')) return '/import-stock/pricing'
     return '/import-stock/form'
   }
+  if (clean.startsWith('/payments/')) return '/payments/details'
   if (clean === '/account-settings' || clean === '/workspace-settings') return '/settings'
   return null
 }
@@ -171,9 +177,12 @@ const CORE_WORKSPACE_PATHS = [
   '/notes',
   '/emails',
   '/reports',
+  '/reports/sales',
+  '/reports/purchase',
   '/dashboard',
   '/price-history',
   '/import-stock',
+  '/payments',
   '/profit-margin',
   '/paid',
   '/unpaid',

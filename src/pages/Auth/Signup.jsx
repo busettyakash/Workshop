@@ -12,6 +12,7 @@ import { useAppDispatch } from '../../redux/hooks'
 import { googleLoginThunk, registerThunk } from '../../redux/slices/authSlice'
 import { addToast } from '../../redux/slices/uiSlice'
 import { getFirstAccessibleRoute } from '../../utils/permissionUtils'
+import { preloadRoutes } from '../../routes/routeLoaders'
 import './Auth.css'
 
 export default function Signup() {
@@ -42,6 +43,7 @@ export default function Signup() {
   useEffect(() => {
     // Ensure fresh signup never inherits previously cached avatars
     localStorage.removeItem('ws_avatar_url')
+    preloadRoutes(['/complete-profile', '/dashboard'])
   }, [])
   const [errors, setErrors] = useState({})
   const [isLoading, setIsLoading] = useState(false)
@@ -583,29 +585,29 @@ export default function Signup() {
               >
                 {isLoading ? 'Joining Workspace…' : `Join ${inviteWorkspace || 'Workspace'}`}
               </button>
-
-              <div className="ws-auth-divider" style={{ margin: '10px 0 4px' }}>
-                <div className="ws-auth-divider-line" />
-                <span className="ws-auth-divider-text">or</span>
-                <div className="ws-auth-divider-line" />
-              </div>
-              <GoogleSignInButton
-                onCredential={handleGoogleSignup}
-                onError={(msg) => showNotif(msg, 'error')}
-                disabled={isLoading}
-                text="continue_with"
-              />
-
-              <div className="ws-auth-switch" style={{ marginTop: '14px' }}>
-                Already have an account? <Link to={`/login?email=${encodeURIComponent(form.email)}`}>Log in</Link>
-              </div>
-              <p className="ws-auth-legal" style={{ marginTop: '12px' }}>
-                By joining, you agree to Workshop&apos;s{' '}
-                <Link to="/terms" target="_blank" rel="noopener noreferrer" style={{ color: '#2563eb', textDecoration: 'underline' }}>Terms of Service</Link>{' '}
-                and{' '}
-                <Link to="/privacy" target="_blank" rel="noopener noreferrer" style={{ color: '#2563eb', textDecoration: 'underline' }}>Privacy Policy</Link>.
-              </p>
             </form>
+
+            <div className="ws-auth-divider" style={{ margin: '10px 0 4px' }}>
+              <div className="ws-auth-divider-line" />
+              <span className="ws-auth-divider-text">or</span>
+              <div className="ws-auth-divider-line" />
+            </div>
+            <GoogleSignInButton
+              onCredential={handleGoogleSignup}
+              onError={(msg) => showNotif(msg, 'error')}
+              disabled={isLoading}
+              text="continue_with"
+            />
+
+            <div className="ws-auth-switch" style={{ marginTop: '14px' }}>
+              Already have an account? <Link to={`/login?email=${encodeURIComponent(form.email)}`}>Log in</Link>
+            </div>
+            <p className="ws-auth-legal" style={{ marginTop: '12px' }}>
+              By joining, you agree to Workshop&apos;s{' '}
+              <Link to="/terms" target="_blank" rel="noopener noreferrer" style={{ color: '#2563eb', textDecoration: 'underline' }}>Terms of Service</Link>{' '}
+              and{' '}
+              <Link to="/privacy" target="_blank" rel="noopener noreferrer" style={{ color: '#2563eb', textDecoration: 'underline' }}>Privacy Policy</Link>.
+            </p>
           </>
         ) : (
           /* ── STANDARD FLOW: STEP 1 Create account ── */
@@ -668,21 +670,21 @@ export default function Signup() {
                   <button type="submit" className="ws-auth-submit-btn" disabled={isLoading}>
                     {isLoading ? 'Sending code…' : 'Continue'}
                   </button>
-                  <div className="ws-auth-divider" style={{ margin: '10px 0 4px' }}>
-                    <div className="ws-auth-divider-line" />
-                    <span className="ws-auth-divider-text">or</span>
-                    <div className="ws-auth-divider-line" />
-                  </div>
-                  <GoogleSignInButton
-                    onCredential={handleGoogleSignup}
-                    onError={(msg) => showNotif(msg, 'error')}
-                    disabled={isLoading}
-                    text="signup_with"
-                  />
-                  <div className="ws-auth-switch">
-                    Already have an account? <Link to="/login">Log in</Link>
-                  </div>
                 </form>
+                <div className="ws-auth-divider" style={{ margin: '10px 0 4px' }}>
+                  <div className="ws-auth-divider-line" />
+                  <span className="ws-auth-divider-text">or</span>
+                  <div className="ws-auth-divider-line" />
+                </div>
+                <GoogleSignInButton
+                  onCredential={handleGoogleSignup}
+                  onError={(msg) => showNotif(msg, 'error')}
+                  disabled={isLoading}
+                  text="signup_with"
+                />
+                <div className="ws-auth-switch">
+                  Already have an account? <Link to="/login">Log in</Link>
+                </div>
                 <p className="ws-auth-legal">
                   By continuing, you agree to Workshop&apos;s{' '}
                   <Link to="/terms" target="_blank" rel="noopener noreferrer" style={{ color: '#2563eb', textDecoration: 'underline' }}>Terms of Service</Link>{' '}

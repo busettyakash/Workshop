@@ -1,11 +1,30 @@
 import React from 'react'
 
+function buildDefaultPageNumbers(page, totalPages) {
+  const pages = []
+  if (totalPages <= 5) {
+    for (let i = 1; i <= totalPages; i++) pages.push(i)
+  } else if (page <= 2) {
+    pages.push(1, 2, 3, '...', totalPages)
+  } else if (page >= totalPages - 1) {
+    pages.push(1, '...', totalPages - 2, totalPages - 1, totalPages)
+  } else {
+    pages.push(1, '...', page - 1, page, page + 1, '...', totalPages)
+  }
+  return pages
+}
+
 /**
  * Standardized Attio-style Table Pagination component
  * Used across Products, People, Billing, Paid, Unpaid, ImportStock, etc.
  */
 export default function TablePagination({ page, setPage, total, limit, getPageNumbers, totalPages }) {
   if (total === undefined || total === null) return null
+
+  const resolvedTotalPages = totalPages || Math.ceil(total / Math.max(limit || 1, 1)) || 1
+  const pageList = typeof getPageNumbers === 'function'
+    ? getPageNumbers()
+    : buildDefaultPageNumbers(page, resolvedTotalPages)
 
   return (
     <div className="attio-pagination" style={{ marginTop: 'auto' }}>
@@ -24,7 +43,7 @@ export default function TablePagination({ page, setPage, total, limit, getPageNu
         >
           &lt;
         </button>
-        {getPageNumbers().map((p, idx) => {
+        {pageList.map((p, idx) => {
           if (p === '...') {
             const dotKey = idx < 3 ? 'dots-start' : 'dots-end'
             return (
@@ -46,7 +65,7 @@ export default function TablePagination({ page, setPage, total, limit, getPageNu
         })}
         <button
           type="button"
-          disabled={page >= totalPages}
+          disabled={page >= resolvedTotalPages}
           onClick={() => setPage(page + 1)}
           className="attio-page-btn"
           aria-label="Next page"

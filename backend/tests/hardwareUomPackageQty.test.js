@@ -8,6 +8,11 @@ import {
 } from '../src/lib/packageQuantity.js'
 import { deductStockForItemsBatch } from '../src/lib/batchHelpers.js'
 import { normalizeQuoteLineItems } from '../src/lib/chatQuoteHelpers.js'
+import {
+  resolveHistoryDeductionBaseQty,
+  resolveLineBaseQty,
+  formatSalesQtyLabels
+} from '../src/lib/salesReportQty.js'
 
 test('packageQuantity helpers resolve canonical package_quantity with bag_weight fallback', () => {
   assert.equal(resolvePackageQuantity({ package_quantity: 50, bag_weight: 25 }), 50)
@@ -129,4 +134,77 @@ test('direct base-unit UOMs (Kilograms) deduct exact kg without container divisi
 
   assert.deepEqual(byId[26], { stock: 180, loose: 0 }) // 200 kgs - 10 kgs - 10 kgs = 180 kgs (NOT 198)
   assert.deepEqual(byId[27], { stock: 18, loose: 25 }) // 20 Bags (50kg) - 75 kg = 18 Bags + 25 kg
+})
+
+test('salesReportQty resolves container vs base deductions and formats pack + loose qty labels', () => {
+  const ulavalu = { unit: 'kgs', unit_name: 'Bags', package_quantity: 50, loose_kg: 20 }
+  const quoteDeduct = resolveHistoryDeductionBaseQty(
+    { qty_change: -98, stock_before: 100, stock_after: 2, notes: 'Deducted 98 bag (50kg) (4900 kg) for quote acceptance' },
+    ulavalu
+  )
+  const billDeduct = resolveHistoryDeductionBaseQty(
+    { qty_change: -80, stock_before: 2, stock_after: 0, notes: 'Deducted 80 kgs for bill creation' },
+    ulavalu
+  )
+  assert.deepEqual(quoteDeduct, { baseQty: 4900, isContainerSale: true, inferredPkgQty: 50 })
+  assert.deepEqual(billDeduct, { baseQty: 80, isContainerSale: false, inferredPkgQty: 1 })
+
+  // Deleted product (prod = null) infers pack size from deduction note so 160 Bags does not become 8,000 Bag
+  const deletedQuoteDeduct = resolveHistoryDeductionBaseQty(
+    { qty_change: -160, notes: 'Deducted 160 bag (50kg) (8000 kg) for quote acceptance' },
+    null
+  )
+  assert.deepEqual(deletedQuoteDeduct, { baseQty: 8000, isContainerSale: true, inferredPkgQty: 50 })
+  const deletedFmt = formatSalesQtyLabels({
+    baseQty: deletedQuoteDeduct.baseQty,
+    pkgQty: deletedQuoteDeduct.inferredPkgQty,
+    unit: 'Bag',
+    unitName: '',
+    forceContainerMode: deletedQuoteDeduct.isContainerSale,
+    packMeta: { name: 'Bag', plural: 'Bags', looseShort: 'kgs' },
+    customForms: null
+  })
+  assert.equal(deletedFmt.label, '160 Bags')
+
+  const packMeta = { name: 'Bag', plural: 'Bags', looseShort: 'kgs' }
+  const customForms = { singular: 'Bag', plural: 'Bags' }
+
+  const quoteFmt = formatSalesQtyLabels({
+    baseQty: quoteDeduct.baseQty,
+    pkgQty: 50,
+    unit: 'kgs',
+    unitName: 'Bags',
+    forceContainerMode: true,
+    packMeta,
+    customForms
+  })
+  const billFmt = formatSalesQtyLabels({
+    baseQty: billDeduct.baseQty,
+    pkgQty: 50,
+    unit: 'kgs',
+    unitName: 'Bags',
+    forceContainerMode: true,
+    packMeta,
+    customForms
+  })
+  const totalFmt = formatSalesQtyLabels({
+    baseQty: quoteDeduct.baseQty + billDeduct.baseQty,
+    pkgQty: 50,
+    unit: 'kgs',
+    unitName: 'Bags',
+    forceContainerMode: true,
+    packMeta,
+    customForms
+  })
+
+  assert.equal(quoteFmt.label, '98 Bags')
+  assert.equal(quoteFmt.baseNote, '4,900 kgs')
+  assert.equal(billFmt.label, '1 Bag 30 kgs')
+  assert.equal(billFmt.baseNote, '80 kgs')
+  assert.equal(totalFmt.label, '99 Bags 30 kgs')
+  assert.equal(totalFmt.baseNote, '4,980 kgs')
+
+  // Direct line fallback converts pack unit to base qty while preserving loose kgs
+  assert.deepEqual(resolveLineBaseQty(10, 'Bags', ulavalu), { baseQty: 500, isContainerSale: true })
+  assert.deepEqual(resolveLineBaseQty(30, 'kgs', ulavalu), { baseQty: 30, isContainerSale: false })
 })

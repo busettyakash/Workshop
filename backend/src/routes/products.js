@@ -22,6 +22,8 @@ export async function clearProductsCache(userId) {
     clearMemoryCachePrefix(`profit_margin:${userId}`)
     clearMemoryCachePrefix(`reports:dashboard:${userId}`)
     clearMemoryCachePrefix(`reports:categories:${userId}`)
+    clearMemoryCachePrefix(`reports:sales-report:v2:${userId}`)
+    clearMemoryCachePrefix(`reports:purchase-report:v3:${userId}`)
     await Promise.all([
       deleteCachedPattern(redis, `products:list:${userId}*`),
       deleteCachedPattern(redis, `products:${userId}*`),
@@ -32,6 +34,8 @@ export async function clearProductsCache(userId) {
       deleteCachedPattern(redis, `profit_margin:${userId}*`),
       deleteCachedPattern(redis, `reports:dashboard:${userId}*`),
       deleteCachedPattern(redis, `reports:categories:${userId}*`),
+      deleteCachedPattern(redis, `reports:sales-report:v2:${userId}*`),
+      deleteCachedPattern(redis, `reports:purchase-report:v3:${userId}*`),
     ]).catch(() => { })
   } catch (_e) {
     // Intentionally ignored: cache invalidation failure should not interrupt response

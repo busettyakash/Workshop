@@ -700,3 +700,29 @@
         transition: none;
       }
     }
+
+/* Compact 100%-zoom layout for Payments */
+.ws-payments-table {
+  font-size: 0.8125rem;
+}
+
+.ws-payments-table th {
+  padding: 6px 5px !important;
+  font-size: 0.7rem !important;
+}
+
+.ws-payments-table td {
+  padding: 6px 5px !important;
+  font-size: 0.8rem !important;
+}
+
+.ws-payments-stats .ws-stat-card {
+  min-width: 0;
+}
+
+.ws-payments-stats .ws-stat-card-value {
+  font-size: clamp(1.1rem, 1.4vw, 1.55rem);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

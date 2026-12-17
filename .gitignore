@@ -29,3 +29,9 @@ tmp_build
 
 # Temporary database maintenance scripts
 backend/scripts/*.mjs
+
+# Test folders
+test/
+tests/
+__tests__/
+test-results/

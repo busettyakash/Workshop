@@ -1,28 +1,6 @@
 import PDFDocument from 'pdfkit'
 import { getProductHsnMap } from '../lib/productCache.js'
 
-let chromiumModule = null
-let puppeteerCoreModule = null
-let puppeteerModule = null
-
-async function ensurePuppeteer() {
-  if (!puppeteerModule) {
-    try {
-      puppeteerModule = await import('puppeteer').then(m => m.default || m).catch(() => null)
-    } catch { }
-  }
-  if (!puppeteerCoreModule) {
-    try {
-      puppeteerCoreModule = await import('puppeteer-core').then(m => m.default || m).catch(() => null)
-    } catch { }
-  }
-  if (!chromiumModule) {
-    try {
-      chromiumModule = await import('@sparticuz/chromium').then(m => m.default || m).catch(() => null)
-    } catch { }
-  }
-}
-
 // ─────────────────────────────────────────────
 // Helpers
 // ─────────────────────────────────────────────
@@ -34,13 +12,6 @@ function escapeHtml(str) {
     .replaceAll('>', '&gt;')
     .replaceAll('"', '&quot;')
     .replaceAll("'", '&#039;')
-}
-
-function formatPdfRateSubtext(hasBenchmark, price, bagWeight, uomShort, displayUnit = 'Bag') {
-  if (!hasBenchmark) return ''
-  const bwPrefix = bagWeight > 1 ? `${bagWeight}${uomShort} ` : ''
-  const unitLabel = String(displayUnit || 'Bag').replace(/s$/, '')
-  return `<div style="font-size:9px;color:#0d9488;font-weight:600;">(${INR(price)} / ${escapeHtml(bwPrefix)}${escapeHtml(unitLabel)})</div>`
 }
 
 function parseItems(items) {
@@ -346,7 +317,6 @@ function renderInvoiceItemRow(li, i, { items, grossSubtotal, lineDiscounts, tota
     hasBenchmark = true
   }
 
-  const rateSubtextHtml = formatPdfRateSubtext(hasBenchmark, price, bagWeight, uomShort, displayUnit)
   const safeHsn = escapeHtml(hsnCode)
   const safeProdName = escapeHtml(prodName)
   const safeSubtext = escapeHtml(subtext)
@@ -363,7 +333,6 @@ function renderInvoiceItemRow(li, i, { items, grossSubtotal, lineDiscounts, tota
     <td style="text-align:right;padding:10px 12px;border:1px solid #cbd5e1;font-size:11.5px;line-height:1.4">
       <div style="font-weight:700;color:#0f172a;">${INR(hasBenchmark ? benchmarkRate : price)}</div>
       ${safeBenchmarkLabel ? `<div style="font-size:9px;color:#64748b;font-weight:500;">${safeBenchmarkLabel}</div>` : ''}
-      ${rateSubtextHtml}
     </td>
     <td style="text-align:right;font-weight:700;padding:10px 12px;border:1px solid #cbd5e1;font-size:11.5px;line-height:1.4">${INR(lineTotalGross)}</td>
     <td style="text-align:right;font-weight:700;padding:10px 12px;border:1px solid #cbd5e1;font-size:11.5px;line-height:1.4;color:${itemDisc > 0.01 ? '#dc2626' : '#64748b'}">
@@ -672,28 +641,6 @@ function buildInvoiceHtml({ quote = {}, bill = {}, billItems = [], shop = {}, ca
 </html>`
 }
 
-import fs from 'node:fs'
-
-function getSystemBrowserPath() {
-  const possiblePaths = [
-    String.raw`C:\Program Files\Google\Chrome\Application\chrome.exe`,
-    String.raw`C:\Program Files (x86)\Google\Chrome\Application\chrome.exe`,
-    String.raw`C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe`,
-    String.raw`C:\Program Files\Microsoft\Edge\Application\msedge.exe`,
-    '/usr/bin/google-chrome',
-    '/usr/bin/chromium',
-    '/usr/bin/chromium-browser',
-    '/snap/bin/chromium',
-    process.env.CHROME_BIN,
-    process.env.PUPPETEER_EXECUTABLE_PATH
-  ].filter(Boolean)
-
-  for (const p of possiblePaths) {
-    if (fs.existsSync(p)) return p
-  }
-  return null
-}
-
 function calculatePdfKitAmounts(items, quote, bill) {
   const grossSubtotal = items.reduce((s, li) => {
     const q = Number.parseFloat(li.qty || li.quantity || 1)
@@ -874,38 +821,44 @@ export async function generatePdfKitFallback({ quote = {}, bill = {}, billItems 
       curY += 14
 
       const cardW = (W - 38) / 2
-      const cardH = 76
+      const cardH = 92
 
       // Card 1: FROM (SUPPLIER)
       doc.roundedRect(X + 14, curY, cardW, cardH, 4).fillAndStroke('#ffffff', '#cbd5e1')
       doc.fontSize(7.5).fillColor('#475569').font('Helvetica-Bold').text('FROM (SUPPLIER)', X + 24, curY + 8)
       doc.strokeColor('#f1f5f9').lineWidth(0.5).moveTo(X + 24, curY + 20).lineTo(X + 14 + cardW - 10, curY + 20).stroke()
-      doc.fontSize(10).fillColor('#0f172a').font('Helvetica-Bold').text(companyName, X + 24, curY + 26)
-      doc.fontSize(8).fillColor('#475569').font('Helvetica')
-      let fromY = curY + 40
+      doc.fontSize(10).fillColor('#0f172a').font('Helvetica-Bold').text(companyName, X + 24, curY + 25)
+      doc.fontSize(7.5).fillColor('#475569').font('Helvetica')
+      let fromY = curY + 38
       if (companyGstin) {
-        doc.text(`GSTIN: ${companyGstin.toUpperCase()}`, X + 24, fromY)
-        fromY += 12
+        doc.text(`GSTIN: ${companyGstin.toUpperCase()}`, X + 24, fromY, { width: cardW - 20, lineBreak: false })
+        fromY += 11
       }
-      if (companyPhone) {
-        doc.text(`Phone: ${companyPhone}`, X + 24, fromY)
+      if (companyAddress) {
+        doc.text(`Dispatch From: ${companyAddress}`, X + 24, fromY, { width: cardW - 20, height: 22, ellipsis: true })
+        fromY += (companyAddress.length > 36 ? 21 : 12)
+      }
+      if (companyPhone && fromY <= curY + cardH - 12) {
+        doc.text(`Phone: ${companyPhone}`, X + 24, fromY, { width: cardW - 20, lineBreak: false })
       }
 
       // Card 2: TO (BUYER)
       doc.roundedRect(X + 24 + cardW, curY, cardW, cardH, 4).fillAndStroke('#ffffff', '#cbd5e1')
       doc.fontSize(7.5).fillColor('#475569').font('Helvetica-Bold').text('TO (BUYER)', X + 34 + cardW, curY + 8)
       doc.strokeColor('#f1f5f9').lineWidth(0.5).moveTo(X + 34 + cardW, curY + 20).lineTo(X + 24 + cardW * 2 - 10, curY + 20).stroke()
-      doc.fontSize(10).fillColor('#0f172a').font('Helvetica-Bold').text(customerName, X + 34 + cardW, curY + 26)
-      doc.fontSize(8).fillColor('#475569').font('Helvetica')
-      let toY = curY + 40
+      doc.fontSize(10).fillColor('#0f172a').font('Helvetica-Bold').text(customerName, X + 34 + cardW, curY + 25)
+      doc.fontSize(7.5).fillColor('#475569').font('Helvetica')
+      let toY = curY + 38
       if (customerCompany) {
-        doc.text(customerCompany, X + 34 + cardW, toY)
-        toY += 12
+        doc.text(customerCompany, X + 34 + cardW, toY, { width: cardW - 20, lineBreak: false })
+        toY += 11
       }
-      if (customerPhone) {
-        doc.text(`Phone: ${customerPhone}`, X + 34 + cardW, toY)
-      } else if (customerAddress) {
-        doc.text(customerAddress, X + 34 + cardW, toY, { width: cardW - 20 })
+      if (customerAddress) {
+        doc.text(`Ship To: ${customerAddress}`, X + 34 + cardW, toY, { width: cardW - 20, height: 22, ellipsis: true })
+        toY += (customerAddress.length > 36 ? 21 : 12)
+      }
+      if (customerPhone && toY <= curY + cardH - 12) {
+        doc.text(`Phone: ${customerPhone}`, X + 34 + cardW, toY, { width: cardW - 20, lineBreak: false })
       }
 
       curY += cardH + 16
@@ -956,16 +909,6 @@ export async function generatePdfKitFallback({ quote = {}, bill = {}, billItems 
 
       // Table Item Rows
       items.forEach((it) => {
-        const rowH = 34
-        doc.rect(tableX, curY, tableW, rowH).fill('#ffffff')
-        doc.strokeColor('#cbd5e1').lineWidth(0.5).rect(tableX, curY, tableW, rowH).stroke()
-
-        // Vertical column dividers
-        doc.strokeColor('#cbd5e1').lineWidth(0.5)
-        for (let i = 1; i < tableCols.length; i++) {
-          doc.moveTo(tableCols[i].x, curY).lineTo(tableCols[i].x, curY + rowH).stroke()
-        }
-
         const name = it.product_name || it.name || 'Item'
         const hsn = it.hsn_code || '70534921'
         const qty = Number.parseFloat(it.quantity || it.qty || 1)
@@ -985,9 +928,24 @@ export async function generatePdfKitFallback({ quote = {}, bill = {}, billItems 
         const defaultSubtext = bw > 1 ? `Bag (${bw}kg)` : ''
         const packSubtext = it.subtext || packInfo.subtext || defaultSubtext
 
+        const nameColW = tableCols[1].width - tableCols[1].padL - tableCols[1].padR
+        doc.fontSize(8.5).font('Helvetica-Bold')
+        const nameH = doc.heightOfString(name, { width: nameColW, align: 'left' })
+        const rowH = Math.max(34, Math.ceil(6 + nameH + (packSubtext ? 15 : 8)))
+        const midY = curY + Math.round((rowH - 9) / 2)
+
+        doc.rect(tableX, curY, tableW, rowH).fill('#ffffff')
+        doc.strokeColor('#cbd5e1').lineWidth(0.5).rect(tableX, curY, tableW, rowH).stroke()
+
+        // Vertical column dividers
+        doc.strokeColor('#cbd5e1').lineWidth(0.5)
+        for (let i = 1; i < tableCols.length; i++) {
+          doc.moveTo(tableCols[i].x, curY).lineTo(tableCols[i].x, curY + rowH).stroke()
+        }
+
         // Col 0: HSN CODE
         doc.fontSize(7.5).fillColor('#334155').font('Helvetica')
-          .text(hsn, tableCols[0].x + tableCols[0].padL, curY + 12, {
+          .text(hsn, tableCols[0].x + tableCols[0].padL, midY, {
             width: tableCols[0].width - tableCols[0].padL - tableCols[0].padR,
             align: 'left',
             lineBreak: false
@@ -997,31 +955,28 @@ export async function generatePdfKitFallback({ quote = {}, bill = {}, billItems 
         if (packSubtext) {
           doc.fontSize(8.5).fillColor('#0f172a').font('Helvetica-Bold')
             .text(name, tableCols[1].x + tableCols[1].padL, curY + 6, {
-              width: tableCols[1].width - tableCols[1].padL - tableCols[1].padR,
-              align: 'left',
-              lineBreak: false,
-              ellipsis: true
+              width: nameColW,
+              align: 'left'
             })
           doc.fontSize(7).fillColor('#64748b').font('Helvetica')
-            .text(packSubtext, tableCols[1].x + tableCols[1].padL, curY + 19, {
-              width: tableCols[1].width - tableCols[1].padL - tableCols[1].padR,
+            .text(packSubtext, tableCols[1].x + tableCols[1].padL, curY + 6 + nameH + 2, {
+              width: nameColW,
               align: 'left',
               lineBreak: false,
               ellipsis: true
             })
         } else {
+          const textTopY = curY + Math.max(6, Math.round((rowH - nameH) / 2))
           doc.fontSize(8.5).fillColor('#0f172a').font('Helvetica-Bold')
-            .text(name, tableCols[1].x + tableCols[1].padL, curY + 12, {
-              width: tableCols[1].width - tableCols[1].padL - tableCols[1].padR,
-              align: 'left',
-              lineBreak: false,
-              ellipsis: true
+            .text(name, tableCols[1].x + tableCols[1].padL, textTopY, {
+              width: nameColW,
+              align: 'left'
             })
         }
 
         // Col 2: QUANTITY
         doc.fontSize(8).fillColor('#0f172a').font('Helvetica-Bold')
-          .text(`${qty} ${displayUnit}`, tableCols[2].x + tableCols[2].padL, curY + 12, {
+          .text(`${qty} ${displayUnit}`, tableCols[2].x + tableCols[2].padL, midY, {
             width: tableCols[2].width - tableCols[2].padL - tableCols[2].padR,
             align: 'center',
             lineBreak: false
@@ -1029,7 +984,7 @@ export async function generatePdfKitFallback({ quote = {}, bill = {}, billItems 
 
         // Col 3: RATE
         doc.fontSize(8).fillColor('#0f172a').font('Helvetica-Bold')
-          .text(formatPdfKitINR(rate), tableCols[3].x + tableCols[3].padL, curY + 12, {
+          .text(formatPdfKitINR(rate), tableCols[3].x + tableCols[3].padL, midY, {
             width: tableCols[3].width - tableCols[3].padL - tableCols[3].padR,
             align: 'right',
             lineBreak: false
@@ -1037,7 +992,7 @@ export async function generatePdfKitFallback({ quote = {}, bill = {}, billItems 
 
         // Col 4: GROSS SUBTOTAL
         doc.fontSize(8).fillColor('#0f172a').font('Helvetica-Bold')
-          .text(formatPdfKitINR(gross), tableCols[4].x + tableCols[4].padL, curY + 12, {
+          .text(formatPdfKitINR(gross), tableCols[4].x + tableCols[4].padL, midY, {
             width: tableCols[4].width - tableCols[4].padL - tableCols[4].padR,
             align: 'right',
             lineBreak: false
@@ -1046,14 +1001,14 @@ export async function generatePdfKitFallback({ quote = {}, bill = {}, billItems 
         // Col 5: DISCOUNT
         if (disc > 0) {
           doc.fontSize(8).fillColor('#dc2626').font('Helvetica-Bold')
-            .text(`-${formatPdfKitINR(disc)}`, tableCols[5].x + tableCols[5].padL, curY + 12, {
+            .text(`-${formatPdfKitINR(disc)}`, tableCols[5].x + tableCols[5].padL, midY, {
               width: tableCols[5].width - tableCols[5].padL - tableCols[5].padR,
               align: 'right',
               lineBreak: false
             })
         } else {
           doc.fontSize(8).fillColor('#94a3b8').font('Helvetica')
-            .text('—', tableCols[5].x + tableCols[5].padL, curY + 12, {
+            .text('—', tableCols[5].x + tableCols[5].padL, midY, {
               width: tableCols[5].width - tableCols[5].padL - tableCols[5].padR,
               align: 'center',
               lineBreak: false
@@ -1062,14 +1017,15 @@ export async function generatePdfKitFallback({ quote = {}, bill = {}, billItems 
 
         // Col 6: TAX RATE (C+S+I)
         const totalTaxPercent = (Number(halfRate) * 2).toFixed(0)
+        const taxTopY = curY + Math.round((rowH - 20) / 2)
         doc.fontSize(7.5).fillColor('#334155').font('Helvetica-Bold')
-          .text(`${totalTaxPercent}% GST`, tableCols[6].x + tableCols[6].padL, curY + 7, {
+          .text(`${totalTaxPercent}% GST`, tableCols[6].x + tableCols[6].padL, taxTopY, {
             width: tableCols[6].width - tableCols[6].padL - tableCols[6].padR,
             align: 'right',
             lineBreak: false
           })
         doc.fontSize(6.5).fillColor('#64748b').font('Helvetica')
-          .text(`(${halfRate}%+${halfRate}%)`, tableCols[6].x + tableCols[6].padL, curY + 19, {
+          .text(`(${halfRate}%+${halfRate}%)`, tableCols[6].x + tableCols[6].padL, taxTopY + 12, {
             width: tableCols[6].width - tableCols[6].padL - tableCols[6].padR,
             align: 'right',
             lineBreak: false
@@ -1177,98 +1133,18 @@ export async function generatePdfKitFallback({ quote = {}, bill = {}, billItems 
 }
 
 // ─────────────────────────────────────────────
-// Main Export: HTML → PDF Buffer
+// Main Export: Direct Fast PDFKit Buffer (avoids multi-second Chromium launches)
 // ─────────────────────────────────────────────
 export async function generateInvoicePdfBuffer({ quote = {}, bill = {}, billItems = [], shop = {}, type = '' } = {}) {
   try {
-    const isLinux = process.platform === 'linux'
-    const isLambda = Boolean(process.env.AWS_LAMBDA_FUNCTION_NAME)
-    const exePath = getSystemBrowserPath()
-
-    // Fast-path for Linux preview / Docker environments without a system Chrome installation:
-    // Avoids 30-second Puppeteer launch timeouts by using the ultra-fast (30ms) PDFKit generator directly.
-    if (isLinux && !exePath && !isLambda) {
-      return await generatePdfKitFallback({ quote, bill, billItems, shop, type })
-    }
-
-    // Lazy-load puppeteer/chromium on first PDF request to keep startup memory low
-    await ensurePuppeteer()
-
     const workspaceId = quote?.user_id || bill?.user_id || shop?.user_id || null
     const catalogMap = workspaceId ? await getProductHsnMap(workspaceId).catch(() => ({})) : {}
-    const html = buildInvoiceHtml({ quote, bill, billItems, shop, catalogMap, type })
-
-    let browser = null
-
-    if (isLinux && isLambda && chromiumModule && puppeteerCoreModule) {
-      try {
-        const executablePath = await chromiumModule.executablePath()
-        if (executablePath) {
-          browser = await puppeteerCoreModule.launch({
-            args: chromiumModule.args,
-            defaultViewport: chromiumModule.defaultViewport,
-            executablePath,
-            headless: chromiumModule.headless,
-            timeout: 4000
-          })
-        }
-      } catch (sparticuzErr) {
-        console.warn('[PDF Generation] Sparticuz chromium launch failed:', sparticuzErr.message)
-      }
-    }
-
-    if (!browser) {
-      if (!puppeteerModule || (isLinux && !exePath)) {
-        return await generatePdfKitFallback({ quote, bill, billItems, shop, type })
-      }
-      const launchOptions = {
-        headless: true,
-        timeout: 4000,
-        args: [
-          '--no-sandbox',
-          '--disable-setuid-sandbox',
-          '--disable-gpu',
-          '--disable-dev-shm-usage',
-          '--no-zygote'
-        ]
-      }
-      if (exePath) {
-        launchOptions.executablePath = exePath
-      }
-      browser = await puppeteerModule.launch(launchOptions)
-    }
-
-    try {
-      const page = await browser.newPage()
-      await page.setJavaScriptEnabled(false)
-      await page.setRequestInterception(true)
-      page.on('request', req => {
-        try {
-          const parsed = new URL(req.url())
-          // Invoices are self-contained HTML; only allow data: and about:blank, block all external requests
-          if (parsed.protocol === 'data:' || parsed.protocol === 'about:') {
-            return req.continue()
-          }
-          return req.abort()
-        } catch {
-          return req.abort()
-        }
-      })
-      await page.setContent(html, { waitUntil: 'domcontentloaded', timeout: 5000 })
-      const pdfBuffer = await page.pdf({
-        format: 'A4',
-        printBackground: true,
-        margin: { top: '0', right: '0', bottom: '0', left: '0' }
-      })
-      return Buffer.isBuffer(pdfBuffer) ? pdfBuffer : Buffer.from(pdfBuffer)
-    } finally {
-      if (browser) await browser.close()
-    }
+    return await generatePdfKitFallback({ quote, bill, billItems, shop, catalogMap, type })
   } catch (err) {
-    console.warn('[Puppeteer PDF Warning] Falling back to PDFKit generator:', err.message)
-    const fallbackBuf = await generatePdfKitFallback({ quote, bill, billItems, shop, type })
-    return fallbackBuf
+    console.warn('[PDF Generator Warning]', err.message)
+    return await generatePdfKitFallback({ quote, bill, billItems, shop, type })
   }
 }
 
+export { buildInvoiceHtml }
 export default generateInvoicePdfBuffer

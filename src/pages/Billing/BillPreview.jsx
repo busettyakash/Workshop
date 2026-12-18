@@ -1,7 +1,8 @@
 import React, { useRef, useState, useEffect } from 'react'
 import { X, Printer } from 'lucide-react'
 import api from '../../api/client'
-import { getBulkUnitDetails, formatRateUnitLabel } from '../../utils/unitHelpers'
+import { getBulkUnitDetails } from '../../utils/unitHelpers'
+import { renderCustomBillTemplate } from '../../utils/billTemplateRenderer'
 import './BillPreview.css'
 
 const INR = (v) => '₹' + Number(v || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
@@ -73,7 +74,8 @@ function resolvePackDisplay(rawUnit, qty, bagWeight, dbUnit, prodName = '', isQu
     const codeLabel = (isLengthAlias || isWeightAlias || !uRaw || (bw <= 1 && dbUnitStr))
       ? (dbUnitStr || uRaw || cleanUnitName)
       : uRaw
-    const sub = bw > 1 ? `${cleanUnitName} (${bw} ${codeLabel})` : cleanUnitName
+    const unitCode = dbUnitStr || codeLabel
+    const sub = bw > 1 ? `${cleanUnitName} (${bw} ${unitCode})` : cleanUnitName
     return { displayQty: qty, displayUnit: codeLabel, subtext: sub }
   }
 
@@ -151,19 +153,38 @@ export default function BillPreview({ bill, quote, type, shopName, shopGstin, sh
   const isQuote = type === 'quotation' || (type !== 'invoice' && !bill && Boolean(quote || hasQuoteRef)) || (!bill?.id && hasQuoteRef)
   const isQuoteFlow = type === 'quotation' || hasQuoteRef
 
-  const [profile] = useState({
-    shopName: shopName || doc.shop_name || '',
-    shopGstin: shopGstin || doc.shop_gstin || '',
-    shopPhone: shopPhone || doc.shop_phone || '',
-    shopAddress: shopAddress || doc.shop_address || ''
+  const storedUser = (() => {
+    try { return JSON.parse(sessionStorage.getItem('ws_user') || '{}') } catch { return {} }
+  })()
+  const [fetchedProfile, setFetchedProfile] = useState({
+    shopName: '',
+    shopGstin: '',
+    shopPhone: '',
+    shopAddress: ''
   })
   const [productsMap, setProductsMap] = useState({})
+  const [activeTemplate, setActiveTemplate] = useState(null)
+  const [templateLoading, setTemplateLoading] = useState(!isQuote)
 
   useEffect(() => {
-    // Dynamically fetch company profile and products from backend DB
+    let active = true
+    const hasShopAddr = Boolean(shopAddress || doc.shop_address || storedUser.address)
     const fetchData = async () => {
       try {
-        const resProds = await api.get('/products?limit=20').catch(() => null)
+        const [resProds, resTpl, resProf] = await Promise.all([
+          api.get('/products?limit=500').catch(() => null),
+          isQuote ? Promise.resolve(null) : api.get('/bill-templates/default/active').catch(() => null),
+          hasShopAddr ? Promise.resolve(null) : api.get('/auth/profile').catch(() => null),
+        ])
+        if (!active) return
+        if (resProf?.data) {
+          setFetchedProfile({
+            shopName: resProf.data.shopName || '',
+            shopGstin: resProf.data.gstin || '',
+            shopPhone: resProf.data.phone || '',
+            shopAddress: resProf.data.address || '',
+          })
+        }
         if (resProds?.data) {
           const prods = Array.isArray(resProds.data) ? resProds.data : (resProds.data.data || [])
           const pMap = {}
@@ -178,11 +199,17 @@ export default function BillPreview({ bill, quote, type, shopName, shopGstin, sh
           })
           setProductsMap(pMap)
         }
-      } catch { }
+        setActiveTemplate(resTpl?.data?.html ? resTpl.data : null)
+      } catch {
+        if (active) setActiveTemplate(null)
+      } finally {
+        if (active) setTemplateLoading(false)
+      }
     }
 
     void fetchData()
-  }, [])
+    return () => { active = false }
+  }, [isQuote])
 
   if (!bill && !quote) return null
 
@@ -291,10 +318,10 @@ export default function BillPreview({ bill, quote, type, shopName, shopGstin, sh
   const docTypeTitle = isQuote ? 'Commercial Quotation' : 'Tax Invoice'
 
   // Company details dynamically retrieved from DB for all companies
-  const companyName = profile.shopName || shopName || doc.shop_name || localStorage.getItem('company_name') || 'Capabel'
-  const companyGstin = profile.shopGstin || shopGstin || doc.shop_gstin || localStorage.getItem('company_gstin') || ''
-  const companyPhone = profile.shopPhone || shopPhone || doc.shop_phone || ''
-  const companyAddress = profile.shopAddress || shopAddress || doc.shop_address || ''
+  const companyName = shopName || doc.shop_name || fetchedProfile.shopName || storedUser.shopName || localStorage.getItem('company_name') || 'Capabel'
+  const companyGstin = shopGstin || doc.shop_gstin || fetchedProfile.shopGstin || storedUser.gstin || localStorage.getItem('company_gstin') || ''
+  const companyPhone = shopPhone || doc.shop_phone || fetchedProfile.shopPhone || storedUser.phone || ''
+  const companyAddress = shopAddress || doc.shop_address || fetchedProfile.shopAddress || storedUser.address || ''
 
   // Customer details
   const customerName = doc.customer_name || ''
@@ -309,17 +336,183 @@ export default function BillPreview({ bill, quote, type, shopName, shopGstin, sh
   const customerPhone = doc.customer_phone || ''
   const customerCompany = doc.customer_company || ''
 
+  const resolveBillItems = () => items
+    .map((li, i) => {
+      if (!li) return null
+      const qty = Number.parseFloat(li.qty || li.quantity || 1)
+      const price = Number.parseFloat(li.price || li.rate || 0)
+      const pId = li.product_id || li.productId || li.id
+      const prodNameRaw = (typeof li === 'string' && li.trim())
+        ? li
+        : (li.name || li.product_name || li.productName || li.product || li.item_name || li.title || li.description || '')
+
+      const normSearch = prodNameRaw ? prodNameRaw.toLowerCase().replace(/[-_]/g, ' ').trim() : ''
+
+      const dbProd = (pId && productsMap[String(pId)])
+        || (prodNameRaw && productsMap[prodNameRaw.toLowerCase().trim()])
+        || (normSearch && productsMap[normSearch])
+        || Object.values(productsMap).find(p => {
+          if (!p.name) return false
+          const pNorm = p.name.toLowerCase().replace(/[-_]/g, ' ').trim()
+          return pNorm === normSearch || pNorm.includes(normSearch) || normSearch.includes(pNorm)
+        })
+
+      const prodName = prodNameRaw || dbProd?.name || 'Product Item'
+      const unitRaw = li.unit || li.unitLabel || (dbProd?.unit || '')
+
+      let bagWeight = Number.parseFloat(
+        li.package_quantity ?? li.packageQuantity ?? li.bag_weight ?? li.bagWeight ?? li.pack_weight ?? li.packWeight ??
+        dbProd?.package_quantity ?? dbProd?.packageQuantity ?? dbProd?.bag_weight ?? dbProd?.bagWeight ?? dbProd?.pack_weight ?? dbProd?.packWeight ?? 0
+      )
+
+      if (Number.isNaN(bagWeight) || bagWeight <= 0) {
+        const nameMatch = prodName.match(/\b(\d{1,6})\s*(kgs?|ltrs?|liters?|mtrs?)\b/i)
+        bagWeight = nameMatch?.[1] ? Number.parseFloat(nameMatch[1]) : 1
+      }
+
+      const { displayQty, displayUnit, subtext } = resolvePackDisplay(unitRaw, qty, bagWeight, dbProd?.unit, prodName, isQuoteFlow, dbProd?.unit_name || li.unit_name)
+      const bulkUnit = getBulkUnitDetails(dbProd?.unit || unitRaw, dbProd?.unit_name || li.unit_name)
+      let uomShort = dbProd?.unit || bulkUnit?.short || unitRaw || ''
+      if (!uomShort || ['bag', 'pack', 'unit'].includes(uomShort.toLowerCase())) {
+        uomShort = 'kg'
+      }
+      const pc = Number.parseFloat(dbProd?.price_covers ?? li.price_covers ?? 0)
+      const bw = bagWeight
+      const rawP = Number.parseFloat(dbProd?.updated_price || dbProd?.price || price || 0)
+
+      let benchmarkRate = price
+      let benchmarkLabel = ''
+      let hasBenchmark = false
+
+      if (pc > 0 && bw > 0 && pc !== bw) {
+        benchmarkRate = (rawP / bw) * pc
+        benchmarkLabel = `${pc} ${uomShort} price`
+        hasBenchmark = true
+      } else if (pc > 0) {
+        benchmarkRate = rawP
+        benchmarkLabel = `${pc} ${uomShort} price`
+        hasBenchmark = true
+      }
+
+      const rawHsn = li.hsn_code || li.hsn || li.sku || dbProd?.hsn_code || dbProd?.sku || ''
+      const hsnCode = (!rawHsn || rawHsn === '—' || rawHsn === '-')
+        ? `1006${String(pId || (i + 1001)).padStart(4, '0')}`
+        : rawHsn
+
+      const explicitDisc = Number.parseFloat(li.discount ?? li.discount_amount ?? li.discountAmount ?? li.disc ?? 0)
+      const lineTotalGross = price * qty
+      let itemDisc = 0
+      if (explicitDisc > 0) {
+        itemDisc = explicitDisc
+      } else if (lineDiscounts === 0 && totalDiscount > 0) {
+        itemDisc = items.length === 1
+          ? totalDiscount
+          : Math.round(((lineTotalGross / (grossSubtotal || 1)) * totalDiscount) * 100) / 100
+      }
+
+      return {
+        key: li.id || `${li.product_id || 'item'}-${i}`,
+        hsnCode,
+        prodName,
+        subtext,
+        displayQty,
+        displayUnit,
+        qty,
+        price,
+        hasBenchmark,
+        benchmarkRate,
+        benchmarkLabel,
+        lineTotalGross,
+        itemDisc,
+      }
+    })
+    .filter(Boolean)
+
+  const resolvedItems = resolveBillItems()
+
+  const useCustomTemplate = !isQuote && Boolean(activeTemplate?.html)
+  const renderedCustomHtml = useCustomTemplate
+    ? renderCustomBillTemplate(activeTemplate.html, {
+        shopName: companyName,
+        shopGstin: companyGstin,
+        shopPhone: companyPhone,
+        shopEmail: doc.shop_email || '',
+        shopAddress: companyAddress,
+        invoiceId: docId,
+        orderNumber: orderId,
+        quoteNumber: quoteNumFound,
+        date: fmtDate(doc.issue_date || doc.created_at),
+        dueDate: fmtDate(doc.due_date),
+        terms: doc.due_date ? `Due ${fmtDate(doc.due_date)}` : 'Net 30 Days',
+        status: String(doc.status || 'issued').toUpperCase(),
+        customerId: doc.customer_id ? String(doc.customer_id) : (orderId || quoteNumFound || '—'),
+        customerName,
+        customerCompany,
+        customerPhone,
+        customerEmail: doc.customer_email || '',
+        customerAddress,
+        customerCity: doc.customer_city || '',
+        customerState: doc.customer_state || '',
+        customerPincode: doc.customer_pincode || '',
+        customerGstin,
+        subtotal: INR(subtotal),
+        grossSubtotal: INR(grossSubtotal),
+        discount: totalDiscount > 0.01 ? INR(totalDiscount) : INR(0),
+        otherAmount: totalDiscount > 0.01 ? `- ${INR(totalDiscount)}` : INR(0),
+        taxRate: `${effectiveTaxRate}%`,
+        halfTaxRate: `${halfTaxRate}%`,
+        cgst: INR(cgst),
+        sgst: INR(sgst),
+        igst: INR(0),
+        cess: INR(0),
+        cessNonAdvol: INR(0),
+        taxAmount: INR(taxAmt),
+        total: INR(totalAmount),
+        notes: doc.notes || '',
+        billType: doc.bill_type || (taxAmt > 0 ? 'gst' : 'non_gst'),
+        items: resolvedItems.map(it => ({
+          hsn: it.hsnCode,
+          name: it.prodName,
+          description: it.prodName,
+          subtext: it.subtext,
+          qty: it.displayQty,
+          unit: it.displayUnit,
+          qtyDisplay: `${it.displayQty} ${it.displayUnit}`,
+          rateFormatted: INR(it.hasBenchmark ? it.benchmarkRate : it.price),
+          unitPrice: INR(it.hasBenchmark ? it.benchmarkRate : it.price),
+          discountFormatted: it.itemDisc > 0.01 ? `- ${INR(it.itemDisc)}` : '—',
+          totalFormatted: INR(Math.max(0, it.lineTotalGross - it.itemDisc)),
+          lineTotal: INR(Math.max(0, it.lineTotalGross - it.itemDisc)),
+          price: it.price,
+          rate: INR(it.hasBenchmark ? it.benchmarkRate : it.price),
+          amount: INR(Math.max(0, it.lineTotalGross - it.itemDisc)),
+          discount: it.itemDisc > 0.01 ? `- ${INR(it.itemDisc)}` : '—',
+        })),
+      })
+    : ''
+
   const handlePrint = () => {
-    const content = printRef.current.innerHTML
     const win = window.open('', '_blank', 'width=850,height=950')
     if (!win) return
+
+    if (renderedCustomHtml) {
+      const parsed = new DOMParser().parseFromString(renderedCustomHtml, 'text/html')
+      win.document.head.innerHTML = parsed.head?.innerHTML || ''
+      win.document.body.innerHTML = parsed.body?.innerHTML || renderedCustomHtml
+      win.document.title = String(docId || 'Document')
+      setTimeout(() => { win.focus(); win.print() }, 300)
+      return
+    }
+
+    if (!printRef.current) return
+    const content = printRef.current.innerHTML
     win.document.documentElement.innerHTML = `<head><meta charset="UTF-8"/>
     <style>
-      @page { margin: 0; }
+      @page { size: A4; margin: 10mm; }
       *{margin:0;padding:0;box-sizing:border-box;-webkit-print-color-adjust:exact!important;print-color-adjust:exact!important;color-adjust:exact!important}
-      body{font-family:'Inter','Segoe UI',Arial,sans-serif;background:#fff;color:#0f172a;padding:20px;-webkit-print-color-adjust:exact!important;print-color-adjust:exact!important}
-      .bill-preview-page{max-width:800px;margin:0 auto;border:1px solid #cbd5e1;border-radius:12px;overflow:hidden}
-      .bill-banner{background:#1e3a8a!important;background:linear-gradient(135deg,#1e3a8a 0%,#2563eb 60%,#3d68f5 100%)!important;padding:36px 44px 32px;display:flex;justify-content:space-between;align-items:flex-start;position:relative;overflow:hidden;color:#fff!important;-webkit-print-color-adjust:exact!important;print-color-adjust:exact!important}
+      body{font-family:'Inter','Segoe UI',Arial,sans-serif;background:#fff;color:#0f172a;padding:16px;-webkit-print-color-adjust:exact!important;print-color-adjust:exact!important}
+      .bill-preview-page{max-width:800px;margin:0 auto;border:1px solid #cbd5e1;border-radius:10px;overflow:hidden}
+      .bill-banner{background:#1e3a8a!important;background:linear-gradient(135deg,#1e3a8a 0%,#2563eb 60%,#3d68f5 100%)!important;padding:32px 36px 28px;display:flex;justify-content:space-between;align-items:flex-start;position:relative;overflow:hidden;color:#fff!important;-webkit-print-color-adjust:exact!important;print-color-adjust:exact!important}
       .bill-banner::before{content:'';position:absolute;top:-40px;right:-40px;width:180px;height:180px;background:rgba(255,255,255,0.12)!important;border-radius:50%;pointer-events:none;-webkit-print-color-adjust:exact!important;display:block!important}
       .bill-banner::after{content:'';position:absolute;bottom:-60px;right:60px;width:130px;height:130px;background:rgba(255,255,255,0.08)!important;border-radius:50%;pointer-events:none;-webkit-print-color-adjust:exact!important;display:block!important}
       .bill-banner-left{position:relative;z-index:1}
@@ -331,9 +524,9 @@ export default function BillPreview({ bill, quote, type, shopName, shopGstin, sh
       .bill-inv-meta{font-size:12px;color:rgba(255,255,255,0.9)!important;line-height:1.7}
       .status-badge{display:inline-block;padding:4px 12px;border-radius:20px;font-size:11px;font-weight:700;text-transform:uppercase;-webkit-print-color-adjust:exact!important}
       .status-paid{background:rgba(220,252,231,0.95)!important;color:#15803d!important}
-      .bill-body{padding:28px 40px}
-      .section-title{font-size:12px;font-weight:800;color:#334155;text-transform:uppercase;letter-spacing:0.05em;margin:20px 0 10px;border-bottom:1px solid #e2e8f0;padding-bottom:4px}
-      .eway-meta-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;background:#f8fafc!important;border:1px solid #cbd5e1;border-radius:6px;padding:12px 16px;font-size:12px;margin-bottom:16px;-webkit-print-color-adjust:exact!important}
+      .bill-body{padding:24px 30px}
+      .section-title{font-size:12px;font-weight:800;color:#334155;text-transform:uppercase;letter-spacing:0.05em;margin:18px 0 10px;border-bottom:1px solid #e2e8f0;padding-bottom:4px}
+      .eway-meta-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:12px;background:#f8fafc!important;border:1px solid #cbd5e1;border-radius:6px;padding:12px 16px;font-size:12px;margin-bottom:16px;-webkit-print-color-adjust:exact!important}
       .eway-meta-item label{font-size:10px;font-weight:700;color:#64748b;text-transform:uppercase;display:block;margin-bottom:2px}
       .eway-meta-item span{font-weight:700;color:#0f172a}
       .address-parties-grid{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-bottom:20px}
@@ -341,20 +534,22 @@ export default function BillPreview({ bill, quote, type, shopName, shopGstin, sh
       .address-card-header{font-size:11px;font-weight:800;color:#475569;text-transform:uppercase;border-bottom:1px solid #f1f5f9;padding-bottom:6px;margin-bottom:8px}
       .address-card-name{font-size:14px;font-weight:800;color:#0f172a;margin-bottom:4px}
       .address-card-text{font-size:12px;color:#475569;line-height:1.6}
-      .bill-items-table{width:100%;border-collapse:collapse;margin-bottom:16px;border:1px solid #cbd5e1}
-      .bill-items-table th{background:#f8fafc!important;padding:8px 10px;font-size:10px;font-weight:800;color:#475569;border:1px solid #cbd5e1;text-align:left;-webkit-print-color-adjust:exact!important}
-      .bill-items-table td{padding:7px 10px;font-size:11px;border:1px solid #cbd5e1;color:#0f172a}
-      .totals-summary-grid{display:grid;grid-template-columns:repeat(8,1fr);border:1px solid #cbd5e1;background:#f8fafc!important;margin-bottom:20px;text-align:center;-webkit-print-color-adjust:exact!important}
-      .summary-cell{padding:8px 4px;border-right:1px solid #cbd5e1}
+      .bill-items-table{width:100%;table-layout:fixed;border-collapse:collapse;margin-bottom:16px;border:1px solid #cbd5e1}
+      .bill-items-table th{background:#f8fafc!important;padding:8px 6px;font-size:9.5px;font-weight:800;color:#475569;border:1px solid #cbd5e1;text-align:left;vertical-align:middle;word-break:normal;overflow-wrap:normal;-webkit-print-color-adjust:exact!important}
+      .bill-items-table td{padding:8px 6px;font-size:11px;border:1px solid #cbd5e1;color:#0f172a;vertical-align:top;overflow-wrap:anywhere}
+      .text-right{text-align:right}
+      .totals-summary-grid{display:flex;width:100%;border:1px solid #cbd5e1;background:#f8fafc!important;margin-bottom:20px;text-align:center;-webkit-print-color-adjust:exact!important}
+      .summary-cell{flex:1;min-width:0;padding:8px 6px;border-right:1px solid #cbd5e1}
       .summary-cell:last-child{border-right:none}
       .summary-cell label{font-size:9px;font-weight:800;color:#64748b;text-transform:uppercase;display:block}
       .summary-cell span{font-size:11.5px;font-weight:800;color:#0f172a;display:block;margin-top:2px}
-      .barcode-wrapper{text-align:center;margin:20px 0 10px}
+      .barcode-wrapper{display:flex;justify-content:center;text-align:center;margin:20px 0 10px}
+      .barcode-wrapper svg{display:block;margin:0 auto}
       .bill-footer{border-top:1px solid #e2e8f0;padding-top:14px;text-align:center;font-size:11px;color:#94a3b8}
       @media print{
-        @page { margin: 0; }
-        body{padding:15px;-webkit-print-color-adjust:exact!important;print-color-adjust:exact!important}
-        .bill-preview-page{border:none}
+        @page { size: A4; margin: 10mm; }
+        body{padding:0;-webkit-print-color-adjust:exact!important;print-color-adjust:exact!important}
+        .bill-preview-page{max-width:100%;border:1px solid #cbd5e1;border-radius:10px}
         .bill-banner{background:#1e3a8a!important;background:linear-gradient(135deg,#1e3a8a 0%,#2563eb 60%,#3d68f5 100%)!important;color:#ffffff!important;-webkit-print-color-adjust:exact!important;print-color-adjust:exact!important}
         .totals-summary-grid .summary-cell:last-child{background:#0f172a!important;color:#ffffff!important;-webkit-print-color-adjust:exact!important}
       }
@@ -385,6 +580,32 @@ export default function BillPreview({ bill, quote, type, shopName, shopGstin, sh
 
         {/* Scrollable Container */}
         <div className="bp-scroll">
+          {templateLoading && (
+            <div className="bill-preview-page" style={{ minHeight: 320, display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#64748b', fontSize: 13 }}>
+              Loading invoice preview...
+            </div>
+          )}
+          {!templateLoading && renderedCustomHtml && (
+            <div className="bill-preview-page">
+              <iframe
+                title="Custom Invoice Template Preview"
+                sandbox="allow-same-origin"
+                srcDoc={renderedCustomHtml}
+                className="bill-custom-frame"
+                onLoad={(e) => {
+                  try {
+                    const docEl = e.currentTarget.contentDocument?.documentElement
+                    if (docEl?.scrollHeight) {
+                      e.currentTarget.style.height = `${Math.max(docEl.scrollHeight + 24, 540)}px`
+                    }
+                  } catch {
+                    // ignore sizing error
+                  }
+                }}
+              />
+            </div>
+          )}
+          {!templateLoading && !renderedCustomHtml && (
           <div className="bill-preview-page" ref={printRef}>
 
             {/* Top Blue Header Banner with Decorative Design Bubbles (Matching Image Shape) */}
@@ -464,130 +685,45 @@ export default function BillPreview({ bill, quote, type, shopName, shopGstin, sh
               <table className="bill-items-table">
                 <thead>
                   <tr>
-                    <th style={{ width: 90 }}>HSN CODE</th>
-                    <th>PRODUCT NAME & DESC.</th>
-                    <th style={{ width: 90, textAlign: 'center' }}>QUANTITY</th>
-                    <th style={{ width: 120, textAlign: 'right' }}>RATE</th>
-                    <th style={{ width: 110, textAlign: 'right' }}>GROSS SUBTOTAL</th>
-                    <th style={{ width: 105, textAlign: 'right', whiteSpace: 'nowrap' }}>DISCOUNT</th>
-                    <th style={{ width: 130, textAlign: 'right' }}>TAX RATE (C+S+I)</th>
+                    <th style={{ width: '12%' }}>HSN CODE</th>
+                    <th style={{ width: '22%' }}>PRODUCT NAME & DESC.</th>
+                    <th style={{ width: '12%', textAlign: 'center' }}>QUANTITY</th>
+                    <th style={{ width: '12%', textAlign: 'right' }}>RATE</th>
+                    <th style={{ width: '13%', textAlign: 'center' }}>GROSS SUBTOTAL</th>
+                    <th style={{ width: '12%', textAlign: 'right' }}>DISCOUNT</th>
+                    <th style={{ width: '17%', textAlign: 'right' }}>TAX RATE (C+S+I)</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {items.length > 0 ? items.map((li, i) => {
-                    if (!li) return null
-                    const qty = Number.parseFloat(li.qty || li.quantity || 1)
-                    const price = Number.parseFloat(li.price || li.rate || 0)
-                    const pId = li.product_id || li.productId || li.id
-                    const prodNameRaw = (typeof li === 'string' && li.trim())
-                      ? li
-                      : (li.name || li.product_name || li.productName || li.product || li.item_name || li.title || li.description || '')
-
-                    const normSearch = prodNameRaw ? prodNameRaw.toLowerCase().replace(/[-_]/g, ' ').trim() : ''
-
-                    const dbProd = (pId && productsMap[String(pId)])
-                      || (prodNameRaw && productsMap[prodNameRaw.toLowerCase().trim()])
-                      || (normSearch && productsMap[normSearch])
-                      || Object.values(productsMap).find(p => {
-                           if (!p.name) return false
-                           const pNorm = p.name.toLowerCase().replace(/[-_]/g, ' ').trim()
-                           return pNorm === normSearch || pNorm.includes(normSearch) || normSearch.includes(pNorm)
-                         })
-
-                    const prodName = prodNameRaw || dbProd?.name || 'Product Item'
-                    const unitRaw = li.unit || li.unitLabel || (dbProd?.unit || '')
-
-                    let bagWeight = Number.parseFloat(
-                      li.package_quantity ?? li.packageQuantity ?? li.bag_weight ?? li.bagWeight ?? li.pack_weight ?? li.packWeight ??
-                      dbProd?.package_quantity ?? dbProd?.packageQuantity ?? dbProd?.bag_weight ?? dbProd?.bagWeight ?? dbProd?.pack_weight ?? dbProd?.packWeight ?? 0
-                    )
-
-                    if (Number.isNaN(bagWeight) || bagWeight <= 0) {
-                      const nameMatch = prodName.match(/\b(\d{1,6})\s*(kgs?|ltrs?|liters?|mtrs?)\b/i)
-                      if (nameMatch?.[1]) {
-                        bagWeight = Number.parseFloat(nameMatch[1])
-                      } else {
-                        bagWeight = 1
-                      }
-                    }
-
-                    const { displayQty, displayUnit, subtext } = resolvePackDisplay(unitRaw, qty, bagWeight, dbProd?.unit, prodName, isQuoteFlow, dbProd?.unit_name || li.unit_name)
-                    const bulkUnit = getBulkUnitDetails(dbProd?.unit || unitRaw, dbProd?.unit_name || li.unit_name)
-                    let uomShort = dbProd?.unit || bulkUnit?.short || unitRaw || ''
-                    if (!uomShort || ['bag', 'pack', 'unit'].includes(uomShort.toLowerCase())) {
-                      uomShort = 'kg'
-                    }
-                    const pc = Number.parseFloat(dbProd?.price_covers ?? li.price_covers ?? 0)
-                    const bw = bagWeight
-                    const rawP = Number.parseFloat(dbProd?.updated_price || dbProd?.price || price || 0)
-
-                    let benchmarkRate = price
-                    let benchmarkLabel = ''
-                    let hasBenchmark = false
-
-                    if (pc > 0 && bw > 0 && pc !== bw) {
-                      benchmarkRate = (rawP / bw) * pc
-                      benchmarkLabel = `${pc} ${uomShort} price`
-                      hasBenchmark = true
-                    } else if (pc > 0) {
-                      benchmarkRate = rawP
-                      benchmarkLabel = `${pc} ${uomShort} price`
-                      hasBenchmark = true
-                    }
-
-                    const rawHsn = li.hsn_code || li.hsn || li.sku || dbProd?.hsn_code || dbProd?.sku || ''
-                    const hsnCode = (!rawHsn || rawHsn === '—' || rawHsn === '-')
-                      ? `1006${String(pId || (i + 1001)).padStart(4, '0')}`
-                      : rawHsn
-
-                    const explicitDisc = Number.parseFloat(li.discount ?? li.discount_amount ?? li.discountAmount ?? li.disc ?? 0)
-                    const lineTotalGross = price * qty
-                    let itemDisc = 0
-                    if (explicitDisc > 0) {
-                      itemDisc = explicitDisc
-                    } else if (lineDiscounts === 0 && totalDiscount > 0) {
-                      if (items.length === 1) {
-                        itemDisc = totalDiscount
-                      } else {
-                        itemDisc = Math.round(((lineTotalGross / (grossSubtotal || 1)) * totalDiscount) * 100) / 100
-                      }
-                    }
-
-                    return (
-                      <tr key={li.id || `${li.product_id || 'item'}-${i}`}>
-                        <td style={{ fontWeight: 600, color: '#475569', fontSize: 10, fontFamily: 'monospace' }}>{hsnCode}</td>
-                        <td>
-                          <div style={{ fontWeight: 700, color: '#0f172a', fontSize: 11 }}>{prodName}</div>
-                          {subtext && <div style={{ fontSize: 10, color: '#64748b' }}>{subtext}</div>}
-                        </td>
-                        <td style={{ textAlign: 'center', fontWeight: 600, fontSize: 11 }}>{displayQty} {displayUnit}</td>
-                        <td className="text-right" style={{ verticalAlign: 'top', whiteSpace: 'nowrap' }}>
-                          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 1 }}>
-                            <span style={{ fontWeight: 700, color: '#0f172a', fontSize: 11 }}>
-                              {hasBenchmark ? INR(benchmarkRate) : INR(price)}
+                  {resolvedItems.length > 0 ? resolvedItems.map((it) => (
+                    <tr key={it.key}>
+                      <td style={{ verticalAlign: 'top', fontWeight: 600, color: '#475569', fontSize: 10, fontFamily: 'monospace' }}>{it.hsnCode}</td>
+                      <td style={{ verticalAlign: 'top', whiteSpace: 'normal', wordBreak: 'break-word' }}>
+                        <div style={{ fontWeight: 700, color: '#0f172a', fontSize: 11, lineHeight: 1.35 }}>{it.prodName}</div>
+                        {it.subtext && <div style={{ fontSize: 10, color: '#64748b', lineHeight: 1.35, marginTop: 2 }}>{it.subtext}</div>}
+                      </td>
+                      <td style={{ verticalAlign: 'top', textAlign: 'center', fontWeight: 600, fontSize: 11 }}>{it.displayQty} {it.displayUnit}</td>
+                      <td className="text-right" style={{ verticalAlign: 'top' }}>
+                        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 2 }}>
+                          <span style={{ fontWeight: 700, color: '#0f172a', fontSize: 11 }}>
+                            {it.hasBenchmark ? INR(it.benchmarkRate) : INR(it.price)}
+                          </span>
+                          {it.benchmarkLabel && (
+                            <span style={{ fontSize: 9.5, color: '#64748b', fontWeight: 500 }}>
+                              {it.benchmarkLabel}
                             </span>
-                            {benchmarkLabel && (
-                              <span style={{ fontSize: 9, color: '#64748b', fontWeight: 500 }}>
-                                {benchmarkLabel}
-                              </span>
-                            )}
-                            {hasBenchmark && (
-                              <span style={{ fontSize: 9, color: '#0d9488', fontWeight: 600 }}>
-                                ({INR(price)} / {formatRateUnitLabel(displayUnit, bw, uomShort, bulkUnit?.name || 'Bag')})
-                              </span>
-                            )}
-                          </div>
-                        </td>
-                        <td className="text-right" style={{ fontWeight: 700, fontSize: 11, whiteSpace: 'nowrap' }}>{INR(lineTotalGross)}</td>
-                        <td className="text-right" style={{ fontSize: 11, fontWeight: 700, color: itemDisc > 0.01 ? '#dc2626' : '#64748b', whiteSpace: 'nowrap', textAlign: 'right', minWidth: 95 }}>
-                          {itemDisc > 0.01 ? `- ${INR(itemDisc)}` : '—'}
-                        </td>
-                        <td className="text-right" style={{ fontSize: 10, color: '#475569', whiteSpace: 'nowrap' }}>
-                          {taxAmt > 0 ? `CGST (${halfTaxRate}%) + SGST (${halfTaxRate}%)` : `-`}
-                        </td>
-                      </tr>
-                    )
-                  }) : (
+                          )}
+                        </div>
+                      </td>
+                      <td style={{ verticalAlign: 'top', textAlign: 'center', fontWeight: 700, fontSize: 11 }}>{INR(it.lineTotalGross)}</td>
+                      <td className="text-right" style={{ verticalAlign: 'top', textAlign: 'right', fontSize: 11, fontWeight: 700, color: it.itemDisc > 0.01 ? '#dc2626' : '#64748b' }}>
+                        {it.itemDisc > 0.01 ? `- ${INR(it.itemDisc)}` : '—'}
+                      </td>
+                      <td className="text-right" style={{ verticalAlign: 'top', textAlign: 'right', fontSize: 10, color: '#475569', lineHeight: 1.35 }}>
+                        {taxAmt > 0 ? `CGST (${halfTaxRate}%) + SGST (${halfTaxRate}%)` : '-'}
+                      </td>
+                    </tr>
+                  )) : (
                     <tr>
                       <td colSpan="7" style={{ textAlign: 'center', color: '#94a3b8', padding: '24px' }}>No line items found</td>
                     </tr>
@@ -683,6 +819,7 @@ export default function BillPreview({ bill, quote, type, shopName, shopGstin, sh
 
             </div>
           </div>
+          )}
         </div>
       </div>
     </div>

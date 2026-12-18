@@ -4,7 +4,7 @@ import { query } from '../lib/db.js'
 import { requireAuth } from '../middleware/auth.js'
 import { apiLimiter } from '../middleware/rateLimit.js'
 import redis from '../lib/redis.js'
-import { getCached, setCached, getMemoryCache, setMemoryCache, deleteMemoryCache, deleteCachedPattern, clearMemoryCachePrefix } from '../lib/fastCache.js'
+import { getCached, setCached, getMemoryCache, setMemoryCache, deleteMemoryCache, deleteCachedPattern, clearMemoryCachePrefix, withTimeout } from '../lib/fastCache.js'
 import { verifyQStashSignature, setLocalStepRunner } from '../lib/qstash.js'
 import { sendEmail } from '../lib/smtp.js'
 import { generateInvoicePdfBuffer } from '../utils/generateInvoicePdf.js'
@@ -40,14 +40,22 @@ function triggerBackgroundRecoveryIfDue() {
 }
 
 let ensureWorkflowRunIndexPromise = null
-function ensureWorkflowRunIndex() {
-  if (!ensureWorkflowRunIndexPromise && process.env.NODE_ENV !== 'test') {
-    ensureWorkflowRunIndexPromise = query(
-      'CREATE INDEX IF NOT EXISTS idx_workflow_runs_status_created ON workflow_runs (status, created_at)'
-    ).catch(() => {
+async function ensureWorkflowRunIndex() {
+  if (process.env.NODE_ENV === 'test') return
+  if (!ensureWorkflowRunIndexPromise) {
+    ensureWorkflowRunIndexPromise = (async () => {
+      const idxCheck = await query(
+        `SELECT 1 FROM pg_indexes WHERE schemaname = 'public' AND indexname = 'idx_workflow_runs_executing_created' LIMIT 1`
+      ).catch(() => ({ rows: [] }))
+      if (idxCheck.rows.length > 0) return
+      await query(
+        `CREATE INDEX IF NOT EXISTS idx_workflow_runs_executing_created ON workflow_runs (created_at ASC) WHERE status = 'Executing'`
+      )
+    })().catch(() => {
       ensureWorkflowRunIndexPromise = null
     })
   }
+  await ensureWorkflowRunIndexPromise
 }
 
 /**
@@ -148,16 +156,45 @@ async function resolveWorkflowBill(quote, run) {
   const quoteMatch = quoteNum ? `%#${quoteNum}%` : null
   if (wsUserId && (orderMatch || quoteMatch)) {
     const bRes = await query(
-      `SELECT * FROM bills
-       WHERE user_id::text = $1::text
+      `SELECT b.*,
+              COALESCE(p.address, '') AS customer_address,
+              COALESCE(p.phone, '') AS customer_phone_fallback,
+              COALESCE(p.email, '') AS customer_email_fallback,
+              COALESCE(p.company_name, p.company, '') AS customer_company_fallback
+       FROM bills b
+       LEFT JOIN people p ON b.customer_id = p.id
+       WHERE b.user_id::text = $1::text
          AND (
-           ($2::text IS NOT NULL AND order_number IS NOT NULL AND order_number = $2)
-           OR ($3::text IS NOT NULL AND notes ILIKE $3)
+           ($2::text IS NOT NULL AND b.order_number IS NOT NULL AND b.order_number = $2)
+           OR ($3::text IS NOT NULL AND b.notes ILIKE $3)
          )
-       ORDER BY id DESC LIMIT 1`,
+       ORDER BY b.id DESC LIMIT 1`,
       [String(wsUserId), orderMatch, quoteMatch]
     ).catch(() => ({ rows: [] }))
-    bill = bRes.rows[0]
+    if (bRes.rows[0]) {
+      const row = bRes.rows[0]
+      let resolvedCustomerAddr = row.customer_address || quote?.customer_address || ''
+      if (!resolvedCustomerAddr && (quote?.customer_email || quote?.customer_name)) {
+        const pFallback = await query(
+          `SELECT address FROM people
+           WHERE user_id::text = $1::text
+             AND (
+               (NULLIF(TRIM($2), '') IS NOT NULL AND LOWER(email) = LOWER($2))
+               OR LOWER(name) = LOWER($3)
+             )
+           LIMIT 1`,
+          [String(wsUserId), quote?.customer_email || '', quote?.customer_name || '']
+        ).catch(() => ({ rows: [] }))
+        resolvedCustomerAddr = pFallback.rows[0]?.address || ''
+      }
+      bill = {
+        ...row,
+        customer_address: resolvedCustomerAddr,
+        customer_phone: quote?.customer_phone || row.customer_phone_fallback || '',
+        customer_email: quote?.customer_email || row.customer_email_fallback || '',
+        customer_company: quote?.customer_company || row.customer_company_fallback || ''
+      }
+    }
   }
   if (!bill) {
     bill = {
@@ -322,9 +359,11 @@ async function executeMultiContactAction(currentAction, run, companyName, logKey
 
 async function executeCustomerInvoiceEmailAction(currentAction, run, companyName, logKey, step, sharedContext) {
   const quote = await resolveWorkflowQuote(run, companyName)
-  const { bill, billItems } = await resolveWorkflowBill(quote, run)
   const targetUserId = run.user_id || quote?.user_id || 'default-user'
-  const shop = await getShopProfileForWorkflow(targetUserId, sharedContext)
+  const [{ bill, billItems }, shop] = await Promise.all([
+    resolveWorkflowBill(quote, run),
+    getShopProfileForWorkflow(targetUserId, sharedContext)
+  ])
 
   const sellerName = shop.shop_name || quote?.shop_name || bill?.shop_name || 'Workshop'
   const customerEmail = quote?.customer_email || bill?.customer_email
@@ -338,24 +377,25 @@ async function executeCustomerInvoiceEmailAction(currentAction, run, companyName
 
   const emailSubject = `Order Confirmation - ${orderNum}`
   const dedupKey = `email:dedup:order_confirmation:${orderNum}`
-  const alreadySentRedis = await redis.get(dedupKey).catch(() => null)
+  const [alreadySentRedis, alreadySentDb, catalogMap] = await Promise.all([
+    redis.get(dedupKey).catch(() => null),
+    query(
+      `SELECT id FROM emails
+       WHERE direction = 'sent' AND subject = $1 AND LOWER(to_email) = LOWER($2) AND user_id = $3
+       LIMIT 1`,
+      [emailSubject, customerEmail, targetUserId]
+    ).catch(() => ({ rows: [] })),
+    getProductHsnMap(targetUserId).catch(() => ({}))
+  ])
   if (alreadySentRedis) {
     console.log(`[Workflow Email] ⏸️ Duplicate order confirmation email prevented for order #${orderNum}. Already sent.`)
     return `Send Email: Delivered official Tax Invoice PDF & Order confirmation guidelines to ${companyName}.`
   }
-
-  const alreadySentDb = await query(
-    `SELECT id FROM emails
-     WHERE direction = 'sent' AND subject = $1 AND LOWER(to_email) = LOWER($2) AND user_id = $3
-     LIMIT 1`,
-    [emailSubject, customerEmail, targetUserId]
-  ).catch(() => ({ rows: [] }))
   if (alreadySentDb.rows.length > 0) {
     await redis.set(dedupKey, '1', { ex: 300 }).catch(() => { })
     return `Send Email: Delivered official Tax Invoice PDF & Order confirmation guidelines to ${companyName}.`
   }
 
-  const catalogMap = await getProductHsnMap(targetUserId).catch(() => ({}))
   const enrichedBillItems = enrichItemsWithCache(billItems || [], catalogMap)
 
   const dateObj = new Date()
@@ -502,10 +542,22 @@ async function executeBillingAction(currentAction, run, companyName, _logKey, _s
       } else if (typeof quote?.line_items === 'string') {
         try { rawItems = JSON.parse(quote.line_items) } catch { }
       }
+      const personRes = await query(
+        `SELECT id FROM people
+         WHERE user_id::text = $1::text
+           AND (
+             (NULLIF(TRIM($2), '') IS NOT NULL AND LOWER(email) = LOWER($2))
+             OR LOWER(name) = LOWER($3)
+           )
+         LIMIT 1`,
+        [String(targetUserId), quote?.customer_email || '', quote?.customer_name || '']
+      ).catch(() => ({ rows: [] }))
+      const resolvedCustomerId = quote?.person_id || personRes.rows[0]?.id || null
       await query(
-        `INSERT INTO bills (bill_number, order_number, items, amount, status, due_date, notes, user_id, created_at)
-         VALUES ($1, $2, $3, $4, 'unpaid', NOW() + INTERVAL '15 days', $5, $6, NOW())`,
+        `INSERT INTO bills (customer_id, bill_number, order_number, items, amount, status, due_date, notes, user_id, created_at)
+         VALUES ($1, $2, $3, $4, $5, 'unpaid', NOW() + INTERVAL '15 days', $6, $7, NOW())`,
         [
+          resolvedCustomerId,
           invNum,
           orderNum,
           JSON.stringify(rawItems),
@@ -666,6 +718,11 @@ export async function executeWorkflowPipeline({ runId, startStep = 1, branch = '
         text: `Execution notice on step ${stepNum}: ${stepErr.message}`
       })).catch(() => { })
       if (isCriticalEmail) {
+        await query(
+          `UPDATE workflow_runs SET status = 'Failed', duration = $1 WHERE id = $2`,
+          [formatWorkflowDuration(run.created_at), run.id]
+        ).catch(() => { })
+        invalidateWorkflowRunCaches(run.workflow_id, run.id)
         throw stepErr
       }
     }
@@ -771,14 +828,38 @@ async function recoverSingleStalledRun(run) {
 
 export async function recoverStalledWorkflowRuns() {
   try {
-    ensureWorkflowRunIndex()
+    // Cluster-wide 45s throttle via Redis so repeated API hits do not spam Postgres
+    if (process.env.NODE_ENV !== 'test') {
+      const lockRes = await withTimeout(
+        redis.set('workflows:recovery_lock', '1', { nx: true, ex: 45 }).catch(() => 'ERR'),
+        150
+      )
+      if (lockRes === null) {
+        return 0
+      }
+    }
+
+    await ensureWorkflowRunIndex()
+
+    // Step 1: Tiny partial-index probe with zero joins or JSONB payload transfer
+    const probeRes = await query(
+      `SELECT id
+         FROM workflow_runs
+         WHERE status = 'Executing' AND created_at < NOW() - INTERVAL '30 seconds'
+         ORDER BY created_at ASC
+         LIMIT 10`
+    )
+    if (!probeRes.rows.length) return 0
+
+    // Step 2: Only join workflows JSONB when stalled runs actually exist
+    const stalledIds = probeRes.rows.map(r => r.id)
     const { rows } = await query(
       `SELECT r.*, w.nodes
          FROM workflow_runs r
          LEFT JOIN workflows w ON r.workflow_id = w.id
-         WHERE r.status = 'Executing' AND r.created_at < NOW() - INTERVAL '30 seconds'
-         ORDER BY r.created_at ASC
-         LIMIT 10`
+         WHERE r.id = ANY($1::int[])
+         ORDER BY r.created_at ASC`,
+      [stalledIds]
     )
     if (!rows.length) return 0
 

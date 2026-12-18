@@ -4,7 +4,7 @@ import pool, { query } from '../lib/db.js'
 import { requireAuth } from '../middleware/auth.js'
 import { apiLimiter } from '../middleware/rateLimit.js'
 import redis from '../lib/redis.js'
-import { getCached, setCached, deleteCachedPattern, clearMemoryCachePrefix, flushCacheTasks } from '../lib/fastCache.js'
+import { getCached, setCached, deleteCachedPattern, clearMemoryCachePrefix, flushCacheTasks, withTimeout } from '../lib/fastCache.js'
 import { getProductHsnMap, enrichItemsWithCache } from '../lib/productCache.js'
 import { clearProductsCache } from './products.js'
 import { deductStockForItemsBatch, insertBillItemsBatch } from '../lib/batchHelpers.js'
@@ -60,18 +60,25 @@ async function ensureBillingSchema() {
        WHERE table_schema = 'public' AND table_name = 'shop_profiles'
          AND column_name = 'address') AS sp_col,
       (SELECT COUNT(*) FROM information_schema.columns
+       WHERE table_schema = 'public' AND table_name = 'people'
+         AND column_name = 'address') AS ppl_col,
+      (SELECT COUNT(*) FROM information_schema.columns
        WHERE table_schema = 'public' AND table_name = 'products'
-         AND column_name = 'loose_kg') AS p_col
+         AND column_name = 'loose_kg') AS p_col,
+      (SELECT COUNT(*) FROM pg_indexes
+       WHERE schemaname = 'public'
+         AND indexname IN ('idx_bills_user_id_text_created_at', 'idx_quotes_order_number')) AS b_idxs
   `).catch(() => ({ rows: [] }))
 
   const row = checkRes.rows[0]
-  if (Number(row?.b_cols) === 6 && Number(row?.sp_col) === 1 && Number(row?.p_col) === 1) {
+  if (Number(row?.b_cols) === 6 && Number(row?.sp_col) === 1 && Number(row?.ppl_col) === 1 && Number(row?.p_col) === 1 && Number(row?.b_idxs) === 2) {
     return
   }
 
   await query(`
     ALTER TABLE bill_items ALTER COLUMN quantity TYPE NUMERIC(10, 2) USING quantity::numeric(10, 2);
     ALTER TABLE shop_profiles ADD COLUMN IF NOT EXISTS address TEXT;
+    ALTER TABLE people ADD COLUMN IF NOT EXISTS address TEXT;
     ALTER TABLE bills ADD COLUMN IF NOT EXISTS bill_number VARCHAR(50);
     ALTER TABLE bills ADD COLUMN IF NOT EXISTS created_by_name VARCHAR(255);
     ALTER TABLE bills ADD COLUMN IF NOT EXISTS created_by_email VARCHAR(255);
@@ -82,6 +89,7 @@ async function ensureBillingSchema() {
     ALTER TABLE products ADD COLUMN IF NOT EXISTS loose_kg NUMERIC(10, 2) DEFAULT 0;
     CREATE INDEX IF NOT EXISTS idx_bills_user_id_status ON bills (user_id, status);
     CREATE INDEX IF NOT EXISTS idx_bills_user_id_created_at ON bills (user_id, created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_bills_user_id_text_created_at ON bills ((user_id::text), created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_bill_items_bill_id ON bill_items (bill_id);
     CREATE INDEX IF NOT EXISTS idx_products_user_id_name ON products (user_id, name);
     CREATE INDEX IF NOT EXISTS idx_quotes_order_number ON quotes (order_number);
@@ -144,12 +152,17 @@ async function fetchBillsWithCursor({ userId, filterValues, cursor, limit, sortM
     `SELECT b.*,
        COALESCE(p.name, 'General Customer') AS customer_name,
        COALESCE(p.phone, '') AS customer_phone,
+       COALESCE(p.email, '') AS customer_email,
+       COALESCE(p.address, '') AS customer_address,
+       COALESCE(p.company_name, p.company, '') AS customer_company,
        COALESCE(NULLIF(TRIM(b.created_by_name), 'Admin'), NULLIF(TRIM(CONCAT(sp.first_name, ' ', sp.last_name)), ''), sp.shop_name, 'Admin') AS created_by_name,
        CASE WHEN b.created_by_role ILIKE 'member' THEN 'Member' ELSE 'Admin' END AS created_by_role,
        COALESCE(b.created_by_email, sp.email, '') AS created_by_email,
        sp.shop_name,
        sp.gstin AS shop_gstin,
        sp.phone AS shop_phone,
+       sp.address AS shop_address,
+       sp.email AS shop_email,
        COALESCE(NULLIF(b.tax_rate, 0), NULLIF(qt_gst.quote_tax_rate, 0), 0) AS effective_tax_rate,
        COALESCE(
          NULLIF(b.tax_amount, 0),
@@ -250,156 +263,191 @@ async function fetchBillsWithCursor({ userId, filterValues, cursor, limit, sortM
 
 async function fetchBillsWithOffset({ userId, filterValues, page, limit, offset, sortMode }) {
   const [statusFilter, searchPattern, exactDate, yearInt, monthInt, startDateVal, endDateVal, gstFilter] = filterValues
-  const filterParams = [userId, statusFilter, searchPattern, exactDate, yearInt, monthInt, startDateVal, endDateVal, gstFilter]
 
-  const [count, listRes] = await Promise.all([
-    query(
-      `SELECT COUNT(*) FROM bills b
-       LEFT JOIN people p ON b.customer_id = p.id
-       LEFT JOIN LATERAL (
-         SELECT COALESCE(SUM(bi.quantity * bi.price), 0) AS items_subtotal
-         FROM bill_items bi
-         WHERE bi.bill_id = b.id
-       ) bi_tot ON true
-       LEFT JOIN LATERAL (
-         SELECT COALESCE(q.tax_amount, 0) AS quote_tax_amount, COALESCE(q.tax_rate, 0) AS quote_tax_rate
-         FROM quotes q
-         WHERE b.order_number IS NOT NULL AND b.order_number <> '' AND q.order_number = b.order_number
-         LIMIT 1
-       ) qt_gst ON true
-       WHERE (b.user_id::text = $1::text OR b.user_id = 'default-user' OR $1 = 'default-user')
-         AND ($2::text IS NULL OR b.status = $2)
-         AND ($3::text IS NULL OR COALESCE(p.name, '') ILIKE $3 OR COALESCE(b.bill_number, '') ILIKE $3 OR COALESCE(b.order_number, '') ILIKE $3 OR CAST(b.id AS TEXT) ILIKE $3)
-         AND ($4::date IS NULL OR (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date = $4)
-         AND ($5::integer IS NULL OR EXTRACT(YEAR FROM (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')) = $5)
-         AND ($6::integer IS NULL OR EXTRACT(MONTH FROM (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')) = $6)
-         AND ($7::date IS NULL OR (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date >= $7)
-         AND ($8::date IS NULL OR (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date <= $8)
-         AND (
-           $9::text IS NULL
-           OR (
-             $9 = 'gst' AND (
-               COALESCE(b.tax_amount, 0) > 0
-               OR COALESCE(b.tax_rate, 0) > 0
-               OR COALESCE(qt_gst.quote_tax_amount, 0) > 0
-               OR COALESCE(qt_gst.quote_tax_rate, 0) > 0
-               OR (
-                 COALESCE(bi_tot.items_subtotal, 0) > 0
+  let total = 0
+  let rows = []
+
+  if (!gstFilter) {
+    // Fast path ("All" tab): count without lateral subqueries and limit/offset BEFORE lateral tax lookup (max ~20 rows)
+    const fastParams = [userId, statusFilter, searchPattern, exactDate, yearInt, monthInt, startDateVal, endDateVal]
+    const [countRes, listRes] = await Promise.all([
+      query(
+        `SELECT COUNT(*) FROM bills b
+         LEFT JOIN people p ON b.customer_id = p.id
+         WHERE (b.user_id::text = $1::text OR b.user_id = 'default-user' OR $1 = 'default-user')
+           AND ($2::text IS NULL OR b.status = $2)
+           AND ($3::text IS NULL OR COALESCE(p.name, '') ILIKE $3 OR COALESCE(b.bill_number, '') ILIKE $3 OR COALESCE(b.order_number, '') ILIKE $3 OR CAST(b.id AS TEXT) ILIKE $3)
+           AND ($4::date IS NULL OR (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date = $4)
+           AND ($5::integer IS NULL OR EXTRACT(YEAR FROM (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')) = $5)
+           AND ($6::integer IS NULL OR EXTRACT(MONTH FROM (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')) = $6)
+           AND ($7::date IS NULL OR (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date >= $7)
+           AND ($8::date IS NULL OR (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date <= $8)`,
+        fastParams
+      ),
+      query(
+        `WITH paged_bills AS (
+           SELECT b.*,
+             COALESCE(p.name, 'General Customer') AS customer_name,
+             COALESCE(p.phone, '') AS customer_phone,
+             COALESCE(p.email, '') AS customer_email,
+             COALESCE(p.address, '') AS customer_address,
+             COALESCE(p.company_name, p.company, '') AS customer_company
+           FROM bills b
+           LEFT JOIN people p ON b.customer_id = p.id
+           WHERE (b.user_id::text = $1::text OR b.user_id = 'default-user' OR $1 = 'default-user')
+             AND ($2::text IS NULL OR b.status = $2)
+             AND ($3::text IS NULL OR COALESCE(p.name, '') ILIKE $3 OR COALESCE(b.bill_number, '') ILIKE $3 OR COALESCE(b.order_number, '') ILIKE $3 OR CAST(b.id AS TEXT) ILIKE $3)
+             AND ($4::date IS NULL OR (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date = $4)
+             AND ($5::integer IS NULL OR EXTRACT(YEAR FROM (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')) = $5)
+             AND ($6::integer IS NULL OR EXTRACT(MONTH FROM (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')) = $6)
+             AND ($7::date IS NULL OR (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date >= $7)
+             AND ($8::date IS NULL OR (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date <= $8)
+           ORDER BY
+             CASE WHEN $9::text = 'id_asc' THEN b.id END ASC,
+             CASE WHEN $9::text = 'id_desc' THEN b.id END DESC,
+             CASE WHEN $9::text = 'amount_asc' THEN b.amount END ASC,
+             CASE WHEN $9::text = 'amount_desc' THEN b.amount END DESC,
+             CASE WHEN $9::text = 'default' THEN b.created_at END DESC,
+             CASE WHEN $9::text IN ('amount_asc', 'amount_desc', 'default') THEN b.id END DESC
+           LIMIT $10 OFFSET $11
+         )
+         SELECT b.*,
+           COALESCE(NULLIF(TRIM(b.created_by_name), 'Admin'), NULLIF(TRIM(CONCAT(sp.first_name, ' ', sp.last_name)), ''), sp.shop_name, 'Admin') AS created_by_name,
+           CASE WHEN b.created_by_role ILIKE 'member' THEN 'Member' ELSE 'Admin' END AS created_by_role,
+           COALESCE(b.created_by_email, sp.email, '') AS created_by_email,
+           sp.shop_name,
+           sp.gstin AS shop_gstin,
+           sp.phone AS shop_phone,
+           sp.address AS shop_address,
+           sp.email AS shop_email,
+           COALESCE(NULLIF(b.tax_rate, 0), NULLIF(qt_gst.quote_tax_rate, 0), 0) AS effective_tax_rate,
+           COALESCE(
+             NULLIF(b.tax_amount, 0),
+             NULLIF(qt_gst.quote_tax_amount, 0),
+             CASE
+               WHEN COALESCE(bi_tot.items_subtotal, 0) > 0
                  AND COALESCE(b.amount, 0) > GREATEST(0, COALESCE(bi_tot.items_subtotal, 0) - COALESCE(b.discount, 0)) + 0.01
-               )
+               THEN ROUND((COALESCE(b.amount, 0) - GREATEST(0, COALESCE(bi_tot.items_subtotal, 0) - COALESCE(b.discount, 0)))::numeric, 2)
+               ELSE 0
+             END
+           ) AS effective_tax_amount,
+           (
+             COALESCE(b.tax_amount, 0) > 0
+             OR COALESCE(b.tax_rate, 0) > 0
+             OR COALESCE(qt_gst.quote_tax_amount, 0) > 0
+             OR COALESCE(qt_gst.quote_tax_rate, 0) > 0
+             OR (
+               COALESCE(bi_tot.items_subtotal, 0) > 0
+               AND COALESCE(b.amount, 0) > GREATEST(0, COALESCE(bi_tot.items_subtotal, 0) - COALESCE(b.discount, 0)) + 0.01
              )
-           )
-           OR (
-             $9 = 'non_gst' AND NOT (
-               COALESCE(b.tax_amount, 0) > 0
-               OR COALESCE(b.tax_rate, 0) > 0
-               OR COALESCE(qt_gst.quote_tax_amount, 0) > 0
-               OR COALESCE(qt_gst.quote_tax_rate, 0) > 0
-               OR (
-                 COALESCE(bi_tot.items_subtotal, 0) > 0
+           ) AS is_gst_bill
+         FROM paged_bills b
+         LEFT JOIN shop_profiles sp ON b.user_id::text = sp.user_id::text
+         LEFT JOIN LATERAL (
+           SELECT COALESCE(SUM(bi.quantity * bi.price), 0) AS items_subtotal
+           FROM bill_items bi
+           WHERE COALESCE(b.tax_amount, 0) = 0 AND COALESCE(b.tax_rate, 0) = 0 AND bi.bill_id = b.id
+         ) bi_tot ON true
+         LEFT JOIN LATERAL (
+           SELECT COALESCE(q.tax_amount, 0) AS quote_tax_amount, COALESCE(q.tax_rate, 0) AS quote_tax_rate
+           FROM quotes q
+           WHERE COALESCE(b.tax_amount, 0) = 0 AND COALESCE(b.tax_rate, 0) = 0
+             AND b.order_number IS NOT NULL AND b.order_number <> '' AND q.order_number = b.order_number
+           LIMIT 1
+         ) qt_gst ON true`,
+        [...fastParams, sortMode, limit, offset]
+      )
+    ])
+    total = Number.parseInt(countRes.rows[0]?.count, 10) || 0
+    rows = listRes.rows || []
+  } else {
+    // Filtered GST / Non-GST path: single pass with COUNT(*) OVER() so laterals run once instead of twice
+    const filterParams = [userId, statusFilter, searchPattern, exactDate, yearInt, monthInt, startDateVal, endDateVal, gstFilter]
+    const listRes = await query(
+      `WITH base_bills AS (
+         SELECT b.*,
+           COALESCE(p.name, 'General Customer') AS customer_name,
+           COALESCE(p.phone, '') AS customer_phone,
+           COALESCE(p.email, '') AS customer_email,
+           COALESCE(p.address, '') AS customer_address,
+           COALESCE(p.company_name, p.company, '') AS customer_company
+         FROM bills b
+         LEFT JOIN people p ON b.customer_id = p.id
+         WHERE (b.user_id::text = $1::text OR b.user_id = 'default-user' OR $1 = 'default-user')
+           AND ($2::text IS NULL OR b.status = $2)
+           AND ($3::text IS NULL OR COALESCE(p.name, '') ILIKE $3 OR COALESCE(b.bill_number, '') ILIKE $3 OR COALESCE(b.order_number, '') ILIKE $3 OR CAST(b.id AS TEXT) ILIKE $3)
+           AND ($4::date IS NULL OR (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date = $4)
+           AND ($5::integer IS NULL OR EXTRACT(YEAR FROM (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')) = $5)
+           AND ($6::integer IS NULL OR EXTRACT(MONTH FROM (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')) = $6)
+           AND ($7::date IS NULL OR (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date >= $7)
+           AND ($8::date IS NULL OR (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date <= $8)
+       ),
+       classified AS (
+         SELECT b.*,
+           COALESCE(NULLIF(b.tax_rate, 0), NULLIF(qt_gst.quote_tax_rate, 0), 0) AS effective_tax_rate,
+           COALESCE(
+             NULLIF(b.tax_amount, 0),
+             NULLIF(qt_gst.quote_tax_amount, 0),
+             CASE
+               WHEN COALESCE(bi_tot.items_subtotal, 0) > 0
                  AND COALESCE(b.amount, 0) > GREATEST(0, COALESCE(bi_tot.items_subtotal, 0) - COALESCE(b.discount, 0)) + 0.01
-               )
+               THEN ROUND((COALESCE(b.amount, 0) - GREATEST(0, COALESCE(bi_tot.items_subtotal, 0) - COALESCE(b.discount, 0)))::numeric, 2)
+               ELSE 0
+             END
+           ) AS effective_tax_amount,
+           (
+             COALESCE(b.tax_amount, 0) > 0
+             OR COALESCE(b.tax_rate, 0) > 0
+             OR COALESCE(qt_gst.quote_tax_amount, 0) > 0
+             OR COALESCE(qt_gst.quote_tax_rate, 0) > 0
+             OR (
+               COALESCE(bi_tot.items_subtotal, 0) > 0
+               AND COALESCE(b.amount, 0) > GREATEST(0, COALESCE(bi_tot.items_subtotal, 0) - COALESCE(b.discount, 0)) + 0.01
              )
-           )
-         )`,
-      filterParams
-    ),
-    query(
-      `SELECT b.*,
-         COALESCE(p.name, 'General Customer') AS customer_name,
-         COALESCE(p.phone, '') AS customer_phone,
-         COALESCE(NULLIF(TRIM(b.created_by_name), 'Admin'), NULLIF(TRIM(CONCAT(sp.first_name, ' ', sp.last_name)), ''), sp.shop_name, 'Admin') AS created_by_name,
-         CASE WHEN b.created_by_role ILIKE 'member' THEN 'Member' ELSE 'Admin' END AS created_by_role,
-         COALESCE(b.created_by_email, sp.email, '') AS created_by_email,
+           ) AS is_gst_bill
+         FROM base_bills b
+         LEFT JOIN LATERAL (
+           SELECT COALESCE(SUM(bi.quantity * bi.price), 0) AS items_subtotal
+           FROM bill_items bi
+           WHERE COALESCE(b.tax_amount, 0) = 0 AND COALESCE(b.tax_rate, 0) = 0 AND bi.bill_id = b.id
+         ) bi_tot ON true
+         LEFT JOIN LATERAL (
+           SELECT COALESCE(q.tax_amount, 0) AS quote_tax_amount, COALESCE(q.tax_rate, 0) AS quote_tax_rate
+           FROM quotes q
+           WHERE COALESCE(b.tax_amount, 0) = 0 AND COALESCE(b.tax_rate, 0) = 0
+             AND b.order_number IS NOT NULL AND b.order_number <> '' AND q.order_number = b.order_number
+           LIMIT 1
+         ) qt_gst ON true
+       )
+       SELECT c.*,
+         COUNT(*) OVER() AS _total_count,
+         COALESCE(NULLIF(TRIM(c.created_by_name), 'Admin'), NULLIF(TRIM(CONCAT(sp.first_name, ' ', sp.last_name)), ''), sp.shop_name, 'Admin') AS created_by_name,
+         CASE WHEN c.created_by_role ILIKE 'member' THEN 'Member' ELSE 'Admin' END AS created_by_role,
+         COALESCE(c.created_by_email, sp.email, '') AS created_by_email,
          sp.shop_name,
          sp.gstin AS shop_gstin,
          sp.phone AS shop_phone,
-         COALESCE(NULLIF(b.tax_rate, 0), NULLIF(qt_gst.quote_tax_rate, 0), 0) AS effective_tax_rate,
-         COALESCE(
-           NULLIF(b.tax_amount, 0),
-           NULLIF(qt_gst.quote_tax_amount, 0),
-           CASE
-             WHEN COALESCE(bi_tot.items_subtotal, 0) > 0
-               AND COALESCE(b.amount, 0) > GREATEST(0, COALESCE(bi_tot.items_subtotal, 0) - COALESCE(b.discount, 0)) + 0.01
-             THEN ROUND((COALESCE(b.amount, 0) - GREATEST(0, COALESCE(bi_tot.items_subtotal, 0) - COALESCE(b.discount, 0)))::numeric, 2)
-             ELSE 0
-           END
-         ) AS effective_tax_amount,
-         (
-           COALESCE(b.tax_amount, 0) > 0
-           OR COALESCE(b.tax_rate, 0) > 0
-           OR COALESCE(qt_gst.quote_tax_amount, 0) > 0
-           OR COALESCE(qt_gst.quote_tax_rate, 0) > 0
-           OR (
-             COALESCE(bi_tot.items_subtotal, 0) > 0
-             AND COALESCE(b.amount, 0) > GREATEST(0, COALESCE(bi_tot.items_subtotal, 0) - COALESCE(b.discount, 0)) + 0.01
-           )
-         ) AS is_gst_bill
-       FROM bills b
-       LEFT JOIN people p ON b.customer_id = p.id
-       LEFT JOIN shop_profiles sp ON b.user_id::text = sp.user_id::text
-       LEFT JOIN LATERAL (
-         SELECT COALESCE(SUM(bi.quantity * bi.price), 0) AS items_subtotal
-         FROM bill_items bi
-         WHERE bi.bill_id = b.id
-       ) bi_tot ON true
-       LEFT JOIN LATERAL (
-         SELECT COALESCE(q.tax_amount, 0) AS quote_tax_amount, COALESCE(q.tax_rate, 0) AS quote_tax_rate
-         FROM quotes q
-         WHERE b.order_number IS NOT NULL AND b.order_number <> '' AND q.order_number = b.order_number
-         LIMIT 1
-       ) qt_gst ON true
-       WHERE (b.user_id::text = $1::text OR b.user_id = 'default-user' OR $1 = 'default-user')
-         AND ($2::text IS NULL OR b.status = $2)
-         AND ($3::text IS NULL OR COALESCE(p.name, '') ILIKE $3 OR COALESCE(b.bill_number, '') ILIKE $3 OR COALESCE(b.order_number, '') ILIKE $3 OR CAST(b.id AS TEXT) ILIKE $3)
-         AND ($4::date IS NULL OR (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date = $4)
-         AND ($5::integer IS NULL OR EXTRACT(YEAR FROM (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')) = $5)
-         AND ($6::integer IS NULL OR EXTRACT(MONTH FROM (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')) = $6)
-         AND ($7::date IS NULL OR (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date >= $7)
-         AND ($8::date IS NULL OR (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date <= $8)
-         AND (
-           $9::text IS NULL
-           OR (
-             $9 = 'gst' AND (
-               COALESCE(b.tax_amount, 0) > 0
-               OR COALESCE(b.tax_rate, 0) > 0
-               OR COALESCE(qt_gst.quote_tax_amount, 0) > 0
-               OR COALESCE(qt_gst.quote_tax_rate, 0) > 0
-               OR (
-                 COALESCE(bi_tot.items_subtotal, 0) > 0
-                 AND COALESCE(b.amount, 0) > GREATEST(0, COALESCE(bi_tot.items_subtotal, 0) - COALESCE(b.discount, 0)) + 0.01
-               )
-             )
-           )
-           OR (
-             $9 = 'non_gst' AND NOT (
-               COALESCE(b.tax_amount, 0) > 0
-               OR COALESCE(b.tax_rate, 0) > 0
-               OR COALESCE(qt_gst.quote_tax_amount, 0) > 0
-               OR COALESCE(qt_gst.quote_tax_rate, 0) > 0
-               OR (
-                 COALESCE(bi_tot.items_subtotal, 0) > 0
-                 AND COALESCE(b.amount, 0) > GREATEST(0, COALESCE(bi_tot.items_subtotal, 0) - COALESCE(b.discount, 0)) + 0.01
-               )
-             )
-           )
-         )
+         sp.address AS shop_address,
+         sp.email AS shop_email
+       FROM classified c
+       LEFT JOIN shop_profiles sp ON c.user_id::text = sp.user_id::text
+       WHERE ($9 = 'gst' AND c.is_gst_bill) OR ($9 = 'non_gst' AND NOT c.is_gst_bill)
        ORDER BY
-         CASE WHEN $10::text = 'id_asc' THEN b.id END ASC,
-         CASE WHEN $10::text = 'id_desc' THEN b.id END DESC,
-         CASE WHEN $10::text = 'amount_asc' THEN b.amount END ASC,
-         CASE WHEN $10::text = 'amount_desc' THEN b.amount END DESC,
-         CASE WHEN $10::text = 'default' THEN b.created_at END DESC,
-         CASE WHEN $10::text IN ('amount_asc', 'amount_desc', 'default') THEN b.id END DESC
+         CASE WHEN $10::text = 'id_asc' THEN c.id END ASC,
+         CASE WHEN $10::text = 'id_desc' THEN c.id END DESC,
+         CASE WHEN $10::text = 'amount_asc' THEN c.amount END ASC,
+         CASE WHEN $10::text = 'amount_desc' THEN c.amount END DESC,
+         CASE WHEN $10::text = 'default' THEN c.created_at END DESC,
+         CASE WHEN $10::text IN ('amount_asc', 'amount_desc', 'default') THEN c.id END DESC
        LIMIT $11 OFFSET $12`,
       [...filterParams, sortMode, limit, offset]
     )
-  ])
+    rows = listRes.rows || []
+    total = rows.length > 0 ? (Number.parseInt(rows[0]._total_count, 10) || 0) : 0
+    rows.forEach(r => { delete r._total_count })
+  }
 
-  const total = Number.parseInt(count.rows[0]?.count, 10) || 0
   const totalPages = Math.ceil(total / limit) || 1
-  const rows = listRes.rows || []
-
   const hasNextPage = page < totalPages
   const lastRow = rows.length > 0 ? rows[rows.length - 1] : null
   const nextCursor = (hasNextPage && lastRow)
@@ -443,7 +491,13 @@ router.get('/', async (req, res) => {
     }
 
     const offsetResult = await fetchBillsWithOffset({ userId, filterValues, page, limit, offset, sortMode })
-    if (cacheKey) void setCached(redis, cacheKey, offsetResult, 30)
+    if (cacheKey) {
+      if (process.env.VERCEL) {
+        await withTimeout(setCached(redis, cacheKey, offsetResult, 30), 150)
+      } else {
+        void setCached(redis, cacheKey, offsetResult, 30)
+      }
+    }
 
     res.json(offsetResult)
   } catch (err) {
@@ -466,32 +520,42 @@ router.get('/summary', async (req, res) => {
       if (cached) return res.json(cached)
     }
     const [, searchPattern, exactDate, yearInt, monthInt, startDateVal, endDateVal, gstFilter] = buildBillingFilterValues(req.query, false)
-    const { rows } = await query(
-      `SELECT b.status, COUNT(*) AS count, COALESCE(SUM(b.amount),0) AS total
-       FROM bills b
-       LEFT JOIN people p ON b.customer_id = p.id
-       LEFT JOIN LATERAL (
-         SELECT COALESCE(SUM(bi.quantity * bi.price), 0) AS items_subtotal
-         FROM bill_items bi
-         WHERE bi.bill_id = b.id
-       ) bi_tot ON true
-       LEFT JOIN LATERAL (
-         SELECT COALESCE(q.tax_amount, 0) AS quote_tax_amount, COALESCE(q.tax_rate, 0) AS quote_tax_rate
-         FROM quotes q
-         WHERE b.order_number IS NOT NULL AND b.order_number <> '' AND q.order_number = b.order_number
-         LIMIT 1
-       ) qt_gst ON true
-       WHERE (b.user_id::text = $1::text OR b.user_id = 'default-user' OR $1 = 'default-user')
-         AND ($2::text IS NULL OR COALESCE(p.name, '') ILIKE $2 OR COALESCE(b.bill_number, '') ILIKE $2 OR COALESCE(b.order_number, '') ILIKE $2 OR CAST(b.id AS TEXT) ILIKE $2)
-         AND ($3::date IS NULL OR (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date = $3)
-         AND ($4::integer IS NULL OR EXTRACT(YEAR FROM (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')) = $4)
-         AND ($5::integer IS NULL OR EXTRACT(MONTH FROM (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')) = $5)
-         AND ($6::date IS NULL OR (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date >= $6)
-         AND ($7::date IS NULL OR (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date <= $7)
-         AND (
-           $8::text IS NULL
-           OR (
-             $8 = 'gst' AND (
+    let rows = []
+
+    if (!gstFilter) {
+      // Fast summary ("All" tab): skip bill_items and quotes lateral joins completely
+      const summaryRes = await query(
+        `SELECT b.status, COUNT(*) AS count, COALESCE(SUM(b.amount), 0) AS total
+         FROM bills b
+         LEFT JOIN people p ON b.customer_id = p.id
+         WHERE (b.user_id::text = $1::text OR b.user_id = 'default-user' OR $1 = 'default-user')
+           AND ($2::text IS NULL OR COALESCE(p.name, '') ILIKE $2 OR COALESCE(b.bill_number, '') ILIKE $2 OR COALESCE(b.order_number, '') ILIKE $2 OR CAST(b.id AS TEXT) ILIKE $2)
+           AND ($3::date IS NULL OR (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date = $3)
+           AND ($4::integer IS NULL OR EXTRACT(YEAR FROM (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')) = $4)
+           AND ($5::integer IS NULL OR EXTRACT(MONTH FROM (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')) = $5)
+           AND ($6::date IS NULL OR (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date >= $6)
+           AND ($7::date IS NULL OR (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date <= $7)
+         GROUP BY b.status`,
+        [userId, searchPattern, exactDate, yearInt, monthInt, startDateVal, endDateVal]
+      )
+      rows = summaryRes.rows
+    } else {
+      const summaryRes = await query(
+        `WITH base_bills AS (
+           SELECT b.id, b.status, b.amount, b.discount, b.tax_amount, b.tax_rate, b.order_number
+           FROM bills b
+           LEFT JOIN people p ON b.customer_id = p.id
+           WHERE (b.user_id::text = $1::text OR b.user_id = 'default-user' OR $1 = 'default-user')
+             AND ($2::text IS NULL OR COALESCE(p.name, '') ILIKE $2 OR COALESCE(b.bill_number, '') ILIKE $2 OR COALESCE(b.order_number, '') ILIKE $2 OR CAST(b.id AS TEXT) ILIKE $2)
+             AND ($3::date IS NULL OR (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date = $3)
+             AND ($4::integer IS NULL OR EXTRACT(YEAR FROM (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')) = $4)
+             AND ($5::integer IS NULL OR EXTRACT(MONTH FROM (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')) = $5)
+             AND ($6::date IS NULL OR (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date >= $6)
+             AND ($7::date IS NULL OR (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date <= $7)
+         ),
+         classified AS (
+           SELECT b.status, b.amount,
+             (
                COALESCE(b.tax_amount, 0) > 0
                OR COALESCE(b.tax_rate, 0) > 0
                OR COALESCE(qt_gst.quote_tax_amount, 0) > 0
@@ -500,25 +564,37 @@ router.get('/summary', async (req, res) => {
                  COALESCE(bi_tot.items_subtotal, 0) > 0
                  AND COALESCE(b.amount, 0) > GREATEST(0, COALESCE(bi_tot.items_subtotal, 0) - COALESCE(b.discount, 0)) + 0.01
                )
-             )
-           )
-           OR (
-             $8 = 'non_gst' AND NOT (
-               COALESCE(b.tax_amount, 0) > 0
-               OR COALESCE(b.tax_rate, 0) > 0
-               OR COALESCE(qt_gst.quote_tax_amount, 0) > 0
-               OR COALESCE(qt_gst.quote_tax_rate, 0) > 0
-               OR (
-                 COALESCE(bi_tot.items_subtotal, 0) > 0
-                 AND COALESCE(b.amount, 0) > GREATEST(0, COALESCE(bi_tot.items_subtotal, 0) - COALESCE(b.discount, 0)) + 0.01
-               )
-             )
-           )
+             ) AS is_gst_bill
+           FROM base_bills b
+           LEFT JOIN LATERAL (
+             SELECT COALESCE(SUM(bi.quantity * bi.price), 0) AS items_subtotal
+             FROM bill_items bi
+             WHERE COALESCE(b.tax_amount, 0) = 0 AND COALESCE(b.tax_rate, 0) = 0 AND bi.bill_id = b.id
+           ) bi_tot ON true
+           LEFT JOIN LATERAL (
+             SELECT COALESCE(q.tax_amount, 0) AS quote_tax_amount, COALESCE(q.tax_rate, 0) AS quote_tax_rate
+             FROM quotes q
+             WHERE COALESCE(b.tax_amount, 0) = 0 AND COALESCE(b.tax_rate, 0) = 0
+               AND b.order_number IS NOT NULL AND b.order_number <> '' AND q.order_number = b.order_number
+             LIMIT 1
+           ) qt_gst ON true
          )
-       GROUP BY b.status`,
-      [userId, searchPattern, exactDate, yearInt, monthInt, startDateVal, endDateVal, gstFilter]
-    )
-    if (cacheKey) void setCached(redis, cacheKey, rows, 30)
+         SELECT c.status, COUNT(*) AS count, COALESCE(SUM(c.amount), 0) AS total
+         FROM classified c
+         WHERE ($8 = 'gst' AND c.is_gst_bill) OR ($8 = 'non_gst' AND NOT c.is_gst_bill)
+         GROUP BY c.status`,
+        [userId, searchPattern, exactDate, yearInt, monthInt, startDateVal, endDateVal, gstFilter]
+      )
+      rows = summaryRes.rows
+    }
+
+    if (cacheKey) {
+      if (process.env.VERCEL) {
+        await withTimeout(setCached(redis, cacheKey, rows, 30), 150)
+      } else {
+        void setCached(redis, cacheKey, rows, 30)
+      }
+    }
     res.json(rows)
   } catch (err) {
     res.status(500).json({ error: err.message })
@@ -624,9 +700,14 @@ router.get('/:id', async (req, res) => {
       `SELECT b.*,
          COALESCE(p.name, 'General Customer') AS customer_name,
          COALESCE(p.phone, '') AS customer_phone,
+         COALESCE(p.email, '') AS customer_email,
+         COALESCE(p.address, '') AS customer_address,
+         COALESCE(p.company_name, p.company, '') AS customer_company,
          sp.shop_name,
          sp.gstin AS shop_gstin,
          sp.phone AS shop_phone,
+         sp.address AS shop_address,
+         sp.email AS shop_email,
          COALESCE(NULLIF(b.tax_rate, 0), NULLIF(qt_gst.quote_tax_rate, 0), 0) AS effective_tax_rate,
          COALESCE(
            NULLIF(b.tax_amount, 0),

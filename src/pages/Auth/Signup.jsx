@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react'
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router'
-import { Mail, Lock, ArrowLeft, ChevronLeft, Phone, CreditCard, User } from 'lucide-react'
+import { Mail, Lock, ArrowLeft, ChevronLeft, Phone, CreditCard, User, MapPin } from 'lucide-react'
 import OtpInput from '../../components/auth/OtpInput'
 import GoogleSignInButton from '../../components/auth/GoogleSignInButton'
 import WorkshopLogo from '../../components/WorkshopLogo'
@@ -35,7 +35,7 @@ export default function Signup() {
     email: inviteEmail || '', password: '', confirmPassword: '',
     companyName: '', workspaceHandle: '', workspaceHandleManual: false,
     billingCountry: 'India', referralSource: '',
-    firstName: '', lastName: '', phone: '', gstin: '',
+    firstName: '', lastName: '', phone: '', gstin: '', address: '',
     usageType: 'Sales', inviteEmail: '', otp: '', companyLogo: ''
   })
   const [logoUrl, setLogoUrl] = useState('')
@@ -291,9 +291,12 @@ export default function Signup() {
     } else if (form.gstin.length !== 15) {
       newErrors.gstin = 'GSTIN must be exactly 15 characters.'
     }
+    if (!form.address?.trim()) {
+      newErrors.address = 'Business address is required.'
+    }
     if (Object.keys(newErrors).length) {
       setErrors(newErrors)
-      showNotif('Please fill in all 4 required details (First Name, Last Name, Phone Number, GSTIN).', 'warning')
+      showNotif('Please fill in all required personal and business details.', 'warning')
       return
     }
     setStep(5)
@@ -320,6 +323,7 @@ export default function Signup() {
         logoUrl: logoUrl,
         phone: form.phone,
         gstin: form.gstin,
+        address: form.address.trim(),
         billingCountry: form.billingCountry,
         referralSource: form.referralSource,
         usageType: form.usageType,
@@ -910,6 +914,12 @@ export default function Signup() {
                 }}
                 error={errors.gstin} />
               <p className="ws-field-hint">15-character GST Identification Number</p>
+            </div>
+
+            <div className="ws-form-field">
+              <label className="ws-field-label">Business address <span style={{ color: '#dc2626' }}>*</span></label>
+              <Input name="address" type="text" placeholder="Shop / Office address for invoices" icon={MapPin}
+                value={form.address} onChange={handleChange} error={errors.address} />
             </div>
 
             <button type="submit" className="ws-auth-submit-btn" style={{ marginTop: '8px' }}>

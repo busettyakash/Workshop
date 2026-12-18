@@ -1050,6 +1050,7 @@ function normalizeRegistrationFields(body, email) {
   const actualLastName = (body?.lastName || body?.last_name || 'Account').trim()
   const actualPhone = (body?.phone || body?.mobileNumber || '').trim()
   const actualGstin = (body?.gstin || '').trim()
+  const actualAddress = (body?.address || body?.businessAddress || '').trim()
   const actualShopName = (body?.shopName || body?.companyName || body?.workspaceHandle || `${actualFirstName}'s Workshop`).trim()
 
   return {
@@ -1057,6 +1058,7 @@ function normalizeRegistrationFields(body, email) {
     actualLastName,
     actualPhone,
     actualGstin,
+    actualAddress,
     actualShopName
   }
 }
@@ -1066,8 +1068,8 @@ function validateRegistrationFields(email, password, fields, isInvite) {
     return 'Email and password are required'
   }
   if (!isInvite) {
-    if (!fields.actualFirstName || !fields.actualLastName || !fields.actualPhone || !fields.actualGstin) {
-      return 'First name, Last name, Email, password, phone, and GSTIN are required'
+    if (!fields.actualFirstName || !fields.actualLastName || !fields.actualPhone || !fields.actualGstin || !fields.actualAddress) {
+      return 'First name, Last name, Email, password, phone, GSTIN, and Business address are required'
     }
     if (fields.actualGstin.length !== 15) {
       return 'GSTIN must be exactly 15 characters'
@@ -1174,7 +1176,7 @@ router.post('/register', async (req, res) => {
     return res.status(409).json({ message: 'An account with this email already exists. Please log in instead.' })
   }
 
-  const { actualFirstName, actualLastName, actualPhone, actualGstin, actualShopName } = fields
+  const { actualFirstName, actualLastName, actualPhone, actualGstin, actualAddress, actualShopName } = fields
 
   try {
     let insforgeData = null
@@ -1199,9 +1201,9 @@ router.post('/register', async (req, res) => {
     // Persist local profile with salted scrypt hashed password (propagate write failures)
     await query(
       `INSERT INTO shop_profiles
-         (email, user_id, shop_name, first_name, last_name, phone, gstin,
+         (email, user_id, shop_name, first_name, last_name, phone, gstin, address,
           workspace_handle, billing_country, referral_source, usage_type, password, logo_url, created_at)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,NOW())
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,NOW())
        ON CONFLICT (email) DO UPDATE SET
          user_id           = COALESCE(shop_profiles.user_id, EXCLUDED.user_id),
          shop_name         = EXCLUDED.shop_name,
@@ -1209,6 +1211,7 @@ router.post('/register', async (req, res) => {
          last_name         = COALESCE(EXCLUDED.last_name,  shop_profiles.last_name),
          phone             = EXCLUDED.phone,
          gstin             = COALESCE(EXCLUDED.gstin, shop_profiles.gstin),
+         address           = COALESCE(NULLIF(EXCLUDED.address, ''), shop_profiles.address),
          workspace_handle  = COALESCE(shop_profiles.workspace_handle, EXCLUDED.workspace_handle),
          billing_country   = COALESCE(shop_profiles.billing_country,  EXCLUDED.billing_country),
          referral_source   = COALESCE(shop_profiles.referral_source,  EXCLUDED.referral_source),
@@ -1217,7 +1220,7 @@ router.post('/register', async (req, res) => {
          logo_url          = COALESCE(EXCLUDED.logo_url, shop_profiles.logo_url)`,
       [
         email, userId, actualShopName, actualFirstName, actualLastName,
-        actualPhone || null, actualGstin || null, workspaceHandle || null,
+        actualPhone || null, actualGstin || null, actualAddress || null, workspaceHandle || null,
         billingCountry || null, referralSource || null, usageType || null, hashedPassword,
         actualLogo
       ]
@@ -1265,7 +1268,7 @@ router.post('/register', async (req, res) => {
         id: userId, email, shopName: actualShopName,
         firstName: actualFirstName, lastName: actualLastName,
         first_name: actualFirstName, last_name: actualLastName,
-        phone: actualPhone, gstin: actualGstin,
+        phone: actualPhone, gstin: actualGstin, address: actualAddress,
       },
     }
 
@@ -1385,6 +1388,7 @@ router.post('/login', async (req, res) => {
         last_name: dbProf.last_name,
         phone: dbProf.phone,
         gstin: dbProf.gstin,
+        address: dbProf.address || '',
         logo_url: dbProf.logo_url || '',
       }
       setMemoryCache(profileCacheKey, prof, 1800)
@@ -1540,6 +1544,7 @@ router.post('/login', async (req, res) => {
         id: finalUserId, email, shopName, firstName, lastName,
         first_name: firstName, last_name: lastName,
         phone: phoneVal, gstin: gstinVal,
+        address: prof?.address || '',
         logoUrl: prof?.logo_url || '',
       },
     })
@@ -1687,11 +1692,11 @@ async function buildAuthSessionResponse({
   const invitedWorkspace = formatInvitedWorkspaceRow(invitedRow)
   const workspaceInfo = (hasOwnData || !invitedWorkspace)
     ? {
-        activeRole: 'Owner',
-        activePermissions: null,
-        activeWorkspaceId: prof.user_id || userId,
-        activeWorkspaceName: shopName || fallbackWorkspaceName,
-      }
+      activeRole: 'Owner',
+      activePermissions: null,
+      activeWorkspaceId: prof.user_id || userId,
+      activeWorkspaceName: shopName || fallbackWorkspaceName,
+    }
     : invitedWorkspace
 
   const { activeRole, activePermissions, activeWorkspaceId, activeWorkspaceName } = workspaceInfo
@@ -2680,7 +2685,9 @@ router.put('/workspace', apiLimiter, requireAuth, requireOwnerOrAdmin, async (re
       deleteCached(redis, `auth:members:${workspaceId}`),
       deleteCachedPattern(redis, `auth:profile:${workspaceId || 'default'}:*`),
       deleteCachedPattern(redis, `billing:list:${workspaceId}:*`),
-      deleteCachedPattern(redis, `billing:item:${workspaceId}:*`)
+      deleteCachedPattern(redis, `billing:item:${workspaceId}:*`),
+      deleteCachedPattern(redis, `quotes:${workspaceId}:*`),
+      deleteCachedPattern(redis, 'quotes:*')
     ])
 
     res.json({ message: 'Workspace details saved successfully!' })
@@ -2721,6 +2728,9 @@ router.put('/complete-profile', apiLimiter, requireAuth, async (req, res) => {
     }
     if (isOwnerSession && (!gstin || !/^[A-Z0-9]{15}$/.test(gstin))) {
       return res.status(400).json({ message: 'A valid 15-character GSTIN is required.' })
+    }
+    if (isOwnerSession && !address) {
+      return res.status(400).json({ message: 'Business address is required.' })
     }
 
     const userId = String(req.user?.id || getLocalUserId(userEmail))

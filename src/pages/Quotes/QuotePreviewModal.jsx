@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react'
 import { Edit2, X } from 'lucide-react'
 import api from '../../api/client'
-import { getBulkUnitDetails, formatRateUnitLabel } from '../../utils/unitHelpers'
+import { getBulkUnitDetails } from '../../utils/unitHelpers'
 import WorkflowJourneyHeader from '../../components/ui/WorkflowJourneyHeader'
 
 function parseItems(value) {
@@ -173,6 +173,9 @@ export default function QuotePreviewModal({ quote, products: initialProducts, on
               <div style={{ fontSize: '0.72rem', color: '#64748b', fontWeight: 700, marginBottom: 6 }}>CUSTOMER</div>
               <div style={{ fontWeight: 800, color: '#0f172a' }}>{quote?.customer_name || '-'}</div>
               <div style={{ color: '#475569', fontSize: '0.82rem', marginTop: 4 }}>{quote?.customer_company || ''}</div>
+              {quote?.customer_address && (
+                <div style={{ color: '#475569', fontSize: '0.8rem', marginTop: 4, lineHeight: 1.4 }}>{quote.customer_address}</div>
+              )}
               <div style={{ color: '#64748b', fontSize: '0.8rem', marginTop: 6 }}>{quote?.customer_phone || '-'}</div>
               <div style={{ color: '#64748b', fontSize: '0.8rem' }}>{quote?.customer_email || '-'}</div>
             </div>
@@ -321,20 +324,10 @@ export default function QuotePreviewModal({ quote, products: initialProducts, on
                           <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 1 }}>
                             <span style={{ fontWeight: 700, color: '#0f172a' }}>
                               {hasBenchmark ? money(benchmarkRate) : money(r)}
-                              {!hasBenchmark && item.unit && (
-                                <span style={{ fontSize: '0.72rem', color: '#64748b', fontWeight: 500, marginLeft: 4 }}>
-                                  / {formatRateUnitLabel(item.unit, bw, uomShort, bulkUnit?.name || 'Bag')}
-                                </span>
-                              )}
                             </span>
                             {benchmarkLabel && (
                               <span style={{ fontSize: '0.69rem', color: '#64748b', fontWeight: 500 }}>
                                 {benchmarkLabel}
-                              </span>
-                            )}
-                            {hasBenchmark && (
-                              <span style={{ fontSize: '0.67rem', color: '#0d9488', fontWeight: 600 }}>
-                                ({money(r)} / {formatRateUnitLabel(item.unit, bw, uomShort, bulkUnit?.name || 'Bag')})
                               </span>
                             )}
                           </div>

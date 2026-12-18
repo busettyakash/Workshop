@@ -134,13 +134,21 @@ export default function Settings() {
   const [workspaceForm, setWorkspaceForm] = useState(() => {
     const saved = localStorage.getItem('ws_workspace_settings')
     if (saved) {
-      try { return JSON.parse(saved) } catch { }
+      try {
+        const parsed = JSON.parse(saved)
+        return {
+          shopName: parsed.shopName || shopName || user?.shopName || '',
+          phone: parsed.phone || user?.phone || '',
+          gstin: parsed.gstin || user?.gstin || '',
+          address: parsed.address || user?.address || ''
+        }
+      } catch { }
     }
     return {
       shopName: shopName || user?.shopName || '',
-      phone: '',
-      gstin: '',
-      address: ''
+      phone: user?.phone || '',
+      gstin: user?.gstin || '',
+      address: user?.address || ''
     }
   })
 
@@ -210,14 +218,32 @@ export default function Settings() {
             sessionStorage.setItem('ws_active_workspace_logo', res.data.logoUrl)
             localStorage.setItem('ws_workspace_logo', res.data.logoUrl)
           }
-          dispatch(updateUser({ firstName: fName, lastName: lName, email: res.data.email }))
-          setWorkspaceForm(prev => ({
-            ...prev,
-            shopName: res.data.shopName || prev.shopName || '',
-            phone: res.data.phone || prev.phone || '',
-            gstin: res.data.gstin || prev.gstin || '',
-            address: res.data.address || prev.address || ''
+          const nextWorkspace = {
+            shopName: res.data.shopName || '',
+            phone: res.data.phone || '',
+            gstin: res.data.gstin || '',
+            address: res.data.address || ''
+          }
+          dispatch(updateUser({
+            firstName: fName,
+            lastName: lName,
+            email: res.data.email,
+            ...(nextWorkspace.shopName ? { shopName: nextWorkspace.shopName } : {}),
+            ...(nextWorkspace.phone ? { phone: nextWorkspace.phone } : {}),
+            ...(nextWorkspace.gstin ? { gstin: nextWorkspace.gstin } : {}),
+            ...(nextWorkspace.address ? { address: nextWorkspace.address } : {}),
           }))
+          setWorkspaceForm(prev => {
+            const merged = {
+              ...prev,
+              shopName: nextWorkspace.shopName || prev.shopName || '',
+              phone: nextWorkspace.phone || prev.phone || '',
+              gstin: nextWorkspace.gstin || prev.gstin || '',
+              address: nextWorkspace.address || prev.address || ''
+            }
+            localStorage.setItem('ws_workspace_settings', JSON.stringify(merged))
+            return merged
+          })
         }
       })
       .catch(() => { })
@@ -295,23 +321,32 @@ export default function Settings() {
 
   const handleWorkspaceNameSave = () => {
     const trimmed = workspaceForm.shopName?.trim() || 'My Workspace'
-    const updated = { ...workspaceForm, shopName: trimmed }
+    const trimmedAddress = workspaceForm.address?.trim() || ''
+    if (!trimmedAddress) {
+      dispatch(addToast({ message: 'Business address is required.', type: 'error' }))
+      return
+    }
+    const updated = { ...workspaceForm, shopName: trimmed, address: trimmedAddress }
     const prevForm = workspaceForm
     const prevShopName = shopName
+    const prevAddress = user?.address || ''
     const prevSessionName = sessionStorage.getItem('ws_active_workspace_name')
     const prevLocalName = localStorage.getItem('ws_workspace_name')
     const prevLocalSettings = localStorage.getItem('ws_workspace_settings')
 
     setWorkspaceForm(updated)
-    setWsSaveStatus('idle')
+    setWsSaveStatus('saving')
     sessionStorage.setItem('ws_active_workspace_name', trimmed)
     localStorage.setItem('ws_workspace_name', trimmed)
     localStorage.setItem('ws_workspace_settings', JSON.stringify(updated))
-    dispatch(updateUser({ shopName: trimmed }))
-    window.dispatchEvent(new CustomEvent('workspace_updated', { detail: { shopName: trimmed } }))
-    dispatch(addToast({ message: 'Workspace name updated successfully!', type: 'success' }))
+    dispatch(updateUser({ shopName: trimmed, address: trimmedAddress, phone: updated.phone, gstin: updated.gstin }))
+    window.dispatchEvent(new CustomEvent('workspace_updated', { detail: updated }))
 
     api.put('/auth/workspace', updated)
+      .then(() => {
+        setWsSaveStatus('saved')
+        dispatch(addToast({ message: 'Workspace settings updated successfully!', type: 'success' }))
+      })
       .catch((err) => {
         setWorkspaceForm(prevForm)
         setWsSaveStatus('error')
@@ -321,9 +356,9 @@ export default function Settings() {
         else localStorage.removeItem('ws_workspace_name')
         if (prevLocalSettings !== null) localStorage.setItem('ws_workspace_settings', prevLocalSettings)
         else localStorage.removeItem('ws_workspace_settings')
-        dispatch(updateUser({ shopName: prevShopName }))
-        window.dispatchEvent(new CustomEvent('workspace_updated', { detail: { shopName: prevShopName } }))
-        dispatch(addToast({ message: err.response?.data?.error || 'Failed to update workspace name. Reverted.', type: 'error' }))
+        dispatch(updateUser({ shopName: prevShopName, address: prevAddress }))
+        window.dispatchEvent(new CustomEvent('workspace_updated', { detail: { shopName: prevShopName, address: prevAddress } }))
+        dispatch(addToast({ message: err.response?.data?.error || 'Failed to update workspace settings. Reverted.', type: 'error' }))
       })
   }
 
@@ -1049,6 +1084,32 @@ export default function Settings() {
                       </button>
                     </div>
                   </div>
+                </div>
+
+                <div style={{ marginBottom: 18 }}>
+                  <label style={{ display: 'block', fontSize: '0.76rem', fontWeight: 500, color: '#64748b', marginBottom: 4 }}>
+                    Business address <span style={{ color: '#dc2626' }}>*</span>
+                  </label>
+                  <textarea
+                    rows={3}
+                    required
+                    placeholder="Shop / Office address for invoices"
+                    value={workspaceForm.address}
+                    onChange={e => setWorkspaceForm(prev => ({ ...prev, address: e.target.value }))}
+                    style={{
+                      width: '100%',
+                      padding: '9px 12px',
+                      border: '1px solid #e2e8f0',
+                      borderRadius: 7,
+                      fontSize: '0.84rem',
+                      color: '#0f172a',
+                      outline: 'none',
+                      background: '#ffffff',
+                      boxSizing: 'border-box',
+                      resize: 'vertical',
+                      fontFamily: 'inherit'
+                    }}
+                  />
                 </div>
 
                 <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 28 }}>

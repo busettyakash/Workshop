@@ -292,6 +292,7 @@ function FullPageQuoteStepper({ quote, onBack, onSaved }) {
     customer_name: quote?.customer_name || '',
     customer_phone: quote?.customer_phone || '',
     customer_email: quote?.customer_email || '',
+    customer_address: quote?.customer_address || '',
     total_amount: quote?.total_amount || 0,
     tax_amount: quote?.tax_amount || 0,
     status: quote?.status || 'Draft',
@@ -466,7 +467,8 @@ function FullPageQuoteStepper({ quote, onBack, onSaved }) {
         customer_name: p.name,
         customer_company: companyVal,
         customer_phone: p.phone || '',
-        customer_email: p.email || ''
+        customer_email: p.email || '',
+        customer_address: p.address || ''
       }))
     }
   }
@@ -856,6 +858,17 @@ function FullPageQuoteStepper({ quote, onBack, onSaved }) {
                 onChange={(e) => setFormData(p => ({ ...p, customer_email: e.target.value }))}
                 style={{ width: '100%', height: 32, padding: '0 8px', borderRadius: 5, border: '1px solid #cbd5e1', fontSize: '0.78rem' }}
                 required
+              />
+            </div>
+
+            <div>
+              <label style={{ display: 'block', fontSize: '0.72rem', fontWeight: 600, color: '#475569', marginBottom: 3 }}>Customer Address</label>
+              <input
+                type="text"
+                placeholder="Customer street, city, state, pincode"
+                value={formData.customer_address}
+                onChange={(e) => setFormData(p => ({ ...p, customer_address: e.target.value }))}
+                style={{ width: '100%', height: 32, padding: '0 8px', borderRadius: 5, border: '1px solid #cbd5e1', fontSize: '0.78rem' }}
               />
             </div>
 

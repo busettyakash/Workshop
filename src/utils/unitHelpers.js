@@ -479,11 +479,15 @@ const BASE_RATE_UNITS = new Set([
 export const formatRateUnitLabel = (rawUnit, bagWeight = 1, uomShort = 'kg', fallbackPackLabel = 'Bag') => {
   const bw = Number.parseFloat(bagWeight || 1);
   const rawStr = String(rawUnit || '').trim();
+  const rawLower = rawStr.toLowerCase();
+  if (rawLower === 'pc' || rawLower === 'pcs' || rawLower === 'piece' || rawLower === 'pieces') {
+    return 'pcs';
+  }
   const singular = rawStr.replace(/s$/i, '');
   const lower = singular.toLowerCase();
   const shortLower = String(uomShort || '').toLowerCase().replace(/s$/, '');
 
-  if (lower && (lower === shortLower || BASE_RATE_UNITS.has(lower) || BASE_RATE_UNITS.has(rawStr.toLowerCase()))) {
+  if (lower && (lower === shortLower || BASE_RATE_UNITS.has(lower) || BASE_RATE_UNITS.has(rawLower))) {
     return singular || shortLower || 'unit';
   }
 

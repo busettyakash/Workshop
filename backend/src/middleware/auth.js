@@ -52,12 +52,35 @@ let ensureAuthIndexesPromise = null
 
 function ensureAuthIndexes() {
   if (!ensureAuthIndexesPromise && process.env.NODE_ENV !== 'test') {
-    ensureAuthIndexesPromise = Promise.all([
-      query('CREATE INDEX IF NOT EXISTS idx_shop_profiles_email_lower ON shop_profiles ((LOWER(email)))'),
-      query('CREATE INDEX IF NOT EXISTS idx_shop_profiles_user_id_text ON shop_profiles ((user_id::text))'),
-      query('CREATE INDEX IF NOT EXISTS idx_removed_members_email_lower ON removed_members ((LOWER(email)))'),
-      query('CREATE INDEX IF NOT EXISTS idx_workspace_members_email_lower ON workspace_members ((LOWER(member_email)))'),
-    ]).catch(() => {
+    ensureAuthIndexesPromise = (async () => {
+      const cacheKey = 'auth:indexes_ready:v1'
+      const cachedReady = getMemoryCache(cacheKey) || await withTimeout(redis.get(cacheKey).catch(() => null), 150)
+      if (cachedReady === '1' || cachedReady === true) {
+        setMemoryCache(cacheKey, '1', 3600)
+        return
+      }
+
+      const idxRes = await query(
+        `SELECT COUNT(*) AS cnt FROM pg_indexes
+         WHERE schemaname = 'public'
+           AND indexname IN (
+             'idx_shop_profiles_email_lower',
+             'idx_shop_profiles_user_id_text',
+             'idx_removed_members_email_lower',
+             'idx_workspace_members_email_lower'
+           )`
+      ).catch(() => ({ rows: [] }))
+
+      if (Number(idxRes.rows[0]?.cnt) < 4) {
+        await query('CREATE INDEX IF NOT EXISTS idx_shop_profiles_email_lower ON shop_profiles ((LOWER(email)))')
+        await query('CREATE INDEX IF NOT EXISTS idx_shop_profiles_user_id_text ON shop_profiles ((user_id::text))')
+        await query('CREATE INDEX IF NOT EXISTS idx_removed_members_email_lower ON removed_members ((LOWER(email)))')
+        await query('CREATE INDEX IF NOT EXISTS idx_workspace_members_email_lower ON workspace_members ((LOWER(member_email)))')
+      }
+
+      setMemoryCache(cacheKey, '1', 3600)
+      void setCached(redis, cacheKey, '1', 3600)
+    })().catch(() => {
       ensureAuthIndexesPromise = null
     })
   }

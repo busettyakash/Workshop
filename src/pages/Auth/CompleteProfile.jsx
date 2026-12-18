@@ -127,6 +127,9 @@ export default function CompleteProfile() {
       if (!/^[A-Za-z0-9]{15}$/.test(form.gstin.trim())) {
         nextErrors.gstin = 'Valid 15-char GSTIN required'
       }
+      if (!form.address.trim()) {
+        nextErrors.address = 'Business address is required'
+      }
     }
     setErrors(nextErrors)
     return Object.keys(nextErrors).length === 0
@@ -503,7 +506,7 @@ export default function CompleteProfile() {
 
                 <div className="ws-form-field">
                   <label className="ws-field-label">
-                    Business address <span className="ws-field-optional">(optional)</span>
+                    Business address <span style={{ color: '#dc2626' }}>*</span>
                   </label>
                   <Input
                     name="address"
@@ -512,6 +515,7 @@ export default function CompleteProfile() {
                     icon={MapPin}
                     value={form.address}
                     onChange={(e) => updateField('address', e.target.value)}
+                    error={errors.address}
                   />
                 </div>
               </>

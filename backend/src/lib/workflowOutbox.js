@@ -1,4 +1,4 @@
-import pool, { query } from './db.js'
+import pool, { query, isConnectionError } from './db.js'
 
 let ensureOutboxPromise = null
 let outboxExecutor = null
@@ -17,34 +17,30 @@ export async function ensureWorkflowOutboxTable() {
         WHERE table_schema = 'public' AND table_name = 'workflow_outbox'
       `).catch(() => ({ rows: [] }))
 
-      if (Number(checkRes.rows[0]?.tbl) !== 1) {
-        await query(`
-          CREATE TABLE IF NOT EXISTS workflow_outbox (
-            id              SERIAL PRIMARY KEY,
-            dedup_key       VARCHAR(180) UNIQUE NOT NULL,
-            event_type      VARCHAR(64) NOT NULL,
-            user_id         TEXT NOT NULL,
-            quote_id        INT,
-            run_id          INT,
-            payload         JSONB NOT NULL,
-            status          VARCHAR(24) NOT NULL DEFAULT 'pending',
-            attempts        INT NOT NULL DEFAULT 0,
-            max_attempts    INT NOT NULL DEFAULT 5,
-            last_error      TEXT,
-            next_attempt_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-            locked_at       TIMESTAMPTZ,
-            completed_at    TIMESTAMPTZ,
-            created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-            updated_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
-          );
-          CREATE INDEX IF NOT EXISTS idx_workflow_outbox_pending ON workflow_outbox (status, next_attempt_at);
-        `)
+      if (Number(checkRes.rows[0]?.tbl) === 1) {
+        return
       }
 
-      // This table is reachable through PostgREST, so it needs RLS like every
-      // other table. Both calls sit in a subquery: Postgres evaluates them once
-      // per query, not once per row. Runs once per server process.
       await query(`
+        CREATE TABLE IF NOT EXISTS workflow_outbox (
+          id              SERIAL PRIMARY KEY,
+          dedup_key       VARCHAR(180) UNIQUE NOT NULL,
+          event_type      VARCHAR(64) NOT NULL,
+          user_id         TEXT NOT NULL,
+          quote_id        INT,
+          run_id          INT,
+          payload         JSONB NOT NULL,
+          status          VARCHAR(24) NOT NULL DEFAULT 'pending',
+          attempts        INT NOT NULL DEFAULT 0,
+          max_attempts    INT NOT NULL DEFAULT 5,
+          last_error      TEXT,
+          next_attempt_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          locked_at       TIMESTAMPTZ,
+          completed_at    TIMESTAMPTZ,
+          created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          updated_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        );
+        CREATE INDEX IF NOT EXISTS idx_workflow_outbox_pending ON workflow_outbox (status, next_attempt_at);
         CREATE INDEX IF NOT EXISTS idx_workflow_outbox_user_id ON workflow_outbox (user_id);
         ALTER TABLE workflow_outbox ENABLE ROW LEVEL SECURITY;
         ALTER TABLE workflow_outbox FORCE ROW LEVEL SECURITY;
@@ -139,6 +135,7 @@ async function claimOutboxJobById(jobId) {
 async function claimOutboxBatch(limit = 5) {
   await ensureWorkflowOutboxTable()
   const client = await pool.connect()
+  let hasError = false
   try {
     await client.query('BEGIN')
     // Establish worker authority explicitly; pooled sessions may retain another context.
@@ -170,10 +167,13 @@ async function claimOutboxBatch(limit = 5) {
     await client.query('COMMIT')
     return updateRes.rows
   } catch (err) {
-    await client.query('ROLLBACK').catch(() => {})
+    hasError = true
+    if (!isConnectionError(err)) {
+      await client.query('ROLLBACK').catch(() => {})
+    }
     throw err
   } finally {
-    client.release()
+    client.release(hasError)
   }
 }
 

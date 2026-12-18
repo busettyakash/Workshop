@@ -69,8 +69,9 @@ export default function PersonForm() {
   const [focus, setFocus] = useState(null)
 
   const [form, setForm] = useState({
-    name: '', company: '', email: '', phone: '', persona: defaultPersona, status: 'active', notes: ''
+    name: '', company: '', email: '', phone: '', address: '', persona: defaultPersona, status: 'active', notes: ''
   })
+  const isCustomerOrVendor = ['customer', 'vendor'].includes(String(form.persona || '').toLowerCase())
 
   useEffect(() => {
     if (!canEdit) {
@@ -92,6 +93,7 @@ export default function PersonForm() {
           company: item.company || item.company_name || '',
           email: item.email || '',
           phone: item.phone || '',
+          address: item.address || '',
           persona: item.persona || 'Lead',
           status: item.status || 'active',
           notes: item.notes || ''
@@ -111,17 +113,21 @@ export default function PersonForm() {
     const { name, value } = e.target
     setForm(prev => ({ ...prev, [name]: value }))
     if (errors[name]) setErrors(prev => ({ ...prev, [name]: '' }))
+    if (name === 'persona' && !['customer', 'vendor'].includes(String(value || '').toLowerCase()) && errors.address) {
+      setErrors(prev => ({ ...prev, address: '' }))
+    }
   }
 
   const handleSubmit = async (e) => {
     e.preventDefault()
     const err = {}
     if (!form.name.trim()) err.name = 'Full name is required'
+    if (isCustomerOrVendor && !form.address.trim()) err.address = 'Address is required'
     if (Object.keys(err).length) { setErrors(err); return }
 
     setSaving(true)
     try {
-      const payload = { ...form, company_name: form.company }
+      const payload = { ...form, company_name: form.company, address: isCustomerOrVendor ? form.address.trim() : '' }
       if (id) {
         await api.put(`/people/${id}`, payload)
         dispatch(addToast({ message: 'Person updated successfully!', type: 'success' }))
@@ -137,8 +143,8 @@ export default function PersonForm() {
           navigate('/people')
         }
       }
-    } catch {
-      dispatch(addToast({ message: 'Failed to save person details', type: 'error' }))
+    } catch (err) {
+      dispatch(addToast({ message: err?.response?.data?.error || 'Failed to save person details', type: 'error' }))
     } finally {
       setSaving(false)
     }
@@ -158,15 +164,7 @@ export default function PersonForm() {
         <main className="ws-dash-body">
 
           {/* Header */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: 14, marginBottom: 28 }}>
-            <button
-              onClick={() => navigate(returnUrl || '/people')}
-              style={{ background: '#f3f4f6', border: 'none', borderRadius: '8px', width: 34, height: 34, display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', color: '#6b7280', flexShrink: 0 }}
-              onMouseEnter={e => e.currentTarget.style.background = '#e5e7eb'}
-              onMouseLeave={e => e.currentTarget.style.background = '#f3f4f6'}
-            >
-              <ArrowLeft size={15} />
-            </button>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 14, marginBottom: 28 }}>
             <div>
               <h1 style={{ fontSize: '1.25rem', fontWeight: 700, color: '#111827', letterSpacing: '-0.02em', margin: 0 }}>
                 {id ? 'Edit Person' : 'Add Person'}
@@ -175,6 +173,15 @@ export default function PersonForm() {
                 People / {id ? 'Edit' : 'Add'}
               </p>
             </div>
+            <button
+              type="button"
+              onClick={() => navigate(returnUrl || '/people')}
+              className="btn-blue"
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexShrink: 0 }}
+            >
+              <ArrowLeft size={14} />
+              Back to People
+            </button>
           </div>
 
           {loading ? (
@@ -191,14 +198,14 @@ export default function PersonForm() {
                     <p style={{ fontWeight: 600, color: '#111827', fontSize: '0.9375rem', margin: 0 }}>Contact Information</p>
                   </div>
                   <div style={{ padding: '20px' }}>
-                    <div style={{ display: 'grid', gridTemplateColumns: (form.persona === 'Vendor' || form.persona === 'Customer') ? '1fr 1fr' : '1fr', gap: 16, marginBottom: 20 }}>
+                    <div style={{ display: 'grid', gridTemplateColumns: isCustomerOrVendor ? '1fr 1fr' : '1fr', gap: 16, marginBottom: 20 }}>
                       <div>
                         <label style={S.label}>Full Name <span style={{ color: '#dc2626' }}>*</span></label>
                         <input name="name" value={form.name} onChange={handleChange} placeholder="Full Name" style={inp('name')} onFocus={() => setFocus('name')} onBlur={() => setFocus(null)} />
                         {errors.name && <span style={S.error}>{errors.name}</span>}
                       </div>
 
-                      {(form.persona === 'Vendor' || form.persona === 'Customer') && (
+                      {isCustomerOrVendor && (
                         <div>
                           <label style={S.label}>Company / Shop Name</label>
                           <input name="company" value={form.company} onChange={handleChange} placeholder="Company / Shop Name" style={inp('company')} onFocus={() => setFocus('company')} onBlur={() => setFocus(null)} />
@@ -216,6 +223,23 @@ export default function PersonForm() {
                         <input name="phone" type="tel" value={form.phone} onChange={handleChange} placeholder="Phone Number" style={inp('phone')} onFocus={() => setFocus('phone')} onBlur={() => setFocus(null)} />
                       </div>
                     </div>
+
+                    {isCustomerOrVendor && (
+                      <div style={{ marginBottom: 20 }}>
+                        <label style={S.label}>Address <span style={{ color: '#dc2626' }}>*</span></label>
+                        <textarea
+                          name="address"
+                          value={form.address}
+                          onChange={handleChange}
+                          placeholder="Street, City, State, Pincode"
+                          rows={3}
+                          style={{ ...inp('address'), height: 'auto', padding: '10px 12px', resize: 'vertical' }}
+                          onFocus={() => setFocus('address')}
+                          onBlur={() => setFocus(null)}
+                        />
+                        {errors.address && <span style={S.error}>{errors.address}</span>}
+                      </div>
+                    )}
 
                     <div>
                       <label style={S.label}>Notes</label>

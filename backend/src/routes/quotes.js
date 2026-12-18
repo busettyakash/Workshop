@@ -29,7 +29,7 @@ async function initSchema() {
     SELECT
       (SELECT COUNT(*) FROM information_schema.columns
        WHERE table_schema = 'public' AND table_name = 'quotes'
-         AND column_name IN ('tax_rate','order_number','created_by_name','created_by_email','created_by_role')) AS q_cols,
+         AND column_name IN ('tax_rate','order_number','customer_address','created_by_name','created_by_email','created_by_role')) AS q_cols,
       (SELECT COUNT(*) FROM information_schema.columns
        WHERE table_schema = 'public' AND table_name = 'bill_items'
          AND column_name IN ('product_name','line_total')) AS bi_cols,
@@ -38,11 +38,14 @@ async function initSchema() {
          AND column_name IN ('order_number','tax_rate','tax_amount')) AS b_col,
       (SELECT COUNT(*) FROM information_schema.columns
        WHERE table_schema = 'public' AND table_name = 'emails'
-         AND column_name = 'to_email') AS e_col
+         AND column_name = 'to_email') AS e_col,
+      (SELECT COUNT(*) FROM information_schema.columns
+       WHERE table_schema = 'public' AND table_name = 'people'
+         AND column_name = 'address') AS ppl_addr_col
   `).catch(() => ({ rows: [] }))
 
   const row = checkRes.rows[0]
-  if (Number(row?.q_cols) === 5 && Number(row?.bi_cols) === 2 && Number(row?.b_col) === 3 && Number(row?.e_col) === 1) {
+  if (Number(row?.q_cols) === 6 && Number(row?.bi_cols) === 2 && Number(row?.b_col) === 3 && Number(row?.e_col) === 1 && Number(row?.ppl_addr_col) === 1) {
     return
   }
 
@@ -61,6 +64,7 @@ async function initSchema() {
     ALTER TABLE bill_items ADD COLUMN IF NOT EXISTS line_total NUMERIC(10,2);
     ALTER TABLE quotes ADD COLUMN IF NOT EXISTS tax_rate NUMERIC(5,2);
     ALTER TABLE quotes ADD COLUMN IF NOT EXISTS order_number VARCHAR(50);
+    ALTER TABLE quotes ADD COLUMN IF NOT EXISTS customer_address TEXT;
     ALTER TABLE quotes ADD COLUMN IF NOT EXISTS created_by_name VARCHAR(255);
     ALTER TABLE quotes ADD COLUMN IF NOT EXISTS created_by_email VARCHAR(255);
     ALTER TABLE quotes ADD COLUMN IF NOT EXISTS created_by_role VARCHAR(50);
@@ -68,6 +72,7 @@ async function initSchema() {
     ALTER TABLE bills ADD COLUMN IF NOT EXISTS tax_rate NUMERIC(5,2) DEFAULT 0;
     ALTER TABLE bills ADD COLUMN IF NOT EXISTS tax_amount NUMERIC(12,2) DEFAULT 0;
     ALTER TABLE emails ADD COLUMN IF NOT EXISTS to_email TEXT;
+    ALTER TABLE people ADD COLUMN IF NOT EXISTS address TEXT;
     CREATE INDEX IF NOT EXISTS idx_quotes_user_created ON quotes (user_id, created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_quotes_number ON quotes (quote_number);
   `)
@@ -569,6 +574,10 @@ router.get('/', async (req, res) => {
       ),
       pool.query(
         `SELECT quotes.*,
+          COALESCE(NULLIF(TRIM(quotes.customer_address), ''), cp.address, '') AS customer_address,
+          sp.gstin AS shop_gstin,
+          sp.phone AS shop_phone,
+          sp.address AS shop_address,
           COALESCE(
             NULLIF(TRIM(quotes.created_by_name), 'Admin'),
             NULLIF(TRIM(CONCAT(sp.first_name, ' ', sp.last_name)), ''),
@@ -578,6 +587,15 @@ router.get('/', async (req, res) => {
           CASE WHEN quotes.created_by_role ILIKE 'member' THEN 'Member' ELSE 'Admin' END AS created_by_role
          FROM quotes
          LEFT JOIN shop_profiles sp ON quotes.user_id::text = sp.user_id::text
+         LEFT JOIN LATERAL (
+           SELECT address FROM people p
+           WHERE p.user_id::text = quotes.user_id::text
+             AND (
+               (NULLIF(TRIM(quotes.customer_email), '') IS NOT NULL AND LOWER(p.email) = LOWER(quotes.customer_email))
+               OR LOWER(p.name) = LOWER(quotes.customer_name)
+             )
+           LIMIT 1
+         ) cp ON true
          WHERE (quotes.user_id::text = $1::text OR quotes.user_id = 'default-user' OR $1 = 'default-user')
            AND ($2::text IS NULL OR COALESCE(quotes.quote_number, '') ILIKE $2 OR COALESCE(quotes.order_number, '') ILIKE $2 OR COALESCE(quotes.customer_name, '') ILIKE $2 OR COALESCE(quotes.customer_email, '') ILIKE $2)
            AND ($3::text IS NULL OR quotes.status ILIKE $3)
@@ -865,8 +883,8 @@ async function resolveCustomerForQuote(quote, userId) {
   }
 
   const newPerson = await pool.query(
-    `INSERT INTO people (name, phone, email, persona, user_id) VALUES ($1, $2, $3, 'Customer', $4) RETURNING id`,
-    [quote.customer_name || 'Customer', quote.customer_phone || '', quote.customer_email || '', userId || 'default-user']
+    `INSERT INTO people (name, phone, email, address, persona, user_id) VALUES ($1, $2, $3, $4, 'Customer', $5) RETURNING id`,
+    [quote.customer_name || 'Customer', quote.customer_phone || '', quote.customer_email || '', quote.customer_address || '', userId || 'default-user']
   ).catch(e => {
     console.error('[Person Insert Error]', e.message)
     return { rows: [] }
@@ -1154,7 +1172,21 @@ export async function dispatchQuoteEmail({ quote, userId, req, catalogMap = null
     }
   }
 
-  const resolvedCatalog = catalogMap || await getProductHsnMap(userId)
+  const [resolvedCatalog, shopRes, personRes] = await Promise.all([
+    catalogMap ? Promise.resolve(catalogMap) : getProductHsnMap(userId),
+    pool.query(
+      `SELECT shop_name, gstin, phone, address, email FROM shop_profiles WHERE user_id::text = $1::text LIMIT 1`,
+      [userId]
+    ).catch(() => ({ rows: [] })),
+    quote.customer_address
+      ? Promise.resolve({ rows: [] })
+      : pool.query(
+          `SELECT address FROM people WHERE user_id::text = $1::text AND (LOWER(email) = LOWER($2) OR LOWER(name) = LOWER($3)) LIMIT 1`,
+          [userId, quote.customer_email || '', quote.customer_name || '']
+        ).catch(() => ({ rows: [] }))
+  ])
+  const shop = shopRes.rows[0] || {}
+  const resolvedCustomerAddress = quote.customer_address || personRes.rows[0]?.address || ''
   const acceptUrl = `${backendResolution.origin}/api/quotes/respond?id=${quote.id}&token=${token}&action=Accepted`
   const declineUrl = `${backendResolution.origin}/api/quotes/respond?id=${quote.id}&token=${token}&action=Declined`
 
@@ -1162,7 +1194,15 @@ export async function dispatchQuoteEmail({ quote, userId, req, catalogMap = null
   const enrichedItems = enrichItemsWithCache(rawItems, resolvedCatalog)
 
   const emailHtml = getQuoteEmailTemplate({
-    quote: { ...quote, line_items: enrichedItems },
+    quote: {
+      ...quote,
+      customer_address: resolvedCustomerAddress,
+      shop_address: quote.shop_address || shop.address || '',
+      shop_gstin: quote.shop_gstin || shop.gstin || '',
+      shop_phone: quote.shop_phone || shop.phone || '',
+      line_items: enrichedItems
+    },
+    shop,
     acceptUrl,
     declineUrl,
     issueDateFmt: formatQuoteEmailDate(quote.issue_date),
@@ -1247,6 +1287,7 @@ router.post('/', async (req, res) => {
       customer_name,
       customer_phone,
       customer_email,
+      customer_address = '',
       total_amount,
       tax_amount,
       tax_rate = 18,
@@ -1300,19 +1341,20 @@ router.post('/', async (req, res) => {
           customer_name = $3,
           customer_phone = $4,
           customer_email = $5,
-          total_amount = $6,
-          tax_amount = $7,
-          tax_rate = $8,
-          status = $9,
-          issue_date = $10,
-          valid_until = $11,
-          notes = $12,
-          line_items = $13,
+          customer_address = $6,
+          total_amount = $7,
+          tax_amount = $8,
+          tax_rate = $9,
+          status = $10,
+          issue_date = $11,
+          valid_until = $12,
+          notes = $13,
+          line_items = $14,
           updated_at = NOW()
-        WHERE id = $14
+        WHERE id = $15
         RETURNING *`,
         [
-          finalShopName, customer_company, customer_name, customer_phone, customer_email,
+          finalShopName, customer_company, customer_name, customer_phone, customer_email, customer_address,
           Number.parseFloat(total_amount || 0), Number.parseFloat(tax_amount || 0), Number.parseFloat(tax_rate || 0),
           targetStatus, issue_date, valid_until || null, notes, itemsJson, existingId
         ]
@@ -1321,13 +1363,13 @@ router.post('/', async (req, res) => {
     } else {
       const result = await pool.query(
         `INSERT INTO quotes (
-          quote_number, shop_name, customer_company, customer_name, customer_phone, customer_email, 
+          quote_number, shop_name, customer_company, customer_name, customer_phone, customer_email, customer_address,
           total_amount, tax_amount, tax_rate, status, issue_date, valid_until, 
           notes, line_items, user_id, created_by_name, created_by_email, created_by_role
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)
         RETURNING *`,
         [
-          qNum, finalShopName, customer_company, customer_name, customer_phone, customer_email,
+          qNum, finalShopName, customer_company, customer_name, customer_phone, customer_email, customer_address,
           Number.parseFloat(total_amount || 0), Number.parseFloat(tax_amount || 0), Number.parseFloat(tax_rate || 0),
           status, issue_date, valid_until || null, notes, itemsJson, userId,
           creatorName, creatorEmail, creatorRole
@@ -1410,9 +1452,24 @@ router.get('/:id', async (req, res, next) => {
     }
 
     const { rows } = await pool.query(
-      `SELECT * FROM quotes 
-       WHERE (id::text = $1 OR quote_number = $1)
-         AND (user_id::text = $2::text OR user_id = 'default-user' OR $2 = 'default-user')
+      `SELECT quotes.*,
+         COALESCE(NULLIF(TRIM(quotes.customer_address), ''), cp.address, '') AS customer_address,
+         sp.gstin AS shop_gstin,
+         sp.phone AS shop_phone,
+         sp.address AS shop_address
+       FROM quotes
+       LEFT JOIN shop_profiles sp ON quotes.user_id::text = sp.user_id::text
+       LEFT JOIN LATERAL (
+         SELECT address FROM people p
+         WHERE p.user_id::text = quotes.user_id::text
+           AND (
+             (NULLIF(TRIM(quotes.customer_email), '') IS NOT NULL AND LOWER(p.email) = LOWER(quotes.customer_email))
+             OR LOWER(p.name) = LOWER(quotes.customer_name)
+           )
+         LIMIT 1
+       ) cp ON true
+       WHERE (quotes.id::text = $1 OR quotes.quote_number = $1)
+         AND (quotes.user_id::text = $2::text OR quotes.user_id = 'default-user' OR $2 = 'default-user')
        LIMIT 1`,
       [id, userId]
     )
@@ -1438,6 +1495,7 @@ router.put('/:id', requirePermission('quotes', 'edit'), async (req, res) => {
       customer_name,
       customer_phone,
       customer_email,
+      customer_address,
       total_amount,
       tax_amount,
       tax_rate,
@@ -1464,19 +1522,20 @@ router.put('/:id', requirePermission('quotes', 'edit'), async (req, res) => {
         customer_name = COALESCE($4, customer_name),
         customer_phone = COALESCE($5, customer_phone),
         customer_email = COALESCE($6, customer_email),
-        total_amount = COALESCE($7, total_amount),
-        tax_amount = COALESCE($8, tax_amount),
-        tax_rate = COALESCE($9, tax_rate),
-        status = COALESCE($10, status),
-        issue_date = COALESCE($11, issue_date),
-        valid_until = COALESCE($12, valid_until),
-        notes = COALESCE($13, notes),
-        line_items = COALESCE($14, line_items),
+        customer_address = COALESCE($7, customer_address),
+        total_amount = COALESCE($8, total_amount),
+        tax_amount = COALESCE($9, tax_amount),
+        tax_rate = COALESCE($10, tax_rate),
+        status = COALESCE($11, status),
+        issue_date = COALESCE($12, issue_date),
+        valid_until = COALESCE($13, valid_until),
+        notes = COALESCE($14, notes),
+        line_items = COALESCE($15, line_items),
         updated_at = NOW()
-      WHERE id = $15 AND (user_id::text = $16::text OR user_id = 'default-user' OR $16 = 'default-user')
+      WHERE id = $16 AND (user_id::text = $17::text OR user_id = 'default-user' OR $17 = 'default-user')
       RETURNING *`,
       [
-        quote_number, shop_name, customer_company, customer_name, customer_phone, customer_email,
+        quote_number, shop_name, customer_company, customer_name, customer_phone, customer_email, customer_address,
         total_amount !== undefined ? Number.parseFloat(total_amount) : null,
         tax_amount !== undefined ? Number.parseFloat(tax_amount) : null,
         tax_rate !== undefined ? Number.parseFloat(tax_rate) : null,

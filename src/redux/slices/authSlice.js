@@ -141,7 +141,8 @@ export const registerThunk = createAsyncThunk(
         firstName: data.user.firstName || data.user.first_name || '',
         lastName: data.user.lastName || data.user.last_name || '',
         phone: data.user.phone || '',
-        gstin: data.user.gstin || ''
+        gstin: data.user.gstin || '',
+        address: data.user.address || '',
       }
       sessionStorage.setItem('ws_token', data.token)
       sessionStorage.setItem('ws_user', JSON.stringify(userObj))
@@ -172,18 +173,18 @@ export const registerThunk = createAsyncThunk(
 
 // ── Initial State ─────────────────────────────────────────
 const getStoredUser = () => {
-  try { 
-    return typeof sessionStorage !== 'undefined' ? JSON.parse(sessionStorage.getItem('ws_user') || 'null') : null 
-  } catch { 
-    return null 
+  try {
+    return typeof sessionStorage !== 'undefined' ? JSON.parse(sessionStorage.getItem('ws_user') || 'null') : null
+  } catch {
+    return null
   }
 }
 
 const initialState = {
-  user:    getStoredUser(),
-  token:   typeof sessionStorage !== 'undefined' ? (sessionStorage.getItem('ws_token') || null) : null,
-  status:  'idle',   // 'idle' | 'loading' | 'succeeded' | 'failed'
-  error:   null,
+  user: getStoredUser(),
+  token: typeof sessionStorage !== 'undefined' ? (sessionStorage.getItem('ws_token') || null) : null,
+  status: 'idle',   // 'idle' | 'loading' | 'succeeded' | 'failed'
+  error: null,
   emailStep: 'email', // 'email' | 'checking' | 'password'
 }
 
@@ -193,10 +194,10 @@ const authSlice = createSlice({
   initialState,
   reducers: {
     logout(state) {
-      state.user      = null
-      state.token     = null
-      state.status    = 'idle'
-      state.error     = null
+      state.user = null
+      state.token = null
+      state.status = 'idle'
+      state.error = null
       state.emailStep = 'email'
       // Clear ALL user-specific keys so switching accounts is fully clean
       sessionStorage.removeItem('ws_token')
@@ -233,78 +234,80 @@ const authSlice = createSlice({
     builder
       .addCase(loginThunk.pending, (state) => {
         state.status = 'loading'
-        state.error  = null
+        state.error = null
       })
       .addCase(loginThunk.fulfilled, (state, action) => {
         state.status = 'succeeded'
-        state.user   = {
+        state.user = {
           shopName: action.payload.user.shopName,
           email: action.payload.user.email,
           firstName: action.payload.user.firstName || action.payload.user.first_name || '',
           lastName: action.payload.user.lastName || action.payload.user.last_name || '',
           phone: action.payload.user.phone || '',
-          gstin: action.payload.user.gstin || ''
+          gstin: action.payload.user.gstin || '',
+          address: action.payload.user.address || '',
         }
-        state.token  = action.payload.token
+        state.token = action.payload.token
       })
       .addCase(loginThunk.rejected, (state, action) => {
         state.status = 'failed'
-        state.error  = action.payload
+        state.error = action.payload
       })
 
     // Register
     builder
       .addCase(registerThunk.pending, (state) => {
         state.status = 'loading'
-        state.error  = null
+        state.error = null
       })
       .addCase(registerThunk.fulfilled, (state, action) => {
         state.status = 'succeeded'
-        state.user   = {
+        state.user = {
           shopName: action.payload.user.shopName,
           email: action.payload.user.email,
           firstName: action.payload.user.firstName || action.payload.user.first_name || '',
           lastName: action.payload.user.lastName || action.payload.user.last_name || '',
           phone: action.payload.user.phone || '',
-          gstin: action.payload.user.gstin || ''
+          gstin: action.payload.user.gstin || '',
+          address: action.payload.user.address || '',
         }
-        state.token  = action.payload.token
+        state.token = action.payload.token
       })
       .addCase(registerThunk.rejected, (state, action) => {
         state.status = 'failed'
-        state.error  = action.payload
+        state.error = action.payload
       })
 
     // Google Login
     builder
       .addCase(googleLoginThunk.pending, (state) => {
         state.status = 'loading'
-        state.error  = null
+        state.error = null
       })
       .addCase(googleLoginThunk.fulfilled, (state, action) => {
         state.status = 'succeeded'
-        state.user   = action.payload.userObj
-        state.token  = action.payload.token
+        state.user = action.payload.userObj
+        state.token = action.payload.token
       })
       .addCase(googleLoginThunk.rejected, (state, action) => {
         state.status = 'failed'
-        state.error  = action.payload
+        state.error = action.payload
       })
 
     // Email OTP Login
     builder
       .addCase(loginWithOtpThunk.pending, (state) => {
         state.status = 'loading'
-        state.error  = null
+        state.error = null
       })
       .addCase(loginWithOtpThunk.fulfilled, (state, action) => {
         state.status = 'succeeded'
-        state.user   = action.payload.userObj
-        state.token  = action.payload.token
+        state.user = action.payload.userObj
+        state.token = action.payload.token
       })
       .addCase(loginWithOtpThunk.rejected, (state, action) => {
         state.status = 'failed'
-        state.error  = action.payload
+        state.error = action.payload
       })
 
     // Complete Profile after Google Login
@@ -322,9 +325,9 @@ export const { logout, clearError, setEmailStep, updateUser } = authSlice.action
 export default authSlice.reducer
 
 // Selectors
-export const selectAuth       = (state) => state.auth
-export const selectUser       = (state) => state.auth.user
-export const selectToken      = (state) => state.auth.token
-export const selectIsAuth     = (state) => !!state.auth.token
+export const selectAuth = (state) => state.auth
+export const selectUser = (state) => state.auth.user
+export const selectToken = (state) => state.auth.token
+export const selectIsAuth = (state) => !!state.auth.token
 export const selectAuthStatus = (state) => state.auth.status
-export const selectAuthError  = (state) => state.auth.error
+export const selectAuthError = (state) => state.auth.error

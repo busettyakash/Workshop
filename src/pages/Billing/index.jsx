@@ -15,6 +15,8 @@ import ConfirmModal from '../../components/ui/ConfirmModal'
 import PageLoader from '../../components/ui/PageLoader'
 import TablePagination from '../../components/ui/TablePagination'
 import BillPreview from './BillPreview'
+import DOMPurify from 'dompurify'
+import { renderCustomBillTemplate } from '../../utils/billTemplateRenderer'
 import { useNavigate } from 'react-router'
 import { usePermissions, getFirstAccessibleRoute } from '../../utils/permissionUtils'
 import { useColumnReorder } from '../../hooks/useColumnReorder'
@@ -122,18 +124,114 @@ function renderSourceBadge(orderMatch, quoteMatch) {
   )
 }
 
+function buildRealPreviewData(bill, shopInfo) {
+  if (!bill) return null
+  const fmtCurrency = (v) => `₹${Number(v || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+  let parsedItems = []
+  try {
+    const raw = bill.line_items || bill.items || []
+    parsedItems = typeof raw === 'string' ? JSON.parse(raw) : (raw || [])
+    if (!Array.isArray(parsedItems)) parsedItems = []
+  } catch {
+    parsedItems = []
+  }
+  const totalNum = Number(bill.amount || 0)
+  const taxNum = Number(bill.effective_tax_amount ?? bill.tax_amount ?? 0)
+  const discountNum = Number(bill.discount || 0)
+  const subtotalNum = Math.max(0, totalNum - taxNum)
+
+  return {
+    shopName: shopInfo?.shopName || bill.shop_name || '',
+    shopGstin: shopInfo?.gstin || bill.shop_gstin || '',
+    shopPhone: shopInfo?.phone || bill.shop_phone || '',
+    shopEmail: shopInfo?.email || bill.shop_email || '',
+    shopAddress: shopInfo?.address || bill.shop_address || '',
+    invoiceId: bill.bill_number || `INV-${String(bill.id || '').padStart(5, '0')}`,
+    orderNumber: bill.order_number || '',
+    date: bill.created_at ? new Date(bill.created_at).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'long', year: 'numeric' }) : '',
+    dueDate: bill.due_date ? new Date(bill.due_date).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'long', year: 'numeric' }) : '',
+    terms: bill.due_date ? `Due ${new Date(bill.due_date).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata' })}` : '',
+    status: String(bill.status || 'issued').toUpperCase(),
+    customerId: bill.customer_id ? String(bill.customer_id) : '',
+    customerName: bill.customer_name || '',
+    customerCompany: bill.customer_company || '',
+    customerPhone: bill.customer_phone || '',
+    customerEmail: bill.customer_email || '',
+    customerAddress: bill.customer_address || '',
+    customerCity: bill.customer_city || '',
+    customerState: bill.customer_state || '',
+    customerPincode: bill.customer_pincode || '',
+    customerGstin: bill.customer_gstin || '',
+    subtotal: fmtCurrency(subtotalNum),
+    grossSubtotal: fmtCurrency(subtotalNum + discountNum),
+    discount: fmtCurrency(discountNum),
+    otherAmount: discountNum > 0.01 ? `- ${fmtCurrency(discountNum)}` : fmtCurrency(0),
+    taxRate: `${Number(bill.effective_tax_rate ?? bill.tax_rate ?? 0)}%`,
+    cgst: fmtCurrency(taxNum / 2),
+    sgst: fmtCurrency(taxNum / 2),
+    igst: fmtCurrency(0),
+    taxAmount: fmtCurrency(taxNum),
+    total: fmtCurrency(totalNum),
+    notes: bill.notes || '',
+    items: parsedItems.map(li => {
+      const qty = Number(li.qty || li.quantity || 1)
+      const price = Number(li.price || li.rate || 0)
+      const lineTotal = Math.max(0, qty * price - Number(li.discount || 0))
+      return {
+        hsn: li.hsn_code || li.hsn || li.sku || '',
+        name: li.name || li.product_name || '',
+        description: li.name || li.product_name || '',
+        qty,
+        unit: li.unit || '',
+        qtyDisplay: `${qty} ${li.unit || ''}`.trim(),
+        rateFormatted: fmtCurrency(price),
+        unitPrice: fmtCurrency(price),
+        discountFormatted: Number(li.discount || 0) > 0 ? fmtCurrency(li.discount) : '—',
+        totalFormatted: fmtCurrency(lineTotal),
+        lineTotal: fmtCurrency(lineTotal),
+      }
+    }),
+  }
+}
+
 /* ── Template Manager Modal ──────────────────────────────── */
-function TemplateManagerModal({ onClose }) {
+function TemplateManagerModal({ onClose, previewBill = null, shopInfo = null }) {
   const dispatch = useAppDispatch()
   const fileRef = useRef(null)
+  const uploadAbortRef = useRef(null)
   const [templates, setTemplates] = useState([])
   const [loading, setLoading] = useState(true)
   const [uploading, setUploading] = useState(false)
+  const [uploadProgress, setUploadProgress] = useState(0)
+  const [uploadError, setUploadError] = useState('')
+  const [previewTemplate, setPreviewTemplate] = useState(null)
+  const [previewLoadingId, setPreviewLoadingId] = useState(null)
   const [templateName, setTemplateName] = useState('')
+  const [setAsDefaultOnUpload, setSetAsDefaultOnUpload] = useState(false)
 
   useEffect(() => {
     void fetchTemplates()
+    return () => {
+      uploadAbortRef.current?.abort()
+    }
   }, [])
+
+  const handleCancelUpload = () => {
+    uploadAbortRef.current?.abort()
+    uploadAbortRef.current = null
+    setUploading(false)
+    setUploadProgress(0)
+    setUploadError('')
+    if (fileRef.current) fileRef.current.value = ''
+    dispatch(addToast({ message: 'Template upload cancelled', type: 'info' }))
+  }
+
+  const handleCloseModal = () => {
+    if (uploading) {
+      uploadAbortRef.current?.abort()
+    }
+    onClose()
+  }
 
   const fetchTemplates = async () => {
     setLoading(true)
@@ -150,23 +248,74 @@ function TemplateManagerModal({ onClose }) {
   const handleFileUpload = async (e) => {
     const file = e.target.files?.[0]
     if (!file) return
-    if (!file.name.endsWith('.html') && !file.name.endsWith('.htm') && !file.name.endsWith('.hbs')) {
+    if (!/\.(html|htm|hbs)$/i.test(file.name || '')) {
       dispatch(addToast({ message: 'Only HTML or HBS files are supported', type: 'warning' }))
       return
     }
-    const name = templateName.trim() || file.name.replace(/\.(html|htm|hbs)$/, '')
+
+    const name = templateName.trim() || file.name.replace(/\.(html|htm|hbs)$/i, '')
+    const controller = new AbortController()
+    uploadAbortRef.current = controller
+
+    setUploadError('')
     setUploading(true)
+    setUploadProgress(25)
+
     try {
       const html = await file.text()
-      await api.post('/bill-templates', { name, html, is_default: templates.length === 0 })
-      dispatch(addToast({ message: `Template "${name}" saved!`, type: 'success' }))
+      if (controller.signal.aborted) return
+
+      setUploadProgress(40)
+      const res = await api.post(
+        '/bill-templates',
+        { name, html, is_default: setAsDefaultOnUpload },
+        {
+          timeout: 30000,
+          signal: controller.signal,
+          onUploadProgress: (evt) => {
+            const total = evt.total || html.length || 1
+            const mapped = 40 + Math.round(Math.min(1, (evt.loaded || 0) / total) * 55)
+            setUploadProgress(prev => Math.max(prev, mapped))
+          },
+        }
+      )
+      setUploadProgress(100)
+      dispatch(addToast({
+        message: setAsDefaultOnUpload ? `Template "${name}" saved & set as default!` : `Template "${name}" saved!`,
+        type: 'success',
+      }))
+      setPreviewTemplate(res.data)
       setTemplateName('')
-      fetchTemplates()
-    } catch {
-      dispatch(addToast({ message: 'Failed to upload template', type: 'error' }))
+      setSetAsDefaultOnUpload(false)
+      void fetchTemplates()
+    } catch (err) {
+      if (controller.signal.aborted || isRequestCanceled(err)) {
+        return
+      }
+      const msg = err?.response?.data?.error || err?.message || 'Failed to upload template'
+      setUploadError(msg)
+      dispatch(addToast({ message: msg, type: 'error' }))
     } finally {
+      uploadAbortRef.current = null
       setUploading(false)
+      setUploadProgress(0)
       if (fileRef.current) fileRef.current.value = ''
+    }
+  }
+
+  const handlePreviewSaved = async (tpl) => {
+    if (tpl?.html) {
+      setPreviewTemplate(tpl)
+      return
+    }
+    setPreviewLoadingId(tpl.id)
+    try {
+      const res = await api.get(`/bill-templates/${tpl.id}`)
+      setPreviewTemplate(res.data)
+    } catch {
+      dispatch(addToast({ message: 'Failed to load template preview', type: 'error' }))
+    } finally {
+      setPreviewLoadingId(null)
     }
   }
 
@@ -183,9 +332,23 @@ function TemplateManagerModal({ onClose }) {
     }
   }
 
+  const handleUsePlatformDefault = async () => {
+    const prevTemplates = templates
+    setTemplates(prev => prev.map(t => ({ ...t, is_default: false })))
+    try {
+      await api.patch('/bill-templates/use-platform-default')
+      dispatch(addToast({ message: 'Switched back to Workshop Platform Default!', type: 'success' }))
+      fetchTemplates()
+    } catch {
+      setTemplates(prevTemplates)
+      dispatch(addToast({ message: 'Failed to switch to platform default', type: 'error' }))
+    }
+  }
+
   const handleDelete = async (id, name) => {
     try {
       await api.delete(`/bill-templates/${id}`)
+      if (previewTemplate?.id === id) setPreviewTemplate(null)
       dispatch(addToast({ message: `Template "${name}" deleted`, type: 'info' }))
       fetchTemplates()
     } catch {
@@ -193,40 +356,152 @@ function TemplateManagerModal({ onClose }) {
     }
   }
 
+  const isPlatformDefault = !templates.some(t => t.is_default)
+  const realPreviewData = buildRealPreviewData(previewBill, shopInfo)
+  let previewHtml = ''
+  if (previewTemplate?.html) {
+    if (realPreviewData) {
+      previewHtml = renderCustomBillTemplate(previewTemplate.html, realPreviewData)
+    } else {
+      const isWholeDoc = /<html[\s>]/i.test(previewTemplate.html)
+      previewHtml = DOMPurify.sanitize(previewTemplate.html, {
+        WHOLE_DOCUMENT: isWholeDoc,
+        FORCE_BODY: !isWholeDoc,
+        FORBID_TAGS: ['script', 'iframe', 'object', 'embed', 'form'],
+        FORBID_ATTR: ['onerror', 'onload', 'onclick', 'onmouseover', 'onfocus'],
+      })
+    }
+  }
+
   return (
-    <div className="ws-modal-backdrop" aria-hidden="true" onClick={onClose} style={{ zIndex: 1100 }}>
-      <div className="ws-modal-card" style={{ maxWidth: 560 }} onClick={e => e.stopPropagation()} onKeyDown={e => e.stopPropagation()}>
+    <div className="ws-modal-backdrop" aria-hidden="true" onClick={handleCloseModal} style={{ zIndex: 1100 }}>
+      <div className="ws-modal-card" style={{ maxWidth: previewTemplate ? 860 : 600 }} onClick={e => e.stopPropagation()} onKeyDown={e => e.stopPropagation()}>
         <div className="ws-modal-header">
           <h3 className="ws-modal-title">Bill Templates</h3>
-          <button className="ws-modal-close-x" onClick={onClose}><X size={16} /></button>
+          <button className="ws-modal-close-x" onClick={handleCloseModal}><X size={16} /></button>
         </div>
 
         <div className="ws-modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
           {/* Upload section */}
-          <div style={{ background: '#f8fafc', border: '1px dashed #d1d5db', borderRadius: 10, padding: 18 }}>
-            <div style={{ fontWeight: 600, fontSize: '0.875rem', color: '#111827', marginBottom: 8 }}>
-              Upload Custom Template
+          <div style={{ background: '#f8fafc', border: '1px dashed #cbd5e1', borderRadius: 10, padding: 18 }}>
+            <div style={{ fontWeight: 600, fontSize: '0.875rem', color: '#111827', marginBottom: 6 }}>
+              Upload Custom HTML Template
             </div>
             <p style={{ fontSize: '0.8rem', color: '#6b7280', marginBottom: 12, lineHeight: 1.5 }}>
-              Upload an HTML file as your custom invoice template. Use variables like <code style={{ background: '#f3f4f6', padding: '1px 4px', borderRadius: 3 }}>{'{{shopName}}'}</code>, <code style={{ background: '#f3f4f6', padding: '1px 4px', borderRadius: 3 }}>{'{{invoiceId}}'}</code>, <code style={{ background: '#f3f4f6', padding: '1px 4px', borderRadius: 3 }}>{'{{customerName}}'}</code>, <code style={{ background: '#f3f4f6', padding: '1px 4px', borderRadius: 3 }}>{'{{total}}'}</code>.
+              Upload an HTML/HBS file as your custom invoice layout. Supported placeholders:{' '}
+              <code style={{ background: '#f3f4f6', padding: '1px 4px', borderRadius: 3 }}>{'{{shopName}}'}</code>,{' '}
+              <code style={{ background: '#f3f4f6', padding: '1px 4px', borderRadius: 3 }}>{'{{invoiceId}}'}</code>,{' '}
+              <code style={{ background: '#f3f4f6', padding: '1px 4px', borderRadius: 3 }}>{'{{date}}'}</code>,{' '}
+              <code style={{ background: '#f3f4f6', padding: '1px 4px', borderRadius: 3 }}>{'{{customerName}}'}</code>,{' '}
+              <code style={{ background: '#f3f4f6', padding: '1px 4px', borderRadius: 3 }}>{'{{{itemsRows}}}'}</code>,{' '}
+              <code style={{ background: '#f3f4f6', padding: '1px 4px', borderRadius: 3 }}>{'{{#each items}}...{{/each}}'}</code>,{' '}
+              <code style={{ background: '#f3f4f6', padding: '1px 4px', borderRadius: 3 }}>{'{{subtotal}}'}</code>,{' '}
+              <code style={{ background: '#f3f4f6', padding: '1px 4px', borderRadius: 3 }}>{'{{taxAmount}}'}</code>,{' '}
+              <code style={{ background: '#f3f4f6', padding: '1px 4px', borderRadius: 3 }}>{'{{total}}'}</code>.
             </p>
             <input
               type="text"
               placeholder="Template name (optional)"
               value={templateName}
+              disabled={uploading}
               onChange={e => setTemplateName(e.target.value)}
               style={{ width: '100%', height: 38, padding: '0 12px', border: '1px solid #d1d5db', borderRadius: 8, fontSize: '0.875rem', fontFamily: 'inherit', outline: 'none', marginBottom: 10, boxSizing: 'border-box' }}
             />
-            <input ref={fileRef} type="file" accept=".html,.htm,.hbs" onChange={handleFileUpload} style={{ display: 'none' }} />
-            <button
-              onClick={() => fileRef.current?.click()}
-              disabled={uploading}
-              style={{ display: 'flex', alignItems: 'center', gap: 7, padding: '8px 16px', background: '#3d68f5', color: '#fff', border: 'none', borderRadius: 8, fontSize: '0.8125rem', fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit' }}
-            >
-              <Upload size={14} />
-              {uploading ? 'Uploading…' : 'Choose HTML File & Upload'}
-            </button>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.8rem', color: '#475569', marginBottom: 12, cursor: uploading ? 'not-allowed' : 'pointer', userSelect: 'none' }}>
+              <input
+                type="checkbox"
+                checked={setAsDefaultOnUpload}
+                disabled={uploading}
+                onChange={e => setSetAsDefaultOnUpload(e.target.checked)}
+                style={{ cursor: 'pointer' }}
+              />
+              Set this template as active default immediately
+            </label>
+            <input
+              ref={fileRef}
+              type="file"
+              accept=".html,.htm,.hbs,text/html"
+              onChange={handleFileUpload}
+              style={{ display: 'none' }}
+            />
+            {!uploading && (
+              <button
+                type="button"
+                onClick={() => fileRef.current?.click()}
+                style={{ display: 'flex', alignItems: 'center', gap: 7, padding: '8px 16px', background: '#3d68f5', color: '#fff', border: 'none', borderRadius: 8, fontSize: '0.8125rem', fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit' }}
+              >
+                <Upload size={14} />
+                Choose HTML File &amp; Upload
+              </button>
+            )}
+
+            {uploading && (
+              <div style={{ marginTop: 4, padding: 12, background: '#ffffff', border: '1px solid #cbd5e1', borderRadius: 8, display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+                    <Loader2 size={16} className="ws-chat-loader-spin" color="#3d68f5" style={{ flexShrink: 0 }} />
+                    <span style={{ fontSize: '0.8125rem', fontWeight: 600, color: '#0f172a' }}>
+                      Uploading HTML template...
+                    </span>
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+                    <span style={{ fontSize: '0.78rem', fontWeight: 700, color: '#2563eb', fontVariantNumeric: 'tabular-nums' }}>
+                      {uploadProgress}%
+                    </span>
+                    <button
+                      type="button"
+                      onClick={handleCancelUpload}
+                      style={{ display: 'inline-flex', alignItems: 'center', gap: 4, padding: '4px 10px', border: '1px solid #fecaca', borderRadius: 6, background: '#fef2f2', color: '#dc2626', fontSize: '0.75rem', fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit' }}
+                    >
+                      <X size={12} /> Cancel
+                    </button>
+                  </div>
+                </div>
+                <div style={{ width: '100%', height: 6, background: '#e2e8f0', borderRadius: 999, overflow: 'hidden' }}>
+                  <div style={{ width: `${uploadProgress}%`, height: '100%', background: '#3d68f5', borderRadius: 999, transition: 'width 0.25s ease' }} />
+                </div>
+              </div>
+            )}
+
+            {uploadError && !uploading && (
+              <div style={{ marginTop: 10, padding: '9px 12px', background: '#fef2f2', border: '1px solid #fecaca', borderRadius: 8, display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 10 }}>
+                <span style={{ fontSize: '0.78rem', color: '#b91c1c', lineHeight: 1.45 }}>{uploadError}</span>
+                <button
+                  type="button"
+                  onClick={() => setUploadError('')}
+                  style={{ border: 'none', background: 'transparent', color: '#b91c1c', cursor: 'pointer', padding: 2, flexShrink: 0 }}
+                  title="Dismiss"
+                >
+                  <X size={13} />
+                </button>
+              </div>
+            )}
           </div>
+
+          {previewTemplate && previewHtml && (
+            <div style={{ border: '1px solid #cbd5e1', borderRadius: 10, overflow: 'hidden', background: '#fff' }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '10px 14px', background: '#f1f5f9', borderBottom: '1px solid #cbd5e1' }}>
+                <div style={{ fontSize: '0.8125rem', fontWeight: 700, color: '#0f172a' }}>
+                  Template Preview — {previewTemplate.name}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setPreviewTemplate(null)}
+                  style={{ padding: '4px 10px', border: '1px solid #cbd5e1', borderRadius: 6, background: '#fff', fontSize: '0.75rem', fontWeight: 600, color: '#475569', cursor: 'pointer' }}
+                >
+                  Hide Preview
+                </button>
+              </div>
+              <div style={{ padding: 12, background: '#f8fafc' }}>
+                <iframe
+                  title={`Preview ${previewTemplate.name}`}
+                  sandbox="allow-same-origin"
+                  srcDoc={previewHtml}
+                  style={{ width: '100%', height: 420, border: '1px solid #cbd5e1', borderRadius: 6, background: '#fff' }}
+                />
+              </div>
+            </div>
+          )}
 
           {/* Templates list */}
           <div>
@@ -238,13 +513,39 @@ function TemplateManagerModal({ onClose }) {
                 <Loader2 size={20} className="ws-chat-loader-spin" />
               </div>
             )}
-            {!loading && templates.length === 0 && (
-              <div style={{ padding: '16px', textAlign: 'center', color: '#9ca3af', fontSize: '0.8125rem', background: '#f9fafb', borderRadius: 8 }}>
-                No custom templates yet. The built-in default will be used.
-              </div>
-            )}
-            {!loading && templates.length > 0 && (
+            {!loading && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                {/* Platform built-in default card */}
+                <div style={{
+                  display: 'flex', alignItems: 'center', gap: 10,
+                  padding: '10px 14px', border: `1px solid ${isPlatformDefault ? '#bfdbfe' : '#e5e7eb'}`,
+                  background: isPlatformDefault ? '#eff6ff' : '#fff', borderRadius: 8
+                }}>
+                  <FileText size={16} color={isPlatformDefault ? '#3d68f5' : '#9ca3af'} />
+                  <div style={{ flex: 1 }}>
+                    <div style={{ fontSize: '0.875rem', fontWeight: 600, color: '#111827' }}>Workshop Default (Built-in Platform)</div>
+                    <div style={{ fontSize: '0.75rem', color: '#9ca3af' }}>
+                      Standard platform invoice design
+                      {isPlatformDefault && <span style={{ marginLeft: 6, color: '#2563eb', fontWeight: 700 }}>· Active Default</span>}
+                    </div>
+                  </div>
+                  {!isPlatformDefault && (
+                    <button
+                      onClick={handleUsePlatformDefault}
+                      style={{ display: 'flex', alignItems: 'center', gap: 4, padding: '5px 10px', border: '1px solid #d1d5db', borderRadius: 6, background: '#fff', fontSize: '0.75rem', fontWeight: 600, color: '#6b7280', cursor: 'pointer', fontFamily: 'inherit' }}
+                      title="Use platform default template"
+                    >
+                      <Star size={12} /> Set Default
+                    </button>
+                  )}
+                </div>
+
+                {templates.length === 0 && (
+                  <div style={{ padding: '14px', textAlign: 'center', color: '#9ca3af', fontSize: '0.8125rem', background: '#f9fafb', borderRadius: 8 }}>
+                    No custom templates uploaded yet.
+                  </div>
+                )}
+
                 {templates.map(t => (
                   <div key={t.id} style={{
                     display: 'flex', alignItems: 'center', gap: 10,
@@ -256,9 +557,17 @@ function TemplateManagerModal({ onClose }) {
                       <div style={{ fontSize: '0.875rem', fontWeight: 600, color: '#111827' }}>{t.name}</div>
                       <div style={{ fontSize: '0.75rem', color: '#9ca3af' }}>
                         {new Date(t.created_at).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', year: 'numeric' })}
-                        {t.is_default && <span style={{ marginLeft: 6, color: '#2563eb', fontWeight: 700 }}>· Default</span>}
+                        {t.is_default && <span style={{ marginLeft: 6, color: '#2563eb', fontWeight: 700 }}>· Active Default</span>}
                       </div>
                     </div>
+                    <button
+                      onClick={() => handlePreviewSaved(t)}
+                      disabled={previewLoadingId === t.id}
+                      style={{ display: 'flex', alignItems: 'center', gap: 4, padding: '5px 9px', border: '1px solid #d1d5db', borderRadius: 6, background: '#fff', fontSize: '0.75rem', fontWeight: 600, color: '#475569', cursor: 'pointer', fontFamily: 'inherit' }}
+                      title="Preview template"
+                    >
+                      <Eye size={12} /> {previewLoadingId === t.id ? '...' : 'Preview'}
+                    </button>
                     {!t.is_default && (
                       <button
                         onClick={() => handleSetDefault(t.id)}
@@ -283,7 +592,7 @@ function TemplateManagerModal({ onClose }) {
         </div>
 
         <div className="ws-modal-footer">
-          <button className="ws-modal-btn ws-modal-btn--primary" onClick={onClose}>Done</button>
+          <button className="ws-modal-btn ws-modal-btn--primary" onClick={handleCloseModal}>Done</button>
         </div>
       </div>
     </div>
@@ -442,12 +751,44 @@ export default function Billing() {
     abortControllerRef.current?.abort()
     abortControllerRef.current = controller
     void fetchData(page, controller.signal)
-    // Load shop info from sessionStorage
-    try {
-      const u = JSON.parse(sessionStorage.getItem('ws_user') || '{}')
-      setShopInfo({ shopName: u.shopName || '', gstin: u.gstin || '', phone: u.phone || '', address: u.address || '' })
-    } catch { }
-    return () => controller.abort()
+    // Load shop info from sessionStorage + live profile fallback
+    const syncShopInfo = () => {
+      try {
+        const u = JSON.parse(sessionStorage.getItem('ws_user') || '{}')
+        const ws = JSON.parse(localStorage.getItem('ws_workspace_settings') || '{}')
+        const merged = {
+          shopName: u.shopName || ws.shopName || '',
+          gstin: u.gstin || ws.gstin || '',
+          phone: u.phone || ws.phone || '',
+          address: u.address || ws.address || ''
+        }
+        setShopInfo(merged)
+        return merged
+      } catch {
+        return { shopName: '', gstin: '', phone: '', address: '' }
+      }
+    }
+    const localShop = syncShopInfo()
+    if (!localShop.address || !localShop.shopName || !localShop.gstin) {
+      api.get('/auth/profile', { signal: controller.signal })
+        .then(res => {
+          if (res.data) {
+            setShopInfo(prev => ({
+              shopName: res.data.shopName || prev.shopName || '',
+              gstin: res.data.gstin || prev.gstin || '',
+              phone: res.data.phone || prev.phone || '',
+              address: res.data.address || prev.address || ''
+            }))
+          }
+        })
+        .catch(() => { })
+    }
+    const onWorkspaceUpdate = () => { syncShopInfo() }
+    window.addEventListener('workspace_updated', onWorkspaceUpdate)
+    return () => {
+      controller.abort()
+      window.removeEventListener('workspace_updated', onWorkspaceUpdate)
+    }
   }, [dispatch, page, debouncedSearch, sort, filterStatus, filterGstType, filterDate, filterStartDate, filterEndDate, canRead])
 
   const fetchData = async (currentPage = page, signal = null) => {
@@ -1175,7 +1516,13 @@ export default function Billing() {
       )}
 
       {/* Template Manager Modal */}
-      {showTemplates && <TemplateManagerModal onClose={() => setShowTemplates(false)} />}
+      {showTemplates && (
+        <TemplateManagerModal
+          onClose={() => setShowTemplates(false)}
+          previewBill={bills[0] || null}
+          shopInfo={shopInfo}
+        />
+      )}
 
       {/* Confirm Delete */}
       <ConfirmModal

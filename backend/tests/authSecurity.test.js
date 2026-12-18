@@ -121,7 +121,8 @@ test('POST /register rejects missing or invalid OTP grant with 403 for both stan
       firstName: 'Test',
       lastName: 'User',
       phone: '9876543210',
-      gstin: '29ABCDE1234F1Z5'
+      gstin: '29ABCDE1234F1Z5',
+      address: '123 Business Street, Hyderabad'
     }
   })
   assert.equal(standaloneRes.status, 403)

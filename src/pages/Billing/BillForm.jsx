@@ -27,12 +27,12 @@ const S = {
 const INR = (amount) => new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' }).format(amount)
 
 function QuickAddPersonModal({ onClose, onSaved }) {
-  const [form, setForm] = useState({ name: '', phone: '', persona: 'customer' })
+  const [form, setForm] = useState({ name: '', phone: '', address: '', persona: 'customer' })
   const [saving, setSaving] = useState(false)
   const dispatch = useAppDispatch()
   const handleSubmit = async (e) => {
     e.preventDefault()
-    if (!form.name.trim()) return
+    if (!form.name.trim() || !form.address.trim()) return
     setSaving(true)
     try {
       const res = await api.post('/people', form)
@@ -58,9 +58,13 @@ function QuickAddPersonModal({ onClose, onSaved }) {
             <label style={S.label}>Phone</label>
             <input value={form.phone} onChange={e => setForm({ ...form, phone: e.target.value })} style={S.input} />
           </div>
+          <div style={{ marginBottom: 16 }}>
+            <label style={S.label}>Address <span style={{ color: '#dc2626' }}>*</span></label>
+            <textarea rows={2} value={form.address} onChange={e => setForm({ ...form, address: e.target.value })} placeholder="Customer street, city, state, pincode" style={{ ...S.input, height: 'auto', padding: '8px 12px', resize: 'vertical' }} />
+          </div>
           <div style={{ display: 'flex', gap: 10, marginTop: 24 }}>
             <button type="button" onClick={onClose} style={{ flex: 1, height: 36, background: '#f3f4f6', border: '1px solid #d1d5db', borderRadius: '6px', fontSize: '0.8125rem', fontWeight: 500, cursor: 'pointer' }}>Cancel</button>
-            <button type="submit" disabled={saving || !form.name.trim()} className="btn-blue" style={{ flex: 1, height: 36, justifyContent: 'center', background: saving || !form.name.trim() ? '#9ca3af' : undefined, cursor: saving || !form.name.trim() ? 'not-allowed' : 'pointer' }}>{saving ? 'Saving...' : 'Save Person'}</button>
+            <button type="submit" disabled={saving || !form.name.trim() || !form.address.trim()} className="btn-blue" style={{ flex: 1, height: 36, justifyContent: 'center', background: saving || !form.name.trim() || !form.address.trim() ? '#9ca3af' : undefined, cursor: saving || !form.name.trim() || !form.address.trim() ? 'not-allowed' : 'pointer' }}>{saving ? 'Saving...' : 'Save Person'}</button>
           </div>
         </form>
       </div>

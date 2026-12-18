@@ -706,6 +706,8 @@ dotenv.config();
         }
       }
 
+      await pool.query('DROP TABLE IF EXISTS bill_template_memory').catch(() => {});
+
       // ── Backfill initial & imported stock history for any existing products missing added event ──
       try {
         const backfillRes = await pool.query(`

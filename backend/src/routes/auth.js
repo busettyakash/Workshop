@@ -1674,12 +1674,15 @@ async function buildAuthSessionResponse({
   const fallbackWorkspaceName = `${firstName || email.split('@')[0]}'s Workshop`
   const shopName = (rawShopName && rawShopName !== 'null') ? rawShopName : ''
 
-  setMemoryCache(`user_id_map:${email}`, userId, 300)
-  setMemoryCache(`revoked_user:${email}`, false, 600)
-  setMemoryCache(`user_exists:${email}`, 'true', 600)
-  void redis.del(`revoked_user:${email}`).catch(() => { })
-  void setCached(redis, `user_exists:${email}`, 'true', 600)
-  void setCached(redis, `user_id_map:${email}`, userId, 3600)
+  const emailLower = email.toLowerCase()
+  setMemoryCache(`user_id_map:${emailLower}`, userId, 300)
+  setMemoryCache(`revoked_user:${emailLower}`, false, 600)
+  setMemoryCache(`user_exists:${emailLower}`, 'true', 600)
+  const cacheWarmTasks = [
+    redis.del(`revoked_user:${emailLower}`).catch(() => { }),
+    setCached(redis, `user_exists:${emailLower}`, 'true', 600),
+    setCached(redis, `user_id_map:${emailLower}`, userId, 3600),
+  ]
 
   const invitedWorkspace = formatInvitedWorkspaceRow(invitedRow)
   const workspaceInfo = (hasOwnData || !invitedWorkspace)
@@ -1707,9 +1710,11 @@ async function buildAuthSessionResponse({
 
   if (!invitedRow && isOwnerSession) {
     const ownWsList = [formatOwnWorkspace(prof, activeWorkspaceId || userId, activeWorkspaceName, email)]
-    setMemoryCache(`workspaces:${email}`, ownWsList, 300)
-    await setCached(redis, `workspaces:${email}`, ownWsList, 300)
+    setMemoryCache(`workspaces:${emailLower}`, ownWsList, 300)
+    cacheWarmTasks.push(setCached(redis, `workspaces:${emailLower}`, ownWsList, 300))
   }
+
+  await Promise.allSettled(cacheWarmTasks)
 
   return {
     token: finalToken,

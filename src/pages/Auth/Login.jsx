@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Link, useNavigate } from 'react-router'
+import { Link, useLocation, useNavigate } from 'react-router'
 import { Mail, Lock, Eye, EyeOff } from 'lucide-react'
 import Notification from '../../components/Notification'
 import OtpInput from '../../components/auth/OtpInput'
@@ -7,7 +7,7 @@ import GoogleSignInButton from '../../components/auth/GoogleSignInButton'
 import AuthLayout from '../../components/layout/AuthLayout'
 import { authApi } from '../../services/authApi'
 import { useAppDispatch } from '../../redux/hooks'
-import { googleLoginThunk, loginThunk, loginWithOtpThunk } from '../../redux/slices/authSlice'
+import { loginThunk, loginWithOtpThunk } from '../../redux/slices/authSlice'
 import { addToast } from '../../redux/slices/uiSlice'
 import { getFirstAccessibleRoute } from '../../utils/permissionUtils'
 import { preloadRoutes } from '../../routes/routeLoaders'
@@ -15,6 +15,7 @@ import './Auth.css'
 
 export default function Login() {
   const navigate = useNavigate()
+  const location = useLocation()
   const dispatch = useAppDispatch()
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
@@ -33,6 +34,13 @@ export default function Login() {
   useEffect(() => {
     preloadRoutes(['/dashboard', '/chat-drawer'])
   }, [])
+
+  useEffect(() => {
+    if (location.state?.googleError) {
+      showError(location.state.googleError)
+      navigate(`${location.pathname}${location.search}`, { replace: true, state: null })
+    }
+  }, [location.pathname, location.search, location.state, navigate])
 
   useEffect(() => {
     if (resendCooldown <= 0) return undefined
@@ -114,24 +122,6 @@ export default function Login() {
     } catch (err) {
       console.error(err)
       showError('OTP login failed. Please try again.')
-    } finally {
-      setLoading(false)
-    }
-  }
-
-  const handleGoogleCredential = async (googlePayload) => {
-    setLoading(true)
-    clearNotification()
-    try {
-      const resultAction = await dispatch(googleLoginThunk(googlePayload || {}))
-      if (googleLoginThunk.fulfilled.match(resultAction)) {
-        completeAuthNavigation(resultAction.payload, 'Signed in with Google!')
-      } else {
-        showError(resultAction.payload || 'Google sign-in failed. Please try again.')
-      }
-    } catch (err) {
-      console.error(err)
-      showError('Google sign-in failed. Please try again.')
     } finally {
       setLoading(false)
     }
@@ -342,7 +332,6 @@ export default function Login() {
           <div className="ws-auth-divider-line" />
         </div>
         <GoogleSignInButton
-          onCredential={handleGoogleCredential}
           onError={showError}
           disabled={loading}
           text="continue_with"

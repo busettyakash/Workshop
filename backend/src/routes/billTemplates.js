@@ -5,25 +5,20 @@ import { apiLimiter } from '../middleware/rateLimit.js'
 import redis from '../lib/redis.js'
 import { getCached, setCached, deleteCachedPattern } from '../lib/fastCache.js'
 
-async function clearBillTemplatesCache(userId) {
-  await deleteCachedPattern(redis, `bill_templates:${userId}:*`).catch(() => {})
-}
-
 const router = Router()
 router.use(apiLimiter)
 router.use(requireAuth)
 
-/* Ensure bill_templates table */
-const ensureTable = async () => {
+let ensureTablePromise
+
+async function ensureBillTemplatesTable() {
   const checkRes = await query(`
     SELECT COUNT(*) AS tbl
     FROM information_schema.tables
     WHERE table_schema = 'public' AND table_name = 'bill_templates'
   `).catch(() => ({ rows: [] }))
 
-  if (Number(checkRes.rows[0]?.tbl) === 1) {
-    return
-  }
+  if (Number(checkRes.rows[0]?.tbl) === 1) return
 
   await query(`
     CREATE TABLE IF NOT EXISTS bill_templates (
@@ -38,10 +33,9 @@ const ensureTable = async () => {
   `).catch(() => {})
 }
 
-let ensureTablePromise
 router.use(async (_req, _res, next) => {
   try {
-    ensureTablePromise ||= ensureTable().catch((err) => {
+    ensureTablePromise ||= ensureBillTemplatesTable().catch((err) => {
       ensureTablePromise = null
       throw err
     })
@@ -52,20 +46,31 @@ router.use(async (_req, _res, next) => {
   }
 })
 
+async function clearBillTemplatesCache(userId) {
+  await deleteCachedPattern(redis, `bill_templates:${userId}:*`).catch(() => {})
+}
+
+async function getOrSetTemplateCache(cacheKey, loadFn, { cacheNull = false } = {}) {
+  const cached = await getCached(redis, cacheKey, 200)
+  const hit = cacheNull ? cached !== null : Boolean(cached)
+  if (hit) return cached
+  const value = await loadFn()
+  if (value !== null || cacheNull) {
+    void setCached(redis, cacheKey, value, 300)
+  }
+  return value
+}
+
 /* GET /api/bill-templates */
 router.get('/', async (req, res) => {
-  const userId = req.workspaceId
-  const cacheKey = `bill_templates:${userId}:list`
   try {
-    const cached = await getCached(redis, cacheKey, 200)
-    if (cached) return res.json(cached)
-
-    const { rows } = await query(
-      `SELECT id, name, is_default, created_at FROM bill_templates WHERE user_id = $1 ORDER BY created_at DESC`,
-      [userId]
-    )
-    const payload = { data: rows }
-    void setCached(redis, cacheKey, payload, 300)
+    const payload = await getOrSetTemplateCache(`bill_templates:${req.workspaceId}:list`, async () => {
+      const { rows } = await query(
+        `SELECT id, name, is_default, created_at FROM bill_templates WHERE user_id = $1 ORDER BY created_at DESC`,
+        [req.workspaceId]
+      )
+      return { data: rows }
+    })
     res.json(payload)
   } catch (err) {
     res.status(500).json({ error: err.message })
@@ -74,18 +79,14 @@ router.get('/', async (req, res) => {
 
 /* GET /api/bill-templates/default/active */
 router.get('/default/active', async (req, res) => {
-  const userId = req.workspaceId
-  const cacheKey = `bill_templates:${userId}:default`
   try {
-    const cached = await getCached(redis, cacheKey, 200)
-    if (cached !== null) return res.json(cached)
-
-    const { rows } = await query(
-      `SELECT * FROM bill_templates WHERE user_id = $1 AND is_default = true LIMIT 1`,
-      [userId]
-    )
-    const payload = rows[0] || null
-    void setCached(redis, cacheKey, payload, 300)
+    const payload = await getOrSetTemplateCache(`bill_templates:${req.workspaceId}:default`, async () => {
+      const { rows } = await query(
+        `SELECT * FROM bill_templates WHERE user_id = $1 AND is_default = true LIMIT 1`,
+        [req.workspaceId]
+      )
+      return rows[0] || null
+    }, { cacheNull: true })
     res.json(payload)
   } catch (err) {
     res.status(500).json({ error: err.message })
@@ -94,21 +95,18 @@ router.get('/default/active', async (req, res) => {
 
 /* GET /api/bill-templates/:id */
 router.get('/:id', async (req, res) => {
-  const userId = req.workspaceId
-  const cacheKey = `bill_templates:${userId}:item:${req.params.id}`
   try {
-    const cached = await getCached(redis, cacheKey, 200)
-    if (cached) return res.json(cached)
-
-    const { rows } = await query(
-      `SELECT * FROM bill_templates WHERE id = $1 AND user_id = $2`,
-      [req.params.id, userId]
-    )
-    if (!rows.length) return res.status(404).json({ error: 'Template not found' })
-    void setCached(redis, cacheKey, rows[0], 300)
-    res.json(rows[0])
+    const template = await getOrSetTemplateCache(`bill_templates:${req.workspaceId}:item:${req.params.id}`, async () => {
+      const { rows } = await query(
+        `SELECT * FROM bill_templates WHERE id = $1 AND user_id = $2`,
+        [req.params.id, req.workspaceId]
+      )
+      return rows[0] || null
+    })
+    if (!template) return res.status(404).json({ error: 'Template not found' })
+    return res.json(template)
   } catch (err) {
-    res.status(500).json({ error: err.message })
+    return res.status(500).json({ error: err.message })
   }
 })
 
@@ -119,7 +117,6 @@ router.post('/', async (req, res) => {
   if (!name || !html) return res.status(400).json({ error: 'name and html are required' })
 
   try {
-    // If setting as default, unset others
     if (is_default) {
       await query(`UPDATE bill_templates SET is_default = false WHERE user_id = $1`, [userId])
     }
@@ -129,9 +126,9 @@ router.post('/', async (req, res) => {
       [userId, name, html, is_default || false]
     )
     await clearBillTemplatesCache(userId)
-    res.status(201).json(rows[0])
+    return res.status(201).json(rows[0])
   } catch (err) {
-    res.status(500).json({ error: err.message })
+    return res.status(500).json({ error: err.message })
   }
 })
 
@@ -146,9 +143,9 @@ router.patch('/:id/set-default', async (req, res) => {
     )
     if (!rows.length) return res.status(404).json({ error: 'Template not found' })
     await clearBillTemplatesCache(userId)
-    res.json(rows[0])
+    return res.json(rows[0])
   } catch (err) {
-    res.status(500).json({ error: err.message })
+    return res.status(500).json({ error: err.message })
   }
 })
 

@@ -3,7 +3,7 @@ import { query } from '../lib/db.js'
 import { requireAuth, requireOwnerOrAdmin } from '../middleware/auth.js'
 import { apiLimiter } from '../middleware/rateLimit.js'
 import redis from '../lib/redis.js'
-import { getCached, setCached, deleteCached, deleteCachedPattern, clearMemoryCachePrefix } from '../lib/fastCache.js'
+import { setCached, deleteCached, deleteCachedPattern, clearMemoryCachePrefix, withTimeout } from '../lib/fastCache.js'
 import { clearProductsCache } from './products.js'
 import { clearProductHsnCache } from '../lib/productCache.js'
 import { clearBillingCache } from './billing.js'
@@ -52,18 +52,32 @@ async function ensureUomsTable() {
 
 /* GET /api/uoms - List UOMs created for the workspace */
 router.get('/', async (req, res) => {
+  res.set('Cache-Control', 'no-store')
   const workspaceId = req.workspaceId || req.user?.id
   const cacheKey = `uoms:list:${workspaceId}`
+  const bypassCache = Boolean(req.query?._t)
   try {
-    const cached = await getCached(redis, cacheKey, 200)
-    if (cached) return res.json(cached)
+    if (!bypassCache) {
+      // Read shared Redis directly (skip per-container RAM cache so newly created UOMs show across serverless lambdas immediately)
+      const rawCached = await withTimeout(redis.get(cacheKey).catch(() => null), 200)
+      if (rawCached !== null && rawCached !== undefined) {
+        const parsed = typeof rawCached === 'string'
+          ? (() => { try { return JSON.parse(rawCached) } catch { return null } })()
+          : rawCached
+        if (Array.isArray(parsed)) return res.json(parsed)
+      }
+    }
 
     await ensureUomsTable()
     const { rows } = await query(
       'SELECT * FROM uoms WHERE user_id::text = $1 ORDER BY id ASC',
       [String(workspaceId)]
     )
-    void setCached(redis, cacheKey, rows, 300)
+    if (process.env.VERCEL) {
+      await withTimeout(setCached(redis, cacheKey, rows, 300), 200)
+    } else {
+      void setCached(redis, cacheKey, rows, 300)
+    }
     res.json(rows)
   } catch (err) {
     console.error('[GET /api/uoms Error]', err)

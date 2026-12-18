@@ -76,7 +76,7 @@ function QuickAddProductModal({ onClose, onSaved }) {
   const dispatch = useAppDispatch()
 
   useEffect(() => {
-    api.get('/uoms').then(res => {
+    api.get('/uoms', { params: { _t: Date.now() } }).then(res => {
       if (Array.isArray(res.data) && res.data.length > 0) {
         const activeUnits = res.data.filter(u => u.status !== 'Inactive')
         const opts = activeUnits.map(u => ({

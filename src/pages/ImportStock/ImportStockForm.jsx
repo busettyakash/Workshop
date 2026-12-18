@@ -128,19 +128,30 @@ export default function ImportStockForm() {
     dispatch(setActiveNav('Import Stock'))
     if (id) fetchItem()
 
-    api.get('/uoms').then(res => {
-      if (Array.isArray(res.data) && res.data.length > 0) {
-        const activeUnits = res.data.filter(u => u.status !== 'Inactive')
-        setUomRecords(activeUnits)
-        const dbOptions = activeUnits.map(u => ({
-          value: String(u.id ?? `${u.code}::${u.name}`),
-          code: u.code,
-          label: `${u.name} (${u.code})`,
-          category: u.category
-        }))
-        setUomOptions(dbOptions)
-      }
-    }).catch(() => { })
+    const loadUoms = (forceFresh = false) => {
+      api.get('/uoms', forceFresh ? { params: { _t: Date.now() } } : undefined).then(res => {
+        if (Array.isArray(res.data)) {
+          const activeUnits = res.data.filter(u => u.status !== 'Inactive')
+          setUomRecords(activeUnits)
+          const dbOptions = activeUnits.map(u => ({
+            value: String(u.id ?? `${u.code}::${u.name}`),
+            code: u.code,
+            label: `${u.name} (${u.code})`,
+            category: u.category
+          }))
+          setUomOptions(dbOptions)
+        }
+      }).catch(() => { })
+    }
+
+    loadUoms(true)
+    const handleUomsUpdated = () => loadUoms(true)
+    window.addEventListener('ws:uoms-updated', handleUomsUpdated)
+    window.addEventListener('focus', handleUomsUpdated)
+    return () => {
+      window.removeEventListener('ws:uoms-updated', handleUomsUpdated)
+      window.removeEventListener('focus', handleUomsUpdated)
+    }
   }, [id, dispatch])
 
   const fetchItem = async () => {
@@ -254,7 +265,7 @@ export default function ImportStockForm() {
     if (['pcs', 'pc', 'piece', 'pieces'].includes(u)) return 'pieces'
     if (['mtr', 'mtrs', 'meter', 'meters', 'm'].includes(u)) return 'meters'
     if (['doz', 'dozen'].includes(u)) return 'dozen'
-    return u ? `${u}s` : 'units'
+    return u || 'unit'
   }
 
   const handleChange = (e) => {

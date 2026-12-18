@@ -176,7 +176,7 @@ api.interceptors.response.use(
     }
 
     if (err.response?.status === 401) {
-      const onAuthPage = ['/login', '/signup', '/complete-profile'].some((p) =>
+      const onAuthPage = ['/login', '/signup', '/complete-profile', '/auth/google/callback'].some((p) =>
         window.location.pathname.startsWith(p)
       )
       if (!onAuthPage) {

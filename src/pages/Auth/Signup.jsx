@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react'
-import { Link, useNavigate, useSearchParams } from 'react-router'
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router'
 import { Mail, Lock, ArrowLeft, ChevronLeft, Phone, CreditCard, User } from 'lucide-react'
 import OtpInput from '../../components/auth/OtpInput'
 import GoogleSignInButton from '../../components/auth/GoogleSignInButton'
@@ -9,14 +9,14 @@ import AuthLayout from '../../components/layout/AuthLayout'
 import Input from '../../components/ui/Input'
 import { authApi } from '../../services/authApi'
 import { useAppDispatch } from '../../redux/hooks'
-import { googleLoginThunk, registerThunk } from '../../redux/slices/authSlice'
-import { addToast } from '../../redux/slices/uiSlice'
+import { registerThunk } from '../../redux/slices/authSlice'
 import { getFirstAccessibleRoute } from '../../utils/permissionUtils'
 import { preloadRoutes } from '../../routes/routeLoaders'
 import './Auth.css'
 
 export default function Signup() {
   const navigate = useNavigate()
+  const location = useLocation()
   const dispatch = useAppDispatch()
   const [searchParams] = useSearchParams()
   const fileInputRef = useRef(null)
@@ -53,35 +53,12 @@ export default function Signup() {
   const showNotif = (message, type = 'info') => setNotification({ message, type })
   const clearNotif = () => setNotification(null)
 
-  const handleGoogleSignup = async (googlePayload) => {
-    setIsLoading(true)
-    clearNotif()
-    try {
-      const resultAction = await dispatch(
-        googleLoginThunk({ ...googlePayload, inviteToken: inviteToken || undefined })
-      )
-      if (googleLoginThunk.fulfilled.match(resultAction)) {
-        dispatch(
-          addToast({
-            message: resultAction.payload?.successMessage || 'Signed in with Google!',
-            type: 'success',
-          })
-        )
-        const needsProfile = Boolean(resultAction.payload?.needsProfileCompletion)
-        const role = resultAction.payload?.activeRole
-        const perms = resultAction.payload?.activePermissions
-        const targetRoute = needsProfile ? '/complete-profile' : getFirstAccessibleRoute(perms, role)
-        navigate(targetRoute, { replace: true })
-      } else {
-        showNotif(resultAction.payload || 'Google sign-in failed.', 'error')
-      }
-    } catch (err) {
-      console.error(err)
-      showNotif('Google sign-in failed. Please try again.', 'error')
-    } finally {
-      setIsLoading(false)
+  useEffect(() => {
+    if (location.state?.googleError) {
+      showNotif(location.state.googleError, 'error')
+      navigate(`${location.pathname}${location.search}`, { replace: true, state: null })
     }
-  }
+  }, [location.pathname, location.search, location.state, navigate])
 
   const normalizeEmail = (value) => value.trim().toLowerCase()
   const formatCountdown = (seconds) => `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`
@@ -593,7 +570,7 @@ export default function Signup() {
               <div className="ws-auth-divider-line" />
             </div>
             <GoogleSignInButton
-              onCredential={handleGoogleSignup}
+              inviteToken={inviteToken}
               onError={(msg) => showNotif(msg, 'error')}
               disabled={isLoading}
               text="continue_with"
@@ -677,7 +654,7 @@ export default function Signup() {
                   <div className="ws-auth-divider-line" />
                 </div>
                 <GoogleSignInButton
-                  onCredential={handleGoogleSignup}
+                  inviteToken={inviteToken}
                   onError={(msg) => showNotif(msg, 'error')}
                   disabled={isLoading}
                   text="signup_with"

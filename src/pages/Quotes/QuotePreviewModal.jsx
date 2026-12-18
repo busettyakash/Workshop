@@ -312,7 +312,7 @@ export default function QuotePreviewModal({ quote, products: initialProducts, on
                               {(() => {
                                 if (q === 1 || item.unit.endsWith('s')) return item.unit
                                 if (item.unit.toLowerCase() === 'box') return 'boxes'
-                                return `${item.unit}s`
+                                return item.unit
                               })()}
                             </span>
                           )}

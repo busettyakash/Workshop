@@ -1244,7 +1244,7 @@ function resolveCustomUnitNameForms(unitName) {
   if (low.endsWith('s') && low.length > 2) {
     return { singular: clean.slice(0, -1), plural: clean }
   }
-  return { singular: clean, plural: `${clean}s` }
+  return { singular: clean, plural: clean }
 }
 
 function formatInventoryStockLabels(stock, bagWeight, unit, looseKg, unitName = '') {

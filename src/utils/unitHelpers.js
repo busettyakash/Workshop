@@ -278,7 +278,7 @@ export const resolveProductUnitDisplay = (item) => {
   const code = rawCode || bulk?.short || 'pcs';
   const customForms = rawName ? resolveUnitNameForms(rawName) : null;
   const name = customForms?.singular || bulk?.name || code;
-  const pluralName = customForms?.plural || bulk?.pluralName || `${name}s`;
+  const pluralName = customForms?.plural || bulk?.pluralName || name;
   return {
     code,
     name,
@@ -357,7 +357,7 @@ function resolveUnitNameForms(unitName) {
   if (low.endsWith('s') && low.length > 2) {
     return { singular: clean.slice(0, -1), plural: clean };
   }
-  return { singular: clean, plural: `${clean}s` };
+  return { singular: clean, plural: clean };
 }
 
 const DIRECT_MEASURE_UNIT_NAMES = new Set([
@@ -404,7 +404,7 @@ export const formatStockDisplay = (stock, bagWeight = 1, unit = '', looseKg = 0,
     looseQty = Math.round(looseQty * 100) / 100;
 
     const containerName = customForms?.singular || bulkUnit?.name || 'Pack';
-    const containerPlural = customForms?.plural || bulkUnit?.pluralName || `${containerName}s`;
+    const containerPlural = customForms?.plural || bulkUnit?.pluralName || containerName;
     const looseUnitLabel = unitCode || bulkUnit?.short || 'unit';
 
     const packLabel = fullBags === 1 ? containerName : containerPlural;
@@ -440,7 +440,7 @@ export const formatStockDisplayFromBase = (totalBaseQty, bagWeight = 1, unit = '
     const fullBags = Math.floor(total / bw);
     let looseQty = Math.round((total % bw) * 100) / 100;
     const containerName = customForms?.singular || bulkUnit.name || 'Pack';
-    const containerPlural = customForms?.plural || bulkUnit.pluralName || `${containerName}s`;
+    const containerPlural = customForms?.plural || bulkUnit.pluralName || containerName;
     const looseUnitLabel = unitCode || bulkUnit?.short || 'unit';
 
     const packLabel = fullBags === 1 ? containerName : containerPlural;

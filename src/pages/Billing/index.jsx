@@ -5,7 +5,7 @@ import { useAppDispatch, useAppSelector } from '../../redux/hooks'
 import { setActiveNav, selectSidebarOpen, addToast } from '../../redux/slices/uiSlice'
 import {
   Plus, Receipt, TrendingUp, Clock, CheckCircle,
-  Trash2, Loader2, Check, Eye, Download, Upload, Calendar,
+  Trash2, Loader2, Check, Eye, Upload, Calendar,
   FileText, Star, X, ChevronLeft, ChevronRight, Search, ArrowUpDown
 } from 'lucide-react'
 import { getAvatarColor, getSingleLetter, getPillStyle } from '../../utils/tableHelpers'
@@ -450,741 +450,741 @@ export default function Billing() {
     return () => controller.abort()
   }, [dispatch, page, debouncedSearch, sort, filterStatus, filterGstType, filterDate, filterStartDate, filterEndDate, canRead])
 
-    const fetchData = async (currentPage = page, signal = null) => {
-      const requestId = fetchRequestRef.current + 1
-      fetchRequestRef.current = requestId
-      setLoading(bills.length === 0)
-      try {
-        const statusParam = filterStatus === 'all' ? '' : filterStatus
-        const gstParam = filterGstType === 'all' ? '' : filterGstType
-        const queryParams = new URLSearchParams()
-        queryParams.set('page', currentPage)
-        queryParams.set('limit', limit)
-        if (statusParam) queryParams.set('status', statusParam)
-        if (gstParam) queryParams.set('gstType', gstParam)
-        if (debouncedSearch.trim()) queryParams.set('search', debouncedSearch.trim())
-        if (sort) queryParams.set('sort', sort)
-        if (filterDate) {
-          queryParams.set('date', filterDate)
-        } else {
-          if (filterStartDate) queryParams.set('startDate', filterStartDate)
-          if (filterEndDate) queryParams.set('endDate', filterEndDate)
-        }
-
-        const summaryParams = new URLSearchParams()
-        if (gstParam) summaryParams.set('gstType', gstParam)
-        if (filterDate) {
-          summaryParams.set('date', filterDate)
-        } else {
-          if (filterStartDate) summaryParams.set('startDate', filterStartDate)
-          if (filterEndDate) summaryParams.set('endDate', filterEndDate)
-        }
-        if (debouncedSearch.trim()) summaryParams.set('search', debouncedSearch.trim())
-
-        const [billsRes, summaryRes] = await Promise.all([
-          api.get(`/billing?${queryParams.toString()}`, { signal }),
-          api.get(`/billing/summary?${summaryParams.toString()}`, { signal })
-        ])
-        if (requestId !== fetchRequestRef.current) return
-        const nextBills = billsRes.data?.data || []
-        const nextTotal = billsRes.data?.total || 0
-        setBills(nextBills)
-        setTotal(nextTotal)
-        let rev = 0, totalCount = 0, pendingCount = 0, paidCount = 0
-        summaryRes.data?.forEach(s => {
-          const val = Number.parseFloat(s.total) || 0
-          const cnt = Number.parseInt(s.count) || 0
-          totalCount += cnt
-          if (s.status === 'paid') { rev = val; paidCount = cnt }
-          else if (s.status === 'unpaid') { pendingCount = cnt }
-        })
-        const nextSummary = { revenue: rev, count: totalCount, pending: pendingCount, paid: paidCount }
-        setSummary(nextSummary)
-
-        const isDefaultView = currentPage === 1 && !debouncedSearch.trim() && !sort &&
-          filterStatus === 'all' && filterGstType === 'all' &&
-          !filterStartDate && !filterEndDate && filterDate === getTodayYmd()
-        if (isDefaultView) {
-          cachedBillingView = { date: filterDate, bills: nextBills, total: nextTotal, summary: nextSummary }
-        }
-      } catch (err) {
-        if (requestId !== fetchRequestRef.current || isRequestCanceled(err)) return
-        dispatch(addToast({ message: 'Failed to load billing details', type: 'error' }))
-      } finally {
-        if (requestId === fetchRequestRef.current) setLoading(false)
+  const fetchData = async (currentPage = page, signal = null) => {
+    const requestId = fetchRequestRef.current + 1
+    fetchRequestRef.current = requestId
+    setLoading(bills.length === 0)
+    try {
+      const statusParam = filterStatus === 'all' ? '' : filterStatus
+      const gstParam = filterGstType === 'all' ? '' : filterGstType
+      const queryParams = new URLSearchParams()
+      queryParams.set('page', currentPage)
+      queryParams.set('limit', limit)
+      if (statusParam) queryParams.set('status', statusParam)
+      if (gstParam) queryParams.set('gstType', gstParam)
+      if (debouncedSearch.trim()) queryParams.set('search', debouncedSearch.trim())
+      if (sort) queryParams.set('sort', sort)
+      if (filterDate) {
+        queryParams.set('date', filterDate)
+      } else {
+        if (filterStartDate) queryParams.set('startDate', filterStartDate)
+        if (filterEndDate) queryParams.set('endDate', filterEndDate)
       }
+
+      const summaryParams = new URLSearchParams()
+      if (gstParam) summaryParams.set('gstType', gstParam)
+      if (filterDate) {
+        summaryParams.set('date', filterDate)
+      } else {
+        if (filterStartDate) summaryParams.set('startDate', filterStartDate)
+        if (filterEndDate) summaryParams.set('endDate', filterEndDate)
+      }
+      if (debouncedSearch.trim()) summaryParams.set('search', debouncedSearch.trim())
+
+      const [billsRes, summaryRes] = await Promise.all([
+        api.get(`/billing?${queryParams.toString()}`, { signal }),
+        api.get(`/billing/summary?${summaryParams.toString()}`, { signal })
+      ])
+      if (requestId !== fetchRequestRef.current) return
+      const nextBills = billsRes.data?.data || []
+      const nextTotal = billsRes.data?.total || 0
+      setBills(nextBills)
+      setTotal(nextTotal)
+      let rev = 0, totalCount = 0, pendingCount = 0, paidCount = 0
+      summaryRes.data?.forEach(s => {
+        const val = Number.parseFloat(s.total) || 0
+        const cnt = Number.parseInt(s.count) || 0
+        totalCount += cnt
+        if (s.status === 'paid') { rev = val; paidCount = cnt }
+        else if (s.status === 'unpaid') { pendingCount = cnt }
+      })
+      const nextSummary = { revenue: rev, count: totalCount, pending: pendingCount, paid: paidCount }
+      setSummary(nextSummary)
+
+      const isDefaultView = currentPage === 1 && !debouncedSearch.trim() && !sort &&
+        filterStatus === 'all' && filterGstType === 'all' &&
+        !filterStartDate && !filterEndDate && filterDate === getTodayYmd()
+      if (isDefaultView) {
+        cachedBillingView = { date: filterDate, bills: nextBills, total: nextTotal, summary: nextSummary }
+      }
+    } catch (err) {
+      if (requestId !== fetchRequestRef.current || isRequestCanceled(err)) return
+      dispatch(addToast({ message: 'Failed to load billing details', type: 'error' }))
+    } finally {
+      if (requestId === fetchRequestRef.current) setLoading(false)
     }
+  }
 
-    const handleMarkPaid = async (id) => {
-      const prevBills = bills
-      const prevSummary = summary
-      const targetBill = bills.find(b => b.id === id)
-      setBills(prev => (
-        filterStatus === 'unpaid'
-          ? prev.filter(b => b.id !== id)
-          : prev.map(b => b.id === id ? { ...b, status: 'paid' } : b)
-      ))
-      if (targetBill && targetBill.status !== 'paid') {
-        const amt = Number.parseFloat(targetBill.amount || 0)
-        setSummary(prev => ({
-          ...prev,
-          paidCount: (prev.paidCount || 0) + 1,
-          paidTotal: (prev.paidTotal || 0) + amt,
-          unpaidCount: Math.max(0, (prev.unpaidCount || 0) - 1),
-          unpaidTotal: Math.max(0, (prev.unpaidTotal || 0) - amt)
-        }))
-      }
-      try {
-        await api.patch(`/billing/${id}/pay`)
-        dispatch(addToast({ message: 'Bill marked as Paid', type: 'success' }))
-        void fetchData()
-      } catch {
-        setBills(prevBills)
-        setSummary(prevSummary)
-        dispatch(addToast({ message: 'Failed to update bill', type: 'error' }))
-      }
+  const handleMarkPaid = async (id) => {
+    const prevBills = bills
+    const prevSummary = summary
+    const targetBill = bills.find(b => b.id === id)
+    setBills(prev => (
+      filterStatus === 'unpaid'
+        ? prev.filter(b => b.id !== id)
+        : prev.map(b => b.id === id ? { ...b, status: 'paid' } : b)
+    ))
+    if (targetBill && targetBill.status !== 'paid') {
+      const amt = Number.parseFloat(targetBill.amount || 0)
+      setSummary(prev => ({
+        ...prev,
+        paidCount: (prev.paidCount || 0) + 1,
+        paidTotal: (prev.paidTotal || 0) + amt,
+        unpaidCount: Math.max(0, (prev.unpaidCount || 0) - 1),
+        unpaidTotal: Math.max(0, (prev.unpaidTotal || 0) - amt)
+      }))
     }
-
-    const handlePreview = async (bill) => {
-      try {
-        const res = await api.get(`/billing/${bill.id}`)
-        setPreviewBill(res.data)
-      } catch {
-        setPreviewBill(bill)
-      }
+    try {
+      await api.patch(`/billing/${id}/pay`)
+      dispatch(addToast({ message: 'Bill marked as Paid', type: 'success' }))
+      void fetchData()
+    } catch {
+      setBills(prevBills)
+      setSummary(prevSummary)
+      dispatch(addToast({ message: 'Failed to update bill', type: 'error' }))
     }
+  }
 
-    const handleConfirmDelete = async () => {
-      const { id, displayId } = confirmDelete
-      setConfirmDelete({ isOpen: false, id: null, displayId: '' })
-      try {
-        const res = await api.delete(`/billing/${id}`)
-        const deletedNum = res.data?.bill_number || displayId || `INV-${String(id).padStart(5, '0')}`
-        dispatch(addToast({ message: `Invoice ${deletedNum} deleted successfully`, type: 'success' }))
-        void fetchData()
-      } catch {
-        dispatch(addToast({ message: 'Failed to delete bill', type: 'error' }))
-      }
+  const handlePreview = async (bill) => {
+    try {
+      const res = await api.get(`/billing/${bill.id}`)
+      setPreviewBill(res.data)
+    } catch {
+      setPreviewBill(bill)
     }
+  }
 
-    const formatCurrency = (val) =>
-      new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(Number.parseFloat(val) || 0)
-
-    const formatDate = (d) => {
-      if (!d) return '—'
-      let s = String(d).trim()
-      if (!s.endsWith('Z') && !/[+-]\d{2}(:?\d{2})?$/.test(s) && /^\d{4}-\d{2}-\d{2}/.test(s)) {
-        s = s.replace(' ', 'T') + 'Z'
-      }
-      const parsed = new Date(s)
-      const validDate = Number.isNaN(parsed.getTime()) ? new Date(d) : parsed
-      return validDate.toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', year: 'numeric' })
+  const handleConfirmDelete = async () => {
+    const { id, displayId } = confirmDelete
+    setConfirmDelete({ isOpen: false, id: null, displayId: '' })
+    try {
+      const res = await api.delete(`/billing/${id}`)
+      const deletedNum = res.data?.bill_number || displayId || `INV-${String(id).padStart(5, '0')}`
+      dispatch(addToast({ message: `Invoice ${deletedNum} deleted successfully`, type: 'success' }))
+      void fetchData()
+    } catch {
+      dispatch(addToast({ message: 'Failed to delete bill', type: 'error' }))
     }
+  }
 
-    const periodBadgeLabel = getBillingPeriodBadgeLabel({ filterDate, filterStartDate, filterEndDate, todayStr, formatDate })
-    const gstBadgeText = getGstFilterBadgeLabel(filterGstType)
-    const activePreset = getActiveDatePreset({ filterDate, filterStartDate, filterEndDate, todayStr, last7Start, thisMonthStart })
+  const formatCurrency = (val) =>
+    new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(Number.parseFloat(val) || 0)
 
-    return (
-      <div className="ws-dash-layout">
-        <Sidebar />
-        <div className={`ws-dash-content ${sidebarOpen ? 'sidebar-open' : 'sidebar-closed'}`}>
-          <Topbar />
-          <main className="ws-dash-body">
-            <div className="attio-products-container">
-              {/* Top Toolbar */}
-              <div className="ws-unified-page-header">
-                <div className="ws-unified-header-left" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <span className="ws-unified-header-title">Billing</span>
-                  <span className="ws-unified-header-badge">{total} invoices</span>
-                  <span className="attio-badge attio-badge-blue" style={{ fontSize: '0.72rem', padding: '2px 8px' }}>
-                    {periodBadgeLabel}
+  const formatDate = (d) => {
+    if (!d) return '—'
+    let s = String(d).trim()
+    if (!s.endsWith('Z') && !/[+-]\d{2}(:?\d{2})?$/.test(s) && /^\d{4}-\d{2}-\d{2}/.test(s)) {
+      s = s.replace(' ', 'T') + 'Z'
+    }
+    const parsed = new Date(s)
+    const validDate = Number.isNaN(parsed.getTime()) ? new Date(d) : parsed
+    return validDate.toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', year: 'numeric' })
+  }
+
+  const periodBadgeLabel = getBillingPeriodBadgeLabel({ filterDate, filterStartDate, filterEndDate, todayStr, formatDate })
+  const gstBadgeText = getGstFilterBadgeLabel(filterGstType)
+  const activePreset = getActiveDatePreset({ filterDate, filterStartDate, filterEndDate, todayStr, last7Start, thisMonthStart })
+
+  return (
+    <div className="ws-dash-layout">
+      <Sidebar />
+      <div className={`ws-dash-content ${sidebarOpen ? 'sidebar-open' : 'sidebar-closed'}`}>
+        <Topbar />
+        <main className="ws-dash-body">
+          <div className="attio-products-container">
+            {/* Top Toolbar */}
+            <div className="ws-unified-page-header">
+              <div className="ws-unified-header-left" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <span className="ws-unified-header-title">Billing</span>
+                <span className="ws-unified-header-badge">{total} invoices</span>
+                <span className="attio-badge attio-badge-blue" style={{ fontSize: '0.72rem', padding: '2px 8px' }}>
+                  {periodBadgeLabel}
+                </span>
+                {gstBadgeText && (
+                  <span className="attio-badge" style={{ fontSize: '0.72rem', padding: '2px 8px', background: '#f1f5f9', color: '#334155', border: '1px solid #cbd5e1' }}>
+                    {gstBadgeText}
                   </span>
-                  {gstBadgeText && (
-                    <span className="attio-badge" style={{ fontSize: '0.72rem', padding: '2px 8px', background: '#f1f5f9', color: '#334155', border: '1px solid #cbd5e1' }}>
-                      {gstBadgeText}
-                    </span>
-                  )}
+                )}
+              </div>
+              <div className="ws-unified-header-actions">
+                {/* Search box */}
+                <div className="attio-search-box">
+                  <Search size={14} className="attio-search-icon" />
+                  <input
+                    type="text"
+                    className="attio-input-search"
+                    placeholder="Search bills..."
+                    value={search}
+                    onChange={(e) => { setSearch(e.target.value); setPage(1); }}
+                  />
                 </div>
-                <div className="ws-unified-header-actions">
-                  {/* Search box */}
-                  <div className="attio-search-box">
-                    <Search size={14} className="attio-search-icon" />
-                    <input
-                      type="text"
-                      className="attio-input-search"
-                      placeholder="Search bills..."
-                      value={search}
-                      onChange={(e) => { setSearch(e.target.value); setPage(1); }}
-                    />
-                  </div>
 
-                  {/* < Today / Date > Date Navigator */}
-                  <div style={{ display: 'inline-flex', alignItems: 'center', background: '#ffffff', border: '1px solid #cbd5e1', borderRadius: 6, padding: '2px', gap: 2 }}>
+                {/* < Today / Date > Date Navigator */}
+                <div style={{ display: 'inline-flex', alignItems: 'center', background: '#ffffff', border: '1px solid #cbd5e1', borderRadius: 6, padding: '2px', gap: 2 }}>
+                  <button
+                    type="button"
+                    className="attio-btn"
+                    onClick={handlePrevDay}
+                    title="Previous Day"
+                    style={{ height: 26, width: 26, padding: 0, border: 'none', background: 'transparent', justifyContent: 'center', cursor: 'pointer' }}
+                  >
+                    <ChevronLeft size={14} />
+                  </button>
+                  <button
+                    type="button"
+                    className="attio-btn"
+                    onClick={handleSelectToday}
+                    title="Click to reset to Today"
+                    style={{
+                      height: 26,
+                      padding: '0 10px',
+                      border: 'none',
+                      background: (filterDate === todayStr || !filterDate) ? '#eff6ff' : '#f8fafc',
+                      color: (filterDate === todayStr || !filterDate) ? '#2563eb' : '#0f172a',
+                      fontWeight: 700,
+                      fontSize: '0.78rem',
+                      cursor: 'pointer',
+                      whiteSpace: 'nowrap'
+                    }}
+                  >
+                    {getDateNavLabel()}
+                  </button>
+                  <button
+                    type="button"
+                    className="attio-btn"
+                    onClick={handleNextDay}
+                    title="Next Day"
+                    style={{ height: 26, width: 26, padding: 0, border: 'none', background: 'transparent', justifyContent: 'center', cursor: 'pointer' }}
+                  >
+                    <ChevronRight size={14} />
+                  </button>
+                  {filterDate && filterDate !== todayStr && (
                     <button
                       type="button"
-                      className="attio-btn"
-                      onClick={handlePrevDay}
-                      title="Previous Day"
-                      style={{ height: 26, width: 26, padding: 0, border: 'none', background: 'transparent', justifyContent: 'center', cursor: 'pointer' }}
-                    >
-                      <ChevronLeft size={14} />
-                    </button>
-                    <button
-                      type="button"
-                      className="attio-btn"
                       onClick={handleSelectToday}
-                      title="Click to reset to Today"
+                      title="Reset to Today"
                       style={{
-                        height: 26,
-                        padding: '0 10px',
-                        border: 'none',
-                        background: (filterDate === todayStr || !filterDate) ? '#eff6ff' : '#f8fafc',
-                        color: (filterDate === todayStr || !filterDate) ? '#2563eb' : '#0f172a',
+                        height: 22,
+                        padding: '0 6px',
+                        border: '1px solid #bfdbfe',
+                        borderRadius: 4,
+                        background: '#eff6ff',
+                        color: '#2563eb',
+                        fontSize: '0.7rem',
                         fontWeight: 700,
-                        fontSize: '0.78rem',
                         cursor: 'pointer',
-                        whiteSpace: 'nowrap'
+                        marginLeft: 2
                       }}
                     >
-                      {getDateNavLabel()}
-                    </button>
-                    <button
-                      type="button"
-                      className="attio-btn"
-                      onClick={handleNextDay}
-                      title="Next Day"
-                      style={{ height: 26, width: 26, padding: 0, border: 'none', background: 'transparent', justifyContent: 'center', cursor: 'pointer' }}
-                    >
-                      <ChevronRight size={14} />
-                    </button>
-                    {filterDate && filterDate !== todayStr && (
-                      <button
-                        type="button"
-                        onClick={handleSelectToday}
-                        title="Reset to Today"
-                        style={{
-                          height: 22,
-                          padding: '0 6px',
-                          border: '1px solid #bfdbfe',
-                          borderRadius: 4,
-                          background: '#eff6ff',
-                          color: '#2563eb',
-                          fontSize: '0.7rem',
-                          fontWeight: 700,
-                          cursor: 'pointer',
-                          marginLeft: 2
-                        }}
-                      >
-                        Today
-                      </button>
-                    )}
-                  </div>
-
-                  {/* Sort button */}
-                  <button
-                    className="attio-btn"
-                    onClick={() => {
-                      setSort(prev => NEXT_SORT[prev] || 'id_asc');
-                      setPage(1);
-                    }}
-                    style={{
-                      background: sort ? '#f1f5f9' : '#ffffff',
-                      borderColor: sort ? '#0f172a' : '#cbd5e1',
-                      fontWeight: sort ? 600 : 500
-                    }}
-                  >
-                    <ArrowUpDown size={13} />
-                    Sort{SORT_LABELS[sort] ? ` ${SORT_LABELS[sort]}` : ''}
-                  </button>
-
-                  <button
-                    className="attio-btn"
-                    onClick={() => setShowTemplates(true)}
-                    title="Manage bill templates"
-                  >
-                    <FileText size={13} /> Templates
-                  </button>
-
-                  {canCreate && (
-                    <button className="attio-btn attio-btn-primary" onClick={() => navigate('/billing/new')}>
-                      <Plus size={13} style={{ marginRight: '4px' }} /> New Bill
+                      Today
                     </button>
                   )}
                 </div>
-              </div>
 
-              {/* Stats */}
-              <div className="ws-stats-grid ws-bill-stats" style={{ marginBottom: 20 }}>
-                {[
-                  { label: 'Total Revenue', value: formatCurrency(summary.revenue), icon: <TrendingUp size={16} color="#059669" />, change: 'Paid' },
-                  { label: 'Bills Generated', value: String(summary.count), icon: <Receipt size={16} color="#3d68f5" />, change: 'Invoices' },
-                  { label: 'Pending Bills', value: String(summary.pending), icon: <Clock size={16} color="#d97706" />, change: 'Action needed' },
-                  { label: 'Paid Bills', value: String(summary.paid), icon: <CheckCircle size={16} color="#059669" />, change: 'Completed' },
-                ].map(s => (
-                  <div className="ws-stat-card" key={s.label}>
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
-                      <div className="ws-stat-card-label">{s.label}</div>
-                      {s.icon}
-                    </div>
-                    <div className="ws-stat-card-value">{s.value}</div>
-                    <div className="ws-stat-card-change up">{s.change}</div>
+                {/* Sort button */}
+                <button
+                  className="attio-btn"
+                  onClick={() => {
+                    setSort(prev => NEXT_SORT[prev] || 'id_asc');
+                    setPage(1);
+                  }}
+                  style={{
+                    background: sort ? '#f1f5f9' : '#ffffff',
+                    borderColor: sort ? '#0f172a' : '#cbd5e1',
+                    fontWeight: sort ? 600 : 500
+                  }}
+                >
+                  <ArrowUpDown size={13} />
+                  Sort{SORT_LABELS[sort] ? ` ${SORT_LABELS[sort]}` : ''}
+                </button>
+
+                <button
+                  className="attio-btn"
+                  onClick={() => setShowTemplates(true)}
+                  title="Manage bill templates"
+                >
+                  <FileText size={13} /> Templates
+                </button>
+
+                {canCreate && (
+                  <button className="attio-btn attio-btn-primary" onClick={() => navigate('/billing/new')}>
+                    <Plus size={13} style={{ marginRight: '4px' }} /> New Bill
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* Stats */}
+            <div className="ws-stats-grid ws-bill-stats" style={{ marginBottom: 20 }}>
+              {[
+                { label: 'Total Revenue', value: formatCurrency(summary.revenue), icon: <TrendingUp size={16} color="#059669" />, change: 'Paid' },
+                { label: 'Bills Generated', value: String(summary.count), icon: <Receipt size={16} color="#3d68f5" />, change: 'Invoices' },
+                { label: 'Pending Bills', value: String(summary.pending), icon: <Clock size={16} color="#d97706" />, change: 'Action needed' },
+                { label: 'Paid Bills', value: String(summary.paid), icon: <CheckCircle size={16} color="#059669" />, change: 'Completed' },
+              ].map(s => (
+                <div className="ws-stat-card" key={s.label}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
+                    <div className="ws-stat-card-label">{s.label}</div>
+                    {s.icon}
                   </div>
-                ))}
+                  <div className="ws-stat-card-value">{s.value}</div>
+                  <div className="ws-stat-card-change up">{s.change}</div>
+                </div>
+              ))}
+            </div>
+
+            {/* Bill Type (GST / Non-GST) + Custom Dates Quick Bar */}
+            <div style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              flexWrap: 'wrap',
+              gap: 10,
+              marginBottom: 12
+            }}>
+              {/* GST Bill / Non-GST Bill Switcher + Status */}
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                <div style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  background: '#f8fafc',
+                  border: '1px solid #e2e8f0',
+                  borderRadius: 8,
+                  padding: 3,
+                  gap: 2
+                }}>
+                  {[
+                    { key: 'all', label: 'All Bills' },
+                    { key: 'gst', label: 'GST Bill' },
+                    { key: 'non_gst', label: 'Non-GST Bill' }
+                  ].map(tab => {
+                    const isActive = filterGstType === tab.key
+                    return (
+                      <button
+                        key={tab.key}
+                        type="button"
+                        onClick={() => { setFilterGstType(tab.key); setPage(1); }}
+                        style={{
+                          height: 28,
+                          padding: '0 12px',
+                          borderRadius: 6,
+                          border: isActive ? '1px solid #bfdbfe' : '1px solid transparent',
+                          background: isActive ? '#ffffff' : 'transparent',
+                          color: isActive ? '#1d4ed8' : '#475569',
+                          fontSize: '0.78rem',
+                          fontWeight: isActive ? 600 : 500,
+                          cursor: 'pointer',
+                          boxShadow: isActive ? '0 1px 2px rgba(15, 23, 42, 0.06)' : 'none',
+                          transition: 'all 0.15s ease'
+                        }}
+                      >
+                        {tab.label}
+                      </button>
+                    )
+                  })}
+                </div>
+
+                <select
+                  aria-label="Filter by bill status"
+                  className="attio-select"
+                  value={filterStatus}
+                  onChange={(e) => { setFilterStatus(e.target.value); setPage(1); }}
+                  style={{
+                    height: 34,
+                    fontSize: '0.78rem',
+                    fontWeight: filterStatus === 'all' ? 500 : 600,
+                    borderRadius: 8,
+                    border: `1px solid ${filterStatus === 'all' ? '#e2e8f0' : '#bfdbfe'}`,
+                    background: filterStatus === 'all' ? '#ffffff' : '#eff6ff',
+                    color: filterStatus === 'all' ? '#475569' : '#1d4ed8',
+                    padding: '0 10px'
+                  }}
+                >
+                  <option value="all">All Status</option>
+                  <option value="paid">Paid</option>
+                  <option value="unpaid">Pending</option>
+                  <option value="cancelled">Cancelled</option>
+                </select>
               </div>
 
-              {/* Bill Type (GST / Non-GST) + Custom Dates Quick Bar */}
+              {/* Quick Date Presets + Custom Dates Range */}
               <div style={{
                 display: 'flex',
                 alignItems: 'center',
-                justifyContent: 'space-between',
-                flexWrap: 'wrap',
-                gap: 10,
-                marginBottom: 12
+                gap: 8,
+                flexWrap: 'wrap'
               }}>
-                {/* GST Bill / Non-GST Bill Switcher + Status */}
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                  <div style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    background: '#f8fafc',
-                    border: '1px solid #e2e8f0',
-                    borderRadius: 8,
-                    padding: 3,
-                    gap: 2
-                  }}>
-                    {[
-                      { key: 'all', label: 'All Bills' },
-                      { key: 'gst', label: 'GST Bill' },
-                      { key: 'non_gst', label: 'Non-GST Bill' }
-                    ].map(tab => {
-                      const isActive = filterGstType === tab.key
-                      return (
-                        <button
-                          key={tab.key}
-                          type="button"
-                          onClick={() => { setFilterGstType(tab.key); setPage(1); }}
-                          style={{
-                            height: 28,
-                            padding: '0 12px',
-                            borderRadius: 6,
-                            border: isActive ? '1px solid #bfdbfe' : '1px solid transparent',
-                            background: isActive ? '#ffffff' : 'transparent',
-                            color: isActive ? '#1d4ed8' : '#475569',
-                            fontSize: '0.78rem',
-                            fontWeight: isActive ? 600 : 500,
-                            cursor: 'pointer',
-                            boxShadow: isActive ? '0 1px 2px rgba(15, 23, 42, 0.06)' : 'none',
-                            transition: 'all 0.15s ease'
-                          }}
-                        >
-                          {tab.label}
-                        </button>
-                      )
-                    })}
-                  </div>
-
-                  <select
-                    aria-label="Filter by bill status"
-                    className="attio-select"
-                    value={filterStatus}
-                    onChange={(e) => { setFilterStatus(e.target.value); setPage(1); }}
-                    style={{
-                      height: 34,
-                      fontSize: '0.78rem',
-                      fontWeight: filterStatus === 'all' ? 500 : 600,
-                      borderRadius: 8,
-                      border: `1px solid ${filterStatus === 'all' ? '#e2e8f0' : '#bfdbfe'}`,
-                      background: filterStatus === 'all' ? '#ffffff' : '#eff6ff',
-                      color: filterStatus === 'all' ? '#475569' : '#1d4ed8',
-                      padding: '0 10px'
-                    }}
-                  >
-                    <option value="all">All Status</option>
-                    <option value="paid">Paid</option>
-                    <option value="unpaid">Pending</option>
-                    <option value="cancelled">Cancelled</option>
-                  </select>
-                </div>
-
-                {/* Quick Date Presets + Custom Dates Range */}
+                {/* Quick Period Switcher */}
                 <div style={{
-                  display: 'flex',
+                  display: 'inline-flex',
                   alignItems: 'center',
-                  gap: 8,
-                  flexWrap: 'wrap'
+                  background: '#f8fafc',
+                  border: '1px solid #e2e8f0',
+                  borderRadius: 8,
+                  padding: 3,
+                  gap: 2
                 }}>
-                  {/* Quick Period Switcher */}
-                  <div style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    background: '#f8fafc',
-                    border: '1px solid #e2e8f0',
-                    borderRadius: 8,
-                    padding: 3,
-                    gap: 2
-                  }}>
-                    {[
-                      {
-                        key: 'today',
-                        label: 'Today',
-                        onSelect: handleSelectToday
-                      },
-                      {
-                        key: '7d',
-                        label: 'Last 7 Days',
-                        onSelect: () => {
-                          setFilterDate('')
-                          setFilterStartDate(last7Start)
-                          setFilterEndDate(todayStr)
-                          setPage(1)
-                        }
-                      },
-                      {
-                        key: 'month',
-                        label: 'This Month',
-                        onSelect: () => {
-                          setFilterDate('')
-                          setFilterStartDate(thisMonthStart)
-                          setFilterEndDate(todayStr)
-                          setPage(1)
-                        }
-                      },
-                      {
-                        key: 'all',
-                        label: 'All Dates',
-                        onSelect: () => {
-                          setFilterDate('')
-                          setFilterStartDate('')
-                          setFilterEndDate('')
-                          setPage(1)
-                        }
+                  {[
+                    {
+                      key: 'today',
+                      label: 'Today',
+                      onSelect: handleSelectToday
+                    },
+                    {
+                      key: '7d',
+                      label: 'Last 7 Days',
+                      onSelect: () => {
+                        setFilterDate('')
+                        setFilterStartDate(last7Start)
+                        setFilterEndDate(todayStr)
+                        setPage(1)
                       }
-                    ].map(preset => {
-                      const isActive = activePreset === preset.key
-                      return (
-                        <button
-                          key={preset.key}
-                          type="button"
-                          onClick={preset.onSelect}
-                          style={{
-                            height: 28,
-                            padding: '0 10px',
-                            borderRadius: 6,
-                            border: isActive ? '1px solid #bfdbfe' : '1px solid transparent',
-                            background: isActive ? '#ffffff' : 'transparent',
-                            color: isActive ? '#1d4ed8' : '#475569',
-                            fontSize: '0.76rem',
-                            fontWeight: isActive ? 600 : 500,
-                            cursor: 'pointer',
-                            whiteSpace: 'nowrap',
-                            boxShadow: isActive ? '0 1px 2px rgba(15, 23, 42, 0.06)' : 'none',
-                            transition: 'all 0.15s ease'
-                          }}
-                        >
-                          {preset.label}
-                        </button>
-                      )
-                    })}
-                  </div>
-
-                  {/* Clean Single-Surface Custom Date Range */}
-                  <div style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: 6,
-                    height: 34,
-                    padding: '0 10px',
-                    background: activePreset === 'custom' ? '#eff6ff' : '#ffffff',
-                    border: `1px solid ${activePreset === 'custom' ? '#bfdbfe' : '#e2e8f0'}`,
-                    borderRadius: 8,
-                    boxShadow: '0 1px 2px rgba(15, 23, 42, 0.03)'
-                  }}>
-                    <Calendar size={13} color={activePreset === 'custom' ? '#2563eb' : '#64748b'} style={{ flexShrink: 0 }} />
-                    <label htmlFor="billing-custom-start" style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: '0.75rem', color: '#64748b', margin: 0 }}>
-                      <span>From</span>
-                      <input
-                        id="billing-custom-start"
-                        type="date"
-                        aria-label="Custom start date"
-                        value={filterStartDate}
-                        max={filterEndDate || undefined}
-                        onChange={e => handleStartDateChange(e.target.value)}
-                        style={{
-                          height: 26,
-                          padding: '0 2px',
-                          fontSize: '0.76rem',
-                          fontWeight: filterStartDate ? 600 : 400,
-                          border: 'none',
-                          background: 'transparent',
-                          color: filterStartDate ? '#0f172a' : '#64748b',
-                          fontFamily: 'inherit',
-                          outline: 'none',
-                          cursor: 'pointer'
-                        }}
-                      />
-                    </label>
-                    <span style={{ color: '#cbd5e1', fontSize: '0.8rem', userSelect: 'none' }}>|</span>
-                    <label htmlFor="billing-custom-end" style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: '0.75rem', color: '#64748b', margin: 0 }}>
-                      <span>To</span>
-                      <input
-                        id="billing-custom-end"
-                        type="date"
-                        aria-label="Custom end date"
-                        value={filterEndDate}
-                        min={filterStartDate || undefined}
-                        onChange={e => handleEndDateChange(e.target.value)}
-                        style={{
-                          height: 26,
-                          padding: '0 2px',
-                          fontSize: '0.76rem',
-                          fontWeight: filterEndDate ? 600 : 400,
-                          border: 'none',
-                          background: 'transparent',
-                          color: filterEndDate ? '#0f172a' : '#64748b',
-                          fontFamily: 'inherit',
-                          outline: 'none',
-                          cursor: 'pointer'
-                        }}
-                      />
-                    </label>
-                    {(filterStartDate || filterEndDate) && (
+                    },
+                    {
+                      key: 'month',
+                      label: 'This Month',
+                      onSelect: () => {
+                        setFilterDate('')
+                        setFilterStartDate(thisMonthStart)
+                        setFilterEndDate(todayStr)
+                        setPage(1)
+                      }
+                    },
+                    {
+                      key: 'all',
+                      label: 'All Dates',
+                      onSelect: () => {
+                        setFilterDate('')
+                        setFilterStartDate('')
+                        setFilterEndDate('')
+                        setPage(1)
+                      }
+                    }
+                  ].map(preset => {
+                    const isActive = activePreset === preset.key
+                    return (
                       <button
+                        key={preset.key}
                         type="button"
-                        onClick={handleSelectToday}
-                        title="Reset to Today"
+                        onClick={preset.onSelect}
                         style={{
-                          width: 20,
-                          height: 20,
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          border: 'none',
-                          borderRadius: '50%',
-                          background: activePreset === 'custom' ? '#dbeafe' : '#f1f5f9',
-                          color: activePreset === 'custom' ? '#1d4ed8' : '#64748b',
+                          height: 28,
+                          padding: '0 10px',
+                          borderRadius: 6,
+                          border: isActive ? '1px solid #bfdbfe' : '1px solid transparent',
+                          background: isActive ? '#ffffff' : 'transparent',
+                          color: isActive ? '#1d4ed8' : '#475569',
+                          fontSize: '0.76rem',
+                          fontWeight: isActive ? 600 : 500,
                           cursor: 'pointer',
-                          padding: 0,
-                          flexShrink: 0
+                          whiteSpace: 'nowrap',
+                          boxShadow: isActive ? '0 1px 2px rgba(15, 23, 42, 0.06)' : 'none',
+                          transition: 'all 0.15s ease'
                         }}
                       >
-                        <X size={11} />
+                        {preset.label}
                       </button>
-                    )}
-                  </div>
-                </div>
-              </div>
-
-              {/* Table Card Shell */}
-              <div className="attio-table-card">
-
-                <div className="attio-table-wrap" style={{ flex: 1 }}>
-                  {loading && (
-                    <PageLoader label="Loading invoices..." />
-                  )}
-                  {!loading && bills.length === 0 && (
-                    <div style={{ padding: 40, textAlign: 'center', color: '#9ca3af' }}>
-                      No bills generated yet. Click "New Bill" to create one.
-                    </div>
-                  )}
-                  {!loading && bills.length > 0 && (
-                    <table className="attio-table">
-                      <thead>
-                        <tr>
-                          <th style={{ width: 28, textAlign: 'left', paddingLeft: 4 }}>
-                            <input
-                              type="checkbox"
-                              className="attio-chk"
-                              checked={isAllSelected}
-                              onChange={handleSelectAll}
-                            />
-                          </th>
-                          {orderedBillingCols.map(col => (
-                            <th key={col.key} {...getHeaderDragProps(col)}>{col.label}</th>
-                          ))}
-                          <th style={{ textAlign: 'right' }}>ACTIONS</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {bills.map(bill => {
-                          const name = bill.customer_name || 'General Customer'
-                          const colors = getPillStyle(bill.status === 'paid' ? 'Paid' : 'Pending')
-                          const isRowSelected = selectedIds.includes(bill.id)
-                          const invNum = bill.bill_number || (bill.id ? `INV-${String(bill.id).padStart(5, '0')}` : '—')
-
-                          const orderMatch = bill.order_number || bill.notes?.match(/ORD-\w+/i)?.[0]
-                          const quoteMatch = bill.notes?.match(/QT-\w+/i)?.[0]
-
-                          const gstInfo = getBillGstInfo(bill)
-
-                          const renderBillCell = (colKey) => {
-                            switch (colKey) {
-                              case 'invoice_id':
-                                return (
-                                  <td key={colKey} style={{ fontWeight: 600, color: '#0f172a', fontVariantNumeric: 'tabular-nums' }}>
-                                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'nowrap' }}>
-                                      <span>{invNum}</span>
-                                      <span style={{
-                                        fontSize: '0.65rem',
-                                        fontWeight: 600,
-                                        padding: '1px 6px',
-                                        borderRadius: 999,
-                                        whiteSpace: 'nowrap',
-                                        background: gstInfo.isGst ? '#eff6ff' : '#f1f5f9',
-                                        color: gstInfo.isGst ? '#1d4ed8' : '#475569',
-                                        border: `1px solid ${gstInfo.isGst ? '#bfdbfe' : '#e2e8f0'}`
-                                      }}>
-                                        {gstInfo.label}
-                                      </span>
-                                    </div>
-                                  </td>
-                                )
-                              case 'source':
-                                return (
-                                  <td key={colKey}>
-                                    {renderSourceBadge(orderMatch, quoteMatch)}
-                                  </td>
-                                )
-                              case 'customer':
-                                return (
-                                  <td key={colKey}>
-                                    <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                                      <div className="attio-avatar" style={{ background: getAvatarColor(name) }}>
-                                        {getSingleLetter(name)}
-                                      </div>
-                                      <span className="ws-table-name-text">{name}</span>
-                                    </div>
-                                  </td>
-                                )
-                              case 'created_by':
-                                return (
-                                  <td key={colKey}>
-                                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, whiteSpace: 'nowrap' }}>
-                                      <span style={{ fontWeight: 600, fontSize: '0.80rem', color: '#1e293b' }}>
-                                        {bill.created_by_name || 'Admin'}
-                                      </span>
-                                      {(bill.created_by_name || 'Admin').toLowerCase().trim() !== (bill.created_by_role || 'Admin').toLowerCase().trim() && (
-                                        <span style={{
-                                          fontSize: '0.70rem',
-                                          fontWeight: 500,
-                                          color: (bill.created_by_role || '').toLowerCase() === 'member' ? '#2563eb' : '#64748b'
-                                        }}>
-                                          ({(bill.created_by_role || '').toLowerCase() === 'member' ? 'Member' : 'Admin'})
-                                        </span>
-                                      )}
-                                    </div>
-                                  </td>
-                                )
-                              case 'total':
-                                return <td key={colKey} className="ws-td-price">{formatCurrency(bill.amount)}</td>
-                              case 'invoice_date':
-                                return <td key={colKey} style={{ color: 'var(--color-text-secondary)', fontSize: '0.8rem' }}>{formatDate(bill.created_at)}</td>
-                              case 'due_date':
-                                return <td key={colKey} style={{ color: 'var(--color-text-secondary)', fontSize: '0.8rem' }}>{formatDate(bill.due_date)}</td>
-                              case 'status':
-                                return (
-                                  <td key={colKey}>
-                                    <span className="ws-pill-topic" style={{ background: colors.bg, color: colors.text, borderColor: colors.border }}>
-                                      {bill.status === 'paid' ? 'Paid' : 'Pending'}
-                                    </span>
-                                  </td>
-                                )
-                              default:
-                                return null
-                            }
-                          }
-
-                          return (
-                            <tr key={bill.id} style={{ background: isRowSelected ? '#f0f5ff' : undefined }}>
-                              <td style={{ textAlign: 'left', paddingLeft: 4 }}>
-                                <input
-                                  type="checkbox"
-                                  className="attio-chk"
-                                  checked={isRowSelected}
-                                  onChange={() => handleSelectRow(bill.id)}
-                                />
-                              </td>
-                              {orderedBillingCols.map(col => renderBillCell(col.key))}
-                              <td>
-                                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 6 }}>
-                                  {/* Preview */}
-                                  <button
-                                    className="ws-chat-history-delete-btn"
-                                    style={{ color: '#3d68f5', padding: 6, backgroundColor: '#eff6ff' }}
-                                    onClick={() => handlePreview(bill)}
-                                    title="Preview Invoice"
-                                  >
-                                    <Eye size={13} />
-                                  </button>
-                                  {/* Mark Paid */}
-                                  {canEdit && bill.status === 'unpaid' && (
-                                    <button
-                                      className="ws-chat-history-delete-btn"
-                                      style={{ color: '#10b981', padding: 6, backgroundColor: '#ecfdf5' }}
-                                      onClick={() => handleMarkPaid(bill.id)}
-                                      title="Mark as Paid"
-                                    >
-                                      <Check size={13} />
-                                    </button>
-                                  )}
-                                  {/* Delete */}
-                                  {canDelete && (
-                                    <button
-                                      className="ws-chat-history-delete-btn"
-                                      style={{ padding: 6 }}
-                                      onClick={() => setConfirmDelete({ isOpen: true, id: bill.id, displayId: bill.bill_number || `INV-${String(bill.id).padStart(5, '0')}` })}
-                                      title="Delete Bill"
-                                    >
-                                      <Trash2 size={13} />
-                                    </button>
-                                  )}
-                                </div>
-                              </td>
-                            </tr>
-                          )
-                        })}
-                      </tbody>
-                    </table>
-                  )}
+                    )
+                  })}
                 </div>
 
-                <TablePagination
-                  page={page}
-                  setPage={setPage}
-                  total={total}
-                  limit={limit}
-                  getPageNumbers={getPageNumbers}
-                  totalPages={totalPages}
-                />
+                {/* Clean Single-Surface Custom Date Range */}
+                <div style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 6,
+                  height: 34,
+                  padding: '0 10px',
+                  background: activePreset === 'custom' ? '#eff6ff' : '#ffffff',
+                  border: `1px solid ${activePreset === 'custom' ? '#bfdbfe' : '#e2e8f0'}`,
+                  borderRadius: 8,
+                  boxShadow: '0 1px 2px rgba(15, 23, 42, 0.03)'
+                }}>
+                  <Calendar size={13} color={activePreset === 'custom' ? '#2563eb' : '#64748b'} style={{ flexShrink: 0 }} />
+                  <label htmlFor="billing-custom-start" style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: '0.75rem', color: '#64748b', margin: 0 }}>
+                    <span>From</span>
+                    <input
+                      id="billing-custom-start"
+                      type="date"
+                      aria-label="Custom start date"
+                      value={filterStartDate}
+                      max={filterEndDate || undefined}
+                      onChange={e => handleStartDateChange(e.target.value)}
+                      style={{
+                        height: 26,
+                        padding: '0 2px',
+                        fontSize: '0.76rem',
+                        fontWeight: filterStartDate ? 600 : 400,
+                        border: 'none',
+                        background: 'transparent',
+                        color: filterStartDate ? '#0f172a' : '#64748b',
+                        fontFamily: 'inherit',
+                        outline: 'none',
+                        cursor: 'pointer'
+                      }}
+                    />
+                  </label>
+                  <span style={{ color: '#cbd5e1', fontSize: '0.8rem', userSelect: 'none' }}>|</span>
+                  <label htmlFor="billing-custom-end" style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: '0.75rem', color: '#64748b', margin: 0 }}>
+                    <span>To</span>
+                    <input
+                      id="billing-custom-end"
+                      type="date"
+                      aria-label="Custom end date"
+                      value={filterEndDate}
+                      min={filterStartDate || undefined}
+                      onChange={e => handleEndDateChange(e.target.value)}
+                      style={{
+                        height: 26,
+                        padding: '0 2px',
+                        fontSize: '0.76rem',
+                        fontWeight: filterEndDate ? 600 : 400,
+                        border: 'none',
+                        background: 'transparent',
+                        color: filterEndDate ? '#0f172a' : '#64748b',
+                        fontFamily: 'inherit',
+                        outline: 'none',
+                        cursor: 'pointer'
+                      }}
+                    />
+                  </label>
+                  {(filterStartDate || filterEndDate) && (
+                    <button
+                      type="button"
+                      onClick={handleSelectToday}
+                      title="Reset to Today"
+                      style={{
+                        width: 20,
+                        height: 20,
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        border: 'none',
+                        borderRadius: '50%',
+                        background: activePreset === 'custom' ? '#dbeafe' : '#f1f5f9',
+                        color: activePreset === 'custom' ? '#1d4ed8' : '#64748b',
+                        cursor: 'pointer',
+                        padding: 0,
+                        flexShrink: 0
+                      }}
+                    >
+                      <X size={11} />
+                    </button>
+                  )}
+                </div>
               </div>
             </div>
-          </main>
-        </div>
 
-        {/* Bill Preview Modal */}
-        {previewBill && (
-          <BillPreview
-            bill={previewBill}
-            type="invoice"
-            shopName={shopInfo.shopName}
-            shopGstin={shopInfo.gstin}
-            shopPhone={shopInfo.phone}
-            shopAddress={shopInfo.address}
-            onClose={() => setPreviewBill(null)}
-          />
-        )}
+            {/* Table Card Shell */}
+            <div className="attio-table-card">
 
-        {/* Template Manager Modal */}
-        {showTemplates && <TemplateManagerModal onClose={() => setShowTemplates(false)} />}
+              <div className="attio-table-wrap" style={{ flex: 1 }}>
+                {loading && (
+                  <PageLoader label="Loading invoices..." />
+                )}
+                {!loading && bills.length === 0 && (
+                  <div style={{ padding: 40, textAlign: 'center', color: '#9ca3af' }}>
+                    No bills generated yet. Click "New Bill" to create one.
+                  </div>
+                )}
+                {!loading && bills.length > 0 && (
+                  <table className="attio-table">
+                    <thead>
+                      <tr>
+                        <th style={{ width: 28, textAlign: 'left', paddingLeft: 4 }}>
+                          <input
+                            type="checkbox"
+                            className="attio-chk"
+                            checked={isAllSelected}
+                            onChange={handleSelectAll}
+                          />
+                        </th>
+                        {orderedBillingCols.map(col => (
+                          <th key={col.key} {...getHeaderDragProps(col)}>{col.label}</th>
+                        ))}
+                        <th style={{ textAlign: 'right' }}>ACTIONS</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {bills.map(bill => {
+                        const name = bill.customer_name || 'General Customer'
+                        const colors = getPillStyle(bill.status === 'paid' ? 'Paid' : 'Pending')
+                        const isRowSelected = selectedIds.includes(bill.id)
+                        const invNum = bill.bill_number || (bill.id ? `INV-${String(bill.id).padStart(5, '0')}` : '—')
 
-        {/* Confirm Delete */}
-        <ConfirmModal
-          isOpen={confirmDelete.isOpen}
-          title="Delete Bill"
-          message={`Are you sure you want to delete bill ${confirmDelete.displayId}?`}
-          onConfirm={handleConfirmDelete}
-          onCancel={() => setConfirmDelete({ isOpen: false, id: null, displayId: '' })}
-        />
+                        const orderMatch = bill.order_number || bill.notes?.match(/ORD-\w+/i)?.[0]
+                        const quoteMatch = bill.notes?.match(/QT-\w+/i)?.[0]
+
+                        const gstInfo = getBillGstInfo(bill)
+
+                        const renderBillCell = (colKey) => {
+                          switch (colKey) {
+                            case 'invoice_id':
+                              return (
+                                <td key={colKey} style={{ fontWeight: 600, color: '#0f172a', fontVariantNumeric: 'tabular-nums' }}>
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'nowrap' }}>
+                                    <span>{invNum}</span>
+                                    <span style={{
+                                      fontSize: '0.65rem',
+                                      fontWeight: 600,
+                                      padding: '1px 6px',
+                                      borderRadius: 999,
+                                      whiteSpace: 'nowrap',
+                                      background: gstInfo.isGst ? '#eff6ff' : '#f1f5f9',
+                                      color: gstInfo.isGst ? '#1d4ed8' : '#475569',
+                                      border: `1px solid ${gstInfo.isGst ? '#bfdbfe' : '#e2e8f0'}`
+                                    }}>
+                                      {gstInfo.label}
+                                    </span>
+                                  </div>
+                                </td>
+                              )
+                            case 'source':
+                              return (
+                                <td key={colKey}>
+                                  {renderSourceBadge(orderMatch, quoteMatch)}
+                                </td>
+                              )
+                            case 'customer':
+                              return (
+                                <td key={colKey}>
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                                    <div className="attio-avatar" style={{ background: getAvatarColor(name) }}>
+                                      {getSingleLetter(name)}
+                                    </div>
+                                    <span className="ws-table-name-text">{name}</span>
+                                  </div>
+                                </td>
+                              )
+                            case 'created_by':
+                              return (
+                                <td key={colKey}>
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, whiteSpace: 'nowrap' }}>
+                                    <span style={{ fontWeight: 600, fontSize: '0.80rem', color: '#1e293b' }}>
+                                      {bill.created_by_name || 'Admin'}
+                                    </span>
+                                    {(bill.created_by_name || 'Admin').toLowerCase().trim() !== (bill.created_by_role || 'Admin').toLowerCase().trim() && (
+                                      <span style={{
+                                        fontSize: '0.70rem',
+                                        fontWeight: 500,
+                                        color: (bill.created_by_role || '').toLowerCase() === 'member' ? '#2563eb' : '#64748b'
+                                      }}>
+                                        ({(bill.created_by_role || '').toLowerCase() === 'member' ? 'Member' : 'Admin'})
+                                      </span>
+                                    )}
+                                  </div>
+                                </td>
+                              )
+                            case 'total':
+                              return <td key={colKey} className="ws-td-price">{formatCurrency(bill.amount)}</td>
+                            case 'invoice_date':
+                              return <td key={colKey} style={{ color: 'var(--color-text-secondary)', fontSize: '0.8rem' }}>{formatDate(bill.created_at)}</td>
+                            case 'due_date':
+                              return <td key={colKey} style={{ color: 'var(--color-text-secondary)', fontSize: '0.8rem' }}>{formatDate(bill.due_date)}</td>
+                            case 'status':
+                              return (
+                                <td key={colKey}>
+                                  <span className="ws-pill-topic" style={{ background: colors.bg, color: colors.text, borderColor: colors.border }}>
+                                    {bill.status === 'paid' ? 'Paid' : 'Pending'}
+                                  </span>
+                                </td>
+                              )
+                            default:
+                              return null
+                          }
+                        }
+
+                        return (
+                          <tr key={bill.id} style={{ background: isRowSelected ? '#f0f5ff' : undefined }}>
+                            <td style={{ textAlign: 'left', paddingLeft: 4 }}>
+                              <input
+                                type="checkbox"
+                                className="attio-chk"
+                                checked={isRowSelected}
+                                onChange={() => handleSelectRow(bill.id)}
+                              />
+                            </td>
+                            {orderedBillingCols.map(col => renderBillCell(col.key))}
+                            <td>
+                              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 6 }}>
+                                {/* Preview */}
+                                <button
+                                  className="ws-chat-history-delete-btn"
+                                  style={{ color: '#3d68f5', padding: 6, backgroundColor: '#eff6ff' }}
+                                  onClick={() => handlePreview(bill)}
+                                  title="Preview Invoice"
+                                >
+                                  <Eye size={13} />
+                                </button>
+                                {/* Mark Paid */}
+                                {canEdit && bill.status === 'unpaid' && (
+                                  <button
+                                    className="ws-chat-history-delete-btn"
+                                    style={{ color: '#10b981', padding: 6, backgroundColor: '#ecfdf5' }}
+                                    onClick={() => handleMarkPaid(bill.id)}
+                                    title="Mark as Paid"
+                                  >
+                                    <Check size={13} />
+                                  </button>
+                                )}
+                                {/* Delete */}
+                                {canDelete && (
+                                  <button
+                                    className="ws-chat-history-delete-btn"
+                                    style={{ padding: 6 }}
+                                    onClick={() => setConfirmDelete({ isOpen: true, id: bill.id, displayId: bill.bill_number || `INV-${String(bill.id).padStart(5, '0')}` })}
+                                    title="Delete Bill"
+                                  >
+                                    <Trash2 size={13} />
+                                  </button>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                        )
+                      })}
+                    </tbody>
+                  </table>
+                )}
+              </div>
+
+              <TablePagination
+                page={page}
+                setPage={setPage}
+                total={total}
+                limit={limit}
+                getPageNumbers={getPageNumbers}
+                totalPages={totalPages}
+              />
+            </div>
+          </div>
+        </main>
       </div>
-    )
-  }
+
+      {/* Bill Preview Modal */}
+      {previewBill && (
+        <BillPreview
+          bill={previewBill}
+          type="invoice"
+          shopName={shopInfo.shopName}
+          shopGstin={shopInfo.gstin}
+          shopPhone={shopInfo.phone}
+          shopAddress={shopInfo.address}
+          onClose={() => setPreviewBill(null)}
+        />
+      )}
+
+      {/* Template Manager Modal */}
+      {showTemplates && <TemplateManagerModal onClose={() => setShowTemplates(false)} />}
+
+      {/* Confirm Delete */}
+      <ConfirmModal
+        isOpen={confirmDelete.isOpen}
+        title="Delete Bill"
+        message={`Are you sure you want to delete bill ${confirmDelete.displayId}?`}
+        onConfirm={handleConfirmDelete}
+        onCancel={() => setConfirmDelete({ isOpen: false, id: null, displayId: '' })}
+      />
+    </div>
+  )
+}

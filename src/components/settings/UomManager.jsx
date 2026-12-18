@@ -36,10 +36,10 @@ export default function UomManager() {
     status: 'Active'
   })
 
-  const fetchUoms = async () => {
+  const fetchUoms = async (forceFresh = false) => {
     setLoading(uomList.length === 0)
     try {
-      const res = await api.get('/uoms')
+      const res = await api.get('/uoms', forceFresh ? { params: { _t: Date.now() } } : undefined)
       const list = res.data || []
       uomsCache = { workspaceId, list }
       setUomList(list)
@@ -88,42 +88,58 @@ export default function UomManager() {
       return
     }
 
-    const prevUoms = uomList
     const draftForm = { ...form }
     const targetEditing = editingUom
-    const tempId = `temp-${Date.now()}`
-
-    if (targetEditing) {
-      setUomList(prev => prev.map(u => u.id === targetEditing.id ? { ...u, ...draftForm } : u))
-      dispatch(addToast({ message: `UOM "${draftForm.name}" updated successfully`, type: 'success' }))
-    } else {
-      setUomList(prev => [...prev, { id: tempId, ...draftForm, status: draftForm.status || 'Active' }])
-      dispatch(addToast({ message: `UOM "${draftForm.name}" created successfully`, type: 'success' }))
-    }
-    setIsModalOpen(false)
 
     setSubmitting(true)
+    uomsCache = null
+    api._cache?.invalidate?.('/uoms')
     try {
       if (targetEditing) {
-        await api.put(`/uoms/${targetEditing.id}`, draftForm)
+        const res = await api.put(`/uoms/${targetEditing.id}`, draftForm)
+        const updated = res.data || { ...targetEditing, ...draftForm }
+        setUomList(prev => {
+          const next = prev.map(u => u.id === targetEditing.id ? updated : u)
+          uomsCache = { workspaceId, list: next }
+          return next
+        })
+        dispatch(addToast({ message: `UOM "${draftForm.name}" updated successfully`, type: 'success' }))
       } else {
-        await api.post('/uoms', draftForm)
+        const res = await api.post('/uoms', draftForm)
+        const created = res.data || { id: `temp-${Date.now()}`, ...draftForm, status: draftForm.status || 'Active' }
+        setUomList(prev => {
+          const next = [...prev, created]
+          uomsCache = { workspaceId, list: next }
+          return next
+        })
+        dispatch(addToast({ message: `UOM "${draftForm.name}" created successfully`, type: 'success' }))
       }
-      void fetchUoms()
+      setIsModalOpen(false)
+      api._cache?.invalidate?.('/uoms')
+      window.dispatchEvent(new CustomEvent('ws:uoms-updated'))
+      void fetchUoms(true)
     } catch (err) {
-      setUomList(prevUoms)
-      dispatch(addToast({ message: err.response?.data?.error || 'Failed to save UOM. Reverted.', type: 'error' }))
+      dispatch(addToast({ message: err.response?.data?.error || 'Failed to save UOM.', type: 'error' }))
     } finally {
       setSubmitting(false)
     }
   }
 
   const handleDelete = async (id) => {
+    uomsCache = null
+    api._cache?.invalidate?.('/uoms')
     try {
       await api.delete(`/uoms/${id}`)
+      setUomList(prev => {
+        const next = prev.filter(u => u.id !== id)
+        uomsCache = { workspaceId, list: next }
+        return next
+      })
+      api._cache?.invalidate?.('/uoms')
+      window.dispatchEvent(new CustomEvent('ws:uoms-updated'))
       dispatch(addToast({ message: 'Unit of Measure removed', type: 'success' }))
       setDeleteConfirmId(null)
-      void fetchUoms()
+      void fetchUoms(true)
     } catch {
       dispatch(addToast({ message: 'Failed to delete UOM', type: 'error' }))
     }

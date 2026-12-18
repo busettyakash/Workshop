@@ -20,7 +20,7 @@ export const TTL = {
 // ── Per-route TTL rules (longest prefix match wins) ──────────────────────────
 const ROUTE_TTL_MAP = [
   // Static / rarely-changing data
-  { prefix: '/uoms',           ttl: TTL.LONG   },
+  { prefix: '/uoms',           ttl: TTL.SHORT  },
   { prefix: '/bill-templates', ttl: TTL.LONG   },
   { prefix: '/workflows',      ttl: TTL.MEDIUM },
 

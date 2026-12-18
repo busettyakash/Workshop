@@ -6,6 +6,7 @@ import {
   Login,
   AiChatDrawer,
   Signup,
+  GoogleCallback,
   CompleteProfile,
   ForgotPassword,
   PrivacyPolicy,
@@ -79,6 +80,7 @@ function AppRoutes() {
         <Route path="/terms"          element={<TermsOfService />} />
         <Route path="/login"            element={<Login />} />
         <Route path="/signup"           element={<Signup />} />
+        <Route path="/auth/google/callback" element={<GoogleCallback />} />
         <Route path="/complete-profile" element={<CompleteProfile />} />
         <Route path="/forgot-password"  element={<ForgotPassword />} />
 

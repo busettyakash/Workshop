@@ -283,11 +283,12 @@ export default function QuotePreviewModal({ quote, products: initialProducts, on
                     const itemUnitName = String(item.unit_name || prod?.unit_name || '').trim()
                     const bulkUnit = getBulkUnitDetails(itemUnitCode, itemUnitName)
                     const itemUnitLabel = formatUnitNameWithCode(itemUnitName, itemUnitCode)
+                    const qtyUnitLabel = itemUnitName || itemUnitCode
                     let uomShort = itemUnitCode || bulkUnit?.short || ''
                     if (!uomShort || ['bag', 'pack', 'unit'].includes(uomShort.toLowerCase())) {
                       uomShort = 'kg'
                     }
-                    const rateUnitLabel = itemUnitLabel || uomShort
+                    const rateUnitLabel = itemUnitName || uomShort
                     const pc = Number.parseFloat(prod?.price_covers ?? item.price_covers ?? 0)
                     const bw = Number.parseFloat(prod?.package_quantity ?? prod?.bag_weight ?? item.package_quantity ?? item.bag_weight ?? 1)
                     const rawP = Number.parseFloat(prod?.updated_price || prod?.price || item.rate || item.price || 0)
@@ -332,9 +333,9 @@ export default function QuotePreviewModal({ quote, products: initialProducts, on
                         </td>
                         <td style={{ padding: '9px 10px', textAlign: 'right', verticalAlign: 'top', whiteSpace: 'nowrap' }}>
                           <span style={{ fontWeight: 600, color: '#0f172a' }}>{q}</span>
-                          {itemUnitLabel && (
+                          {qtyUnitLabel && (
                             <span style={{ fontSize: '0.72rem', color: '#64748b', marginLeft: 4, fontWeight: 500 }}>
-                              {itemUnitLabel}
+                              {qtyUnitLabel}
                             </span>
                           )}
                         </td>

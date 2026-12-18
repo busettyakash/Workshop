@@ -79,8 +79,11 @@ function resolvePackDisplay(rawUnit, qty, bagWeight, dbUnit, prodName = '', isQu
     const weightPrefix = bw > 1 ? `${bw} ` : ''
     const sub = showCode ? `${cleanUnitName} (${weightPrefix}${unitCode})` : cleanUnitName
     if (preferUnitName) {
-      const quoteLabel = formatUnitNameWithCode(cleanUnitName, unitCode)
-      return { displayQty: qty, displayUnit: quoteLabel, subtext: quoteLabel }
+      return {
+        displayQty: qty,
+        displayUnit: cleanUnitName,
+        subtext: formatUnitNameWithCode(cleanUnitName, unitCode)
+      }
     }
     return { displayQty: qty, displayUnit: codeLabel, subtext: sub }
   }
@@ -383,7 +386,7 @@ export default function BillPreview({ bill, quote, type, shopName, shopGstin, sh
         uomShort = 'kg'
       }
       const quoteUnitLabel = isQuoteFlow
-        ? formatUnitNameWithCode(li.unit_name || dbProd?.unit_name, li.unit || dbProd?.unit || unitRaw)
+        ? String(li.unit_name || dbProd?.unit_name || '').trim()
         : ''
       const rateUnitLabel = quoteUnitLabel || uomShort
       const pc = Number.parseFloat(dbProd?.price_covers ?? li.price_covers ?? 0)

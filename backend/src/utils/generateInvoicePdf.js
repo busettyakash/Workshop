@@ -307,7 +307,7 @@ function renderInvoiceItemRow(li, i, { items, grossSubtotal, lineDiscounts, tota
   if (!uomShort || ['bag', 'pack', 'unit'].includes(uomShort)) {
     uomShort = 'kg'
   }
-  const rateUnitLabel = (preferUnitName && resolveCustomUnitLabel({ unitName: customUnitName, unitCode: rawUnit || dbUnit })) || uomShort
+  const rateUnitLabel = (preferUnitName && resolveCustomUnitLabel({ unitName: customUnitName })) || uomShort
 
   let benchmarkRate = price
   let benchmarkLabel = ''
@@ -1033,7 +1033,7 @@ export async function generatePdfKitFallback({ quote = {}, bill = {}, billItems 
           uomShort = 'kg'
         }
         const rawP = Number.parseFloat(dbProd?.updated_price || dbProd?.price || rate || 0)
-        const rateUnitLabel = (isQuote && resolveCustomUnitLabel({ unitName: customUnitName, unitCode: it.unit || dbProd?.unit || '' })) || uomShort
+        const rateUnitLabel = (isQuote && resolveCustomUnitLabel({ unitName: customUnitName })) || uomShort
         let benchmarkRate = rate
         let benchmarkLabel = ''
         let hasBenchmark = false

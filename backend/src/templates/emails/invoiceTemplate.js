@@ -169,7 +169,7 @@ function buildInvoiceItemRow(item, catalogMap, isQuoteFlow, realTaxAmt, halfRate
   if (!uomShort || ['bag', 'pack', 'unit'].includes(uomShort)) {
     uomShort = 'kg'
   }
-  const rateUnitLabel = (isQuoteFlow && resolveCustomUnitLabel({ unitName: customUnitName, unitCode })) || uomShort
+  const rateUnitLabel = (isQuoteFlow && resolveCustomUnitLabel({ unitName: customUnitName })) || uomShort
 
   let benchmarkRate = rate
   let benchmarkLabel = ''

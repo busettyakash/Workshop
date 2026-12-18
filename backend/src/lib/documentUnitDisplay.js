@@ -1,13 +1,17 @@
 // Shared unit display for invoices, quotations and PDF documents.
-// Quotations show the unit as UnitName (UnitCode), e.g. "package (boxes)".
+// Quotations show the unit name on the quantity, e.g. "10 package (boxes)".
+// The product name line shows the unit name and the unit code, e.g. "package (boxes) (pcs)".
 // Bills show the unit code on the quantity.
-export function resolveCustomUnitLabel({ unitName, unitCode }) {
+export function resolveCustomUnitLabel({ unitName }) {
+  return String(unitName || '').trim()
+}
+
+export function resolveCustomUnitProductLabel({ unitName, unitCode }) {
   const name = String(unitName || '').trim()
   const code = String(unitCode || '').trim()
   if (!name) return code
   if (!code || code === name) return name
-  // Unit name already holds the code form, e.g. "package (boxes)".
-  if (name.includes('(') && name.includes(')')) return name
+  // Unit name already holds the code, e.g. "package (boxes)" with code "boxes".
   if (name.toLowerCase().includes(code.toLowerCase())) return name
   return `${name} (${code})`
 }
@@ -21,11 +25,10 @@ export function resolveCustomUnitDisplay({ unitName, unitCode, qty, bagWeight, q
   const bw = Number.parseFloat(bagWeight || 1)
 
   if (quoteFlow) {
-    const label = resolveCustomUnitLabel({ unitName: name, unitCode: code })
     return {
       displayQty: qty,
-      displayUnit: label,
-      subtext: label
+      displayUnit: name,
+      subtext: resolveCustomUnitProductLabel({ unitName: name, unitCode: code })
     }
   }
 

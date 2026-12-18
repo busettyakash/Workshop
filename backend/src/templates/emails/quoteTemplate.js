@@ -195,7 +195,7 @@ function buildQuoteItemRow(li, catalogMap, totalsContext = {}) {
   if (!uomShort || ['bag', 'pack', 'unit'].includes(uomShort)) {
     uomShort = 'kg'
   }
-  const rateUnitLabel = resolveCustomUnitLabel({ unitName: customUnitName, unitCode }) || uomShort
+  const rateUnitLabel = resolveCustomUnitLabel({ unitName: customUnitName }) || uomShort
 
   let benchmarkRate = rate
   let benchmarkLabel = ''

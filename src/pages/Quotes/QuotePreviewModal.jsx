@@ -208,7 +208,20 @@ export default function QuotePreviewModal({ quote, products: initialProducts, on
                   const diffDiscount = (grossTotal > 0 && lineAmtTotal > 0 && grossTotal > lineAmtTotal + 0.01) ? (grossTotal - lineAmtTotal) : 0
                   const totalDiscount = Math.max(explicitDiscount, lineDiscounts, diffDiscount)
                   const taxableTotal = Math.max(0, grossTotal - totalDiscount)
-                  const taxAmt = Number.parseFloat(quote?.tax_amount || 0)
+                  const explicitTaxAmt = Number.parseFloat(quote?.tax_amount) || 0
+                  const storedTotal = Number.parseFloat(quote?.total_amount ?? quote?.amount) || 0
+                  const rawTaxRate = quote?.tax_rate
+                  const parsedTaxRate = (rawTaxRate !== undefined && rawTaxRate !== null && rawTaxRate !== '') ? Number.parseFloat(rawTaxRate) : NaN
+                  const hasTaxRate = !Number.isNaN(parsedTaxRate)
+                  const isZeroTaxRate = hasTaxRate && parsedTaxRate === 0
+                  let taxAmt = 0
+                  if (explicitTaxAmt > 0) {
+                    taxAmt = explicitTaxAmt
+                  } else if (!isZeroTaxRate && storedTotal > taxableTotal + 0.01) {
+                    taxAmt = storedTotal - taxableTotal
+                  } else if (parsedTaxRate > 0) {
+                    taxAmt = taxableTotal * (parsedTaxRate / 100)
+                  }
 
                   return (
                     <>
@@ -225,7 +238,7 @@ export default function QuotePreviewModal({ quote, products: initialProducts, on
                       <span style={{ color: '#64748b' }}>Tax</span>
                       <strong style={{ textAlign: 'right' }}>{taxAmt > 0 ? money(taxAmt) : '₹0.00'}</strong>
                       <span style={{ color: '#64748b' }}>Total</span>
-                      <strong style={{ textAlign: 'right', color: '#15803d' }}>{money(quote?.total_amount || (taxableTotal + taxAmt))}</strong>
+                      <strong style={{ textAlign: 'right', color: '#15803d' }}>{money(storedTotal > 0 ? storedTotal : (taxableTotal + taxAmt))}</strong>
                     </>
                   )
                 })()}
@@ -266,8 +279,10 @@ export default function QuotePreviewModal({ quote, products: initialProducts, on
                                  (item.product_name && productsMap[item.product_name.toLowerCase().trim()]) ||
                                  null
 
-                    const bulkUnit = getBulkUnitDetails(prod?.unit || item.unit, prod?.unit_name || item.unit_name)
-                    let uomShort = prod?.unit || bulkUnit?.short || item.unit || ''
+                    const itemUnitCode = String(item.unit || prod?.unit || '').trim()
+                    const itemUnitName = String(item.unit_name || prod?.unit_name || '').trim()
+                    const bulkUnit = getBulkUnitDetails(itemUnitCode, itemUnitName)
+                    let uomShort = itemUnitCode || bulkUnit?.short || ''
                     if (!uomShort || ['bag', 'pack', 'unit'].includes(uomShort.toLowerCase())) {
                       uomShort = 'kg'
                     }
@@ -306,17 +321,20 @@ export default function QuotePreviewModal({ quote, products: initialProducts, on
                     return (
                       <tr key={item.id || index} style={{ borderTop: '1px solid #f1f5f9' }}>
                         <td style={{ padding: '9px 10px', fontWeight: 700, color: '#0f172a', verticalAlign: 'top' }}>
-                          {item.name || item.product_name || 'Item'}
+                          <div>{item.name || item.product_name || 'Item'}</div>
+                          {(itemUnitName || itemUnitCode) && (
+                            <div style={{ fontSize: '0.7rem', color: '#64748b', fontWeight: 500, marginTop: 2 }}>
+                              {itemUnitName && itemUnitCode && itemUnitCode !== itemUnitName
+                                ? `${itemUnitName} (${itemUnitCode})`
+                                : (itemUnitName || itemUnitCode)}
+                            </div>
+                          )}
                         </td>
                         <td style={{ padding: '9px 10px', textAlign: 'right', verticalAlign: 'top', whiteSpace: 'nowrap' }}>
                           <span style={{ fontWeight: 600, color: '#0f172a' }}>{q}</span>
-                          {item.unit && (
+                          {(itemUnitName || itemUnitCode || item.unit) && (
                             <span style={{ fontSize: '0.72rem', color: '#64748b', marginLeft: 4, fontWeight: 500 }}>
-                              {(() => {
-                                if (q === 1 || item.unit.endsWith('s')) return item.unit
-                                if (item.unit.toLowerCase() === 'box') return 'boxes'
-                                return item.unit
-                              })()}
+                              {itemUnitName || itemUnitCode || item.unit}
                             </span>
                           )}
                         </td>

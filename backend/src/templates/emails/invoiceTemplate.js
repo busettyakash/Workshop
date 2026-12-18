@@ -1,3 +1,5 @@
+import { resolveCustomUnitDisplay } from '../../lib/documentUnitDisplay.js'
+
 function escapeHtml(str) {
   return String(str ?? '')
     .replaceAll('&', '&amp;')
@@ -79,7 +81,9 @@ function resolveWeightUnit(u, qty, bw, isQuoteFlow = false) {
   return null
 }
 
-function resolvePackDisplay(rawUnit, qty, bagWeight, isQuoteFlow = false) {
+function resolvePackDisplay(rawUnit, qty, bagWeight, isQuoteFlow = false, customUnitName = '') {
+  const custom = resolveCustomUnitDisplay({ unitName: customUnitName, unitCode: rawUnit, qty, bagWeight, quoteFlow: isQuoteFlow })
+  if (custom) return custom
   const bw = Number.parseFloat(bagWeight || 1)
   const uRaw = normalizeUnitRaw(rawUnit)
   const u = uRaw.toLowerCase().trim()
@@ -151,8 +155,10 @@ function buildInvoiceItemRow(item, catalogMap, isQuoteFlow, realTaxAmt, halfRate
     || (prodName && catMap[prodName.toLowerCase().trim()])
   const bw = Number.parseFloat(item.package_quantity ?? item.packageQuantity ?? item.bag_weight ?? item.bagWeight ?? item.pack_weight ?? item.packWeight ?? catProd?.package_quantity ?? catProd?.bag_weight ?? 1)
 
-  const rawUnit = item.unit || item.unitLabel || ''
-  const { displayQty, displayUnit, subtext } = resolvePackDisplay(rawUnit, qty, bw, isQuoteFlow)
+  const unitCode = item.unit || catProd?.unit || ''
+  const customUnitName = item.unit_name || catProd?.unit_name || ''
+  const rawUnit = unitCode || item.unitLabel || ''
+  const { displayQty, displayUnit, subtext } = resolvePackDisplay(rawUnit, qty, bw, isQuoteFlow, customUnitName)
 
   const rawHsn = item.hsn_code || item.hsn || ''
   const hsnCode = (!rawHsn || rawHsn === '—' || rawHsn === '-') ? '—' : rawHsn

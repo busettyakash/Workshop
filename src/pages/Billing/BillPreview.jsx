@@ -17,7 +17,7 @@ const fmtDate = (d) => {
   return valid.toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'long', year: 'numeric' })
 }
 
-function resolvePackDisplay(rawUnit, qty, bagWeight, dbUnit, prodName = '', isQuoteFlow = false, customUnitName = '') {
+function resolvePackDisplay(rawUnit, qty, bagWeight, dbUnit, prodName = '', isQuoteFlow = false, customUnitName = '', preferUnitName = false) {
   let bw = Number.parseFloat(bagWeight || 1)
   let pName
   if (typeof prodName === 'string' && prodName.trim()) {
@@ -75,8 +75,10 @@ function resolvePackDisplay(rawUnit, qty, bagWeight, dbUnit, prodName = '', isQu
       ? (dbUnitStr || uRaw || cleanUnitName)
       : uRaw
     const unitCode = dbUnitStr || codeLabel
-    const sub = bw > 1 ? `${cleanUnitName} (${bw} ${unitCode})` : cleanUnitName
-    return { displayQty: qty, displayUnit: codeLabel, subtext: sub }
+    const showCode = unitCode && unitCode !== cleanUnitName
+    const weightPrefix = bw > 1 ? `${bw} ` : ''
+    const sub = showCode ? `${cleanUnitName} (${weightPrefix}${unitCode})` : cleanUnitName
+    return { displayQty: qty, displayUnit: preferUnitName ? cleanUnitName : codeLabel, subtext: sub }
   }
 
   // 1. Box / Pack / Cartons
@@ -370,7 +372,7 @@ export default function BillPreview({ bill, quote, type, shopName, shopGstin, sh
         bagWeight = nameMatch?.[1] ? Number.parseFloat(nameMatch[1]) : 1
       }
 
-      const { displayQty, displayUnit, subtext } = resolvePackDisplay(unitRaw, qty, bagWeight, dbProd?.unit, prodName, isQuoteFlow, dbProd?.unit_name || li.unit_name)
+      const { displayQty, displayUnit, subtext } = resolvePackDisplay(unitRaw, qty, bagWeight, dbProd?.unit, prodName, isQuoteFlow, li.unit_name || dbProd?.unit_name, isQuote)
       const bulkUnit = getBulkUnitDetails(dbProd?.unit || unitRaw, dbProd?.unit_name || li.unit_name)
       let uomShort = dbProd?.unit || bulkUnit?.short || unitRaw || ''
       if (!uomShort || ['bag', 'pack', 'unit'].includes(uomShort.toLowerCase())) {

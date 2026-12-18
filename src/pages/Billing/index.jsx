@@ -177,13 +177,14 @@ function buildRealPreviewData(bill, shopInfo) {
       const qty = Number(li.qty || li.quantity || 1)
       const price = Number(li.price || li.rate || 0)
       const lineTotal = Math.max(0, qty * price - Number(li.discount || 0))
+      const displayUnit = li.unit_name || li.unit || ''
       return {
         hsn: li.hsn_code || li.hsn || li.sku || '',
         name: li.name || li.product_name || '',
         description: li.name || li.product_name || '',
         qty,
-        unit: li.unit || '',
-        qtyDisplay: `${qty} ${li.unit || ''}`.trim(),
+        unit: displayUnit,
+        qtyDisplay: `${qty} ${displayUnit}`.trim(),
         rateFormatted: fmtCurrency(price),
         unitPrice: fmtCurrency(price),
         discountFormatted: Number(li.discount || 0) > 0 ? fmtCurrency(li.discount) : '—',
@@ -325,7 +326,7 @@ function TemplateManagerModal({ onClose, previewBill = null, shopInfo = null }) 
     try {
       await api.patch(`/bill-templates/${id}/set-default`)
       dispatch(addToast({ message: 'Default template updated!', type: 'success' }))
-      fetchTemplates()
+      void fetchTemplates()
     } catch {
       setTemplates(prevTemplates)
       dispatch(addToast({ message: 'Failed to set default', type: 'error' }))
@@ -338,7 +339,7 @@ function TemplateManagerModal({ onClose, previewBill = null, shopInfo = null }) 
     try {
       await api.patch('/bill-templates/use-platform-default')
       dispatch(addToast({ message: 'Switched back to Workshop Platform Default!', type: 'success' }))
-      fetchTemplates()
+      void fetchTemplates()
     } catch {
       setTemplates(prevTemplates)
       dispatch(addToast({ message: 'Failed to switch to platform default', type: 'error' }))
@@ -350,7 +351,7 @@ function TemplateManagerModal({ onClose, previewBill = null, shopInfo = null }) 
       await api.delete(`/bill-templates/${id}`)
       if (previewTemplate?.id === id) setPreviewTemplate(null)
       dispatch(addToast({ message: `Template "${name}" deleted`, type: 'info' }))
-      fetchTemplates()
+      void fetchTemplates()
     } catch {
       dispatch(addToast({ message: 'Failed to delete template', type: 'error' }))
     }

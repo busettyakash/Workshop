@@ -1,3 +1,5 @@
+import { resolveCustomUnitDisplay } from '../../lib/documentUnitDisplay.js'
+
 function escapeHtml(str) {
   return String(str ?? '')
     .replaceAll('&', '&amp;')
@@ -84,7 +86,9 @@ function resolveWeightUnit(u, qty, bw) {
   return null
 }
 
-function resolvePackDisplay(rawUnit, qty, bagWeight) {
+function resolvePackDisplay(rawUnit, qty, bagWeight, customUnitName = '') {
+  const custom = resolveCustomUnitDisplay({ unitName: customUnitName, unitCode: rawUnit, qty, bagWeight, quoteFlow: true })
+  if (custom) return custom
   const bw = Number.parseFloat(bagWeight || 1)
   const uRaw = normalizeUnitRaw(rawUnit)
   const u = uRaw.toLowerCase().trim()
@@ -105,29 +109,46 @@ function computeQuoteTotals(quote, items) {
   }, 0)
 
   const lineDiscounts = items.reduce((s, li) => s + getExplicitLineDiscount(li), 0)
-  const subtotal = Math.max(0, grossSubtotal - lineDiscounts)
-  const totalAmount = Number.parseFloat(quote.total_amount || grossSubtotal || 0)
-  const taxAmt = Number.parseFloat(quote.tax_amount || 0)
-  const cgst = taxAmt / 2
-  const sgst = taxAmt / 2
+  const explicitDiscount = Number.parseFloat(quote.discount || quote.discount_amount) || 0
+  const explicitTotalAmount = Number.parseFloat(quote.total_amount ?? quote.amount) || 0
+  const explicitTaxAmt = Number.parseFloat(quote.tax_amount) || 0
 
-  const grossTotalWithTax = subtotal + taxAmt
-  const explicitDiscount = Number.parseFloat(quote.discount || quote.discount_amount || 0)
-  const diffDiscount = (grossTotalWithTax > 0 && totalAmount > 0 && grossTotalWithTax > totalAmount + 0.01) ? (grossTotalWithTax - totalAmount) : 0
-  const totalDiscount = Math.max(explicitDiscount, lineDiscounts, diffDiscount)
+  const rawTaxRate = quote?.tax_rate
+  const parsedTaxRate = (rawTaxRate !== undefined && rawTaxRate !== null && rawTaxRate !== '') ? Number.parseFloat(rawTaxRate) : NaN
+  const hasTaxRate = !Number.isNaN(parsedTaxRate)
+  const taxRate = hasTaxRate ? parsedTaxRate : 0
+  const isZeroTaxRate = hasTaxRate && parsedTaxRate === 0
 
-  const explicitTaxRate = (quote?.tax_rate !== undefined && quote?.tax_rate !== null && quote?.tax_rate !== '')
-    ? Number.parseFloat(quote.tax_rate)
-    : null
+  const baseDiscount = Math.max(explicitDiscount, lineDiscounts)
+  const baseTaxable = Math.max(0, grossSubtotal - baseDiscount)
 
-  let effectiveTaxRate = 0
-  if (explicitTaxRate !== null && !Number.isNaN(explicitTaxRate) && explicitTaxRate >= 0) {
-    effectiveTaxRate = explicitTaxRate
-  } else if (taxAmt > 0 && subtotal > 0) {
-    effectiveTaxRate = Math.round((taxAmt / subtotal) * 100)
+  // GST = total with GST - total without GST when no tax amount is stored.
+  let taxAmt = 0
+  let rateFromTotal = false
+  if (explicitTaxAmt > 0) {
+    taxAmt = explicitTaxAmt
+  } else if (!isZeroTaxRate && explicitTotalAmount > baseTaxable + 0.01) {
+    taxAmt = explicitTotalAmount - baseTaxable
+    rateFromTotal = true
+  } else if (taxRate > 0) {
+    taxAmt = baseTaxable * (taxRate / 100)
   }
 
+  const grossTotalWithTax = grossSubtotal + taxAmt
+  const diffDiscount = (grossTotalWithTax > 0 && explicitTotalAmount > 0 && grossTotalWithTax > explicitTotalAmount + 0.01) ? (grossTotalWithTax - explicitTotalAmount) : 0
+  const totalDiscount = Math.max(baseDiscount, diffDiscount)
+  const subtotal = Math.max(0, grossSubtotal - totalDiscount)
+  const totalAmount = explicitTotalAmount > 0 ? explicitTotalAmount : (subtotal + taxAmt)
+
+  let effectiveTaxRate = 0
+  if (!rateFromTotal && taxRate > 0) {
+    effectiveTaxRate = taxRate
+  } else if (taxAmt > 0 && subtotal > 0) {
+    effectiveTaxRate = Number(((taxAmt / subtotal) * 100).toFixed(2))
+  }
   const halfTaxRate = effectiveTaxRate > 0 ? (effectiveTaxRate / 2).toFixed(2).replace(/\.00$/, '') : '0'
+  const cgst = taxAmt / 2
+  const sgst = taxAmt / 2
 
   return {
     grossSubtotal,
@@ -160,8 +181,10 @@ function buildQuoteItemRow(li, catalogMap, totalsContext = {}) {
     || (li.id && catMap[String(li.id)])
     || (prodName && catMap[prodName.toLowerCase().trim()])
   const bw = Number.parseFloat(li.package_quantity ?? li.packageQuantity ?? li.bag_weight ?? li.bagWeight ?? li.pack_weight ?? catProd?.package_quantity ?? catProd?.bag_weight ?? 1)
-  const rawUnit = li.unit || li.unitLabel || ''
-  const { displayQty, displayUnit, subtext } = resolvePackDisplay(rawUnit, qty, bw)
+  const unitCode = li.unit || catProd?.unit || ''
+  const customUnitName = li.unit_name || catProd?.unit_name || ''
+  const rawUnit = unitCode || li.unitLabel || ''
+  const { displayQty, displayUnit, subtext } = resolvePackDisplay(rawUnit, qty, bw, customUnitName)
 
   const rawHsn = li.hsn_code || li.hsn || ''
   const hsnCode = (!rawHsn || rawHsn === '—' || rawHsn === '-') ? '—' : rawHsn

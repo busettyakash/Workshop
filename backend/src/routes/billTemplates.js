@@ -4,6 +4,7 @@ import { requireAuth } from '../middleware/auth.js'
 import { apiLimiter } from '../middleware/rateLimit.js'
 import redis from '../lib/redis.js'
 import { setCached, clearMemoryCachePrefix, withTimeout } from '../lib/fastCache.js'
+import DOMPurify from 'isomorphic-dompurify'
 
 const router = Router()
 router.use(apiLimiter)
@@ -12,19 +13,16 @@ router.use(requireAuth)
 let ensureTablePromise
 
 function sanitizeHtmlTemplate(rawHtml) {
-  let html = String(rawHtml || '').trim()
+  const html = String(rawHtml || '').trim()
   if (!html) return ''
 
-  html = html
-    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '')
-    .replace(/<iframe\b[^>]*>[\s\S]*?<\/iframe>/gi, '')
-    .replace(/<object\b[^>]*>[\s\S]*?<\/object>/gi, '')
-    .replace(/<embed\b[^>]*>[\s\S]*?<\/embed>/gi, '')
-    .replace(/<form\b[^>]*>[\s\S]*?<\/form>/gi, '')
-    .replace(/<(iframe|object|embed)\b[^>]*\/?>/gi, '')
-    .replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
-
-  return html.trim()
+  const isWholeDoc = /<html[\s>]/i.test(html)
+  return DOMPurify.sanitize(html, {
+    WHOLE_DOCUMENT: isWholeDoc,
+    FORCE_BODY: !isWholeDoc,
+    FORBID_TAGS: ['script', 'iframe', 'object', 'embed', 'form'],
+    FORBID_ATTR: ['onerror', 'onload', 'onclick', 'onmouseover', 'onfocus'],
+  }).trim()
 }
 
 function parseTemplateId(rawId) {

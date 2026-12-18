@@ -372,6 +372,18 @@ const DIRECT_MEASURE_UNIT_NAMES = new Set([
 ]);
 
 /** Returns true for container UOMs (e.g. Bags, Boxes, Rolls) and false for direct measurement UOMs (e.g. Kilograms). */
+/** Unit label for quotations: adds the code only when the unit name does not already show it. */
+export const formatUnitNameWithCode = (unitName, unitCode) => {
+  const name = String(unitName || '').trim();
+  const code = String(unitCode || '').trim();
+  if (!name) return code;
+  if (!code || code === name) return name;
+  // Unit name already holds the code form, e.g. "package (boxes)".
+  if (name.includes('(') && name.includes(')')) return name;
+  if (name.toLowerCase().includes(code.toLowerCase())) return name;
+  return `${name} (${code})`;
+};
+
 export const isContainerUomName = (unitName) => {
   const clean = String(unitName || '').trim().toLowerCase();
   if (!clean) return true;

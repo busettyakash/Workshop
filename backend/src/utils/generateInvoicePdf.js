@@ -1,6 +1,6 @@
 import PDFDocument from 'pdfkit'
 import { getProductHsnMap } from '../lib/productCache.js'
-import { resolveCustomUnitDisplay } from '../lib/documentUnitDisplay.js'
+import { resolveCustomUnitDisplay, resolveCustomUnitLabel } from '../lib/documentUnitDisplay.js'
 
 // ─────────────────────────────────────────────
 // Helpers
@@ -307,6 +307,7 @@ function renderInvoiceItemRow(li, i, { items, grossSubtotal, lineDiscounts, tota
   if (!uomShort || ['bag', 'pack', 'unit'].includes(uomShort)) {
     uomShort = 'kg'
   }
+  const rateUnitLabel = (preferUnitName && resolveCustomUnitLabel({ unitName: customUnitName, unitCode: rawUnit || dbUnit })) || uomShort
 
   let benchmarkRate = price
   let benchmarkLabel = ''
@@ -314,11 +315,11 @@ function renderInvoiceItemRow(li, i, { items, grossSubtotal, lineDiscounts, tota
 
   if (pc > 0 && bagWeight > 0 && pc !== bagWeight) {
     benchmarkRate = (rawP / bagWeight) * pc
-    benchmarkLabel = `${pc} ${uomShort} price`
+    benchmarkLabel = `${pc} ${rateUnitLabel} price`
     hasBenchmark = true
   } else if (pc > 0) {
     benchmarkRate = rawP
-    benchmarkLabel = `${pc} ${uomShort} price`
+    benchmarkLabel = `${pc} ${rateUnitLabel} price`
     hasBenchmark = true
   }
 
@@ -864,44 +865,91 @@ export async function generatePdfKitFallback({ quote = {}, bill = {}, billItems 
       curY += 14
 
       const cardW = (W - 38) / 2
-      const cardH = 92
+      const cardInnerW = cardW - 20
+      const fromX = X + 24
+      const toX = X + 34 + cardW
+
+      // Measure FROM (SUPPLIER) card content so the full address shows.
+      doc.font('Helvetica-Bold').fontSize(10)
+      const supNameH = doc.heightOfString(companyName, { width: cardInnerW })
+      doc.font('Helvetica-Bold').fontSize(7.5)
+      const supGstinText = companyGstin ? `GSTIN: ${companyGstin.toUpperCase()}` : ''
+      const supGstinH = supGstinText ? doc.heightOfString(supGstinText, { width: cardInnerW }) : 0
+      doc.font('Helvetica-Bold').fontSize(8)
+      const supDispatchLabelH = companyAddress ? doc.heightOfString(':: Dispatch From ::', { width: cardInnerW }) : 0
+      doc.font('Helvetica').fontSize(7.5)
+      const supAddrH = companyAddress ? doc.heightOfString(companyAddress, { width: cardInnerW }) : 0
+      const supPhoneText = companyPhone ? `Phone: ${companyPhone}` : ''
+      const supPhoneH = supPhoneText ? doc.heightOfString(supPhoneText, { width: cardInnerW }) : 0
+      let supBodyH = 25 + supNameH
+      if (supGstinText) supBodyH += 5 + supGstinH
+      if (companyAddress) supBodyH += 8 + supDispatchLabelH + 2 + supAddrH
+      if (supPhoneText) supBodyH += 7 + supPhoneH
+      const supCardH = supBodyH + 10
+
+      // Measure TO (BUYER) card content so the full address shows.
+      doc.font('Helvetica-Bold').fontSize(10)
+      const custNameH = doc.heightOfString(customerName, { width: cardInnerW })
+      doc.font('Helvetica').fontSize(7.5)
+      const custCompanyH = customerCompany ? doc.heightOfString(customerCompany, { width: cardInnerW }) : 0
+      doc.font('Helvetica-Bold').fontSize(8)
+      const custShipLabelH = customerAddress ? doc.heightOfString(':: Ship To ::', { width: cardInnerW }) : 0
+      doc.font('Helvetica').fontSize(7.5)
+      const custAddrH = customerAddress ? doc.heightOfString(customerAddress, { width: cardInnerW }) : 0
+      const custPhoneText = customerPhone ? `Phone: ${customerPhone}` : ''
+      const custPhoneH = custPhoneText ? doc.heightOfString(custPhoneText, { width: cardInnerW }) : 0
+      let custBodyH = 25 + custNameH
+      if (customerCompany) custBodyH += 5 + custCompanyH
+      if (customerAddress) custBodyH += 8 + custShipLabelH + 2 + custAddrH
+      if (custPhoneText) custBodyH += 7 + custPhoneH
+      const custCardH = custBodyH + 10
+
+      const cardH = Math.max(92, supCardH, custCardH)
 
       // Card 1: FROM (SUPPLIER)
       doc.roundedRect(X + 14, curY, cardW, cardH, 4).fillAndStroke('#ffffff', '#cbd5e1')
-      doc.fontSize(7.5).fillColor('#475569').font('Helvetica-Bold').text('FROM (SUPPLIER)', X + 24, curY + 8)
-      doc.strokeColor('#f1f5f9').lineWidth(0.5).moveTo(X + 24, curY + 20).lineTo(X + 14 + cardW - 10, curY + 20).stroke()
-      doc.fontSize(10).fillColor('#0f172a').font('Helvetica-Bold').text(companyName, X + 24, curY + 25)
-      doc.fontSize(7.5).fillColor('#475569').font('Helvetica')
-      let fromY = curY + 38
-      if (companyGstin) {
-        doc.text(`GSTIN: ${companyGstin.toUpperCase()}`, X + 24, fromY, { width: cardW - 20, lineBreak: false })
-        fromY += 11
+      doc.fontSize(7.5).fillColor('#475569').font('Helvetica-Bold').text('FROM (SUPPLIER)', fromX, curY + 8)
+      doc.strokeColor('#f1f5f9').lineWidth(0.5).moveTo(fromX, curY + 20).lineTo(X + 14 + cardW - 10, curY + 20).stroke()
+      doc.fontSize(10).fillColor('#0f172a').font('Helvetica-Bold').text(companyName, fromX, curY + 25, { width: cardInnerW })
+      let fromY = curY + 25 + supNameH
+      if (supGstinText) {
+        fromY += 5
+        doc.font('Helvetica-Bold').fontSize(7.5).fillColor('#475569').text(supGstinText, fromX, fromY, { width: cardInnerW })
+        fromY += supGstinH
       }
       if (companyAddress) {
-        doc.text(`Dispatch From: ${companyAddress}`, X + 24, fromY, { width: cardW - 20, height: 22, ellipsis: true })
-        fromY += (companyAddress.length > 36 ? 21 : 12)
+        fromY += 8
+        doc.font('Helvetica-Bold').fontSize(8).fillColor('#0f172a').text(':: Dispatch From ::', fromX, fromY, { width: cardInnerW })
+        fromY += supDispatchLabelH + 2
+        doc.font('Helvetica').fontSize(7.5).fillColor('#475569').text(companyAddress, fromX, fromY, { width: cardInnerW })
+        fromY += supAddrH
       }
-      if (companyPhone && fromY <= curY + cardH - 12) {
-        doc.text(`Phone: ${companyPhone}`, X + 24, fromY, { width: cardW - 20, lineBreak: false })
+      if (supPhoneText) {
+        fromY += 7
+        doc.font('Helvetica').fontSize(7.5).fillColor('#475569').text(supPhoneText, fromX, fromY, { width: cardInnerW })
       }
 
       // Card 2: TO (BUYER)
       doc.roundedRect(X + 24 + cardW, curY, cardW, cardH, 4).fillAndStroke('#ffffff', '#cbd5e1')
-      doc.fontSize(7.5).fillColor('#475569').font('Helvetica-Bold').text('TO (BUYER)', X + 34 + cardW, curY + 8)
-      doc.strokeColor('#f1f5f9').lineWidth(0.5).moveTo(X + 34 + cardW, curY + 20).lineTo(X + 24 + cardW * 2 - 10, curY + 20).stroke()
-      doc.fontSize(10).fillColor('#0f172a').font('Helvetica-Bold').text(customerName, X + 34 + cardW, curY + 25)
-      doc.fontSize(7.5).fillColor('#475569').font('Helvetica')
-      let toY = curY + 38
+      doc.fontSize(7.5).fillColor('#475569').font('Helvetica-Bold').text('TO (BUYER)', toX, curY + 8)
+      doc.strokeColor('#f1f5f9').lineWidth(0.5).moveTo(toX, curY + 20).lineTo(X + 24 + cardW * 2 - 10, curY + 20).stroke()
+      doc.fontSize(10).fillColor('#0f172a').font('Helvetica-Bold').text(customerName, toX, curY + 25, { width: cardInnerW })
+      let toY = curY + 25 + custNameH
       if (customerCompany) {
-        doc.text(customerCompany, X + 34 + cardW, toY, { width: cardW - 20, lineBreak: false })
-        toY += 11
+        toY += 5
+        doc.font('Helvetica').fontSize(7.5).fillColor('#475569').text(customerCompany, toX, toY, { width: cardInnerW })
+        toY += custCompanyH
       }
       if (customerAddress) {
-        doc.text(`Ship To: ${customerAddress}`, X + 34 + cardW, toY, { width: cardW - 20, height: 22, ellipsis: true })
-        toY += (customerAddress.length > 36 ? 21 : 12)
+        toY += 8
+        doc.font('Helvetica-Bold').fontSize(8).fillColor('#0f172a').text(':: Ship To ::', toX, toY, { width: cardInnerW })
+        toY += custShipLabelH + 2
+        doc.font('Helvetica').fontSize(7.5).fillColor('#475569').text(customerAddress, toX, toY, { width: cardInnerW })
+        toY += custAddrH
       }
-      if (customerPhone && toY <= curY + cardH - 12) {
-        doc.text(`Phone: ${customerPhone}`, X + 34 + cardW, toY, { width: cardW - 20, lineBreak: false })
+      if (custPhoneText) {
+        toY += 7
+        doc.font('Helvetica').fontSize(7.5).fillColor('#475569').text(custPhoneText, toX, toY, { width: cardInnerW })
       }
 
       curY += cardH + 16
@@ -985,16 +1033,17 @@ export async function generatePdfKitFallback({ quote = {}, bill = {}, billItems 
           uomShort = 'kg'
         }
         const rawP = Number.parseFloat(dbProd?.updated_price || dbProd?.price || rate || 0)
+        const rateUnitLabel = (isQuote && resolveCustomUnitLabel({ unitName: customUnitName, unitCode: it.unit || dbProd?.unit || '' })) || uomShort
         let benchmarkRate = rate
         let benchmarkLabel = ''
         let hasBenchmark = false
         if (pc > 0 && bw > 0 && pc !== bw) {
           benchmarkRate = (rawP / bw) * pc
-          benchmarkLabel = `${pc} ${uomShort} price`
+          benchmarkLabel = `${pc} ${rateUnitLabel} price`
           hasBenchmark = true
         } else if (pc > 0) {
           benchmarkRate = rawP
-          benchmarkLabel = `${pc} ${uomShort} price`
+          benchmarkLabel = `${pc} ${rateUnitLabel} price`
           hasBenchmark = true
         }
         const displayRate = hasBenchmark ? benchmarkRate : rate

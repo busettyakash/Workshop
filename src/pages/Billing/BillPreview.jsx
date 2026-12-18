@@ -1,7 +1,7 @@
 import React, { useRef, useState, useEffect } from 'react'
 import { X, Printer } from 'lucide-react'
 import api from '../../api/client'
-import { getBulkUnitDetails } from '../../utils/unitHelpers'
+import { getBulkUnitDetails, formatUnitNameWithCode } from '../../utils/unitHelpers'
 import { renderCustomBillTemplate } from '../../utils/billTemplateRenderer'
 import './BillPreview.css'
 
@@ -78,7 +78,11 @@ function resolvePackDisplay(rawUnit, qty, bagWeight, dbUnit, prodName = '', isQu
     const showCode = unitCode && unitCode !== cleanUnitName
     const weightPrefix = bw > 1 ? `${bw} ` : ''
     const sub = showCode ? `${cleanUnitName} (${weightPrefix}${unitCode})` : cleanUnitName
-    return { displayQty: qty, displayUnit: preferUnitName ? cleanUnitName : codeLabel, subtext: sub }
+    if (preferUnitName) {
+      const quoteLabel = formatUnitNameWithCode(cleanUnitName, unitCode)
+      return { displayQty: qty, displayUnit: quoteLabel, subtext: quoteLabel }
+    }
+    return { displayQty: qty, displayUnit: codeLabel, subtext: sub }
   }
 
   // 1. Box / Pack / Cartons
@@ -378,6 +382,10 @@ export default function BillPreview({ bill, quote, type, shopName, shopGstin, sh
       if (!uomShort || ['bag', 'pack', 'unit'].includes(uomShort.toLowerCase())) {
         uomShort = 'kg'
       }
+      const quoteUnitLabel = isQuoteFlow
+        ? formatUnitNameWithCode(li.unit_name || dbProd?.unit_name, li.unit || dbProd?.unit || unitRaw)
+        : ''
+      const rateUnitLabel = quoteUnitLabel || uomShort
       const pc = Number.parseFloat(dbProd?.price_covers ?? li.price_covers ?? 0)
       const bw = bagWeight
       const rawP = Number.parseFloat(dbProd?.updated_price || dbProd?.price || price || 0)
@@ -388,11 +396,11 @@ export default function BillPreview({ bill, quote, type, shopName, shopGstin, sh
 
       if (pc > 0 && bw > 0 && pc !== bw) {
         benchmarkRate = (rawP / bw) * pc
-        benchmarkLabel = `${pc} ${uomShort} price`
+        benchmarkLabel = `${pc} ${rateUnitLabel} price`
         hasBenchmark = true
       } else if (pc > 0) {
         benchmarkRate = rawP
-        benchmarkLabel = `${pc} ${uomShort} price`
+        benchmarkLabel = `${pc} ${rateUnitLabel} price`
         hasBenchmark = true
       }
 

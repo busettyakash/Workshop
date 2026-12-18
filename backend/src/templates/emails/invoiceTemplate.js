@@ -1,4 +1,4 @@
-import { resolveCustomUnitDisplay } from '../../lib/documentUnitDisplay.js'
+import { resolveCustomUnitDisplay, resolveCustomUnitLabel } from '../../lib/documentUnitDisplay.js'
 
 function escapeHtml(str) {
   return String(str ?? '')
@@ -169,6 +169,7 @@ function buildInvoiceItemRow(item, catalogMap, isQuoteFlow, realTaxAmt, halfRate
   if (!uomShort || ['bag', 'pack', 'unit'].includes(uomShort)) {
     uomShort = 'kg'
   }
+  const rateUnitLabel = (isQuoteFlow && resolveCustomUnitLabel({ unitName: customUnitName, unitCode })) || uomShort
 
   let benchmarkRate = rate
   let benchmarkLabel = ''
@@ -176,11 +177,11 @@ function buildInvoiceItemRow(item, catalogMap, isQuoteFlow, realTaxAmt, halfRate
 
   if (pc > 0 && bw > 0 && pc !== bw) {
     benchmarkRate = (rawP / bw) * pc
-    benchmarkLabel = `${pc} ${uomShort} price`
+    benchmarkLabel = `${pc} ${rateUnitLabel} price`
     hasBenchmark = true
   } else if (pc > 0) {
     benchmarkRate = rawP
-    benchmarkLabel = `${pc} ${uomShort} price`
+    benchmarkLabel = `${pc} ${rateUnitLabel} price`
     hasBenchmark = true
   }
 

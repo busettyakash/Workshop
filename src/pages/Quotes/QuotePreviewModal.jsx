@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react'
 import { Edit2, X } from 'lucide-react'
 import api from '../../api/client'
-import { getBulkUnitDetails } from '../../utils/unitHelpers'
+import { getBulkUnitDetails, formatUnitNameWithCode } from '../../utils/unitHelpers'
 import WorkflowJourneyHeader from '../../components/ui/WorkflowJourneyHeader'
 
 function parseItems(value) {
@@ -282,10 +282,12 @@ export default function QuotePreviewModal({ quote, products: initialProducts, on
                     const itemUnitCode = String(item.unit || prod?.unit || '').trim()
                     const itemUnitName = String(item.unit_name || prod?.unit_name || '').trim()
                     const bulkUnit = getBulkUnitDetails(itemUnitCode, itemUnitName)
+                    const itemUnitLabel = formatUnitNameWithCode(itemUnitName, itemUnitCode)
                     let uomShort = itemUnitCode || bulkUnit?.short || ''
                     if (!uomShort || ['bag', 'pack', 'unit'].includes(uomShort.toLowerCase())) {
                       uomShort = 'kg'
                     }
+                    const rateUnitLabel = itemUnitLabel || uomShort
                     const pc = Number.parseFloat(prod?.price_covers ?? item.price_covers ?? 0)
                     const bw = Number.parseFloat(prod?.package_quantity ?? prod?.bag_weight ?? item.package_quantity ?? item.bag_weight ?? 1)
                     const rawP = Number.parseFloat(prod?.updated_price || prod?.price || item.rate || item.price || 0)
@@ -296,11 +298,11 @@ export default function QuotePreviewModal({ quote, products: initialProducts, on
 
                     if (pc > 0 && bw > 0 && pc !== bw) {
                       benchmarkRate = (rawP / bw) * pc
-                      benchmarkLabel = `${pc} ${uomShort} price`
+                      benchmarkLabel = `${pc} ${rateUnitLabel} price`
                       hasBenchmark = true
                     } else if (pc > 0) {
                       benchmarkRate = rawP
-                      benchmarkLabel = `${pc} ${uomShort} price`
+                      benchmarkLabel = `${pc} ${rateUnitLabel} price`
                       hasBenchmark = true
                     }
 
@@ -322,19 +324,17 @@ export default function QuotePreviewModal({ quote, products: initialProducts, on
                       <tr key={item.id || index} style={{ borderTop: '1px solid #f1f5f9' }}>
                         <td style={{ padding: '9px 10px', fontWeight: 700, color: '#0f172a', verticalAlign: 'top' }}>
                           <div>{item.name || item.product_name || 'Item'}</div>
-                          {(itemUnitName || itemUnitCode) && (
+                          {itemUnitLabel && (
                             <div style={{ fontSize: '0.7rem', color: '#64748b', fontWeight: 500, marginTop: 2 }}>
-                              {itemUnitName && itemUnitCode && itemUnitCode !== itemUnitName
-                                ? `${itemUnitName} (${itemUnitCode})`
-                                : (itemUnitName || itemUnitCode)}
+                              {itemUnitLabel}
                             </div>
                           )}
                         </td>
                         <td style={{ padding: '9px 10px', textAlign: 'right', verticalAlign: 'top', whiteSpace: 'nowrap' }}>
                           <span style={{ fontWeight: 600, color: '#0f172a' }}>{q}</span>
-                          {(itemUnitName || itemUnitCode || item.unit) && (
+                          {itemUnitLabel && (
                             <span style={{ fontSize: '0.72rem', color: '#64748b', marginLeft: 4, fontWeight: 500 }}>
-                              {itemUnitName || itemUnitCode || item.unit}
+                              {itemUnitLabel}
                             </span>
                           )}
                         </td>

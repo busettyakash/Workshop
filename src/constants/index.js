@@ -11,13 +11,14 @@ export const ROUTES = {
   BILLING: '/billing',
   BILLING_ADD: '/billing/add',
   BILLING_EDIT: '/billing/edit/:id',
-  CUSTOMERS: '/customers',
-  CUSTOMERS_ADD: '/customers/add',
-  CUSTOMERS_EDIT: '/customers/edit/:id',
+  CUSTOMERS: '/people',
+  CUSTOMERS_ADD: '/people/add',
+  CUSTOMERS_EDIT: '/people/edit/:id',
   CATEGORIES: '/categories',
   REPORTS: '/reports',
+  REPORTS_SALES: '/reports/sales',
+  REPORTS_PURCHASE: '/reports/purchase',
   HISTORY: '/history',
-  NOTIFICATIONS: '/notifications',
   SETTINGS: '/settings',
   TASKS: '/tasks',
   NOTES: '/notes',
@@ -31,12 +32,13 @@ export const ROUTES = {
   IMPORT_STOCK: '/import-stock',
   IMPORT_STOCK_ADD: '/import-stock/add',
   IMPORT_STOCK_EDIT: '/import-stock/edit/:id',
+  PAYMENTS: '/payments',
+  ORDERS: '/orders',
 }
 
 // Navigation items for sidebar
 export const MAIN_NAV = [
   { label: 'Home',          icon: 'Home',         path: ROUTES.DASHBOARD },
-  { label: 'Notifications', icon: 'Bell',         path: ROUTES.NOTIFICATIONS, badge: 3 },
   { label: 'Tasks',         icon: 'ClipboardList',path: null },
   { label: 'Notes',         icon: 'FileText',     path: null },
   { label: 'Emails',        icon: 'Mail',         path: null },

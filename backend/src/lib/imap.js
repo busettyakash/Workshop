@@ -13,7 +13,8 @@ import { query } from './db.js'
 
 // ── DNS patch (same as smtp.js) ── Only active in development mode to avoid affecting production
 if (process.env.NODE_ENV === 'development') {
-  try { dns.setServers(['8.8.8.8', '8.8.4.4']) } catch (_) {}
+  // eslint-disable-next-line sonarjs/no-hardcoded-ip -- Google public DNS used only in dev to fix local DNS resolution
+  try { dns.setServers(['8.8.8.8', '8.8.4.4']) } catch { }
   const _origLookup = dns.lookup
   dns.lookup = function (hostname, options, callback) {
     if (typeof options === 'function') { callback = options; options = {} }
@@ -32,6 +33,138 @@ if (process.env.NODE_ENV === 'development') {
 }
 // ─────────────────────────────────────────────────────────────────────────────
 
+async function gatherWorkshopMetadata(ownerUserId, user) {
+  const workshopEmails = new Set()
+  if (user) workshopEmails.add(user.toLowerCase().trim())
+
+  const peopleRes = await query(`SELECT LOWER(email) as email FROM people WHERE user_id = $1 AND email IS NOT NULL AND email != ''`, [ownerUserId]).catch(() => ({ rows: [] }))
+  peopleRes.rows.forEach(r => workshopEmails.add(r.email.trim()))
+
+  const quotesRes = await query(`SELECT LOWER(customer_email) as email, quote_number FROM quotes WHERE user_id = $1`, [ownerUserId]).catch(() => ({ rows: [] }))
+  const quoteNumbers = new Set()
+  quotesRes.rows.forEach(r => {
+    if (r.email) workshopEmails.add(r.email.trim())
+    if (r.quote_number) quoteNumbers.add(r.quote_number.toLowerCase().trim())
+  })
+
+  const billsRes = await query(`SELECT bill_number FROM bills WHERE user_id = $1`, [ownerUserId]).catch(() => ({ rows: [] }))
+  const billNumbers = new Set()
+  billsRes.rows.forEach(r => {
+    if (r.bill_number) billNumbers.add(r.bill_number.toLowerCase().trim())
+  })
+
+  const existingEmailsRes = await query(`SELECT DISTINCT LOWER(from_email) as email FROM emails WHERE user_id = $1`, [ownerUserId]).catch(() => ({ rows: [] }))
+  existingEmailsRes.rows.forEach(r => {
+    if (r.email) workshopEmails.add(r.email.trim())
+  })
+
+  return { workshopEmails, quoteNumbers, billNumbers }
+}
+
+function matchesReferenceNumber(refSet, subjectClean, bodyClean) {
+  for (const ref of refSet) {
+    if (ref && (subjectClean.includes(ref) || bodyClean.includes(ref))) return true
+  }
+  return false
+}
+
+const IGNORED_SENDER_DOMAINS = [
+  'notifications@github.com',
+  'github.com',
+  'sonarcloud.io',
+  'sonarqube.org',
+  'vercel.com',
+  'insforge.app'
+]
+
+function isEmailWorkshopRelated({ fromAddress, subjectClean, bodyClean, workshopEmails, quoteNumbers, billNumbers }) {
+  // Never import automated bots / developer services
+  for (const domain of IGNORED_SENDER_DOMAINS) {
+    if (fromAddress.includes(domain)) return false
+  }
+
+  // Never import verification / auth emails into workshop inbox
+  if (subjectClean.includes('verification code') || subjectClean.includes('otp')) {
+    return false
+  }
+
+  if (workshopEmails.has(fromAddress)) return true
+  if (matchesReferenceNumber(quoteNumbers, subjectClean, bodyClean)) return true
+  if (matchesReferenceNumber(billNumbers, subjectClean, bodyClean)) return true
+
+  return (
+    subjectClean.includes('quotation') ||
+    subjectClean.includes('quote') ||
+    subjectClean.includes('inv-') ||
+    subjectClean.includes('qt-')
+  )
+}
+
+async function saveInboxEmailsBatch(parsedEmails, ownerUserId) {
+  if (!parsedEmails.length) return 0
+
+  const candidates = parsedEmails.map(parsed => {
+    const fromAddress = (parsed.from?.value?.[0]?.address || '').toLowerCase().trim()
+    const subject = parsed.subject || '(No subject)'
+    const bodyText = parsed.text || parsed.html || ''
+    const fromName = parsed.from?.value?.[0]?.name || fromAddress
+    const preview = String(bodyText).slice(0, 150)
+    const dateIso = (parsed.date || new Date()).toISOString()
+    return { fromName, fromAddress, subject, bodyText, preview, dateIso }
+  })
+
+  const uniqueFroms = [...new Set(candidates.map(c => c.fromAddress))]
+  const uniqueSubjects = [...new Set(candidates.map(c => c.subject))]
+  const existingRes = await query(
+    `SELECT from_email, subject, created_at
+     FROM emails
+     WHERE user_id = $1
+       AND direction = 'inbox'
+       AND from_email = ANY($2::text[])
+       AND subject = ANY($3::text[])`,
+    [ownerUserId, uniqueFroms, uniqueSubjects]
+  ).catch(() => ({ rows: [] }))
+
+  const existingRows = existingRes.rows || []
+  const toInsert = candidates.filter(c => {
+    const cTime = new Date(c.dateIso).getTime()
+    return !existingRows.some(e =>
+      e.from_email === c.fromAddress
+      && e.subject === c.subject
+      && Math.abs(new Date(e.created_at).getTime() - cTime) < 300000
+    )
+  })
+
+  if (!toInsert.length) return 0
+
+  await query(
+    `INSERT INTO emails
+       (from_name, from_email, subject, body, preview, direction, is_read, user_id, created_at, updated_at)
+     SELECT
+       UNNEST($1::text[]),
+       UNNEST($2::text[]),
+       UNNEST($3::text[]),
+       UNNEST($4::text[]),
+       UNNEST($5::text[]),
+       'inbox',
+       false,
+       $6,
+       UNNEST($7::timestamptz[]),
+       NOW()`,
+    [
+      toInsert.map(e => e.fromName),
+      toInsert.map(e => e.fromAddress),
+      toInsert.map(e => e.subject),
+      toInsert.map(e => e.bodyText),
+      toInsert.map(e => e.preview),
+      ownerUserId,
+      toInsert.map(e => e.dateIso)
+    ]
+  )
+
+  return toInsert.length
+}
+
 /**
  * Fetch unseen emails from Gmail IMAP and insert them into the emails table.
  * @param {string} ownerUserId  - The workspace owner's user_id (for the user_id column)
@@ -41,11 +174,27 @@ export async function syncGmailInbox(ownerUserId, opts = {}) {
   const user = process.env.SMTP_USER
   const pass = process.env.SMTP_PASS
   const host = process.env.IMAP_HOST || 'imap.gmail.com'
-  const port = parseInt(process.env.IMAP_PORT) || 993
+  const port = Number.parseInt(process.env.IMAP_PORT) || 993
 
   if (!user || !pass) {
     console.warn('[IMAP] SMTP_USER / SMTP_PASS not set — skipping sync')
     return { synced: 0, error: 'Missing credentials' }
+  }
+
+  // ── Multi-tenant safety check ──
+  // The server-level IMAP credentials belong to the primary account (process.env.SMTP_USER).
+  // NEVER sync IMAP emails into a workspace that doesn't belong to this user.
+  const profileRes = await query(
+    'SELECT email FROM shop_profiles WHERE user_id::text = $1 OR LOWER(email) = LOWER($1) LIMIT 1',
+    [ownerUserId]
+  ).catch(() => ({ rows: [] }))
+
+  const ownerEmail = profileRes.rows[0]?.email?.toLowerCase().trim()
+  const configuredUser = user.toLowerCase().trim()
+
+  if (!ownerEmail || ownerEmail !== configuredUser) {
+    console.log('[IMAP] Skipping sync: workspace account does not match configured IMAP account')
+    return { synced: 0, message: 'IMAP sync is only available for the configured account' }
   }
 
   const client = new ImapFlow({
@@ -54,38 +203,23 @@ export async function syncGmailInbox(ownerUserId, opts = {}) {
     secure: true,          // port 993 is always SSL
     auth: { user, pass },
     logger: false,         // suppress verbose logs in production
-    tls: { rejectUnauthorized: false },
+    tls: { rejectUnauthorized: true },
   })
 
   let synced = 0
   try {
-    // 1. Get all unique recipient emails and subjects we have sent emails to
-    const sentEmailsRes = await query(
-      `SELECT DISTINCT from_email, LOWER(subject) as subject FROM emails WHERE user_id = $1 AND direction = 'sent'`,
-      [ownerUserId]
-    ).catch(() => ({ rows: [] }))
-
-    // Map recipient email -> Set of clean lowercase subjects we sent to them
-    const sentMap = new Map()
-    for (const r of sentEmailsRes.rows) {
-      const email = String(r.from_email || '').toLowerCase().trim()
-      const subject = String(r.subject || '').toLowerCase().trim().replace(/^(re|fwd|fw):\s*/i, '').trim()
-      if (!sentMap.has(email)) {
-        sentMap.set(email, new Set())
-      }
-      sentMap.get(email).add(subject)
-    }
+    const meta = await gatherWorkshopMetadata(ownerUserId, user)
 
     await client.connect()
     const lock = await client.getMailboxLock('INBOX')
 
     try {
       const limit = opts.limit || 50
-      // Fetch the most recent `limit` messages so we don't pull the whole mailbox
       const status = await client.status('INBOX', { messages: true })
       const total = status.messages || 0
       const startSeq = Math.max(1, total - limit + 1)
 
+      const relatedEmails = []
       for await (const msg of client.fetch(`${startSeq}:*`, {
         envelope: true,
         source: true,
@@ -93,55 +227,20 @@ export async function syncGmailInbox(ownerUserId, opts = {}) {
       })) {
         try {
           const parsed = await simpleParser(msg.source)
-
           const fromAddress = (parsed.from?.value?.[0]?.address || '').toLowerCase().trim()
-          const subject     = parsed.subject || '(No subject)'
-          const incomingSubjectClean = subject.toLowerCase().trim().replace(/^(re|fwd|fw):\s*/i, '').trim()
+          const subjectClean = (parsed.subject || '(No subject)').toLowerCase().trim()
+          const bodyClean = String(parsed.text || parsed.html || '').toLowerCase()
 
-          // Filter 1: Must be from someone we sent an email to
-          const sentSubjects = sentMap.get(fromAddress)
-          if (!sentSubjects) {
+          if (!isEmailWorkshopRelated({ fromAddress, subjectClean, bodyClean, ...meta })) {
             continue
           }
 
-          // Filter 2: The subject thread (ignoring prefixes like Re:) must match
-          if (!sentSubjects.has(incomingSubjectClean)) {
-            continue
-          }
-
-          // Filter 3: Must be an actual reply (subject starts with "Re:")
-          if (!subject.toLowerCase().trim().startsWith('re:')) {
-            continue
-          }
-
-          const fromName    = parsed.from?.value?.[0]?.name || fromAddress
-          const bodyText    = parsed.text || parsed.html || ''
-          const preview     = bodyText.replace(/<\/?([^>]+)(>|$)/g, '').replace(/</g, '&lt;').replace(/>/g, '&gt;').slice(0, 150)
-          const date        = parsed.date || new Date()
-
-          // Skip emails we already saved (by matching from + subject + approximate timestamp)
-          const existing = await query(
-            `SELECT id FROM emails
-             WHERE user_id = $1
-               AND direction = 'inbox'
-               AND from_email = $2
-               AND subject = $3
-               AND ABS(EXTRACT(EPOCH FROM (created_at - $4::timestamptz))) < 300`,
-            [ownerUserId, fromAddress, subject, date.toISOString()]
-          )
-          if (existing.rows.length > 0) continue  // already in DB
-
-          await query(
-            `INSERT INTO emails
-               (from_name, from_email, subject, body, preview, direction, is_read, user_id, created_at, updated_at)
-             VALUES ($1, $2, $3, $4, $5, 'inbox', false, $6, $7, NOW())`,
-            [fromName, fromAddress, subject, bodyText, preview, ownerUserId, date.toISOString()]
-          )
-          synced++
+          relatedEmails.push(parsed)
         } catch (msgErr) {
           console.error('[IMAP] Error parsing message:', msgErr.message)
         }
       }
+      synced = await saveInboxEmailsBatch(relatedEmails, ownerUserId)
     } finally {
       lock.release()
     }
@@ -152,6 +251,6 @@ export async function syncGmailInbox(ownerUserId, opts = {}) {
     return { synced, error: err.message }
   }
 
-  console.log(`[IMAP] Synced ${synced} new emails for user ${ownerUserId}`)
+  console.log('[IMAP] Synced %d new Workshop emails', synced)
   return { synced }
 }

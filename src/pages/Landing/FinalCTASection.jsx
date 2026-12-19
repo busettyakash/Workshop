@@ -1,5 +1,6 @@
 import React from 'react'
-import { Link } from 'react-router-dom'
+import { Link } from 'react-router'
+import { preloadRoute } from '../../routes/routeLoaders'
 import './Landing.css'
 
 /**
@@ -38,7 +39,14 @@ export default function FinalCTASection() {
         </h2>
 
         <div className="ws-cta-buttons">
-          <Link to="/signup" className="ws-hero-btn-primary">Start for free</Link>
+          <Link
+            to="/signup"
+            className="ws-hero-btn-primary"
+            onMouseEnter={() => preloadRoute('/signup')}
+            onFocus={() => preloadRoute('/signup')}
+          >
+            Start for free
+          </Link>
           <a href="#" className="ws-hero-btn-outline">Talk to sales</a>
         </div>
       </div>

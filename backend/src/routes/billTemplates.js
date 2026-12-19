@@ -2,14 +2,263 @@ import { Router } from 'express'
 import { query } from '../lib/db.js'
 import { requireAuth } from '../middleware/auth.js'
 import { apiLimiter } from '../middleware/rateLimit.js'
+import redis from '../lib/redis.js'
+import { setCached, clearMemoryCachePrefix, withTimeout } from '../lib/fastCache.js'
 
 const router = Router()
 router.use(apiLimiter)
 router.use(requireAuth)
 
-/* Ensure bill_templates table */
-const ensureTable = async () => {
+let ensureTablePromise
+
+const BLOCKED_CONTAINER_TAGS = new Set(['script', 'iframe', 'object', 'embed', 'form'])
+const URL_ATTR_NAMES = new Set(['href', 'src', 'action', 'formaction', 'xlink:href'])
+
+function isAsciiLetter(ch) {
+  const code = ch.codePointAt(0)
+  return (code >= 65 && code <= 90) || (code >= 97 && code <= 122)
+}
+
+function isTagNameChar(ch) {
+  const code = ch.codePointAt(0)
+  return isAsciiLetter(ch) || (code >= 48 && code <= 57) || ch === '-' || ch === '_' || ch === ':'
+}
+
+function isWhitespaceChar(ch) {
+  return ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r' || ch === '\f'
+}
+
+function findTagEnd(html, startIdx) {
+  let quote = ''
+  for (let i = startIdx; i < html.length; i++) {
+    const ch = html[i]
+    if (quote) {
+      if (ch === quote) quote = ''
+    } else if (ch === '"' || ch === "'") {
+      quote = ch
+    } else if (ch === '>') {
+      return i
+    }
+  }
+  return -1
+}
+
+function findClosingTagEnd(html, fromIdx, tagName) {
+  const target = tagName.toLowerCase()
+  let pos = fromIdx
+  while (pos < html.length) {
+    const closeStart = html.indexOf('</', pos)
+    if (closeStart === -1) return -1
+    let nameEnd = closeStart + 2
+    while (nameEnd < html.length && isTagNameChar(html[nameEnd])) {
+      nameEnd++
+    }
+    const foundName = html.slice(closeStart + 2, nameEnd).toLowerCase()
+    let gtIdx = nameEnd
+    while (gtIdx < html.length && isWhitespaceChar(html[gtIdx])) {
+      gtIdx++
+    }
+    if (foundName === target && html[gtIdx] === '>') {
+      return gtIdx + 1
+    }
+    pos = closeStart + 2
+  }
+  return -1
+}
+
+function sanitizeTagAttributes(attrSlice) {
+  const kept = []
+  let i = 0
+  const len = attrSlice.length
+
+  while (i < len) {
+    while (i < len && (isWhitespaceChar(attrSlice[i]) || attrSlice[i] === '/')) i++
+    if (i >= len) break
+
+    const nameStart = i
+    while (i < len && !isWhitespaceChar(attrSlice[i]) && attrSlice[i] !== '=' && attrSlice[i] !== '/') {
+      i++
+    }
+    const rawName = attrSlice.slice(nameStart, i)
+    const lowerName = rawName.toLowerCase()
+
+    while (i < len && isWhitespaceChar(attrSlice[i])) i++
+
+    let rawValue = null
+    if (i < len && attrSlice[i] === '=') {
+      i++
+      while (i < len && isWhitespaceChar(attrSlice[i])) i++
+      if (i < len && (attrSlice[i] === '"' || attrSlice[i] === "'")) {
+        const q = attrSlice[i]
+        i++
+        const valStart = i
+        while (i < len && attrSlice[i] !== q) i++
+        rawValue = attrSlice.slice(valStart, i)
+        if (i < len && attrSlice[i] === q) i++
+      } else {
+        const valStart = i
+        while (i < len && !isWhitespaceChar(attrSlice[i])) i++
+        rawValue = attrSlice.slice(valStart, i)
+      }
+    }
+
+    if (!rawName || lowerName.startsWith('on') || lowerName === 'srcdoc') {
+      continue
+    }
+
+    if (rawValue !== null && URL_ATTR_NAMES.has(lowerName)) {
+      let compact = ''
+      for (const ch of rawValue.toLowerCase()) {
+        if (!isWhitespaceChar(ch) && ch.codePointAt(0) >= 32) compact += ch
+      }
+      if (compact.startsWith('javascript:') || compact.startsWith('vbscript:') || compact.startsWith('data:')) {
+        continue
+      }
+    }
+
+    if (rawValue === null) {
+      kept.push(rawName)
+    } else {
+      const safeVal = rawValue.replaceAll('"', '&quot;')
+      kept.push(`${rawName}="${safeVal}"`)
+    }
+  }
+
+  return kept.join(' ')
+}
+
+function sanitizeHtmlTemplate(rawHtml) {
+  const html = String(rawHtml || '').trim()
+  if (!html) return ''
+
+  const out = []
+  let i = 0
+
+  while (i < html.length) {
+    const lt = html.indexOf('<', i)
+    if (lt === -1) {
+      out.push(html.slice(i))
+      break
+    }
+
+    if (lt > i) {
+      out.push(html.slice(i, lt))
+    }
+
+    if (html.startsWith('<!--', lt)) {
+      const commentEnd = html.indexOf('-->', lt + 4)
+      if (commentEnd === -1) break
+      out.push(html.slice(lt, commentEnd + 3))
+      i = commentEnd + 3
+      continue
+    }
+
+    if (html.startsWith('<!', lt)) {
+      const declEnd = html.indexOf('>', lt + 2)
+      if (declEnd === -1) break
+      out.push(html.slice(lt, declEnd + 1))
+      i = declEnd + 1
+      continue
+    }
+
+    const isClosing = html[lt + 1] === '/'
+    const nameStart = isClosing ? lt + 2 : lt + 1
+    let nameEnd = nameStart
+    while (nameEnd < html.length && isTagNameChar(html[nameEnd])) {
+      nameEnd++
+    }
+
+    const tagName = html.slice(nameStart, nameEnd)
+    if (!tagName || !isAsciiLetter(tagName[0])) {
+      out.push('&lt;')
+      i = lt + 1
+      continue
+    }
+
+    const lowerTag = tagName.toLowerCase()
+    const tagEnd = findTagEnd(html, nameEnd)
+    if (tagEnd === -1) {
+      out.push('&lt;')
+      i = lt + 1
+      continue
+    }
+
+    // If a stray '<' appears inside the tag name header before '>', neutralize the outer '<' so split tags can never collapse.
+    const nextLtInsideHeader = html.indexOf('<', nameStart)
+    if (nextLtInsideHeader !== -1 && nextLtInsideHeader < tagEnd && !html.slice(nameStart, nextLtInsideHeader).includes('"') && !html.slice(nameStart, nextLtInsideHeader).includes("'")) {
+      out.push('&lt;')
+      i = lt + 1
+      continue
+    }
+
+    if (BLOCKED_CONTAINER_TAGS.has(lowerTag)) {
+      if (!isClosing && lowerTag !== 'embed') {
+        const selfClosing = html[tagEnd - 1] === '/'
+        if (!selfClosing) {
+          const closeEnd = findClosingTagEnd(html, tagEnd + 1, lowerTag)
+          if (closeEnd !== -1) {
+            i = closeEnd
+            continue
+          }
+        }
+      }
+      i = tagEnd + 1
+      continue
+    }
+
+    if (isClosing) {
+      out.push(`</${tagName}>`)
+      i = tagEnd + 1
+      continue
+    }
+
+    const rawAttrSlice = html.slice(nameEnd, tagEnd)
+    const isSelfClosing = rawAttrSlice.trimEnd().endsWith('/')
+    const cleanAttrs = sanitizeTagAttributes(rawAttrSlice)
+    let reconstructed = `<${tagName}`
+    if (cleanAttrs) reconstructed += ` ${cleanAttrs}`
+    if (isSelfClosing) reconstructed += ' /'
+    reconstructed += '>'
+    out.push(reconstructed)
+
+    if (lowerTag === 'style' && !isSelfClosing) {
+      const styleCloseEnd = findClosingTagEnd(html, tagEnd + 1, 'style')
+      if (styleCloseEnd === -1) {
+        out.push(html.slice(tagEnd + 1))
+        break
+      }
+      const closeTagStart = html.lastIndexOf('</', styleCloseEnd)
+      out.push(html.slice(tagEnd + 1, closeTagStart), '</style>')
+      i = styleCloseEnd
+      continue
+    }
+
+    i = tagEnd + 1
+  }
+
+  return out.join('').trim()
+}
+
+function parseTemplateId(rawId) {
+  const parsed = Number.parseInt(rawId, 10)
+  return Number.isInteger(parsed) && parsed > 0 && String(parsed) === String(rawId).trim() ? parsed : null
+}
+
+async function ensureBillTemplatesTable() {
+  const checkRes = await query(`
+    SELECT
+      (SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'bill_templates') AS tpl_tbl,
+      (SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'bill_template_memory') AS mem_tbl,
+      (SELECT COUNT(*) FROM pg_indexes WHERE schemaname = 'public' AND indexname IN ('idx_bill_templates_user_created', 'idx_bill_templates_user_default')) AS tpl_idxs
+  `).catch(() => ({ rows: [] }))
+
+  const meta = checkRes.rows[0] || {}
+  if (Number(meta.tpl_tbl) === 1 && Number(meta.mem_tbl) === 0 && Number(meta.tpl_idxs) === 2) {
+    return
+  }
+
   await query(`
+    DROP TABLE IF EXISTS bill_template_memory;
     CREATE TABLE IF NOT EXISTS bill_templates (
       id          SERIAL PRIMARY KEY,
       user_id     TEXT NOT NULL,
@@ -18,35 +267,74 @@ const ensureTable = async () => {
       is_default  BOOLEAN DEFAULT false,
       created_at  TIMESTAMPTZ DEFAULT NOW(),
       updated_at  TIMESTAMPTZ DEFAULT NOW()
-    )
+    );
+    CREATE INDEX IF NOT EXISTS idx_bill_templates_user_created ON bill_templates (user_id, created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_bill_templates_user_default ON bill_templates (user_id) WHERE is_default = true;
   `).catch(() => {})
 }
-ensureTable()
 
-/* GET /api/bill-templates */
-router.get('/', async (req, res) => {
-  const userId = req.workspaceId
+router.use(async (_req, _res, next) => {
   try {
-    const { rows } = await query(
-      `SELECT id, name, is_default, created_at FROM bill_templates WHERE user_id = $1 ORDER BY created_at DESC`,
-      [userId]
-    )
-    res.json({ data: rows })
+    ensureTablePromise ||= ensureBillTemplatesTable().catch((err) => {
+      ensureTablePromise = null
+      throw err
+    })
+    await ensureTablePromise
+    next()
   } catch (err) {
-    res.status(500).json({ error: err.message })
+    next(err)
   }
 })
 
-/* GET /api/bill-templates/:id */
-router.get('/:id', async (req, res) => {
-  const userId = req.workspaceId
+async function clearBillTemplatesCache(userId, itemId = null) {
+  clearMemoryCachePrefix(`bill_templates:${userId}:`)
+  const keys = [`bill_templates:${userId}:list`, `bill_templates:${userId}:default`]
+  if (itemId) {
+    keys.push(`bill_templates:${userId}:item:${itemId}`)
+  }
+  await withTimeout(redis.del(...keys).catch(() => {}), 200)
+}
+
+async function getOrSetSharedTemplateCache(cacheKey, loadFn, { cacheNull = false, bypassCache = false } = {}) {
+  if (!bypassCache) {
+    const rawCached = await withTimeout(redis.get(cacheKey).catch(() => null), 200)
+    if (rawCached !== null && rawCached !== undefined) {
+      const parsed = typeof rawCached === 'string'
+        ? (() => { try { return JSON.parse(rawCached) } catch { return undefined } })()
+        : rawCached
+      const hit = cacheNull ? parsed !== undefined : Boolean(parsed)
+      if (hit) return parsed
+    }
+  }
+
+  const value = await loadFn()
+  if (value !== null || cacheNull) {
+    if (process.env.VERCEL) {
+      await withTimeout(setCached(redis, cacheKey, value, 300), 200)
+    } else {
+      void setCached(redis, cacheKey, value, 300)
+    }
+  }
+  return value
+}
+
+/* GET /api/bill-templates */
+router.get('/', async (req, res) => {
+  res.set('Cache-Control', 'no-store')
   try {
-    const { rows } = await query(
-      `SELECT * FROM bill_templates WHERE id = $1 AND user_id = $2`,
-      [req.params.id, userId]
+    const payload = await getOrSetSharedTemplateCache(
+      `bill_templates:${req.workspaceId}:list`,
+      async () => {
+        const { rows } = await query(
+          `SELECT id, name, is_default, created_at
+           FROM bill_templates WHERE user_id = $1 ORDER BY created_at DESC`,
+          [req.workspaceId]
+        )
+        return { data: rows }
+      },
+      { bypassCache: Boolean(req.query?._t) }
     )
-    if (!rows.length) return res.status(404).json({ error: 'Template not found' })
-    res.json(rows[0])
+    res.json(payload)
   } catch (err) {
     res.status(500).json({ error: err.message })
   }
@@ -54,15 +342,59 @@ router.get('/:id', async (req, res) => {
 
 /* GET /api/bill-templates/default/active */
 router.get('/default/active', async (req, res) => {
-  const userId = req.workspaceId
+  res.set('Cache-Control', 'no-store')
   try {
-    const { rows } = await query(
-      `SELECT * FROM bill_templates WHERE user_id = $1 AND is_default = true LIMIT 1`,
-      [userId]
+    const payload = await getOrSetSharedTemplateCache(
+      `bill_templates:${req.workspaceId}:default`,
+      async () => {
+        const { rows } = await query(
+          `SELECT id, name, html, is_default FROM bill_templates WHERE user_id = $1 AND is_default = true LIMIT 1`,
+          [req.workspaceId]
+        )
+        return rows[0] || null
+      },
+      { cacheNull: true, bypassCache: Boolean(req.query?._t) }
     )
-    res.json(rows[0] || null)
+    res.json(payload)
   } catch (err) {
     res.status(500).json({ error: err.message })
+  }
+})
+
+/* PATCH /api/bill-templates/use-platform-default */
+router.patch('/use-platform-default', async (req, res) => {
+  const userId = req.workspaceId
+  try {
+    await query(`UPDATE bill_templates SET is_default = false, updated_at = NOW() WHERE user_id = $1 AND is_default = true`, [userId])
+    await clearBillTemplatesCache(userId)
+    return res.json({ usePlatformDefault: true })
+  } catch (err) {
+    return res.status(500).json({ error: err.message })
+  }
+})
+
+/* GET /api/bill-templates/:id */
+router.get('/:id', async (req, res) => {
+  res.set('Cache-Control', 'no-store')
+  const templateId = parseTemplateId(req.params.id)
+  if (!templateId) return res.status(400).json({ error: 'Invalid template ID' })
+
+  try {
+    const template = await getOrSetSharedTemplateCache(
+      `bill_templates:${req.workspaceId}:item:${templateId}`,
+      async () => {
+        const { rows } = await query(
+          `SELECT id, name, html, is_default, created_at FROM bill_templates WHERE id = $1::int AND user_id = $2`,
+          [templateId, req.workspaceId]
+        )
+        return rows[0] || null
+      },
+      { bypassCache: Boolean(req.query?._t) }
+    )
+    if (!template) return res.status(404).json({ error: 'Template not found' })
+    return res.json(template)
+  } catch (err) {
+    return res.status(500).json({ error: err.message })
   }
 })
 
@@ -70,45 +402,64 @@ router.get('/default/active', async (req, res) => {
 router.post('/', async (req, res) => {
   const userId = req.workspaceId
   const { name, html, is_default } = req.body
-  if (!name || !html) return res.status(400).json({ error: 'name and html are required' })
+  const cleanHtml = sanitizeHtmlTemplate(html)
+  if (!name || !cleanHtml) return res.status(400).json({ error: 'name and html are required' })
+  const makeDefault = Boolean(is_default)
 
   try {
-    // If setting as default, unset others
-    if (is_default) {
-      await query(`UPDATE bill_templates SET is_default = false WHERE user_id = $1`, [userId])
+    if (makeDefault) {
+      await query(
+        `UPDATE bill_templates SET is_default = false, updated_at = NOW() WHERE user_id = $1 AND is_default = true`,
+        [userId]
+      )
     }
     const { rows } = await query(
       `INSERT INTO bill_templates (user_id, name, html, is_default, created_at, updated_at)
-       VALUES ($1, $2, $3, $4, NOW(), NOW()) RETURNING *`,
-      [userId, name, html, is_default || false]
+       VALUES ($1, $2, $3, $4, NOW(), NOW())
+       RETURNING id, name, html, is_default, created_at`,
+      [userId, name, cleanHtml, makeDefault]
     )
-    res.status(201).json(rows[0])
+    await clearBillTemplatesCache(userId)
+    return res.status(201).json(rows[0])
   } catch (err) {
-    res.status(500).json({ error: err.message })
+    return res.status(500).json({ error: err.message })
   }
 })
 
 /* PATCH /api/bill-templates/:id/set-default */
 router.patch('/:id/set-default', async (req, res) => {
   const userId = req.workspaceId
+  const templateId = parseTemplateId(req.params.id)
+  if (!templateId) return res.status(400).json({ error: 'Invalid template ID' })
+
   try {
-    await query(`UPDATE bill_templates SET is_default = false WHERE user_id = $1`, [userId])
     const { rows } = await query(
-      `UPDATE bill_templates SET is_default = true, updated_at = NOW() WHERE id = $1 AND user_id = $2 RETURNING *`,
-      [req.params.id, userId]
+      `WITH unset_others AS (
+         UPDATE bill_templates SET is_default = false, updated_at = NOW()
+         WHERE user_id = $2 AND id <> $1::int AND is_default = true
+       )
+       UPDATE bill_templates SET is_default = true, updated_at = NOW()
+       WHERE id = $1::int AND user_id = $2
+       RETURNING id, name, is_default, created_at`,
+      [templateId, userId]
     )
     if (!rows.length) return res.status(404).json({ error: 'Template not found' })
-    res.json(rows[0])
+    await clearBillTemplatesCache(userId, templateId)
+    return res.json(rows[0])
   } catch (err) {
-    res.status(500).json({ error: err.message })
+    return res.status(500).json({ error: err.message })
   }
 })
 
 /* DELETE /api/bill-templates/:id */
 router.delete('/:id', async (req, res) => {
   const userId = req.workspaceId
+  const templateId = parseTemplateId(req.params.id)
+  if (!templateId) return res.status(400).json({ error: 'Invalid template ID' })
+
   try {
-    await query(`DELETE FROM bill_templates WHERE id = $1 AND user_id = $2`, [req.params.id, userId])
+    await query(`DELETE FROM bill_templates WHERE id = $1::int AND user_id = $2`, [templateId, userId])
+    await clearBillTemplatesCache(userId, templateId)
     res.json({ message: 'Template deleted' })
   } catch (err) {
     res.status(500).json({ error: err.message })

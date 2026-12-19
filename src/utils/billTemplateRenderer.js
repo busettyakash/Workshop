@@ -1,0 +1,283 @@
+import DOMPurify from 'dompurify'
+
+function escapeHtml(val) {
+  return String(val ?? '')
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;')
+}
+
+function buildItemRowsHtml(items = []) {
+  return items
+    .map((it, idx) => `
+      <tr>
+        <td style="padding:8px 10px;border:1px solid #cbd5e1;text-align:center;">${idx + 1}</td>
+        <td style="padding:8px 10px;border:1px solid #cbd5e1;font-family:monospace;">${escapeHtml(it.hsn || '-')}</td>
+        <td style="padding:8px 10px;border:1px solid #cbd5e1;">
+          <strong>${escapeHtml(it.name)}</strong>
+          ${it.subtext ? `<div style="font-size:11px;color:#64748b;">${escapeHtml(it.subtext)}</div>` : ''}
+        </td>
+        <td style="padding:8px 10px;border:1px solid #cbd5e1;text-align:center;">${escapeHtml(it.qtyDisplay || `${it.qty} ${it.unit}`)}</td>
+        <td style="padding:8px 10px;border:1px solid #cbd5e1;text-align:right;">${escapeHtml(it.rateFormatted)}</td>
+        <td style="padding:8px 10px;border:1px solid #cbd5e1;text-align:right;">${escapeHtml(it.discountFormatted)}</td>
+        <td style="padding:8px 10px;border:1px solid #cbd5e1;text-align:right;font-weight:600;">${escapeHtml(it.totalFormatted)}</td>
+      </tr>
+    `)
+    .join('')
+}
+
+function lookupToken(map, rawKey) {
+  const key = String(rawKey || '').trim()
+  if (!key) return undefined
+  if (Object.hasOwn(map, key)) return map[key]
+  const lower = key.toLowerCase()
+  const matchedKey = Object.keys(map).find(k => k.toLowerCase() === lower)
+  return matchedKey ? map[matchedKey] : undefined
+}
+
+function renderIfBlocks(html, context) {
+  return html.replace(/\{\{#if\s+(\w+)\}\}([\s\S]*?)\{\{\/if\}\}/gi, (_match, key, block) => {
+    const val = lookupToken(context, key)
+    const truthy = Boolean(val && val !== '0' && val !== '0.00' && val !== '₹0.00' && val !== '—')
+    return truthy ? block : ''
+  })
+}
+
+const GST_STATE_CODES = {
+  '01': 'Jammu & Kashmir', '02': 'Himachal Pradesh', '03': 'Punjab', '04': 'Chandigarh',
+  '05': 'Uttarakhand', '06': 'Haryana', '07': 'Delhi', '08': 'Rajasthan',
+  '09': 'Uttar Pradesh', '10': 'Bihar', '11': 'Sikkim', '12': 'Arunachal Pradesh',
+  '13': 'Nagaland', '14': 'Manipur', '15': 'Mizoram', '16': 'Tripura',
+  '17': 'Meghalaya', '18': 'Assam', '19': 'West Bengal', '20': 'Jharkhand',
+  '21': 'Odisha', '22': 'Chhattisgarh', '23': 'Madhya Pradesh', '24': 'Gujarat',
+  '26': 'Dadra & Nagar Haveli and Daman & Diu', '27': 'Maharashtra', '28': 'Andhra Pradesh',
+  '29': 'Karnataka', '30': 'Goa', '31': 'Lakshadweep', '32': 'Kerala',
+  '33': 'Tamil Nadu', '34': 'Puducherry', '35': 'Andaman & Nicobar Islands',
+  '36': 'Telangana', '37': 'Andhra Pradesh', '38': 'Ladakh',
+}
+
+function resolveStateFromGstin(gstin) {
+  const code = String(gstin || '').trim().slice(0, 2)
+  return GST_STATE_CODES[code] || ''
+}
+
+function parseAddressParts(rawAddress, gstin = '', explicitCity = '', explicitState = '', explicitPincode = '') {
+  const raw = String(rawAddress || '').trim()
+  let pincode = String(explicitPincode || '').trim()
+  let cleaned = raw
+  if (!pincode && raw) {
+    const pinMatch = /\b(\d{6})\b/.exec(raw)
+    if (pinMatch) {
+      pincode = pinMatch[1]
+      cleaned = raw.replace(pinMatch[0], '').trim()
+      while (cleaned.endsWith(',') || cleaned.endsWith('-') || cleaned.endsWith(' ')) {
+        cleaned = cleaned.slice(0, -1)
+      }
+      cleaned = cleaned.trim()
+    }
+  }
+
+  const parts = cleaned
+    .split(/[\n,]+/)
+    .map(s => s.trim())
+    .filter(Boolean)
+
+  let state = String(explicitState || '').trim()
+  let city = String(explicitCity || '').trim()
+
+  if (!state && parts.length >= 2) {
+    state = parts.at(-1)
+  }
+  if (!state) {
+    state = resolveStateFromGstin(gstin)
+  }
+
+  if (!city) {
+    if (parts.length >= 2) {
+      city = parts.at(-2)
+    } else if (parts.length === 1 && !explicitState) {
+      city = parts[0]
+    }
+  }
+
+  const streetCount = Math.max(0, parts.length - (parts.length >= 2 ? 2 : 0))
+  const line1 = parts.slice(0, Math.min(1, streetCount)).join(', ') || raw
+  const line2 = parts.slice(1, streetCount).join(', ')
+
+  return {
+    full: raw,
+    line1,
+    line2,
+    city,
+    state,
+    pincode,
+  }
+}
+
+function renderEachItemsBlocks(html, items) {
+  const expandItems = (_match, block) => {
+    if (!Array.isArray(items) || items.length === 0) return ''
+    return items
+      .map((item, index) => {
+        const lineTotalVal = item.totalFormatted || item.amount || ''
+        const itemScope = {
+          index: index + 1,
+          ...item,
+          product_name: item.product_name || item.name || item.description,
+          productName: item.productName || item.name || item.description,
+          description: item.description || item.name,
+          quantity: item.quantity ?? item.qty,
+          unit: item.unit || '',
+          unitPrice: item.unitPrice || item.rateFormatted,
+          unit_price: item.unit_price || item.rateFormatted,
+          lineTotal: item.lineTotal || lineTotalVal,
+          taxable_amount: item.taxable_amount || lineTotalVal,
+          taxableAmount: item.taxableAmount || lineTotalVal,
+        }
+        const withConditionals = renderIfBlocks(block, itemScope)
+        return withConditionals.replace(/\{\{\s*(\w+)\s*\}\}/g, (m, key) => {
+          const val = lookupToken(itemScope, key)
+          return val === undefined ? m : escapeHtml(val)
+        })
+      })
+      .join('')
+  }
+
+  return html
+    .replace(/\{\{#each\s+(?:items|line_items)\}\}([\s\S]*?)\{\{\/each\}\}/gi, expandItems)
+    .replace(/\{\{#(items|line_items)\}\}([\s\S]*?)\{\{\/\1\}\}/gi, (_m, _tag, block) => expandItems(_m, block))
+}
+
+/**
+ * Renders a user-uploaded HTML/HBS invoice template with invoice data and sanitizes unsafe scripts.
+ */
+export function renderCustomBillTemplate(templateHtml, data) {
+  const rawHtml = String(templateHtml || '')
+  if (!rawHtml.trim()) return ''
+
+  const itemsRowsHtml = buildItemRowsHtml(data.items || [])
+  const supplierAddr = parseAddressParts(data.shopAddress, data.shopGstin, data.shopCity, data.shopState, data.shopPincode)
+  const buyerAddr = parseAddressParts(data.customerAddress, data.customerGstin, data.customerCity, data.customerState, data.customerPincode)
+
+  const tokenMap = {
+    shopName: data.shopName,
+    shop_name: data.shopName,
+    companyName: data.shopName,
+    supplier_name: data.shopName,
+    supplierName: data.shopName,
+    shopGstin: data.shopGstin,
+    shop_gstin: data.shopGstin,
+    companyGstin: data.shopGstin,
+    supplier_gstin: data.shopGstin,
+    gstin: data.shopGstin,
+    shopPhone: data.shopPhone,
+    shop_phone: data.shopPhone,
+    supplier_phone: data.shopPhone,
+    shopEmail: data.shopEmail,
+    shop_email: data.shopEmail,
+    shopAddress: supplierAddr.full,
+    shop_address: supplierAddr.full,
+    supplier_address: supplierAddr.full,
+    supplier_address_line1: data.shopAddressLine1 || supplierAddr.line1,
+    supplier_address_line2: data.shopAddressLine2 || supplierAddr.line2,
+    supplier_city: supplierAddr.city,
+    supplier_state: supplierAddr.state,
+    supplier_pincode: supplierAddr.pincode,
+    invoiceId: data.invoiceId,
+    invoice_id: data.invoiceId,
+    invoiceNo: data.invoiceId,
+    billNo: data.invoiceId,
+    billNumber: data.invoiceId,
+    bill_number: data.invoiceId,
+    orderNumber: data.orderNumber,
+    order_number: data.orderNumber,
+    quoteNumber: data.quoteNumber,
+    quote_number: data.quoteNumber,
+    date: data.date,
+    invoiceDate: data.date,
+    invoice_date: data.date,
+    dueDate: data.dueDate,
+    due_date: data.dueDate,
+    terms: data.terms || data.dueDate,
+    paymentTerms: data.terms || data.dueDate,
+    payment_terms: data.terms || data.dueDate,
+    status: data.status,
+    customerId: data.customerId,
+    customer_id: data.customerId,
+    customerName: data.customerName,
+    customer_name: data.customerName,
+    buyer_name: data.customerName,
+    buyerName: data.customerName,
+    customerCompany: data.customerCompany,
+    customer_company: data.customerCompany,
+    buyer_company: data.customerCompany,
+    customerPhone: data.customerPhone,
+    customer_phone: data.customerPhone,
+    buyer_phone: data.customerPhone,
+    customerEmail: data.customerEmail,
+    customer_email: data.customerEmail,
+    customerAddress: buyerAddr.full,
+    customer_address: buyerAddr.full,
+    buyer_address: buyerAddr.full,
+    buyer_city: buyerAddr.city,
+    buyer_state: buyerAddr.state,
+    buyer_pincode: buyerAddr.pincode,
+    customerGstin: data.customerGstin,
+    customer_gstin: data.customerGstin,
+    buyer_gstin: data.customerGstin,
+    subtotal: data.subtotal,
+    total_taxable_amount: data.subtotal,
+    totalTaxableAmount: data.subtotal,
+    grossSubtotal: data.grossSubtotal,
+    discount: data.discount,
+    taxRate: data.taxRate,
+    tax_rate: data.taxRate,
+    halfTaxRate: data.halfTaxRate,
+    cgst: data.cgst,
+    cgst_amount: data.cgst,
+    sgst: data.sgst,
+    sgst_amount: data.sgst,
+    igst_amount: data.igst || '₹0.00',
+    cess_amount: data.cess || '₹0.00',
+    cess_non_advol_amount: data.cessNonAdvol || '₹0.00',
+    other_amount: data.otherAmount || '₹0.00',
+    tax: data.taxAmount,
+    taxAmount: data.taxAmount,
+    tax_amount: data.taxAmount,
+    total: data.total,
+    totalAmount: data.total,
+    total_amount: data.total,
+    total_invoice_amount: data.total,
+    totalInvoiceAmount: data.total,
+    notes: data.notes,
+    billType: data.billType,
+    bill_type: data.billType,
+  }
+
+  let output = renderEachItemsBlocks(rawHtml, data.items || [])
+  output = renderIfBlocks(output, tokenMap)
+
+  // Replace raw HTML table rows token without escaping HTML tags
+  output = output.replace(/\{\{\{?\s*(items|itemsRows|items_rows)\s*\}?\}\}/gi, itemsRowsHtml)
+
+  // Replace remaining scalar placeholders safely with HTML escaping
+  output = output.replace(/\{\{\s*(\w+)\s*\}\}/g, (match, key) => {
+    const val = lookupToken(tokenMap, key)
+    return val === undefined ? '' : escapeHtml(val)
+  })
+
+  const isWholeDocument = /<html[\s>]/i.test(output)
+  const sanitized = DOMPurify.sanitize(output, {
+    WHOLE_DOCUMENT: isWholeDocument,
+    FORCE_BODY: !isWholeDocument,
+    FORBID_TAGS: ['script', 'iframe', 'object', 'embed', 'form'],
+    FORBID_ATTR: ['onerror', 'onload', 'onclick', 'onmouseover', 'onfocus'],
+  })
+
+  if (isWholeDocument || /<html[\s>]/i.test(sanitized)) {
+    return sanitized
+  }
+  return `<!doctype html><html><head><meta charset="utf-8" /><style>body{margin:0;padding:24px;font-family:'Inter','Segoe UI',Arial,sans-serif;color:#0f172a;background:#fff;}@media print{@page{margin:12mm;}body{padding:0;}}</style></head><body>${sanitized}</body></html>`
+}

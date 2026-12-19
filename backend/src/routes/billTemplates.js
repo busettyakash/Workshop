@@ -15,12 +15,12 @@ const BLOCKED_CONTAINER_TAGS = new Set(['script', 'iframe', 'object', 'embed', '
 const URL_ATTR_NAMES = new Set(['href', 'src', 'action', 'formaction', 'xlink:href'])
 
 function isAsciiLetter(ch) {
-  const code = ch.charCodeAt(0)
+  const code = ch.codePointAt(0)
   return (code >= 65 && code <= 90) || (code >= 97 && code <= 122)
 }
 
 function isTagNameChar(ch) {
-  const code = ch.charCodeAt(0)
+  const code = ch.codePointAt(0)
   return isAsciiLetter(ch) || (code >= 48 && code <= 57) || ch === '-' || ch === '_' || ch === ':'
 }
 
@@ -109,9 +109,9 @@ function sanitizeTagAttributes(attrSlice) {
     if (rawValue !== null && URL_ATTR_NAMES.has(lowerName)) {
       let compact = ''
       for (const ch of rawValue.toLowerCase()) {
-        if (!isWhitespaceChar(ch) && ch.charCodeAt(0) >= 32) compact += ch
+        if (!isWhitespaceChar(ch) && ch.codePointAt(0) >= 32) compact += ch
       }
-      if (compact.startsWith('javascript:') || compact.startsWith('vbscript:') || compact.startsWith('data:text/html')) {
+      if (compact.startsWith('javascript:') || compact.startsWith('vbscript:') || compact.startsWith('data:')) {
         continue
       }
     }
@@ -228,8 +228,7 @@ function sanitizeHtmlTemplate(rawHtml) {
         break
       }
       const closeTagStart = html.lastIndexOf('</', styleCloseEnd)
-      out.push(html.slice(tagEnd + 1, closeTagStart))
-      out.push('</style>')
+      out.push(html.slice(tagEnd + 1, closeTagStart), '</style>')
       i = styleCloseEnd
       continue
     }

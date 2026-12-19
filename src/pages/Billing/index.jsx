@@ -415,7 +415,7 @@ function TemplateManagerModal({ onClose, previewBill = null, shopInfo = null }) 
                 onChange={e => setSetAsDefaultOnUpload(e.target.checked)}
                 style={{ cursor: 'pointer' }}
               />
-              Set this template as active default immediately
+              {' '}Set this template as active default immediately
             </label>
             <input
               ref={fileRef}

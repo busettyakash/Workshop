@@ -88,7 +88,7 @@ function parseAddressParts(rawAddress, gstin = '', explicitCity = '', explicitSt
   let city = String(explicitCity || '').trim()
 
   if (!state && parts.length >= 2) {
-    state = parts[parts.length - 1]
+    state = parts.at(-1)
   }
   if (!state) {
     state = resolveStateFromGstin(gstin)
@@ -96,7 +96,7 @@ function parseAddressParts(rawAddress, gstin = '', explicitCity = '', explicitSt
 
   if (!city) {
     if (parts.length >= 2) {
-      city = parts[parts.length - 2]
+      city = parts.at(-2)
     } else if (parts.length === 1 && !explicitState) {
       city = parts[0]
     }

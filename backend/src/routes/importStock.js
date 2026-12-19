@@ -462,6 +462,7 @@ router.get('/:id', async (req, res) => {
             WHEN i.updated_price IS NOT NULL THEN COALESCE(GREATEST(i.updated_price_date, (i.updated_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date), i.updated_price_date, (i.updated_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date)
             ELSE COALESCE(p.updated_price_date, i.updated_price_date)
           END AS updated_price_date,
+          p.id AS product_id,
           i.stock AS stock,
           CASE WHEN i.status = 'added' THEN COALESCE(p.unit, i.unit) ELSE i.unit END AS unit,
           CASE WHEN i.status = 'added' THEN COALESCE(p.description, i.description) ELSE i.description END AS description,
@@ -471,7 +472,7 @@ router.get('/:id', async (req, res) => {
           COALESCE(p.stock, i.stock) AS live_product_stock
          FROM import_stock i
          LEFT JOIN LATERAL (
-           SELECT name, sku, category, price, price_covers, updated_price, updated_price_date, stock, unit, unit_name, description, package_quantity, loose_kg, updated_at
+           SELECT id, name, sku, category, price, price_covers, updated_price, updated_price_date, stock, unit, unit_name, description, package_quantity, loose_kg, updated_at
            FROM products 
            WHERE (user_id::text = i.user_id::text OR user_id = 'default-user')
              AND (
@@ -805,7 +806,7 @@ router.post('/:id/payments', requirePermission('import_stock', 'edit'), async (r
          WHERE i.id = calc.id AND i.user_id = $2
        )
        SELECT * FROM inserted`,
-       [importStockId, userId, parsedAmount, payment_mode || 'Cash', payment_date || getIndianDateStr(), paymentNote, DIRECT_MEASURE_UNIT_LIST]
+      [importStockId, userId, parsedAmount, payment_mode || 'Cash', payment_date || getIndianDateStr(), paymentNote, DIRECT_MEASURE_UNIT_LIST]
     )
 
     if (!rows.length) {
@@ -871,7 +872,7 @@ router.delete('/:id/payments/:paymentId', requirePermission('import_stock', 'del
            payment_mode = COALESCE(calc.last_payment_mode, i.payment_mode)
        FROM calc
        WHERE i.id = calc.id AND i.user_id = $3`,
-       [req.params.paymentId, importStockId, userId, DIRECT_MEASURE_UNIT_LIST]
+      [req.params.paymentId, importStockId, userId, DIRECT_MEASURE_UNIT_LIST]
     )
 
     await clearImportStockCache(userId, { includeProducts: false, noteId: importStockId })

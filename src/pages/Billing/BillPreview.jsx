@@ -17,6 +17,11 @@ const fmtDate = (d) => {
   return valid.toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'long', year: 'numeric' })
 }
 
+// Picks the singular or plural unit name by quantity (keeps ternaries un-nested).
+function pickUnitName(qty, unitDisplay) {
+  return Number.parseFloat(qty) === 1 ? unitDisplay.name : unitDisplay.pluralName
+}
+
 function resolvePackDisplay(rawUnit, qty, bagWeight, dbUnit, isQuoteFlow = false, customUnitName = '') {
   let bw = Number.parseFloat(bagWeight || 1)
   let uRaw = String(rawUnit || '').trim()
@@ -43,17 +48,15 @@ function resolvePackDisplay(rawUnit, qty, bagWeight, dbUnit, isQuoteFlow = false
     const unitCode = dbUnitStr || codeLabel
     const sub = bw > 1 ? `${cleanUnitName} (${bw} ${unitCode})` : cleanUnitName
     const unitDisplay = resolveProductUnitDisplay({ unit: dbUnitStr || uRaw, unit_name: cleanUnitName })
-    const displayUnit = isQuoteFlow
-      ? (Number.parseFloat(qty) === 1 ? unitDisplay.name : unitDisplay.pluralName)
-      : codeLabel
+    let displayUnit = codeLabel
+    if (isQuoteFlow) displayUnit = pickUnitName(qty, unitDisplay)
     return { displayQty: qty, displayUnit, subtext: sub }
   }
 
   const unitCode = uRaw || dbUnitStr || ''
   const unitDisplay = resolveProductUnitDisplay({ unit: unitCode, unit_name: cleanUnitName })
-  const displayUnit = isQuoteFlow && cleanUnitName
-    ? (Number.parseFloat(qty) === 1 ? unitDisplay.name : unitDisplay.pluralName)
-    : unitCode
+  let displayUnit = unitCode
+  if (isQuoteFlow && cleanUnitName) displayUnit = pickUnitName(qty, unitDisplay)
   const sub = bw > 1 && unitCode
     ? `${displayUnit} (${bw} ${unitCode})`
     : displayUnit
@@ -354,62 +357,62 @@ export default function BillPreview({ bill, quote, type, shopName, shopGstin, sh
   const useCustomTemplate = !isQuote && Boolean(activeTemplate?.html)
   const renderedCustomHtml = useCustomTemplate
     ? renderCustomBillTemplate(activeTemplate.html, {
-        shopName: companyName,
-        shopGstin: companyGstin,
-        shopPhone: companyPhone,
-        shopEmail: doc.shop_email || '',
-        shopAddress: companyAddress,
-        invoiceId: docId,
-        orderNumber: orderId,
-        quoteNumber: quoteNumFound,
-        date: fmtDate(doc.issue_date || doc.created_at),
-        dueDate: fmtDate(doc.due_date),
-        terms: doc.due_date ? `Due ${fmtDate(doc.due_date)}` : 'Net 30 Days',
-        status: String(doc.status || 'issued').toUpperCase(),
-        customerId: doc.customer_id ? String(doc.customer_id) : (orderId || quoteNumFound || '—'),
-        customerName,
-        customerCompany,
-        customerPhone,
-        customerEmail: doc.customer_email || '',
-        customerAddress,
-        customerCity: doc.customer_city || '',
-        customerState: doc.customer_state || '',
-        customerPincode: doc.customer_pincode || '',
-        customerGstin,
-        subtotal: INR(subtotal),
-        grossSubtotal: INR(grossSubtotal),
-        discount: totalDiscount > 0.01 ? INR(totalDiscount) : INR(0),
-        otherAmount: totalDiscount > 0.01 ? `- ${INR(totalDiscount)}` : INR(0),
-        taxRate: `${effectiveTaxRate}%`,
-        halfTaxRate: `${halfTaxRate}%`,
-        cgst: INR(cgst),
-        sgst: INR(sgst),
-        igst: INR(0),
-        cess: INR(0),
-        cessNonAdvol: INR(0),
-        taxAmount: INR(taxAmt),
-        total: INR(totalAmount),
-        notes: doc.notes || '',
-        billType: doc.bill_type || (taxAmt > 0 ? 'gst' : 'non_gst'),
-        items: resolvedItems.map(it => ({
-          hsn: it.hsnCode,
-          name: it.prodName,
-          description: it.prodName,
-          subtext: it.subtext,
-          qty: it.displayQty,
-          unit: it.displayUnit,
-          qtyDisplay: `${it.displayQty} ${it.displayUnit}`,
-          rateFormatted: INR(it.hasBenchmark ? it.benchmarkRate : it.price),
-          unitPrice: INR(it.hasBenchmark ? it.benchmarkRate : it.price),
-          discountFormatted: it.itemDisc > 0.01 ? `- ${INR(it.itemDisc)}` : '—',
-          totalFormatted: INR(Math.max(0, it.lineTotalGross - it.itemDisc)),
-          lineTotal: INR(Math.max(0, it.lineTotalGross - it.itemDisc)),
-          price: it.price,
-          rate: INR(it.hasBenchmark ? it.benchmarkRate : it.price),
-          amount: INR(Math.max(0, it.lineTotalGross - it.itemDisc)),
-          discount: it.itemDisc > 0.01 ? `- ${INR(it.itemDisc)}` : '—',
-        })),
-      })
+      shopName: companyName,
+      shopGstin: companyGstin,
+      shopPhone: companyPhone,
+      shopEmail: doc.shop_email || '',
+      shopAddress: companyAddress,
+      invoiceId: docId,
+      orderNumber: orderId,
+      quoteNumber: quoteNumFound,
+      date: fmtDate(doc.issue_date || doc.created_at),
+      dueDate: fmtDate(doc.due_date),
+      terms: doc.due_date ? `Due ${fmtDate(doc.due_date)}` : 'Net 30 Days',
+      status: String(doc.status || 'issued').toUpperCase(),
+      customerId: doc.customer_id ? String(doc.customer_id) : (orderId || quoteNumFound || '—'),
+      customerName,
+      customerCompany,
+      customerPhone,
+      customerEmail: doc.customer_email || '',
+      customerAddress,
+      customerCity: doc.customer_city || '',
+      customerState: doc.customer_state || '',
+      customerPincode: doc.customer_pincode || '',
+      customerGstin,
+      subtotal: INR(subtotal),
+      grossSubtotal: INR(grossSubtotal),
+      discount: totalDiscount > 0.01 ? INR(totalDiscount) : INR(0),
+      otherAmount: totalDiscount > 0.01 ? `- ${INR(totalDiscount)}` : INR(0),
+      taxRate: `${effectiveTaxRate}%`,
+      halfTaxRate: `${halfTaxRate}%`,
+      cgst: INR(cgst),
+      sgst: INR(sgst),
+      igst: INR(0),
+      cess: INR(0),
+      cessNonAdvol: INR(0),
+      taxAmount: INR(taxAmt),
+      total: INR(totalAmount),
+      notes: doc.notes || '',
+      billType: doc.bill_type || (taxAmt > 0 ? 'gst' : 'non_gst'),
+      items: resolvedItems.map(it => ({
+        hsn: it.hsnCode,
+        name: it.prodName,
+        description: it.prodName,
+        subtext: it.subtext,
+        qty: it.displayQty,
+        unit: it.displayUnit,
+        qtyDisplay: `${it.displayQty} ${it.displayUnit}`,
+        rateFormatted: INR(it.hasBenchmark ? it.benchmarkRate : it.price),
+        unitPrice: INR(it.hasBenchmark ? it.benchmarkRate : it.price),
+        discountFormatted: it.itemDisc > 0.01 ? `- ${INR(it.itemDisc)}` : '—',
+        totalFormatted: INR(Math.max(0, it.lineTotalGross - it.itemDisc)),
+        lineTotal: INR(Math.max(0, it.lineTotalGross - it.itemDisc)),
+        price: it.price,
+        rate: INR(it.hasBenchmark ? it.benchmarkRate : it.price),
+        amount: INR(Math.max(0, it.lineTotalGross - it.itemDisc)),
+        discount: it.itemDisc > 0.01 ? `- ${INR(it.itemDisc)}` : '—',
+      })),
+    })
     : ''
 
   const handlePrint = () => {
@@ -527,219 +530,219 @@ export default function BillPreview({ bill, quote, type, shopName, shopGstin, sh
             </div>
           )}
           {!templateLoading && !renderedCustomHtml && (
-          <div className="bill-preview-page" ref={printRef}>
+            <div className="bill-preview-page" ref={printRef}>
 
-            {/* Top Blue Header Banner with Decorative Design Bubbles (Matching Image Shape) */}
-            <div className="bill-banner">
-              <div className="bill-banner-left">
-                <div className="bill-company-name">{companyName}</div>
-                <div className="bill-company-meta">
-                  {companyAddress && <>{companyAddress}<br /></>}
-                  {companyPhone && <>Phone: {companyPhone} </>}
-                  {companyGstin && <>{companyPhone ? '· ' : ''}GSTIN: {companyGstin.toUpperCase()}</>}
-                  {isQuote && !companyGstin && <>Official Supplier & Goods Provider</>}
+              {/* Top Blue Header Banner with Decorative Design Bubbles (Matching Image Shape) */}
+              <div className="bill-banner">
+                <div className="bill-banner-left">
+                  <div className="bill-company-name">{companyName}</div>
+                  <div className="bill-company-meta">
+                    {companyAddress && <>{companyAddress}<br /></>}
+                    {companyPhone && <>Phone: {companyPhone} </>}
+                    {companyGstin && <>{companyPhone ? '· ' : ''}GSTIN: {companyGstin.toUpperCase()}</>}
+                    {isQuote && !companyGstin && <>Official Supplier & Goods Provider</>}
+                  </div>
+                </div>
+                <div className="bill-banner-right">
+                  <div className="bill-inv-label">{bannerLabel}</div>
+                  <div className="bill-inv-number">{docId}</div>
+                  <div className="bill-inv-meta">
+                    Date: <strong>{fmtDate(doc.issue_date || doc.created_at)}</strong><br />
+                    {isQuote ? (
+                      <>Valid Until: <strong>{fmtDate(doc.valid_until || doc.due_date)}</strong><br /></>
+                    ) : (
+                      doc.due_date && <>Due: <strong>{fmtDate(doc.due_date)}</strong><br /></>
+                    )}
+                  </div>
                 </div>
               </div>
-              <div className="bill-banner-right">
-                <div className="bill-inv-label">{bannerLabel}</div>
-                <div className="bill-inv-number">{docId}</div>
-                <div className="bill-inv-meta">
-                  Date: <strong>{fmtDate(doc.issue_date || doc.created_at)}</strong><br />
+
+              {/* Document Body */}
+              <div className="bill-body">
+
+                {/* 1. Details Grid */}
+                <div className="section-title">{sectionTitle1}</div>
+                <div className="eway-meta-grid">
+                  <div className="eway-meta-item"><label>{isQuote ? 'Quotation No' : 'Invoice No'}</label><span>{docId}</span></div>
+                  {orderId && <div className="eway-meta-item"><label>Order No</label><span style={{ color: '#2563eb', fontWeight: 800 }}>{orderId}</span></div>}
+                  <div className="eway-meta-item"><label>Generated Date</label><span>{fmtDate(doc.issue_date || doc.created_at)}</span></div>
                   {isQuote ? (
-                    <>Valid Until: <strong>{fmtDate(doc.valid_until || doc.due_date)}</strong><br /></>
+                    <div className="eway-meta-item"><label>Valid Until</label><span>{fmtDate(doc.valid_until || doc.due_date)}</span></div>
                   ) : (
-                    doc.due_date && <>Due: <strong>{fmtDate(doc.due_date)}</strong><br /></>
+                    companyGstin && <div className="eway-meta-item"><label>Company GSTIN</label><span>{companyGstin.toUpperCase()}</span></div>
                   )}
+                  <div className="eway-meta-item"><label>Document Type</label><span>{docTypeTitle}</span></div>
                 </div>
-              </div>
-            </div>
 
-            {/* Document Body */}
-            <div className="bill-body">
+                {/* 2. Address Details (From & To Boxes) */}
+                <div className="section-title">2. ADDRESS DETAILS</div>
+                <div className="address-parties-grid">
 
-              {/* 1. Details Grid */}
-              <div className="section-title">{sectionTitle1}</div>
-              <div className="eway-meta-grid">
-                <div className="eway-meta-item"><label>{isQuote ? 'Quotation No' : 'Invoice No'}</label><span>{docId}</span></div>
-                {orderId && <div className="eway-meta-item"><label>Order No</label><span style={{ color: '#2563eb', fontWeight: 800 }}>{orderId}</span></div>}
-                <div className="eway-meta-item"><label>Generated Date</label><span>{fmtDate(doc.issue_date || doc.created_at)}</span></div>
-                {isQuote ? (
-                  <div className="eway-meta-item"><label>Valid Until</label><span>{fmtDate(doc.valid_until || doc.due_date)}</span></div>
-                ) : (
-                  companyGstin && <div className="eway-meta-item"><label>Company GSTIN</label><span>{companyGstin.toUpperCase()}</span></div>
-                )}
-                <div className="eway-meta-item"><label>Document Type</label><span>{docTypeTitle}</span></div>
-              </div>
-
-              {/* 2. Address Details (From & To Boxes) */}
-              <div className="section-title">2. ADDRESS DETAILS</div>
-              <div className="address-parties-grid">
-
-                {/* FROM BOX */}
-                <div className="address-card">
-                  <div className="address-card-header">FROM (SUPPLIER)</div>
-                  <div className="address-card-name">{companyName}</div>
-                  <div className="address-card-text">
-                    {companyGstin && <div><strong>GSTIN:</strong> {companyGstin.toUpperCase()}</div>}
-                    {companyAddress && <div style={{ marginTop: 4 }}><strong style={{ color: '#0f172a' }}>:: Dispatch From ::</strong><br />{companyAddress}</div>}
-                    {companyPhone && <div style={{ marginTop: 4 }}>Phone: <span style={{ color: 'inherit', textDecoration: 'none', pointerEvents: 'none' }}>{companyPhone}</span></div>}
-                    {!companyGstin && !companyAddress && <div style={{ color: '#64748b' }}>Official Registered Supplier</div>}
+                  {/* FROM BOX */}
+                  <div className="address-card">
+                    <div className="address-card-header">FROM (SUPPLIER)</div>
+                    <div className="address-card-name">{companyName}</div>
+                    <div className="address-card-text">
+                      {companyGstin && <div><strong>GSTIN:</strong> {companyGstin.toUpperCase()}</div>}
+                      {companyAddress && <div style={{ marginTop: 4 }}><strong style={{ color: '#0f172a' }}>:: Dispatch From ::</strong><br />{companyAddress}</div>}
+                      {companyPhone && <div style={{ marginTop: 4 }}>Phone: <span style={{ color: 'inherit', textDecoration: 'none', pointerEvents: 'none' }}>{companyPhone}</span></div>}
+                      {!companyGstin && !companyAddress && <div style={{ color: '#64748b' }}>Official Registered Supplier</div>}
+                    </div>
                   </div>
-                </div>
 
-                {/* TO BOX */}
-                <div className="address-card">
-                  <div className="address-card-header">TO (BUYER)</div>
-                  <div className="address-card-name">{customerName || '—'}</div>
-                  <div className="address-card-text">
-                    {customerGstin && <div><strong>GSTIN:</strong> {customerGstin.toUpperCase()}</div>}
-                    {customerCompany && <div style={{ marginTop: 2 }}>{customerCompany}</div>}
-                    {customerAddress && <div style={{ marginTop: 4 }}><strong style={{ color: '#0f172a' }}>:: Ship To ::</strong><br />{customerAddress}</div>}
-                    {customerPhone && <div style={{ marginTop: 4 }}>Phone: <span style={{ color: 'inherit', textDecoration: 'none', pointerEvents: 'none' }}>{customerPhone}</span></div>}
+                  {/* TO BOX */}
+                  <div className="address-card">
+                    <div className="address-card-header">TO (BUYER)</div>
+                    <div className="address-card-name">{customerName || '—'}</div>
+                    <div className="address-card-text">
+                      {customerGstin && <div><strong>GSTIN:</strong> {customerGstin.toUpperCase()}</div>}
+                      {customerCompany && <div style={{ marginTop: 2 }}>{customerCompany}</div>}
+                      {customerAddress && <div style={{ marginTop: 4 }}><strong style={{ color: '#0f172a' }}>:: Ship To ::</strong><br />{customerAddress}</div>}
+                      {customerPhone && <div style={{ marginTop: 4 }}>Phone: <span style={{ color: 'inherit', textDecoration: 'none', pointerEvents: 'none' }}>{customerPhone}</span></div>}
+                    </div>
                   </div>
+
                 </div>
 
-              </div>
-
-              {/* 3. Goods Details Table */}
-              <div className="section-title">3. GOODS DETAILS</div>
-              <table className="bill-items-table">
-                <thead>
-                  <tr>
-                    <th style={{ width: '12%' }}>HSN CODE</th>
-                    <th style={{ width: '22%' }}>PRODUCT NAME & DESC.</th>
-                    <th style={{ width: '12%', textAlign: 'center' }}>QUANTITY</th>
-                    <th style={{ width: '12%', textAlign: 'right' }}>RATE</th>
-                    <th style={{ width: '13%', textAlign: 'center' }}>GROSS SUBTOTAL</th>
-                    <th style={{ width: '12%', textAlign: 'right' }}>DISCOUNT</th>
-                    <th style={{ width: '17%', textAlign: 'right' }}>TAX RATE (C+S+I)</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {resolvedItems.length > 0 ? resolvedItems.map((it) => (
-                    <tr key={it.key}>
-                      <td style={{ verticalAlign: 'top', fontWeight: 600, color: '#475569', fontSize: 10, fontFamily: 'monospace' }}>{it.hsnCode}</td>
-                      <td style={{ verticalAlign: 'top', whiteSpace: 'normal', wordBreak: 'break-word' }}>
-                        <div style={{ fontWeight: 700, color: '#0f172a', fontSize: 11, lineHeight: 1.35 }}>{it.prodName}</div>
-                        {it.subtext && <div style={{ fontSize: 10, color: '#64748b', lineHeight: 1.35, marginTop: 2 }}>{it.subtext}</div>}
-                      </td>
-                      <td style={{ verticalAlign: 'top', textAlign: 'center', fontWeight: 600, fontSize: 11 }}>{it.displayQty} {it.displayUnit}</td>
-                      <td className="text-right" style={{ verticalAlign: 'top' }}>
-                        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 2 }}>
-                          <span style={{ fontWeight: 700, color: '#0f172a', fontSize: 11 }}>
-                            {it.hasBenchmark ? INR(it.benchmarkRate) : INR(it.price)}
-                          </span>
-                          {it.benchmarkLabel && (
-                            <span style={{ fontSize: 9.5, color: '#64748b', fontWeight: 500 }}>
-                              {it.benchmarkLabel}
-                            </span>
-                          )}
-                        </div>
-                      </td>
-                      <td style={{ verticalAlign: 'top', textAlign: 'center', fontWeight: 700, fontSize: 11 }}>{INR(it.lineTotalGross)}</td>
-                      <td className="text-right" style={{ verticalAlign: 'top', textAlign: 'right', fontSize: 11, fontWeight: 700, color: it.itemDisc > 0.01 ? '#dc2626' : '#64748b' }}>
-                        {it.itemDisc > 0.01 ? `- ${INR(it.itemDisc)}` : '—'}
-                      </td>
-                      <td className="text-right" style={{ verticalAlign: 'top', textAlign: 'right', fontSize: 10, color: '#475569', lineHeight: 1.35 }}>
-                        {taxAmt > 0 ? `CGST (${halfTaxRate}%) + SGST (${halfTaxRate}%)` : '-'}
-                      </td>
-                    </tr>
-                  )) : (
+                {/* 3. Goods Details Table */}
+                <div className="section-title">3. GOODS DETAILS</div>
+                <table className="bill-items-table">
+                  <thead>
                     <tr>
-                      <td colSpan="7" style={{ textAlign: 'center', color: '#94a3b8', padding: '24px' }}>No line items found</td>
+                      <th style={{ width: '12%', textAlign: 'center' }}>HSN CODE</th>
+                      <th style={{ width: '22%', textAlign: 'center' }}>PRODUCT NAME & DESC.</th>
+                      <th style={{ width: '12%', textAlign: 'center' }}>QUANTITY</th>
+                      <th style={{ width: '12%', textAlign: 'right' }}>RATE</th>
+                      <th style={{ width: '13%', textAlign: 'center' }}>GROSS SUBTOTAL</th>
+                      <th style={{ width: '12%', textAlign: 'right' }}>DISCOUNT</th>
+                      <th style={{ width: '17%', textAlign: 'right' }}>TAX RATE (C+S+I)</th>
                     </tr>
+                  </thead>
+                  <tbody>
+                    {resolvedItems.length > 0 ? resolvedItems.map((it) => (
+                      <tr key={it.key}>
+                        <td style={{ verticalAlign: 'top', textAlign: 'center', fontWeight: 600, color: '#475569', fontSize: 10, fontFamily: 'monospace' }}>{it.hsnCode}</td>
+                        <td style={{ verticalAlign: 'top', textAlign: 'center', whiteSpace: 'normal', wordBreak: 'break-word' }}>
+                          <div style={{ fontWeight: 700, color: '#0f172a', fontSize: 11, lineHeight: 1.35 }}>{it.prodName}</div>
+                          {it.subtext && <div style={{ fontSize: 10, color: '#64748b', lineHeight: 1.35, marginTop: 2 }}>{it.subtext}</div>}
+                        </td>
+                        <td style={{ verticalAlign: 'top', textAlign: 'center', fontWeight: 600, fontSize: 11 }}>{it.displayQty} {it.displayUnit}</td>
+                        <td className="text-right" style={{ verticalAlign: 'top' }}>
+                          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 2 }}>
+                            <span style={{ fontWeight: 700, color: '#0f172a', fontSize: 11 }}>
+                              {it.hasBenchmark ? INR(it.benchmarkRate) : INR(it.price)}
+                            </span>
+                            {it.benchmarkLabel && (
+                              <span style={{ fontSize: 9.5, color: '#64748b', fontWeight: 500 }}>
+                                {it.benchmarkLabel}
+                              </span>
+                            )}
+                          </div>
+                        </td>
+                        <td style={{ verticalAlign: 'top', textAlign: 'center', fontWeight: 700, fontSize: 11 }}>{INR(it.lineTotalGross)}</td>
+                        <td className="text-right" style={{ verticalAlign: 'top', textAlign: 'right', fontSize: 11, fontWeight: 700, color: it.itemDisc > 0.01 ? '#dc2626' : '#64748b' }}>
+                          {it.itemDisc > 0.01 ? `- ${INR(it.itemDisc)}` : '—'}
+                        </td>
+                        <td className="text-right" style={{ verticalAlign: 'top', textAlign: 'right', fontSize: 10, color: '#475569', lineHeight: 1.35 }}>
+                          {taxAmt > 0 ? `CGST (${halfTaxRate}%) + SGST (${halfTaxRate}%)` : '-'}
+                        </td>
+                      </tr>
+                    )) : (
+                      <tr>
+                        <td colSpan="7" style={{ textAlign: 'center', color: '#94a3b8', padding: '24px' }}>No line items found</td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+
+                {/* Totals Summary Row Box */}
+                <div className="totals-summary-grid">
+                  {totalDiscount > 0 && (
+                    <>
+                      <div className="summary-cell">
+                        <label>Gross Subtotal</label>
+                        <span>{INR(grossSubtotal)}</span>
+                      </div>
+                      <div className="summary-cell" style={{ background: '#fef2f2', borderColor: '#fecaca' }}>
+                        <label style={{ color: '#991b1b' }}>Total Discount</label>
+                        <span style={{ color: '#dc2626', fontWeight: 800 }}>- {INR(totalDiscount)}</span>
+                      </div>
+                    </>
                   )}
-                </tbody>
-              </table>
-
-              {/* Totals Summary Row Box */}
-              <div className="totals-summary-grid">
-                {totalDiscount > 0 && (
-                  <>
-                    <div className="summary-cell">
-                      <label>Gross Subtotal</label>
-                      <span>{INR(grossSubtotal)}</span>
-                    </div>
-                    <div className="summary-cell" style={{ background: '#fef2f2', borderColor: '#fecaca' }}>
-                      <label style={{ color: '#991b1b' }}>Total Discount</label>
-                      <span style={{ color: '#dc2626', fontWeight: 800 }}>- {INR(totalDiscount)}</span>
-                    </div>
-                  </>
-                )}
-                <div className="summary-cell">
-                  <label>Tot. Tax'ble Amt</label>
-                  <span>{INR(subtotal)}</span>
+                  <div className="summary-cell">
+                    <label>Tot. Tax'ble Amt</label>
+                    <span>{INR(subtotal)}</span>
+                  </div>
+                  {taxAmt > 0 && (
+                    <>
+                      <div className="summary-cell">
+                        <label>CGST Amt</label>
+                        <span>{INR(cgst)}</span>
+                      </div>
+                      <div className="summary-cell">
+                        <label>SGST Amt</label>
+                        <span>{INR(sgst)}</span>
+                      </div>
+                    </>
+                  )}
+                  <div className="summary-cell" style={{ background: '#0f172a', color: '#fff' }}>
+                    <label style={{ color: '#94a3b8' }}>{isQuote ? 'Total Quote.Amt' : 'Total Inv.Amt'}</label>
+                    <span style={{ color: '#ffffff', fontSize: 13 }}>{INR(totalAmount)}</span>
+                  </div>
                 </div>
-                {taxAmt > 0 && (
-                  <>
-                    <div className="summary-cell">
-                      <label>CGST Amt</label>
-                      <span>{INR(cgst)}</span>
-                    </div>
-                    <div className="summary-cell">
-                      <label>SGST Amt</label>
-                      <span>{INR(sgst)}</span>
-                    </div>
-                  </>
-                )}
-                <div className="summary-cell" style={{ background: '#0f172a', color: '#fff' }}>
-                  <label style={{ color: '#94a3b8' }}>{isQuote ? 'Total Quote.Amt' : 'Total Inv.Amt'}</label>
-                  <span style={{ color: '#ffffff', fontSize: 13 }}>{INR(totalAmount)}</span>
+
+                {/* Barcode Graphic */}
+                <div className="barcode-wrapper">
+                  <svg width="220" height="40" viewBox="0 0 220 40" fill="none" xmlns="http://www.w3.org/2000/svg">
+                    <rect x="0" width="3" height="30" fill="black" />
+                    <rect x="5" width="1" height="30" fill="black" />
+                    <rect x="8" width="4" height="30" fill="black" />
+                    <rect x="15" width="2" height="30" fill="black" />
+                    <rect x="20" width="5" height="30" fill="black" />
+                    <rect x="28" width="1" height="30" fill="black" />
+                    <rect x="32" width="3" height="30" fill="black" />
+                    <rect x="38" width="2" height="30" fill="black" />
+                    <rect x="44" width="4" height="30" fill="black" />
+                    <rect x="50" width="1" height="30" fill="black" />
+                    <rect x="54" width="5" height="30" fill="black" />
+                    <rect x="62" width="2" height="30" fill="black" />
+                    <rect x="68" width="3" height="30" fill="black" />
+                    <rect x="74" width="1" height="30" fill="black" />
+                    <rect x="78" width="4" height="30" fill="black" />
+                    <rect x="85" width="2" height="30" fill="black" />
+                    <rect x="90" width="5" height="30" fill="black" />
+                    <rect x="98" width="1" height="30" fill="black" />
+                    <rect x="102" width="3" height="30" fill="black" />
+                    <rect x="108" width="2" height="30" fill="black" />
+                    <rect x="114" width="4" height="30" fill="black" />
+                    <rect x="120" width="1" height="30" fill="black" />
+                    <rect x="124" width="5" height="30" fill="black" />
+                    <rect x="132" width="2" height="30" fill="black" />
+                    <rect x="138" width="3" height="30" fill="black" />
+                    <rect x="144" width="1" height="30" fill="black" />
+                    <rect x="148" width="4" height="30" fill="black" />
+                    <rect x="155" width="2" height="30" fill="black" />
+                    <rect x="160" width="5" height="30" fill="black" />
+                    <rect x="168" width="1" height="30" fill="black" />
+                    <rect x="172" width="3" height="30" fill="black" />
+                    <rect x="178" width="2" height="30" fill="black" />
+                    <rect x="184" width="4" height="30" fill="black" />
+                    <rect x="190" width="1" height="30" fill="black" />
+                    <rect x="194" width="5" height="30" fill="black" />
+                    <rect x="202" width="2" height="30" fill="black" />
+                    <rect x="208" width="3" height="30" fill="black" />
+                    <rect x="214" width="2" height="30" fill="black" />
+                    <text x="110" y="38" fontSize="9" textAnchor="middle" fill="#475569" fontFamily="monospace">{String(docId).replace(/\D/g, '') || '112157195020'}</text>
+                  </svg>
                 </div>
-              </div>
 
-              {/* Barcode Graphic */}
-              <div className="barcode-wrapper">
-                <svg width="220" height="40" viewBox="0 0 220 40" fill="none" xmlns="http://www.w3.org/2000/svg">
-                  <rect x="0" width="3" height="30" fill="black" />
-                  <rect x="5" width="1" height="30" fill="black" />
-                  <rect x="8" width="4" height="30" fill="black" />
-                  <rect x="15" width="2" height="30" fill="black" />
-                  <rect x="20" width="5" height="30" fill="black" />
-                  <rect x="28" width="1" height="30" fill="black" />
-                  <rect x="32" width="3" height="30" fill="black" />
-                  <rect x="38" width="2" height="30" fill="black" />
-                  <rect x="44" width="4" height="30" fill="black" />
-                  <rect x="50" width="1" height="30" fill="black" />
-                  <rect x="54" width="5" height="30" fill="black" />
-                  <rect x="62" width="2" height="30" fill="black" />
-                  <rect x="68" width="3" height="30" fill="black" />
-                  <rect x="74" width="1" height="30" fill="black" />
-                  <rect x="78" width="4" height="30" fill="black" />
-                  <rect x="85" width="2" height="30" fill="black" />
-                  <rect x="90" width="5" height="30" fill="black" />
-                  <rect x="98" width="1" height="30" fill="black" />
-                  <rect x="102" width="3" height="30" fill="black" />
-                  <rect x="108" width="2" height="30" fill="black" />
-                  <rect x="114" width="4" height="30" fill="black" />
-                  <rect x="120" width="1" height="30" fill="black" />
-                  <rect x="124" width="5" height="30" fill="black" />
-                  <rect x="132" width="2" height="30" fill="black" />
-                  <rect x="138" width="3" height="30" fill="black" />
-                  <rect x="144" width="1" height="30" fill="black" />
-                  <rect x="148" width="4" height="30" fill="black" />
-                  <rect x="155" width="2" height="30" fill="black" />
-                  <rect x="160" width="5" height="30" fill="black" />
-                  <rect x="168" width="1" height="30" fill="black" />
-                  <rect x="172" width="3" height="30" fill="black" />
-                  <rect x="178" width="2" height="30" fill="black" />
-                  <rect x="184" width="4" height="30" fill="black" />
-                  <rect x="190" width="1" height="30" fill="black" />
-                  <rect x="194" width="5" height="30" fill="black" />
-                  <rect x="202" width="2" height="30" fill="black" />
-                  <rect x="208" width="3" height="30" fill="black" />
-                  <rect x="214" width="2" height="30" fill="black" />
-                  <text x="110" y="38" fontSize="9" textAnchor="middle" fill="#475569" fontFamily="monospace">{String(docId).replace(/\D/g, '') || '112157195020'}</text>
-                </svg>
-              </div>
+                {/* Disclaimer Footer */}
+                <div className="bill-footer">
+                  Official {docTypeTitle} generated by <strong>Workshop</strong> · {fmtDate(new Date())}
+                </div>
 
-              {/* Disclaimer Footer */}
-              <div className="bill-footer">
-                Official {docTypeTitle} generated by <strong>Workshop</strong> · {fmtDate(new Date())}
               </div>
-
             </div>
-          </div>
           )}
         </div>
       </div>

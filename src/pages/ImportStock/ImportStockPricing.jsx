@@ -193,9 +193,6 @@ export default function ImportStockPricing() {
     updatedPriceVal = (rawUP / bagWeight) * pc
   }
 
-  // Per bag price (single pack / bag)
-  const perBagPriceVal = rawP
-
   // Rates per 1 unit (e.g. per 1 kg)
   const buyRatePerUnit = computeBuyRatePerUnit(rawBP, pc, bagWeight)
   const sellRatePerUnit = computeSellRatePerUnit(sellingPriceVal, pc, bagWeight)

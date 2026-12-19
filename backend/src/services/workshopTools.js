@@ -410,7 +410,7 @@ function buildUpdatedStockFields(args, primary) {
   const finalPriceCovers = parseOptionalNumber(args.price_covers, primary.price_covers)
   const finalUpdatedPrice = parseOptionalNumber(args.updated_price, primary.updated_price)
   const finalStock = parseOptionalNumber(args.stock, Number.parseFloat(primary.stock) || 0)
-  const finalUnit = args.unit ? String(args.unit).trim() : (primary.unit || 'pcs')
+  const finalUnit = args.unit ? String(args.unit).trim() : (primary.unit || '')
   const finalBagWeight = parsePackageQuantityInput(args, resolvePackageQuantity(primary, 1))
   const finalBuyerName = parseOptionalString(args.buyer_name, primary.buyer_name)
   const finalBuyerPhone = parseOptionalString(args.buyer_phone, primary.buyer_phone)
@@ -982,10 +982,10 @@ export async function handleCreateUom(args, userId, req) {
       String(userId),
       code,
       name,
-      String(args?.category || 'Count').trim() || 'Count',
+      String(args?.category || '').trim(),
       Boolean(args?.is_bulk),
-      String(args?.presets || '1').trim() || '1',
-      String(args?.status || 'Active').trim() || 'Active'
+      String(args?.presets || '').trim(),
+      String(args?.status || '').trim()
     ]
   )
 

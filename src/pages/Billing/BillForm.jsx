@@ -260,7 +260,7 @@ function QuickAddProductModal({ onClose, onSaved }) {
               <label style={S.label}>
                 {bulkUnit && getPackageQuantity(form, 1) > 1
                   ? `Stock Quantity (${bulkUnit.pluralName})`
-                  : `Stock Quantity (${bulkUnit?.short || form.unit || 'pcs'})`}
+                  : `Stock Quantity (${bulkUnit?.short || form.unit || ''})`}
               </label>
               <input type="number" value={form.stock} onChange={e => setForm({ ...form, stock: e.target.value })} style={S.input} />
             </div>
@@ -380,7 +380,7 @@ export default function BillForm() {
             price: priceToUse,
             qty: 1,
             discount: 0,
-            unit: foundProd.unit || 'pcs'
+            unit: foundProd.unit || ''
           }])
         }
       }
@@ -432,7 +432,7 @@ export default function BillForm() {
     const prices = calcProductPrices(prod)
     const priceToUse = prices.perUnitRate > 0 ? prices.perUnitRate : (prod.price || 0)
     const unitDisplay = resolveProductUnitDisplay(prod)
-    const baseUnitStr = prod.unit || unitDisplay.code || 'pcs'
+    const baseUnitStr = prod.unit || unitDisplay.code || ''
 
     const existingIdx = lineItems.findIndex(item => String(item.product_id) === String(prod.id))
     if (existingIdx >= 0) {
@@ -642,7 +642,7 @@ export default function BillForm() {
           qty: Number.parseFloat(li.qty || 1),
           price: Number.parseFloat(li.price || 0),
           discount: Number.parseFloat(li.discount || 0),
-          unit: li.unit || 'pcs'
+          unit: li.unit || ''
         }))
       }
       await api.post('/billing', payload)

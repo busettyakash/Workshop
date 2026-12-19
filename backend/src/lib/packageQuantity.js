@@ -33,37 +33,24 @@ export function withPackageQuantity(record) {
 /**
  * Resolves a human-friendly container label for multi-unit bulk packages (e.g. Rolls, Bundles, Bags, Boxes, Drums).
  */
-export function resolveContainerUnitLabel(rawUnit, qty = 1) {
-  const u = String(rawUnit || '').toLowerCase().trim()
-  const isPlural = Number(qty) !== 1
-  if (['meters', 'meter', 'mtr', 'mtrs', 'm'].includes(u)) return isPlural ? 'Rolls' : 'Roll'
-  if (['ft', 'feet', 'foot'].includes(u)) return isPlural ? 'Bundles' : 'Bundle'
-  if (['litres', 'litre', 'ltr', 'ltrs', 'liter', 'liters', 'l'].includes(u)) return isPlural ? 'Drums' : 'Drum'
-  if (['box', 'boxes', 'carton', 'cartons', 'ctn'].includes(u)) return isPlural ? 'Boxes' : 'Box'
-  if (['doz', 'dozen'].includes(u)) return 'Dozen'
-  if (['set', 'sets'].includes(u)) return isPlural ? 'Sets' : 'Set'
-  return isPlural ? 'Bags' : 'Bag'
+export function resolveContainerUnitLabel(rawUnit, _qty = 1) {
+  return String(rawUnit || '').trim()
 }
 
-export const DIRECT_MEASURE_UNIT_LIST = [
-  'kilogram', 'kilograms', 'kg', 'kgs',
-  'gram', 'grams', 'g', 'gm',
-  'liter', 'liters', 'litre', 'litres', 'ltr', 'ltrs', 'l',
-  'milliliter', 'milliliters', 'ml',
-  'meter', 'meters', 'metre', 'metres', 'mtr', 'mtrs', 'm',
-  'feet', 'foot', 'ft',
-  'piece', 'pieces', 'pc', 'pcs',
-  'unit', 'units'
-]
-
-const DIRECT_MEASURE_UNIT_NAMES = new Set(DIRECT_MEASURE_UNIT_LIST)
+import { DIRECT_MEASURE_UNIT_LIST } from './uomConstants.js'
 
 /**
- * Returns true when `stock` counts multi-unit containers (e.g. Bags, Boxes, Rolls, Drums),
- * and false when `unitName` is itself a direct base measurement unit (e.g. Kilograms, Meters, Liters, Pieces).
+ * Returns whether a configured UOM is a multi-unit container.
+ * The UOM table is the source of truth. The string fallback is kept for
+ * legacy callers that do not yet have the UOM row available.
  */
-export function isContainerUomName(unitName) {
-  const clean = String(unitName || '').trim().toLowerCase()
+export function isContainerUomName(unitOrRecord) {
+  if (unitOrRecord && typeof unitOrRecord === 'object' && 'is_bulk' in unitOrRecord) {
+    return Boolean(unitOrRecord.is_bulk)
+  }
+  const clean = String(unitOrRecord || '').trim().toLowerCase()
   if (!clean) return true
-  return !DIRECT_MEASURE_UNIT_NAMES.has(clean)
+  return !new Set(DIRECT_MEASURE_UNIT_LIST).has(clean)
 }
+
+export { DIRECT_MEASURE_UNIT_LIST }

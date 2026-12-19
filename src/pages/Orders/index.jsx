@@ -278,7 +278,7 @@ function OrderComparisonModal({ orders, onClose, onRemoveOrder, onClearAll }) {
                             const qty = Number.parseFloat(it.quantity ?? it.qty ?? 1)
                             const rate = Number.parseFloat(it.rate ?? it.unit_price ?? it.price ?? 0)
                             const lineTotal = Number.parseFloat(it.amount ?? it.total ?? it.total_price ?? it.line_total ?? (qty * rate)) || 0
-                            const unitLabel = it.unit || 'pcs'
+                            const unitLabel = it.unit || ''
 
                             return (
                               <div key={it.id || it.product_id || `${it.name || 'item'}-${idx}`} style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 5, padding: '6px 10px', fontSize: '0.74rem' }}>

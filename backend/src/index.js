@@ -158,6 +158,16 @@ app.use(express.json({
 }))
 app.use(express.urlencoded({ extended: true, limit: '2mb' }))
 
+app.get('/', (_req, res) => {
+  res.status(200).json({
+    status: 'ok',
+    service: 'Workshop Backend API',
+    version: '1.0.0',
+  })
+})
+
+app.get('/health', (_req, res) => res.status(200).json({ status: 'healthy' }))
+
 /* ── Response Brotli / Gzip Compression (Production only, skips SSE) ── */
 function compressPayload(encoding, body, callback) {
   if (encoding === 'br') {
@@ -210,17 +220,6 @@ if (process.env.NODE_ENV === 'production' || process.env.VERCEL) {
 }
 
 /* ── Health & Observability Metrics ── */
-app.get('/', (_req, res) => {
-  res.json({
-    status: 'ok',
-    service: 'Workshop Backend API',
-    version: '1.0.0',
-    time: new Date().toISOString(),
-  })
-})
-
-app.get('/health', (_req, res) => res.json({ status: 'healthy' }))
-
 app.get('/api/metrics', (_req, res) => {
   const memory = process.memoryUsage()
   const cpu = process.cpuUsage()

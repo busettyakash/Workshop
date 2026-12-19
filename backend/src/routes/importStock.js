@@ -564,7 +564,7 @@ router.post('/', async (req, res) => {
         price_covers ? Number.parseFloat(price_covers) : null,
         updated_price ? Number.parseFloat(updated_price) : null,
         updated_price_date || getIndianDateStr(),
-        stock || 0, status || 'pending', unit || 'pcs', unit_name ? String(unit_name).trim() : null, description, userId, packageQtyVal,
+        stock || 0, status || 'pending', unit || '', unit_name ? String(unit_name).trim() : null, description, userId, packageQtyVal,
         buyer_name || null, buyer_phone || null, buyer_city || null, buyer_state || null,
         note || null,
         add_stock_qty ? Number.parseFloat(add_stock_qty) : null,
@@ -644,7 +644,7 @@ async function syncProductStockFromImportEdit(userId, oldRec, body, finalUpdated
       finalUpdatedPrice,
       finalPriceDate,
       finalProductStock,
-      body.unit || 'pcs', body.unit_name ? String(body.unit_name).trim() : null, body.description, nextPkgQty, prod.id
+      body.unit || '', body.unit_name ? String(body.unit_name).trim() : null, body.description, nextPkgQty, prod.id
     ]
   )
 
@@ -687,7 +687,7 @@ router.put('/:id', async (req, res) => {
         price_covers ? Number.parseFloat(price_covers) : null,
         finalUpdatedPrice,
         finalPriceDate,
-        stock, status || 'pending', unit || 'pcs', unit_name ? String(unit_name).trim() : null, description, packageQtyVal,
+        stock, status || 'pending', unit || '', unit_name ? String(unit_name).trim() : null, description, packageQtyVal,
         buyer_name || null, buyer_phone || null, buyer_city || null, buyer_state || null,
         note || null,
         add_stock_qty ? Number.parseFloat(add_stock_qty) : null,
@@ -779,7 +779,7 @@ router.post('/:id/payments', requirePermission('import_stock', 'edit'), async (r
              CASE WHEN COALESCE(i.price_covers, 0) > 0 THEN
                COALESCE(i.stock, 0)
                * (CASE
-                    WHEN LOWER(TRIM(COALESCE(i.unit_name, ''))) = ANY($7::text[]) THEN 1
+                     WHEN LOWER(TRIM(COALESCE(i.unit_name, ''))) = ANY($7::text[]) THEN 1
                     ELSE GREATEST(COALESCE(i.package_quantity, 1), 1)
                   END)
                * (COALESCE(i.buying_price, 0) / i.price_covers)
@@ -805,7 +805,7 @@ router.post('/:id/payments', requirePermission('import_stock', 'edit'), async (r
          WHERE i.id = calc.id AND i.user_id = $2
        )
        SELECT * FROM inserted`,
-      [importStockId, userId, parsedAmount, payment_mode || 'Cash', payment_date || getIndianDateStr(), paymentNote, DIRECT_MEASURE_UNIT_LIST]
+       [importStockId, userId, parsedAmount, payment_mode || 'Cash', payment_date || getIndianDateStr(), paymentNote, DIRECT_MEASURE_UNIT_LIST]
     )
 
     if (!rows.length) {
@@ -849,7 +849,7 @@ router.delete('/:id/payments/:paymentId', requirePermission('import_stock', 'del
              CASE WHEN COALESCE(i.price_covers, 0) > 0 THEN
                COALESCE(i.stock, 0)
                * (CASE
-                    WHEN LOWER(TRIM(COALESCE(i.unit_name, ''))) = ANY($4::text[]) THEN 1
+                     WHEN LOWER(TRIM(COALESCE(i.unit_name, ''))) = ANY($4::text[]) THEN 1
                     ELSE GREATEST(COALESCE(i.package_quantity, 1), 1)
                   END)
                * (COALESCE(i.buying_price, 0) / i.price_covers)
@@ -871,7 +871,7 @@ router.delete('/:id/payments/:paymentId', requirePermission('import_stock', 'del
            payment_mode = COALESCE(calc.last_payment_mode, i.payment_mode)
        FROM calc
        WHERE i.id = calc.id AND i.user_id = $3`,
-      [req.params.paymentId, importStockId, userId, DIRECT_MEASURE_UNIT_LIST]
+       [req.params.paymentId, importStockId, userId, DIRECT_MEASURE_UNIT_LIST]
     )
 
     await clearImportStockCache(userId, { includeProducts: false, noteId: importStockId })
@@ -886,7 +886,7 @@ function getImportUnitLabel(item, importedQty) {
   if (resolvePackageQuantity(item, 1) > 1) {
     return resolveContainerUnitLabel(item.unit, importedQty)
   }
-  return item.unit || 'pcs'
+  return item.unit || ''
 }
 
 async function bulkSyncOrInsertProductsFromImport(importRows, userId) {
@@ -937,7 +937,7 @@ async function bulkSyncOrInsertProductsFromImport(importRows, userId) {
         priceCovers,
         updatedPrice: item.updated_price || null,
         dateStr,
-        unit: item.unit || 'pcs',
+        unit: item.unit || '',
         unitName: item.unit_name || null,
         packageQuantity: resolvePackageQuantity(item, 1)
       })
@@ -1046,7 +1046,7 @@ async function bulkSyncOrInsertProductsFromImport(importRows, userId) {
         toInsert.map(x => x.dateStr),
         toInsert.map(x => x.item.stock),
         toInsert.map(x => x.looseKg),
-        toInsert.map(x => x.item.unit || 'pcs'),
+        toInsert.map(x => x.item.unit || ''),
         toInsert.map(x => x.item.unit_name || null),
         toInsert.map(x => x.item.description || null),
         userId,

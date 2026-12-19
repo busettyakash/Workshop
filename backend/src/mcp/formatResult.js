@@ -235,10 +235,10 @@ function formatUomsResult(result) {
   const rows = result.uoms.map((u) => ({
     code: u.code,
     name: u.name,
-    category: u.category || 'Count',
+    category: u.category || '',
     bulk: u.is_bulk ? 'Yes' : 'No',
-    presets: u.presets || '1',
-    status: u.status || 'Active'
+    presets: u.presets || '',
+    status: u.status || ''
   }))
   return `Available UOMs (${result.count}):\n\n${formatMarkdownTable(rows)}\n\n${uomCta}`
 }
@@ -248,7 +248,7 @@ const TOOL_TEXT_FORMATTERS = {
   create_uom: (result) => {
     const u = result.uom || {}
     const verb = result.action === 'existing' ? 'Already exists' : 'Created UOM'
-    return `${verb}: ${u.name} (${u.code}) — Category: ${u.category || 'Count'}, Bulk: ${u.is_bulk ? 'Yes' : 'No'}, Presets: ${u.presets || '1'}`
+    return `${verb}: ${u.name} (${u.code}) — Category: ${u.category || ''}, Bulk: ${u.is_bulk ? 'Yes' : 'No'}, Presets: ${u.presets || ''}`
   },
   query_business_data: formatQueryResult,
   create_quote: (result) => formatCreateQuoteResult(result),
@@ -256,7 +256,7 @@ const TOOL_TEXT_FORMATTERS = {
   add_to_import_stock: (result) => {
     if (result.message) return result.message
     const p = result.product || {}
-    return `Added stock "${p.name}" (${p.stock ?? 0} ${p.unit || 'pcs'}, Package Quantity: ${p.package_quantity ?? p.bag_weight ?? 1}, Buying: ₹${p.buying_price ?? 0}, Selling: ₹${p.price ?? 0}, Total Payable: ₹${p.total_amount ?? 0}, Status: ${p.status || 'pending'}).`
+    return `Added stock "${p.name}" (${p.stock ?? 0} ${p.unit || ''}, Package Quantity: ${p.package_quantity ?? p.bag_weight ?? 1}, Buying: ₹${p.buying_price ?? 0}, Selling: ₹${p.price ?? 0}, Total Payable: ₹${p.total_amount ?? 0}, Status: ${p.status || 'pending'}).`
   },
   update_import_stock: (result) => result.message || 'Import stock updated.',
   delete_import_stock: (result) => {

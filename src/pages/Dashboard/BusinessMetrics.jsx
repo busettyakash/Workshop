@@ -1010,7 +1010,7 @@ function formatProductUnits(prod) {
 
   return {
     isWeight: false,
-    bagsText: `${Number(prod.units_sold || 0).toLocaleString('en-IN')} ${prod.unit || 'pcs'}`,
+    bagsText: `${Number(prod.units_sold || 0).toLocaleString('en-IN')} ${prod.unit || ''}`,
     weightText: null
   }
 }
@@ -1166,7 +1166,7 @@ function ProductPerformanceTable({ selectedCategory, displayDonutSegments, taxMo
                             {Number(prod.units_sold || 0).toLocaleString('en-IN')}
                           </span>
                           <span style={{ fontSize: '0.72rem', color: '#64748b', background: '#f1f5f9', padding: '2px 6px', borderRadius: 4, fontWeight: 500 }}>
-                            {prod.unit || 'pcs'}
+                            {prod.unit || ''}
                           </span>
                         </div>
                       )}

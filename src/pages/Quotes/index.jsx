@@ -509,7 +509,7 @@ function FullPageQuoteStepper({ quote, onBack, onSaved }) {
     const isContainer = isContainerUomName(prod.unit_name)
 
     const isPack = isContainer && unitDisplay.bulk && bagWeight > 1
-    const unitLabel = isPack ? (unitDisplay.name || prod.unit || 'Bag') : (prod.unit || 'pcs')
+    const unitLabel = isPack ? (unitDisplay.name || prod.unit || '') : (prod.unit || '')
     let itemRate = prod.price || 0
     if (isPack) {
       itemRate = prices.perPackPrice
@@ -974,11 +974,11 @@ function FullPageQuoteStepper({ quote, onBack, onSaved }) {
                 {lineItems.map((item, index) => {
                   const selectedProd = products.find(p => String(p.id) === String(item.product_id))
                   const bw = getPackageQuantity(selectedProd || item, 1)
-                  const rawUnit = item.unit || selectedProd?.unit || 'pcs'
+                  const rawUnit = item.unit || selectedProd?.unit || ''
                   const unitDisplay = resolveProductUnitDisplay(selectedProd || { unit: rawUnit, unit_name: item.unit_name })
-                  const unitLabel = item.unit || (bw > 1
+                  const unitLabel = bw > 1
                     ? `${unitDisplay.name} (${bw} ${unitDisplay.code})`
-                    : unitDisplay.code)
+                    : unitDisplay.name
 
                   const maxStock = selectedProd?.stock != null ? Number.parseFloat(selectedProd.stock) : null
                   const isExceeded = maxStock !== null && maxStock >= 0 && (Number.parseFloat(item.quantity) || 0) > maxStock
@@ -1094,7 +1094,7 @@ function FullPageQuoteStepper({ quote, onBack, onSaved }) {
                     const bw = getPackageQuantity(selectedProd || item, 1)
                     const unitLabel = (selectedProd && bw > 1)
                       ? `${unitDisplay.name} (${bw} ${unitDisplay.code})`
-                      : (item.unit || unitDisplay.code)
+                      : unitDisplay.name
 
                     dispatch(addToast({
                       message: `Cannot proceed: We have only ${maxStock} ${unitLabel} available in stock for ${selectedProd?.name || 'this product'}.`,
@@ -1175,12 +1175,15 @@ function FullPageQuoteStepper({ quote, onBack, onSaved }) {
             <div>
               <h4 style={{ margin: '0 0 5px', fontSize: '0.75rem', fontWeight: 600, color: '#334155' }}>Items Breakdown</h4>
               <div style={{ border: '1px solid #e2e8f0', borderRadius: 6, overflow: 'hidden' }}>
-                {lineItems.map((item, idx) => (
-                  <div key={item.id || item.product_id || idx} style={{ padding: '8px 12px', borderBottom: idx < lineItems.length - 1 ? '1px solid #f1f5f9' : 'none', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                      <span style={{ fontWeight: 600, color: '#1e293b', fontSize: '0.8rem' }}>{item.name || 'Selected Item'}</span>
-                      <span style={{ fontSize: '0.72rem', color: '#64748b', background: '#f8fafc', padding: '2px 6px', borderRadius: 4, border: '1px solid #e2e8f0' }}>Qty: {item.quantity} {item.unit || ''}</span>
-                    </div>
+                {lineItems.map((item, idx) => {
+                  const selectedProd = products.find(p => String(p.id) === String(item.product_id))
+                  const unitDisplay = resolveProductUnitDisplay(selectedProd || item)
+                  return (
+                    <div key={item.id || item.product_id || idx} style={{ padding: '8px 12px', borderBottom: idx < lineItems.length - 1 ? '1px solid #f1f5f9' : 'none', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                        <span style={{ fontWeight: 600, color: '#1e293b', fontSize: '0.8rem' }}>{item.name || 'Selected Item'}</span>
+                        <span style={{ fontSize: '0.72rem', color: '#64748b', background: '#f8fafc', padding: '2px 6px', borderRadius: 4, border: '1px solid #e2e8f0' }}>Qty: {item.quantity} {Number.parseFloat(item.quantity) === 1 ? unitDisplay.name : unitDisplay.pluralName}</span>
+                      </div>
 
                     <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
@@ -1204,8 +1207,9 @@ function FullPageQuoteStepper({ quote, onBack, onSaved }) {
                         ₹{(Number.parseFloat(item.amount) || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                       </span>
                     </div>
-                  </div>
-                ))}
+                    </div>
+                  )
+                })}
               </div>
             </div>
 
@@ -1587,7 +1591,7 @@ function QuoteComparisonModal({ quotes, onClose, onRemoveQuote, onClearAll }) {
                             const qty = Number.parseFloat(it.quantity ?? it.qty ?? 1)
                             const rate = Number.parseFloat(it.rate ?? it.unit_price ?? it.price ?? 0)
                             const lineTotal = Number.parseFloat(it.amount ?? it.total ?? it.total_price ?? it.line_total ?? (qty * rate)) || 0
-                            const unitLabel = it.unit || 'pcs'
+                            const unitLabel = it.unit_name || it.unit || ''
 
                             return (
                               <div key={it.id || it.product_id || idx} style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 5, padding: '6px 10px', fontSize: '0.74rem' }}>

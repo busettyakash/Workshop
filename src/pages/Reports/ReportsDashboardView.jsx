@@ -198,7 +198,7 @@ export default function ReportsDashboardView({
       ...(!hideUnpaidColumn ? ['secondaryValue'] : []),
       'status',
       ...(hasQtyColumn ? ['qtyLabel'] : []),
-      'extraMetric',
+      ...(activeTab === 'inventory' ? ['billQtyDisplay', 'quoteQtyDisplay'] : ['extraMetric']),
       'dateLabel',
     ]
     return visibleColumns.map((col, idx) => ({
@@ -223,6 +223,8 @@ export default function ReportsDashboardView({
       case 'status': return r.status
       case 'qtyLabel': return r.qtyLabel
       case 'extraMetric': return activeTab === 'inventory' ? (r.looseLabel || `${r.extraMetric} kg`) : r.extraMetric
+      case 'billQtyDisplay': return r.billQtyDisplay
+      case 'quoteQtyDisplay': return r.quoteQtyDisplay
       case 'dateLabel': return r.dateLabel
       default: return ''
     }
@@ -813,6 +815,10 @@ export default function ReportsDashboardView({
                                 : formatExactINR(row.extraMetric)}
                             </td>
                           )
+                        case 'billQtyDisplay':
+                          return <td key={colKey}>{row.billQtyDisplay || '0'}</td>
+                        case 'quoteQtyDisplay':
+                          return <td key={colKey}>{row.quoteQtyDisplay || '0'}</td>
                         case 'dateLabel':
                           return <td key={colKey} style={{ color: '#64748b' }}>{row.dateLabel}</td>
                         default:

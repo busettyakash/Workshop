@@ -3,8 +3,7 @@ import assert from 'node:assert/strict'
 import {
   resolvePackageQuantity,
   parsePackageQuantityInput,
-  withPackageQuantity,
-  resolveContainerUnitLabel
+  withPackageQuantity
 } from '../src/lib/packageQuantity.js'
 import { deductStockForItemsBatch } from '../src/lib/batchHelpers.js'
 import { normalizeQuoteLineItems } from '../src/lib/chatQuoteHelpers.js'
@@ -27,16 +26,6 @@ test('packageQuantity helpers resolve canonical package_quantity with bag_weight
     package_quantity: 50,
     bag_weight: 50
   })
-})
-
-test('resolveContainerUnitLabel returns hardware-appropriate container names', () => {
-  assert.equal(resolveContainerUnitLabel('mtr', 1), 'Roll')
-  assert.equal(resolveContainerUnitLabel('mtr', 4), 'Rolls')
-  assert.equal(resolveContainerUnitLabel('ft', 2), 'Bundles')
-  assert.equal(resolveContainerUnitLabel('kgs', 5), 'Bags')
-  assert.equal(resolveContainerUnitLabel('box', 1), 'Box')
-  assert.equal(resolveContainerUnitLabel('box', 3), 'Boxes')
-  assert.equal(resolveContainerUnitLabel('set', 2), 'Sets')
 })
 
 function createBatchMockDb(dbProducts, captureUpdate) {

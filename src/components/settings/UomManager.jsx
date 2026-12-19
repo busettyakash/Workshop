@@ -33,7 +33,7 @@ export default function UomManager() {
     category: 'Count',
     is_bulk: false,
     presets: '',
-    status: 'Active'
+       status: ''
   })
 
   const fetchUoms = async (forceFresh = false) => {
@@ -73,10 +73,10 @@ export default function UomManager() {
     setForm({
       code: uom.code || '',
       name: uom.name || '',
-      category: uom.category || 'Count',
+      category: uom.category || '',
       is_bulk: Boolean(uom.is_bulk),
       presets: uom.presets || '',
-      status: uom.status || 'Active'
+      status: uom.status || ''
     })
     setIsModalOpen(true)
   }
@@ -106,7 +106,7 @@ export default function UomManager() {
         dispatch(addToast({ message: `UOM "${draftForm.name}" updated successfully`, type: 'success' }))
       } else {
         const res = await api.post('/uoms', draftForm)
-        const created = res.data || { id: `temp-${Date.now()}`, ...draftForm, status: draftForm.status || 'Active' }
+        const created = res.data || { id: `temp-${Date.now()}`, ...draftForm }
         setUomList(prev => {
           const next = [...prev, created]
           uomsCache = { workspaceId, list: next }
@@ -146,10 +146,22 @@ export default function UomManager() {
   }
 
   // Filtered List
+  const normalizedSearch = String(search || '').trim().toLowerCase()
   const filteredList = uomList.filter(item => {
-    return (item.name || '').toLowerCase().includes(search.toLowerCase()) ||
-      (item.code || '').toLowerCase().includes(search.toLowerCase()) ||
-      (item.presets || '').toLowerCase().includes(search.toLowerCase())
+    if (!normalizedSearch) return true
+    const searchableText = [
+      item.code,
+      item.name,
+      item.category,
+      item.presets,
+      item.status,
+      item.is_bulk ? 'bulk' : '',
+    ]
+      .filter(value => value !== null && value !== undefined)
+      .map(value => String(value).toLowerCase())
+      .join(' ')
+
+    return searchableText.includes(normalizedSearch)
   })
 
   return (
@@ -224,7 +236,7 @@ export default function UomManager() {
                   <th style={{ width: 28, textAlign: 'left', paddingLeft: 4 }}>
                     <input type="checkbox" className="attio-chk" readOnly />
                   </th>
-                  <th>CODE</th>
+                  <th>UNIT CODE</th>
                   <th>UNIT NAME</th>
                   <th>CATEGORY</th>
                   <th>CAPACITY PRESETS</th>
@@ -286,7 +298,7 @@ export default function UomManager() {
                           display: 'inline-flex',
                           alignItems: 'center'
                         }}>
-                          {item.category || 'Count'}
+                          {item.category || ''}
                         </span>
                       </td>
 

@@ -164,8 +164,17 @@ export default function ImportStockPricing() {
   // Unit and weight calculations
   const bulkUnit = getBulkUnitDetails(item.unit, item.unit_name)
   const uomShort = item.unit || bulkUnit?.short || 'unit'
-  const bagWeight = Number.parseFloat(item.package_quantity ?? item.bag_weight ?? 1)
+  const bagWeight = Number.parseFloat(item.package_quantity ?? 1)
   const pc = Number.parseFloat(item.price_covers || 0)
+
+  // A "sub-pack" is any pack that differs from the base unit (0.5 liter, 50 kg...).
+  // If the pack name is the same as the unit (e.g. "Liter"), call it "Pack" so the
+  // card never says "Per Liter Price" for a 0.5 liter pack.
+  const isSubPack = bagWeight > 0 && bagWeight !== 1
+  const rawPackName = bulkUnit?.name || ''
+  const packName = rawPackName && rawPackName.toLowerCase() !== String(uomShort).toLowerCase()
+    ? rawPackName
+    : 'Pack'
 
   // Prices
   const rawBP = Number.parseFloat(item.buying_price || 0)
@@ -190,8 +199,13 @@ export default function ImportStockPricing() {
   // Rates per 1 unit (e.g. per 1 kg)
   const buyRatePerUnit = computeBuyRatePerUnit(rawBP, pc, bagWeight)
   const sellRatePerUnit = computeSellRatePerUnit(sellingPriceVal, pc, bagWeight)
-  const activeRatePerUnit = (rawUP > 0 && pc > 0) ? (updatedPriceVal / pc).toFixed(2) : sellRatePerUnit
+  const activeRatePerUnit = rawUP > 0 ? computeSellRatePerUnit(updatedPriceVal, pc, bagWeight) : sellRatePerUnit
+  const activePackPrice = rawUP > 0 ? rawUP : rawP
   const stockDisplay = formatStockDisplay(item.stock, bagWeight, item.unit, item.loose_kg, item.unit_name)
+
+  // Package quantity card: "package quantity x unit rate = pack price"
+  const packQtyLabel = `${bagWeight} ${uomShort}`
+  const packCalcText = `${bagWeight} ${uomShort} × ₹${activeRatePerUnit} = ${formatINR(activePackPrice)}`
 
   const renderHistoryTable = () => {
     if (loadingHistory) {
@@ -241,10 +255,6 @@ export default function ImportStockPricing() {
               { id: 'market', label: 'Market Rate Updated', done: rawUP > 0, current: rawUP <= 0 },
               { id: 'synced', label: 'Synced to Inventory', done: item.status === 'active' || item.status === 'added', current: false }
             ]}
-            secondaryAction={{
-              label: 'Supplier Details & Note',
-              onClick: () => navigate(`/payments/${item.id}`)
-            }}
             extraActions={<ImportCalculatorButton variant="journey" />}
             primaryAction={{
               label: 'Edit Product',
@@ -299,7 +309,7 @@ export default function ImportStockPricing() {
               </span>
             </div>
 
-            {/* 3. Per Bag Price Card */}
+            {/* 3. Per Pack / Bag Price Card */}
             <div style={{
               background: '#f0fdf4',
               border: '1px solid #bbf7d0',
@@ -309,14 +319,14 @@ export default function ImportStockPricing() {
             }}>
               <div style={{ marginBottom: 6 }}>
                 <span style={{ fontSize: '0.75rem', fontWeight: 600, color: '#166534', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-                  Per {bulkUnit?.name || 'Unit'} Price
+                  Package Quantity
                 </span>
               </div>
               <p style={{ margin: 0, fontSize: '1.45rem', fontWeight: 800, color: '#15803d' }}>
-                {perBagPriceVal > 0 ? formatINR(perBagPriceVal) : '—'}
+                {bagWeight > 0 ? packQtyLabel : '—'}
               </p>
               <span style={{ display: 'block', fontSize: '0.75rem', color: '#15803d', marginTop: 4, fontWeight: 500 }}>
-                {bagWeight > 1 ? `Per 1 ${(bulkUnit?.name || 'pack').toLowerCase()} (${bagWeight} ${uomShort})` : `Per single ${uomShort}`}
+                {activePackPrice > 0 ? packCalcText : 'No selling price set'}
               </span>
             </div>
 
@@ -364,7 +374,7 @@ export default function ImportStockPricing() {
                   Package Breakdown & Specifications
                 </span>
                 <span style={{ fontSize: '0.85rem', color: '#1e293b', fontWeight: 600 }}>
-                  {bulkUnit ? bulkUnit.name : 'Standard Unit'}: <strong>{bagWeight} {uomShort}</strong> per pack • Current Stock: <strong style={{ color: '#16a34a' }}>{stockDisplay}</strong>
+                  {isSubPack ? packName : (bulkUnit?.name || 'Standard Unit')}: <strong>{bagWeight} {uomShort}</strong> per pack • Current Stock: <strong style={{ color: '#16a34a' }}>{stockDisplay}</strong>
                 </span>
               </div>
               <div style={{ textAlign: 'right' }}>

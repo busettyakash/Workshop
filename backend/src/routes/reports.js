@@ -1202,7 +1202,7 @@ function resolveInventoryPackMeta(rawUnit) {
     return { normalizedUnit: raw, name: 'Bag', plural: 'Bags', looseShort: 'kgs' }
   }
   if (['kg', 'kgs', 'kilogram', 'kilograms', 'ton', 'tons', 'quintal', 'qtl'].includes(u)) {
-    return { normalizedUnit: raw || 'kgs', name: 'Bag', plural: 'Bags', looseShort: u.startsWith('k') ? (raw || 'kgs') : 'kgs' }
+    return { normalizedUnit: raw, name: 'Bag', plural: 'Bags', looseShort: u.startsWith('k') ? raw : '' }
   }
   if (['g', 'gm', 'gram', 'grams'].includes(u)) {
     return { normalizedUnit: raw, name: 'Pack', plural: 'Packs', looseShort: raw || 'g' }
@@ -1225,7 +1225,7 @@ function resolveInventoryPackMeta(rawUnit) {
   if (['doz', 'dozen'].includes(u)) {
     return { normalizedUnit: raw, name: 'Dozen', plural: 'Dozen', looseShort: 'doz' }
   }
-  return { normalizedUnit: unitCode || 'pcs', name: 'Pack', plural: 'Packs', looseShort: unitCode || 'pcs' }
+  return { normalizedUnit: unitCode, name: 'Pack', plural: 'Packs', looseShort: unitCode }
 }
 
 function resolveCustomUnitNameForms(unitName) {
@@ -1312,6 +1312,26 @@ async function buildInventoryOverview(userId) {
     [userId]
   )
 
+  const { rows: salesHistory } = await query(
+    `SELECT product_id, source, COALESCE(qty_change, 0) AS qty_change, notes
+     FROM product_stock_history
+     WHERE user_id::text = $1::text
+       AND change_type = 'deducted'
+       AND source IN ('Bill', 'Quote')`,
+    [userId]
+  )
+  const soldByProductId = new Map()
+  const productsById = new Map(prods.map(product => [String(product.id), product]))
+  for (const sale of salesHistory) {
+    if (!sale.product_id) continue
+    const key = String(sale.product_id)
+    const current = soldByProductId.get(key) || { bill: 0, quote: 0 }
+    const sourceKey = String(sale.source || '').toLowerCase() === 'quote' ? 'quote' : 'bill'
+    const resolved = resolveHistoryDeductionBaseQty(sale, productsById.get(key))
+    current[sourceKey] += resolved.baseQty
+    soldByProductId.set(key, current)
+  }
+
   let totalValue = 0
   let totalStock = 0
   let healthyCount = 0
@@ -1363,6 +1383,19 @@ async function buildInventoryOverview(userId) {
     }
 
     const stockLabels = formatInventoryStockLabels(stock, p.package_quantity ?? p.bag_weight, p.unit, p.loose_kg, p.unit_name)
+    const sold = soldByProductId.get(String(p.id)) || { bill: 0, quote: 0 }
+    const packMeta = resolveInventoryPackMeta(p.unit)
+    const customForms = resolveCustomUnitNameForms(p.unit_name)
+    const forcePack = isContainerUomName(p.unit_name) || isContainerUomName(p.unit)
+    const formatSold = baseQty => formatSalesQtyLabels({
+      baseQty,
+      pkgQty: p.package_quantity,
+      unit: p.unit,
+      unitName: p.unit_name,
+      forceContainerMode: forcePack,
+      packMeta,
+      customForms
+    }).label
 
     return {
       id: p.id,
@@ -1373,8 +1406,8 @@ async function buildInventoryOverview(userId) {
       secondaryValue: Math.round(price),
       status: statusLabel,
       qtyLabel: stockLabels.qtyLabel,
-      extraMetric: stockLabels.looseVal,
-      looseLabel: stockLabels.looseLabel,
+      billQtyDisplay: formatSold(sold.bill),
+      quoteQtyDisplay: formatSold(sold.quote),
       dateLabel: p.updated_at ? new Date(p.updated_at).toISOString().slice(0, 10) : '—'
     }
   })
@@ -1469,7 +1502,7 @@ async function buildInventoryOverview(userId) {
         { key: 'Low Stock', label: 'Low Stock', count: lowCount },
         { key: 'Healthy', label: 'Healthy', count: healthyCount }
       ],
-      columns: ['Product', 'Category', 'SKU / HSN', 'Stock Value', 'Unit Price', 'Status', 'On Hand', 'Loose (kg)', 'Updated'],
+      columns: ['Product', 'Category', 'SKU / HSN', 'Stock Value', 'Unit Price', 'Status', 'On Hand', 'Via Bill', 'Via Quote', 'Updated'],
       rows
     }
   }
@@ -1937,7 +1970,7 @@ async function buildSalesReportPayload(userId, dateBounds) {
           sku: matched?.sku || it?.sku || '',
           hsn_code: matched?.hsn_code || it?.hsn_code || '',
           category: matched?.category || it?.category || 'General',
-          unit: it?.unit || it?.unitLabel || matched?.unit || 'pcs',
+          unit: it?.unit || it?.unitLabel || matched?.unit || '',
           sold_unit: it?.unit || it?.unitLabel || '',
           unit_name: it?.unit_name || matched?.unit_name || '',
           stock: matched?.stock ?? null,
@@ -1955,7 +1988,7 @@ async function buildSalesReportPayload(userId, dateBounds) {
           sku: l.sku || fb.sku || '',
           hsn_code: l.hsn_code || fb.hsn_code || '',
           sold_unit: fb.unit || fb.unitLabel || l.sold_unit || '',
-          unit: fb.unit || fb.unitLabel || l.prod_unit || l.unit || 'pcs',
+          unit: fb.unit || fb.unitLabel || l.prod_unit || l.unit || '',
           unit_name: fb.unit_name || l.prod_unit_name || l.unit_name || '',
         }
       })
@@ -1987,7 +2020,7 @@ async function buildSalesReportPayload(userId, dateBounds) {
         || null
       const productName = prod?.name || String(line.product_name || 'Unnamed Item').trim()
       const category = String(prod?.category || line.category || 'Uncategorized').trim() || 'Uncategorized'
-      const unit = String(prod?.unit || line.unit || 'pcs').trim() || 'pcs'
+      const unit = String(prod?.unit || line.unit || '').trim()
       const unitName = String(prod?.unit_name || line.unit_name || '').trim()
       const sku = String(prod?.sku || line.sku || '').trim()
       const hsnCode = String(prod?.hsn_code || line.hsn_code || '').trim()
@@ -2287,7 +2320,7 @@ async function buildPurchaseReportPayload(userId, dateBounds) {
   for (const r of rows) {
     const productName = String(r.name || 'Unnamed Item').trim()
     const category = String(r.category || 'Uncategorized').trim() || 'Uncategorized'
-    const unit = String(r.unit || r.catalog_unit || 'pcs').trim() || 'pcs'
+    const unit = String(r.unit || r.catalog_unit || '').trim()
     const unitName = String(r.unit_name || r.catalog_unit_name || '').trim()
     const sku = String(r.sku || '').trim()
     const hsnCode = String(r.hsn_code || '').trim()
@@ -2576,7 +2609,7 @@ router.get('/overview', requirePermission('reports', 'read'), async (req, res) =
 
   const safeTab = ['billing', 'inventory', 'quotes'].includes(tab) ? tab : 'billing'
   const cacheKey = !_t
-    ? `reports:overview:v4:${userId}:${safeTab}:${dayFilter}:${startDate}:${endDate}`
+    ? `reports:overview:v5:${userId}:${safeTab}:${dayFilter}:${startDate}:${endDate}`
     : null
 
   try {

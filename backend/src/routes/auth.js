@@ -3,7 +3,6 @@ import insforge from '../lib/insforge.js'
 import pool, { query } from '../lib/db.js'
 import redis from '../lib/redis.js'
 import { deleteCached, deleteCachedPattern, getCached, setCached, getMemoryCache, setMemoryCache, deleteMemoryCache } from '../lib/fastCache.js'
-import resend from '../lib/resend.js'
 import { sendEmail } from '../lib/smtp.js'
 import {
   getOtpTemplate,
@@ -456,23 +455,6 @@ async function trySendSmtp({ to, subject, html }) {
   }
 }
 
-/** Attempt to deliver an email via Resend. Returns { success, data? } or null on failure. */
-async function trySendResend({ to, subject, html, logPrefix }) {
-  const from = process.env.RESEND_FROM_EMAIL || 'Workshop <onboarding@resend.dev>'
-  try {
-    const { data, error } = await resend.emails.send({ from, to, subject, html })
-    if (error) {
-      console.error('[%s Resend Warning] Could not deliver:', logPrefix, error.message || error)
-      return null
-    }
-    console.log('[%s Resend Success] Email sent - ID:', logPrefix, data?.id)
-    return { success: true, data }
-  } catch (err) {
-    console.error('[%s Resend Exception] Could not send:', logPrefix, err.message)
-    return null
-  }
-}
-
 function logOtpDevFallback(_email, otp) {
   if (process.env.NODE_ENV === 'production' || process.env.VERCEL) {
     console.error('[OTP DELIVERY FAILED] All email providers failed in production')
@@ -484,7 +466,7 @@ function logOtpDevFallback(_email, otp) {
 }
 
 /**
- * Send an OTP email via SMTP → Resend → dev console fallback chain.
+ * Send an OTP email via SMTP, then use the dev console fallback when needed.
  * Returns { success: true, devFallback?: true, data? }.
  */
 async function sendOtpEmail(email, otp, logPrefix = 'OTP', knownUserName = null) {
@@ -505,14 +487,10 @@ async function sendOtpEmail(email, otp, logPrefix = 'OTP', knownUserName = null)
       console.log('[%s SMTP Success] OTP email delivered via SMTP', logPrefix)
       return smtpRes
     }
-    console.warn('[%s SMTP Warning] Could not deliver via SMTP, attempting Resend', logPrefix)
+    console.warn('[%s SMTP Warning] Could not deliver via SMTP', logPrefix)
   }
 
-  // 2. Resend API
-  const resendRes = await trySendResend({ to: email, subject, html, logPrefix })
-  if (resendRes) return resendRes
-
-  // 3. Secondary SMTP attempt (when SMTP was not configured above)
+  // Secondary SMTP attempt when SMTP was not configured above.
   if (!process.env.SMTP_HOST) {
     const smtpRes = await trySendSmtp({ to: email, subject, html })
     if (smtpRes) {

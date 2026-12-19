@@ -175,7 +175,7 @@ router.get('/respond', emailLimiter, async (req, res) => {
 
     const updatedQuote = updateRes.rows[0]
 
-    await pool.query(
+    const inboxRecordPromise = pool.query(
       `INSERT INTO emails (from_name, from_email, subject, body, preview, direction, is_read, user_id, created_at, updated_at)
        VALUES ($1, $2, $3, $4, $5, 'inbox', false, $6, NOW(), NOW())`,
       [
@@ -195,6 +195,8 @@ router.get('/respond', emailLimiter, async (req, res) => {
     const autoBillNotice = action === 'Accepted'
       ? await handleQuoteAcceptedResponse(updatedQuote, generatedOrderNum)
       : await handleQuoteDeclinedResponse(updatedQuote)
+
+    await inboxRecordPromise
 
     res.send(buildQuoteResponseRecordedHtml(updatedQuote, action, autoBillNotice))
   } catch (err) {

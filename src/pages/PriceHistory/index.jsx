@@ -381,7 +381,7 @@ function ProductPriceHistoryDetail({ product, onBack }) {
       </div>
 
       {(() => {
-        const unitLabel = bulkUnit?.short || product.unit || 'kgs'
+        const unitLabel = bulkUnit?.short || product.unit || ''
         let basePriceSubtext = 'Original master list price'
         if (pc > 0) {
           basePriceSubtext = `${pc} ${unitLabel} price`
@@ -546,7 +546,7 @@ function ProductPriceHistoryDetail({ product, onBack }) {
                                   if (bw > 1) {
                                     unitLabel = qtyVal === 1 ? (bulkUnit?.name || 'Bag') : (bulkUnit?.pluralName || 'Bags')
                                   } else {
-                                    unitLabel = product?.unit || 'pcs'
+                                    unitLabel = product?.unit || ''
                                   }
                                 }
 

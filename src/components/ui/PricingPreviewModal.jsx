@@ -73,7 +73,7 @@ export default function PricingPreviewModal({ product, onClose, titleLabel = 'Pr
   if (!product) return null
 
   const codeLabel = product.hsn_code || product.sku || ''
-  const rawStatus = String(product.status || 'Active')
+  const rawStatus = String(product.status || '')
   const normStatus = rawStatus.toLowerCase()
   const displayStatus = rawStatus.charAt(0).toUpperCase() + rawStatus.slice(1)
   const isSynced = normStatus === 'active' || normStatus === 'added'

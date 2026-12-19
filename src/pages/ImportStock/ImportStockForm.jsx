@@ -10,7 +10,7 @@ import PageLoader from '../../components/ui/PageLoader'
 import ImportCalculatorButton from '../../components/ui/ImportCalculator'
 import api from '../../api/client'
 import { getRandomInt } from '../../utils/cryptoUtils'
-import { getPackageQuantity, getBulkUnitDetails, isContainerUomName } from '../../utils/unitHelpers'
+import { getPackageQuantity, isContainerUomName } from '../../utils/unitHelpers'
 import { usePermissions, getFirstAccessibleRoute } from '../../utils/permissionUtils'
 import '../Dashboard/Dashboard.css'
 
@@ -112,8 +112,7 @@ export default function ImportStockForm() {
     unit: '',
     unit_name: '',
     description: '',
-    package_quantity: '',
-    bag_weight: ''
+    package_quantity: ''
   })
 
   const [uomRecords, setUomRecords] = useState([])
@@ -194,11 +193,10 @@ export default function ImportStockForm() {
           stock: item.stock || 0,
           initial_stock: item.stock || 0,
           status: item.status || 'pending',
-          unit: item.unit || 'kgs',
+          unit: item.unit || '',
           unit_name: item.unit_name || '',
           description: item.description || '',
-          package_quantity: getPackageQuantity(item, 1),
-          bag_weight: getPackageQuantity(item, 1)
+          package_quantity: getPackageQuantity(item, 1)
         })
       } else {
         dispatch(addToast({ message: 'Pending product not found', type: 'error' }))
@@ -223,10 +221,9 @@ export default function ImportStockForm() {
       const byName = matches.find(u => u.name?.toLowerCase().trim() === String(form.unit_name).toLowerCase().trim())
       if (byName) return byName
     }
-    const pkgQty = Number.parseFloat(form.package_quantity || form.bag_weight || 1)
+    const pkgQty = Number.parseFloat(form.package_quantity || 1)
     return matches.find(u => Boolean(u.is_bulk) === (pkgQty > 1)) || matches[0]
-  }, [uomRecords, selectedUomId, form.unit, form.unit_name, form.package_quantity, form.bag_weight])
-  const bulkUnitMeta = getBulkUnitDetails(form.unit, form.unit_name)
+  }, [uomRecords, selectedUomId, form.unit, form.unit_name, form.package_quantity])
 
   const uomPresets = React.useMemo(() => {
     const base = currentUomObj?.presets
@@ -235,9 +232,9 @@ export default function ImportStockForm() {
         .map(s => Number.parseFloat(s.trim()))
         .filter(n => !Number.isNaN(n) && n > 0)
       : []
-    const typed = getCommaPresetList(form.package_quantity ?? form.bag_weight)
+    const typed = getCommaPresetList(form.package_quantity)
     return [...new Set([...base, ...typed])]
-  }, [currentUomObj, form.package_quantity, form.bag_weight])
+  }, [currentUomObj, form.package_quantity])
 
   const uomShort = currentUomObj?.code || form.unit || 'unit'
   const uomName = currentUomObj?.name || form.unit || 'Unit'
@@ -283,7 +280,7 @@ export default function ImportStockForm() {
 
       setForm(prev => {
         const pc = Number.parseFloat(nextPc || prev.price_covers || 1)
-        const bwVal = Number.parseFloat(nextBw || prev.package_quantity || prev.bag_weight || 1)
+        const bwVal = Number.parseFloat(nextBw || prev.package_quantity || 1)
         let calculatedPrice = prev.price
         if (prev.price_100 && !Number.isNaN(Number.parseFloat(prev.price_100))) {
           const p100 = Number.parseFloat(prev.price_100)
@@ -293,8 +290,7 @@ export default function ImportStockForm() {
           ...prev,
           unit: nextUnitCode,
           unit_name: matchedUom?.name || prev.unit_name || '',
-          package_quantity: nextBw || prev.package_quantity || prev.bag_weight || 1,
-          bag_weight: nextBw || prev.package_quantity || prev.bag_weight || 1,
+          package_quantity: nextBw || prev.package_quantity || 1,
           price_covers: nextPc || prev.price_covers || 1,
           price: calculatedPrice
         }
@@ -321,10 +317,10 @@ export default function ImportStockForm() {
     if (!form.name.trim()) err.name = 'Product name is required'
     if (!form.unit) err.unit = 'Please select a Unit of Measure'
     if (!form.price || Number.isNaN(Number.parseFloat(form.price)) || Number.parseFloat(form.price) <= 0) err.price = 'Enter a valid selling price'
-    const pkgVal = form.package_quantity || form.bag_weight
+    const pkgVal = form.package_quantity
     const pkgNum = parsePackageNumeric(pkgVal)
     if (isBulkUom && (!pkgVal || Number.isNaN(pkgNum) || pkgNum <= 0)) {
-      err.bag_weight = `Enter a valid package quantity (${uomShort})`
+      err.package_quantity = `Enter a valid package quantity (${uomShort})`
     }
     setErrors(err)
     return Object.keys(err).length === 0
@@ -354,7 +350,7 @@ export default function ImportStockForm() {
       const unitShort = uomShort
       const unitPlural = uomName
 
-      const parsedPkg = parsePackageNumeric(form.package_quantity || form.bag_weight || 1)
+      const parsedPkg = parsePackageNumeric(form.package_quantity || 1)
       const pkgQtyValue = Number.isFinite(parsedPkg) && parsedPkg > 0 ? parsedPkg : 1
       const noteBody = `=== REVIEW IMPORT STOCK SUMMARY ===
 
@@ -382,7 +378,6 @@ Total Quantity (Base Units): ${(Number.parseFloat(form.stock || 0) * (isContaine
         ...form,
         unit_name: currentUomObj?.name || form.unit_name || '',
         package_quantity: pkgQtyValue,
-        bag_weight: pkgQtyValue,
         note: noteBody
       }
       if (id) {
@@ -409,7 +404,7 @@ Total Quantity (Base Units): ${(Number.parseFloat(form.stock || 0) * (isContaine
   })
 
   // Unit rate and margin calculations
-  const parsedBw = parsePackageNumeric(form.package_quantity || form.bag_weight || 1)
+  const parsedBw = parsePackageNumeric(form.package_quantity || 1)
   const bw = Number.isFinite(parsedBw) && parsedBw > 0 ? parsedBw : 1
   const pc = Number.parseFloat(form.price_covers) || 0
   const rawPrice = Number.parseFloat(form.price || 0)
@@ -500,7 +495,7 @@ Total Quantity (Base Units): ${(Number.parseFloat(form.stock || 0) * (isContaine
   let priceChipLabel = 'Pricing pending'
   if (sellPriceDisplay) {
     priceChipLabel = form.unit
-      ? `₹${sellPriceDisplay} / ${form.price_covers || form.package_quantity || form.bag_weight || 1} ${uomShort}`
+      ? `₹${sellPriceDisplay} / ${form.price_covers || form.package_quantity || 1} ${uomShort}`
       : `₹${sellPriceDisplay}`
   }
 
@@ -770,7 +765,7 @@ Total Quantity (Base Units): ${(Number.parseFloat(form.stock || 0) * (isContaine
                         onChange={(e) => {
                           const pcVal = e.target.value
                           const pcNum = Number.parseFloat(pcVal || 0)
-                          const bwParsed = parsePackageNumeric(form.package_quantity || form.bag_weight || 1)
+                          const bwParsed = parsePackageNumeric(form.package_quantity || 1)
                           const bwVal = Number.isFinite(bwParsed) && bwParsed > 0 ? bwParsed : 1
                           const p100 = Number.parseFloat(form.price_100 || form.price || 0)
                           let calculatedPrice = form.price
@@ -808,7 +803,7 @@ Total Quantity (Base Units): ${(Number.parseFloat(form.stock || 0) * (isContaine
                         value={sellPriceDisplay}
                         onChange={(e) => {
                           const val = e.target.value
-                          const bwParsed = parsePackageNumeric(form.package_quantity || form.bag_weight || 1)
+                          const bwParsed = parsePackageNumeric(form.package_quantity || 1)
                           const bwVal = Number.isFinite(bwParsed) && bwParsed > 0 ? bwParsed : 1
                           const pc = Number.parseFloat(form.price_covers || 0)
                           let calculatedPrice = ''
@@ -836,10 +831,10 @@ Total Quantity (Base Units): ${(Number.parseFloat(form.stock || 0) * (isContaine
                         Package Quantity ({uomShort}) {REQUIRED_STAR}
                       </label>
                       <input
-                        name="bag_weight"
+                        name="package_quantity"
                         type="text"
                         inputMode="decimal"
-                        value={form.package_quantity ?? form.bag_weight}
+                        value={form.package_quantity}
                         onChange={(e) => {
                           const rawInput = e.target.value.replace(/[^0-9., ]/g, '')
                           const pc = Number.parseFloat(form.price_covers || 0)
@@ -858,22 +853,21 @@ Total Quantity (Base Units): ${(Number.parseFloat(form.stock || 0) * (isContaine
                           setForm(prev => ({
                             ...prev,
                             package_quantity: rawInput,
-                            bag_weight: rawInput,
                             price_100: prev.price_100 || (p100 > 0 ? String(p100) : prev.price_100),
                             price: calculatedPrice,
                             updated_price: calculatedUpPrice
                           }))
-                          if (errors.bag_weight) setErrors(prev => ({ ...prev, bag_weight: '' }))
+                          if (errors.package_quantity) setErrors(prev => ({ ...prev, package_quantity: '' }))
                         }}
                         placeholder="Package Quantity (e.g. 50 for pipe roll, 25 for bolt bag, 1 for single)"
-                        style={inp('bag_weight')}
-                        onFocus={() => setFocus('bag_weight')}
+                        style={inp('package_quantity')}
+                        onFocus={() => setFocus('package_quantity')}
                         onBlur={() => setFocus(null)}
                       />
                       {uomPresets.length > 0 && (
                         <div style={{ display: 'flex', gap: 4, marginTop: 4, flexWrap: 'wrap' }}>
                           {uomPresets.map(size => {
-                            const isSelected = parsePackageNumeric(form.package_quantity ?? form.bag_weight) === size
+                            const isSelected = parsePackageNumeric(form.package_quantity) === size
                             return (
                               <button
                                 key={size}
@@ -893,7 +887,6 @@ Total Quantity (Base Units): ${(Number.parseFloat(form.stock || 0) * (isContaine
                                   setForm(prev => ({
                                     ...prev,
                                     package_quantity: size,
-                                    bag_weight: size,
                                     price_100: prev.price_100 || (p100 > 0 ? String(p100) : prev.price_100),
                                     price: calculatedPrice,
                                     updated_price: calculatedUpPrice
@@ -916,7 +909,7 @@ Total Quantity (Base Units): ${(Number.parseFloat(form.stock || 0) * (isContaine
                           })}
                         </div>
                       )}
-                      {errors.bag_weight && <span style={S.error}>{errors.bag_weight}</span>}
+                      {errors.package_quantity && <span style={S.error}>{errors.package_quantity}</span>}
                     </div>
 
                     <div>
@@ -939,7 +932,7 @@ Total Quantity (Base Units): ${(Number.parseFloat(form.stock || 0) * (isContaine
                         onChange={(e) => {
                           const val = e.target.value
                           const p100val = Number.parseFloat(val || 0)
-                          const bwParsed = parsePackageNumeric(form.package_quantity || form.bag_weight || 1)
+                          const bwParsed = parsePackageNumeric(form.package_quantity || 1)
                           const bwVal = Number.isFinite(bwParsed) && bwParsed > 0 ? bwParsed : 1
                           const pcVal = Number.parseFloat(form.price_covers || 0)
                           // Convert price_covers rate → bag price for storage
@@ -1031,7 +1024,7 @@ Total Quantity (Base Units): ${(Number.parseFloat(form.stock || 0) * (isContaine
                         <div><strong style={{ color: '#1e293b' }}>Product Name:</strong> {form.name}</div>
                         <div><strong style={{ color: '#1e293b' }}>SKU / Barcode:</strong> {form.sku || 'N/A'}</div>
                         <div><strong style={{ color: '#1e293b' }}>Category:</strong> {form.category || 'General'}</div>
-                        <div><strong style={{ color: '#1e293b' }}>Package Quantity:</strong> {form.package_quantity ?? form.bag_weight} {uomShort} per pack</div>
+                        <div><strong style={{ color: '#1e293b' }}>Package Quantity:</strong> {bw} {uomName}</div>
                       </div>
                     </div>
                   </div>
@@ -1065,12 +1058,12 @@ Total Quantity (Base Units): ${(Number.parseFloat(form.stock || 0) * (isContaine
                       </div>
 
                       <div style={{ background: '#fff', border: '1px solid #dcfce7', padding: 10, borderRadius: 6 }}>
-                        <div style={{ fontSize: '0.7rem', color: '#64748b' }}>Per {getUnitSingular(bulkUnitMeta?.name || uomName || 'Pack')} Price</div>
+                         <div style={{ fontSize: '0.7rem', color: '#64748b' }}>Price for Package Quantity</div>
                         <div style={{ fontSize: '0.9rem', fontWeight: 700, color: '#0f766e' }}>
                           ₹{Number.parseFloat(form.price || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                         </div>
                         <div style={{ fontSize: '0.68rem', color: '#64748b', marginTop: 2 }}>
-                          ₹{Number.parseFloat(form.price || 0).toFixed(2)} / {bw > 1 ? `${bw} ${uomShort} ${getUnitSingular(bulkUnitMeta?.name || uomName || 'pack').toLowerCase()}` : uomShort}
+                           ₹{Number.parseFloat(form.price || 0).toFixed(2)} / {bw} {uomName}
                         </div>
                       </div>
 
@@ -1106,7 +1099,7 @@ Total Quantity (Base Units): ${(Number.parseFloat(form.stock || 0) * (isContaine
                       {form.add_stock_qty && Number.parseFloat(form.add_stock_qty) > 0 && (
                         <div style={{ color: '#15803d', fontWeight: 600 }}>Adding to Stock: <strong>+{form.add_stock_qty} {uomName}</strong></div>
                       )}
-                      <div>Package Quantity: <strong>{form.package_quantity ?? form.bag_weight} {uomShort}</strong> / pack</div>
+                       <div>Package Quantity: <strong>{bw} {uomName}</strong></div>
                     </div>
                   </div>
 

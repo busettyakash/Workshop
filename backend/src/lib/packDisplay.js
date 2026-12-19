@@ -1,34 +1,11 @@
-function resolveProdName(prodName, dbUnit) {
-  if (typeof prodName === 'string' && prodName.trim()) return prodName
-  if (typeof dbUnit === 'string' && !['kgs', 'kg', 'ltrs', 'ltr', 'pcs', 'pc', 'box', 'boxes', 'bag', 'bags'].includes(dbUnit.toLowerCase())) {
-    return dbUnit
-  }
-  return ''
-}
-
-function inferBagWeight(bw, pNameLower) {
-  if (bw > 1 || !pNameLower) return bw
-  const nameWeightMatch = pNameLower.match(/\b(\d{1,6})\s*(kgs?|ltrs?|liters?|mtrs?)\b/i)
-  if (nameWeightMatch?.[1]) {
-    return Number.parseFloat(nameWeightMatch[1])
-  }
-  if (pNameLower.includes('soddalu')) return 50
-  if (pNameLower.includes('kurnool') || pNameLower.includes('rice')) return 26
+function inferPackageQuantity(bw) {
   return bw
 }
 
 export function cleanUnitStr(rawUnit) {
   const uClean = String(rawUnit || '').trim()
-  const lower = uClean.toLowerCase()
-  if (lower.includes('bag')) return 'bag'
-  if (lower.includes('box') || lower.includes('carton')) return 'box'
-  if (lower.includes('pack') || lower.includes('pkt')) return 'pack'
+  if (!uClean) return ''
   if (uClean.includes(':') || uClean.includes('₹') || uClean.includes('/')) {
-    if (lower.includes('/ltr') || lower.includes('ltr')) return 'ltrs'
-    if (lower.includes('/kg') || lower.includes('kg')) return 'kgs'
-    if (lower.includes('/mtr') || lower.includes('mtr')) return 'mtrs'
-    if (lower.includes('/box') || lower.includes('box')) return 'box'
-    if (lower.includes('/pc') || lower.includes('pc')) return 'pcs'
     return uClean.split(':')[0].trim()
   }
   return uClean
@@ -113,88 +90,18 @@ export function findCatalogProductForLine(catalogMap = {}, li = {}) {
     || null
 }
 
-function resolveBoxUnit(u, qty, bw) {
-  if (!['box', 'boxes', 'carton', 'cartons', 'pkt', 'pack', 'packs'].includes(u)) return null
-  let unitName = 'Pack'
-  if (u === 'box' || u === 'boxes') {
-    unitName = qty === 1 ? 'Box' : 'Boxes'
-  }
-  const sub = bw > 1 ? `${bw} pcs/${unitName}` : unitName
-  return { displayQty: qty, displayUnit: unitName, subtext: sub }
-}
-
-function resolveCountUnit(u, qty) {
-  if (['pcs', 'pc', 'piece', 'pieces'].includes(u)) return { displayQty: qty, displayUnit: 'pcs', subtext: 'pcs' }
-  if (['doz', 'dozen'].includes(u)) return { displayQty: qty, displayUnit: 'doz', subtext: 'Dozen' }
-  if (['set', 'sets'].includes(u)) return { displayQty: qty, displayUnit: 'set', subtext: 'Set' }
-  return null
-}
-
-function resolveLengthUnit(u, qty, bw, uRaw, dbUnitStr) {
-  if (['meters', 'meter', 'mtr', 'mtrs', 'm'].includes(u)) {
-    const unitCode = uRaw || dbUnitStr || 'mtrs'
-    const sub = bw > 1 ? `${bw} ${unitCode}` : unitCode
-    return { displayQty: qty, displayUnit: unitCode, subtext: sub }
-  }
-  if (['ft', 'feet', 'foot'].includes(u)) {
-    return { displayQty: qty, displayUnit: 'ft', subtext: bw > 1 ? `${bw}ft Bundle` : 'ft' }
-  }
-  return null
-}
-
-function resolveVolumeUnit(u, qty, bw) {
-  if (['litres', 'litre', 'ltr', 'ltrs', 'liter', 'liters', 'l'].includes(u)) {
-    return { displayQty: qty, displayUnit: 'ltrs', subtext: bw > 1 ? `${bw}L Drum` : 'ltrs' }
-  }
-  if (['ml', 'milliliter', 'milliliters'].includes(u)) {
-    return { displayQty: qty, displayUnit: 'ml', subtext: 'ml' }
-  }
-  return null
-}
-
-function resolveWeightUnit(u, qty, bw, isQuoteFlow) {
-  if (['bag', 'bags', 'kgs', 'kg', 'kilogram', 'kilograms'].includes(u) || bw > 1) {
-    if (isQuoteFlow) {
-      const bagUnit = Number.parseFloat(qty) === 1 ? 'Bag' : 'Bags'
-      const sub = bw > 1 ? `Bag (${bw}kg)` : 'Bag'
-      return { displayQty: qty, displayUnit: bagUnit, subtext: sub }
-    }
-    const sub = bw > 1 ? `Bag (${bw}kg)` : 'kgs'
-    return { displayQty: qty, displayUnit: 'kgs', subtext: sub }
-  }
-  return null
-}
-
 /**
  * Mirrors BillPreview.jsx's `resolvePackDisplay` so PDFs and emails match the live invoice preview.
  */
-export function resolvePackDisplay(rawUnit, qty, bagWeight, dbUnit, prodName = '', isQuoteFlow = false, customUnitName = '') {
-  const pName = resolveProdName(prodName, dbUnit)
-  const bw = inferBagWeight(Number.parseFloat(bagWeight || 1), pName.toLowerCase())
+export function resolvePackDisplay(rawUnit, qty, bagWeight, dbUnit, isQuoteFlow = false, customUnitName = '') {
+  const bw = inferPackageQuantity(Number.parseFloat(bagWeight || 1))
   const uRaw = cleanUnitStr(rawUnit)
   const dbUnitStr = (typeof dbUnit === 'string' && dbUnit.trim()) ? dbUnit.trim() : ''
-  const u = (uRaw || dbUnitStr).toLowerCase().trim()
   const cleanUnitName = String(customUnitName || '').trim()
-
-  if (cleanUnitName) {
-    const uRawLow = uRaw.toLowerCase()
-    const dbLow = dbUnitStr.toLowerCase()
-    const isLengthAlias = ['m', 'mtr', 'mtrs', 'meter', 'meters'].includes(uRawLow) && ['m', 'mtr', 'mtrs', 'meter', 'meters'].includes(dbLow)
-    const isWeightAlias = ['kg', 'kgs', 'kilogram', 'kilograms'].includes(uRawLow) && ['kg', 'kgs', 'kilogram', 'kilograms'].includes(dbLow)
-    const codeLabel = (isLengthAlias || isWeightAlias || !uRaw || (bw <= 1 && dbUnitStr))
-      ? (dbUnitStr || uRaw || cleanUnitName)
-      : uRaw
-    const unitCode = dbUnitStr || codeLabel
-    const sub = bw > 1 ? `${cleanUnitName} (${bw} ${unitCode})` : cleanUnitName
-    return { displayQty: qty, displayUnit: codeLabel, subtext: sub }
-  }
-
-  return resolveBoxUnit(u, qty, bw)
-    || resolveCountUnit(u, qty)
-    || resolveLengthUnit(u, qty, bw, uRaw, dbUnitStr)
-    || resolveVolumeUnit(u, qty, bw)
-    || resolveWeightUnit(u, qty, bw, isQuoteFlow)
-    || { displayQty: qty, displayUnit: uRaw || dbUnitStr || 'unit', subtext: uRaw || dbUnitStr || 'unit' }
+  const unitCode = dbUnitStr || uRaw
+  const unitName = cleanUnitName || unitCode
+  const subtext = bw > 1 ? `${unitName} (${bw} ${unitCode})` : unitName
+  return { displayQty: qty, displayUnit: isQuoteFlow ? unitName : unitCode, subtext }
 }
 
 /**
@@ -202,9 +109,7 @@ export function resolvePackDisplay(rawUnit, qty, bagWeight, dbUnit, prodName = '
  */
 export function resolveBenchmarkRate({ price, bagWeight, priceCovers, dbProd, rawUnit }) {
   let uomShort = String(dbProd?.unit || rawUnit || '').trim()
-  if (!uomShort || ['bag', 'pack', 'unit'].includes(uomShort.toLowerCase())) {
-    uomShort = 'kg'
-  }
+  if (!uomShort) uomShort = ''
 
   const pc = Number.parseFloat(dbProd?.price_covers ?? priceCovers ?? 0)
   const bw = Number.parseFloat(bagWeight || 1)
@@ -256,11 +161,10 @@ export function resolveInvoiceLinePresentation(li, idx, { catalogMap = {}, items
     dbProd?.package_quantity ?? dbProd?.packageQuantity ?? dbProd?.bag_weight ?? dbProd?.bagWeight ?? dbProd?.pack_weight ?? dbProd?.packWeight ?? 0
   )
   if (Number.isNaN(bagWeight) || bagWeight <= 0) {
-    const nameMatch = prodName.match(/\b(\d{1,6})\s*(kgs?|ltrs?|liters?|mtrs?)\b/i)
-    bagWeight = nameMatch?.[1] ? Number.parseFloat(nameMatch[1]) : 1
+    bagWeight = 1
   }
 
-  const { displayQty, displayUnit, subtext } = resolvePackDisplay(rawUnit, qty, bagWeight, dbUnit, prodName, isQuoteFlow, customUnitName)
+  const { displayQty, displayUnit, subtext } = resolvePackDisplay(rawUnit, qty, bagWeight, dbUnit, isQuoteFlow, customUnitName)
   const { benchmarkRate, benchmarkLabel, hasBenchmark } = resolveBenchmarkRate({
     price,
     bagWeight,

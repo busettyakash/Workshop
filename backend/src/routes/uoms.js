@@ -113,7 +113,7 @@ router.post('/', requireOwnerOrAdmin, async (req, res) => {
       `INSERT INTO uoms (user_id, code, name, category, is_bulk, presets, status, created_at, updated_at)
        VALUES ($1, $2, $3, $4, $5, $6, $7, NOW(), NOW())
        RETURNING *`,
-      [String(userId), code.toLowerCase().trim(), name.trim(), category || 'Count', Boolean(is_bulk), presets || '1', status || 'Active']
+      [String(userId), code.toLowerCase().trim(), name.trim(), category, Boolean(is_bulk), presets, status]
     )
     await deleteCached(redis, `uoms:list:${userId}`)
     res.status(201).json(rows[0])
@@ -272,7 +272,9 @@ router.delete('/:id', requireOwnerOrAdmin, async (req, res) => {
       [req.params.id, String(workspaceId)]
     )
     if (!rowCount) return res.status(404).json({ error: 'UOM not found' })
-    await deleteCached(redis, `uoms:list:${workspaceId}`)
+    // The database delete is complete; cache invalidation does not need to
+    // delay the response and may wait on a slow Redis connection.
+    void deleteCached(redis, `uoms:list:${workspaceId}`).catch(() => {})
     res.json({ message: 'UOM deleted' })
   } catch (err) {
     res.status(500).json({ error: err.message })

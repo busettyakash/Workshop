@@ -403,7 +403,7 @@ router.get('/:id/price-history', async (req, res) => {
 
 function resolveInitialStockMeta(prod, impItem, initialQty) {
   const isImport = Boolean(impItem)
-  let unitLabel = prod.unit_name || prod.unit || 'pcs'
+  let unitLabel = prod.unit_name || prod.unit || ''
   if (!prod.unit_name && resolvePackageQuantity(prod, 1) > 1) {
     unitLabel = resolveContainerUnitLabel(prod.unit, initialQty)
   }
@@ -515,7 +515,7 @@ router.post('/', async (req, res) => {
         price_covers ? Number.parseFloat(price_covers) : null,
         updated_price ? Number.parseFloat(updated_price) : null,
         updated_price_date || new Date().toISOString().split('T')[0],
-        stock || 0, unit || 'pcs', unit_name ? String(unit_name).trim() : null, status || 'active', description, next_restock_time || 'TBD', userId, packageQty,
+        stock || 0, unit || '', unit_name ? String(unit_name).trim() : null, status || 'active', description, next_restock_time || 'TBD', userId, packageQty,
         creatorName, creatorEmail, creatorRole
       ]
     )
@@ -530,7 +530,7 @@ router.post('/', async (req, res) => {
     if (Number.parseFloat(newProduct.stock || 0) > 0) {
       const initialQty = Number.parseFloat(newProduct.stock)
       const pkgQty = resolvePackageQuantity(newProduct, 1)
-      let unitName = newProduct.unit_name || newProduct.unit || 'pcs'
+      let unitName = newProduct.unit_name || newProduct.unit || ''
       if (!newProduct.unit_name && pkgQty > 1) {
         unitName = resolveContainerUnitLabel(newProduct.unit, initialQty)
       }

@@ -1,12 +1,6 @@
 import { query as defaultQuery } from './db.js'
 import { resolvePackageQuantity, resolveContainerUnitLabel, isContainerUomName } from './packageQuantity.js'
 
-const CONTAINER_KEYWORDS = [
-  'bag', 'bags', 'drum', 'drums', 'can', 'cans',
-  'roll', 'rolls', 'box', 'boxes', 'carton', 'cartons',
-  'dozen', 'doz', 'pack', 'packs', 'bundle', 'bundles'
-]
-
 let ensureStockHistoryColPromise = null
 
 async function ensureStockHistoryColumn(dbQuery) {
@@ -21,9 +15,8 @@ async function ensureStockHistoryColumn(dbQuery) {
 }
 
 function isBaseUnitItem(itemUnitStr, prodUnitStr) {
-  if (itemUnitStr) return !CONTAINER_KEYWORDS.some(c => itemUnitStr.includes(c))
-  if (prodUnitStr) return !CONTAINER_KEYWORDS.some(c => prodUnitStr.includes(c))
-  return true
+  const unit = itemUnitStr || prodUnitStr
+  return unit ? !isContainerUomName(unit) : true
 }
 
 function calculateStockDeduction(currentStock, currentLoose, bw, qty, isBaseUnit) {
@@ -139,9 +132,9 @@ export async function deductStockForItemsBatch({
     const bw = resolvePackageQuantity(prod, 1)
     const effectiveStockBw = isContainerUomName(prod.unit_name) ? bw : 1
     const itemUnitStr = String(item.unit || item.unitLabel || '').trim().toLowerCase()
-    const prodUnitStr = String(prod.unit || 'pcs').trim().toLowerCase()
+    const prodUnitStr = String(prod.unit || '').trim().toLowerCase()
     const isBaseUnit = isBaseUnitItem(itemUnitStr, prodUnitStr)
-    const rawUnit = item.unit || item.unitLabel || (isBaseUnit ? 'kgs' : prod.unit) || 'pcs'
+    const rawUnit = item.unit || item.unitLabel || (isBaseUnit ? '' : prod.unit) || ''
 
     const currentStock = Number.parseFloat(prod.stock || 0)
     const currentLoose = Number.parseFloat(prod.loose_kg || 0)

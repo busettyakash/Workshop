@@ -1,23 +1,5 @@
 import { resolvePackageQuantity, isContainerUomName } from './packageQuantity.js'
 
-const BASE_UNIT_WORDS = new Set([
-  'kg', 'kgs', 'kilogram', 'kilograms',
-  'g', 'gm', 'gram', 'grams',
-  'ltr', 'ltrs', 'liter', 'liters', 'litre', 'litres', 'l',
-  'ml', 'milliliter', 'milliliters',
-  'mtr', 'mtrs', 'meter', 'meters', 'metre', 'metres', 'm',
-  'ft', 'feet', 'foot',
-  'pc', 'pcs', 'piece', 'pieces',
-  'unit', 'units'
-])
-
-const CONTAINER_UNIT_WORDS = [
-  'bag', 'bags', 'drum', 'drums', 'can', 'cans',
-  'roll', 'rolls', 'box', 'boxes', 'carton', 'cartons', 'ctn',
-  'dozen', 'doz', 'pack', 'packs', 'pkt', 'bundle', 'bundles',
-  'pipe', 'pipes', 'set', 'sets', 'bottle', 'bottles'
-]
-
 /**
  * Resolves the base-unit quantity deducted for a `product_stock_history` row,
  * handling mixed container (e.g. Bags) and base-unit (e.g. kgs) deductions.
@@ -46,14 +28,14 @@ export function resolveHistoryDeductionBaseQty(historyRow, prod) {
   const noteUnitMatch = /\bdeducted\s+[\d.]+\s*([a-z]+)/i.exec(notes)
   if (noteUnitMatch) {
     const noteUnit = noteUnitMatch[1].toLowerCase()
-    if (CONTAINER_UNIT_WORDS.includes(noteUnit)) {
+    if (isContainerUomName(noteUnit)) {
       return {
         baseQty: effectiveBw > 1 ? qtyAbs * effectiveBw : qtyAbs,
         isContainerSale: effectiveBw > 1,
         inferredPkgQty: effectiveBw
       }
     }
-    if (BASE_UNIT_WORDS.has(noteUnit)) {
+    if (!isContainerUomName(noteUnit)) {
       return { baseQty: qtyAbs, isContainerSale: false, inferredPkgQty: 1 }
     }
   }
@@ -87,12 +69,8 @@ export function resolveLineBaseQty(qty, lineUnit, prod) {
   }
 
   const lu = String(lineUnit || '').trim().toLowerCase()
-  if (lu && !BASE_UNIT_WORDS.has(lu)) {
-    const isExplicitContainer = CONTAINER_UNIT_WORDS.some(w => lu.includes(w))
-      || (prod?.unit_name && lu === String(prod.unit_name).trim().toLowerCase() && isContainerUomName(lu))
-    if (isExplicitContainer) {
-      return { baseQty: numericQty * bw, isContainerSale: true }
-    }
+  if (lu && isContainerUomName(lu)) {
+    return { baseQty: numericQty * bw, isContainerSale: true }
   }
 
   return { baseQty: numericQty, isContainerSale: false }
@@ -105,7 +83,7 @@ export function resolveLineBaseQty(qty, lineUnit, prod) {
 export function formatSalesQtyLabels({
   baseQty,
   pkgQty = 1,
-  unit = 'pcs',
+  unit = '',
   unitName = '',
   forceContainerMode = false,
   packMeta,
@@ -130,7 +108,7 @@ export function formatSalesQtyLabels({
     }
 
     const packLabel = fullPacks === 1 ? singular : plural
-    const looseShort = packMeta.looseShort || unit || 'units'
+    const looseShort = packMeta.looseShort || unit || ''
     let label
     let baseNote = ''
 
@@ -151,7 +129,7 @@ export function formatSalesQtyLabels({
     }
   }
 
-  const baseUnit = String(unit || '').trim() || 'units'
+  const baseUnit = String(unit || '').trim()
   const cleanName = String(unitName || '').trim()
   let scalarLabel = baseUnit
   if (cleanName) {

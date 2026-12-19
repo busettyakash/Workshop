@@ -6,6 +6,7 @@ import { requireAuth, requirePermission } from '../middleware/auth.js'
 import { apiLimiter, emailLimiter } from '../middleware/rateLimit.js'
 import { getInvoiceEmailTemplate, getQuoteEmailTemplate } from '../utils/emailTemplates.js'
 import { getProductHsnMap, enrichItemsWithCache } from '../lib/productCache.js'
+import { mergeLineItemMetadata, parseItemsArray } from '../lib/packDisplay.js'
 import { clearProductsCache } from './products.js'
 import { deductStockForItemsBatch, insertBillItemsBatch } from '../lib/batchHelpers.js'
 import redis from '../lib/redis.js'
@@ -487,7 +488,10 @@ const sendInvoiceEmailToCustomer = async (quote, bill, billItems, _orderNumber =
   const totalFormatted = totalAmount.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 
   const catalogMap = await getProductHsnMap(quote.user_id)
-  const enrichedBillItems = enrichItemsWithCache(billItems || [], catalogMap)
+  const billJsonItems = parseItemsArray(bill?.items)
+  const fallbackSource = billJsonItems.length > 0 ? billJsonItems : (quote?.line_items || [])
+  const mergedBillItems = mergeLineItemMetadata(billItems, fallbackSource)
+  const enrichedBillItems = enrichItemsWithCache(mergedBillItems, catalogMap)
 
   // Generate Email HTML using external template file (invoiceTemplate.js)
   const invoiceHtml = getInvoiceEmailTemplate({ quote, bill, billItems: enrichedBillItems, shop, catalogMap, documentType: 'invoice' })
@@ -1081,7 +1085,8 @@ async function convertQuoteToBillRecord(quote, userId) {
   await decreaseProductStockForQuote(items, userId, quote.quote_number || quote.id)
 
   const updatedQuote = { ...quote, status: 'Accepted', order_number: orderNum }
-  await sendInvoiceEmailToCustomer(updatedQuote, bill, createdItems.length > 0 ? createdItems : items)
+  const emailItems = createdItems.length > 0 ? mergeLineItemMetadata(createdItems, items) : items
+  await sendInvoiceEmailToCustomer(updatedQuote, bill, emailItems)
   await enqueueQuoteWorkflow(userId, updatedQuote, 'Accepted', { waitUntilFinished: Boolean(process.env.VERCEL) })
 
   return bill

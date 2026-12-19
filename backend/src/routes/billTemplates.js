@@ -11,20 +11,233 @@ router.use(requireAuth)
 
 let ensureTablePromise
 
+const BLOCKED_CONTAINER_TAGS = new Set(['script', 'iframe', 'object', 'embed', 'form'])
+const URL_ATTR_NAMES = new Set(['href', 'src', 'action', 'formaction', 'xlink:href'])
+
+function isAsciiLetter(ch) {
+  const code = ch.charCodeAt(0)
+  return (code >= 65 && code <= 90) || (code >= 97 && code <= 122)
+}
+
+function isTagNameChar(ch) {
+  const code = ch.charCodeAt(0)
+  return isAsciiLetter(ch) || (code >= 48 && code <= 57) || ch === '-' || ch === '_' || ch === ':'
+}
+
+function isWhitespaceChar(ch) {
+  return ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r' || ch === '\f'
+}
+
+function findTagEnd(html, startIdx) {
+  let quote = ''
+  for (let i = startIdx; i < html.length; i++) {
+    const ch = html[i]
+    if (quote) {
+      if (ch === quote) quote = ''
+    } else if (ch === '"' || ch === "'") {
+      quote = ch
+    } else if (ch === '>') {
+      return i
+    }
+  }
+  return -1
+}
+
+function findClosingTagEnd(html, fromIdx, tagName) {
+  const target = tagName.toLowerCase()
+  let pos = fromIdx
+  while (pos < html.length) {
+    const closeStart = html.indexOf('</', pos)
+    if (closeStart === -1) return -1
+    let nameEnd = closeStart + 2
+    while (nameEnd < html.length && isTagNameChar(html[nameEnd])) {
+      nameEnd++
+    }
+    const foundName = html.slice(closeStart + 2, nameEnd).toLowerCase()
+    let gtIdx = nameEnd
+    while (gtIdx < html.length && isWhitespaceChar(html[gtIdx])) {
+      gtIdx++
+    }
+    if (foundName === target && html[gtIdx] === '>') {
+      return gtIdx + 1
+    }
+    pos = closeStart + 2
+  }
+  return -1
+}
+
+function sanitizeTagAttributes(attrSlice) {
+  const kept = []
+  let i = 0
+  const len = attrSlice.length
+
+  while (i < len) {
+    while (i < len && (isWhitespaceChar(attrSlice[i]) || attrSlice[i] === '/')) i++
+    if (i >= len) break
+
+    const nameStart = i
+    while (i < len && !isWhitespaceChar(attrSlice[i]) && attrSlice[i] !== '=' && attrSlice[i] !== '/') {
+      i++
+    }
+    const rawName = attrSlice.slice(nameStart, i)
+    const lowerName = rawName.toLowerCase()
+
+    while (i < len && isWhitespaceChar(attrSlice[i])) i++
+
+    let rawValue = null
+    if (i < len && attrSlice[i] === '=') {
+      i++
+      while (i < len && isWhitespaceChar(attrSlice[i])) i++
+      if (i < len && (attrSlice[i] === '"' || attrSlice[i] === "'")) {
+        const q = attrSlice[i]
+        i++
+        const valStart = i
+        while (i < len && attrSlice[i] !== q) i++
+        rawValue = attrSlice.slice(valStart, i)
+        if (i < len && attrSlice[i] === q) i++
+      } else {
+        const valStart = i
+        while (i < len && !isWhitespaceChar(attrSlice[i])) i++
+        rawValue = attrSlice.slice(valStart, i)
+      }
+    }
+
+    if (!rawName || lowerName.startsWith('on') || lowerName === 'srcdoc') {
+      continue
+    }
+
+    if (rawValue !== null && URL_ATTR_NAMES.has(lowerName)) {
+      let compact = ''
+      for (const ch of rawValue.toLowerCase()) {
+        if (!isWhitespaceChar(ch) && ch.charCodeAt(0) >= 32) compact += ch
+      }
+      if (compact.startsWith('javascript:') || compact.startsWith('vbscript:') || compact.startsWith('data:text/html')) {
+        continue
+      }
+    }
+
+    if (rawValue === null) {
+      kept.push(rawName)
+    } else {
+      const safeVal = rawValue.replaceAll('"', '&quot;')
+      kept.push(`${rawName}="${safeVal}"`)
+    }
+  }
+
+  return kept.join(' ')
+}
+
 function sanitizeHtmlTemplate(rawHtml) {
-  let html = String(rawHtml || '').trim()
+  const html = String(rawHtml || '').trim()
   if (!html) return ''
 
-  html = html
-    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '')
-    .replace(/<iframe\b[^>]*>[\s\S]*?<\/iframe>/gi, '')
-    .replace(/<object\b[^>]*>[\s\S]*?<\/object>/gi, '')
-    .replace(/<embed\b[^>]*>[\s\S]*?<\/embed>/gi, '')
-    .replace(/<form\b[^>]*>[\s\S]*?<\/form>/gi, '')
-    .replace(/<(iframe|object|embed)\b[^>]*\/?>/gi, '')
-    .replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
+  const out = []
+  let i = 0
 
-  return html.trim()
+  while (i < html.length) {
+    const lt = html.indexOf('<', i)
+    if (lt === -1) {
+      out.push(html.slice(i))
+      break
+    }
+
+    if (lt > i) {
+      out.push(html.slice(i, lt))
+    }
+
+    if (html.startsWith('<!--', lt)) {
+      const commentEnd = html.indexOf('-->', lt + 4)
+      if (commentEnd === -1) break
+      out.push(html.slice(lt, commentEnd + 3))
+      i = commentEnd + 3
+      continue
+    }
+
+    if (html.startsWith('<!', lt)) {
+      const declEnd = html.indexOf('>', lt + 2)
+      if (declEnd === -1) break
+      out.push(html.slice(lt, declEnd + 1))
+      i = declEnd + 1
+      continue
+    }
+
+    const isClosing = html[lt + 1] === '/'
+    const nameStart = isClosing ? lt + 2 : lt + 1
+    let nameEnd = nameStart
+    while (nameEnd < html.length && isTagNameChar(html[nameEnd])) {
+      nameEnd++
+    }
+
+    const tagName = html.slice(nameStart, nameEnd)
+    if (!tagName || !isAsciiLetter(tagName[0])) {
+      out.push('&lt;')
+      i = lt + 1
+      continue
+    }
+
+    const lowerTag = tagName.toLowerCase()
+    const tagEnd = findTagEnd(html, nameEnd)
+    if (tagEnd === -1) {
+      out.push('&lt;')
+      i = lt + 1
+      continue
+    }
+
+    // If a stray '<' appears inside the tag name header before '>', neutralize the outer '<' so split tags can never collapse.
+    const nextLtInsideHeader = html.indexOf('<', nameStart)
+    if (nextLtInsideHeader !== -1 && nextLtInsideHeader < tagEnd && !html.slice(nameStart, nextLtInsideHeader).includes('"') && !html.slice(nameStart, nextLtInsideHeader).includes("'")) {
+      out.push('&lt;')
+      i = lt + 1
+      continue
+    }
+
+    if (BLOCKED_CONTAINER_TAGS.has(lowerTag)) {
+      if (!isClosing && lowerTag !== 'embed') {
+        const selfClosing = html[tagEnd - 1] === '/'
+        if (!selfClosing) {
+          const closeEnd = findClosingTagEnd(html, tagEnd + 1, lowerTag)
+          if (closeEnd !== -1) {
+            i = closeEnd
+            continue
+          }
+        }
+      }
+      i = tagEnd + 1
+      continue
+    }
+
+    if (isClosing) {
+      out.push(`</${tagName}>`)
+      i = tagEnd + 1
+      continue
+    }
+
+    const rawAttrSlice = html.slice(nameEnd, tagEnd)
+    const isSelfClosing = rawAttrSlice.trimEnd().endsWith('/')
+    const cleanAttrs = sanitizeTagAttributes(rawAttrSlice)
+    let reconstructed = `<${tagName}`
+    if (cleanAttrs) reconstructed += ` ${cleanAttrs}`
+    if (isSelfClosing) reconstructed += ' /'
+    reconstructed += '>'
+    out.push(reconstructed)
+
+    if (lowerTag === 'style' && !isSelfClosing) {
+      const styleCloseEnd = findClosingTagEnd(html, tagEnd + 1, 'style')
+      if (styleCloseEnd === -1) {
+        out.push(html.slice(tagEnd + 1))
+        break
+      }
+      const closeTagStart = html.lastIndexOf('</', styleCloseEnd)
+      out.push(html.slice(tagEnd + 1, closeTagStart))
+      out.push('</style>')
+      i = styleCloseEnd
+      continue
+    }
+
+    i = tagEnd + 1
+  }
+
+  return out.join('').trim()
 }
 
 function parseTemplateId(rawId) {

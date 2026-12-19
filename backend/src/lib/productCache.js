@@ -39,7 +39,7 @@ function buildProductMap(rows) {
 
 async function getCachedRedisMap(wsKey) {
   try {
-    const redisCached = await redis.get(`catalog:products_hsn_map:${wsKey}`)
+    const redisCached = await redis.get(`catalog:products_hsn_map_v2:${wsKey}`)
     if (redisCached) {
       return typeof redisCached === 'string' ? JSON.parse(redisCached) : redisCached
     }
@@ -68,13 +68,13 @@ export async function getProductHsnMap(workspaceId) {
   // Single batch fetch from Postgres DB scoped to workspace only
   try {
     const { rows } = await query(
-      'SELECT id, name, hsn_code, sku, unit, COALESCE(package_quantity, 1) AS package_quantity, price_covers, price, updated_price FROM products WHERE user_id::text = $1',
+      'SELECT id, name, hsn_code, sku, unit, unit_name, COALESCE(package_quantity, 1) AS package_quantity, price_covers, price, updated_price FROM products WHERE user_id::text = $1',
       [wsKey]
     )
     const map = buildProductMap(rows)
 
     // Save to Redis and Local Memory
-    redis.set(`catalog:products_hsn_map:${wsKey}`, JSON.stringify(map), { ex: 300 }).catch(() => { })
+    redis.set(`catalog:products_hsn_map_v2:${wsKey}`, JSON.stringify(map), { ex: 300 }).catch(() => { })
     localCache.set(wsKey, { data: map, timestamp: now })
     return map
   } catch (err) {
@@ -91,7 +91,7 @@ export function clearProductHsnCache(workspaceId) {
   }
   const wsKey = String(effectiveWs)
   localCache.delete(wsKey)
-  redis.del(`catalog:products_hsn_map:${wsKey}`).catch(() => { })
+  redis.del(`catalog:products_hsn_map_v2:${wsKey}`).catch(() => { })
 }
 
 function findCatalogProduct(catalogMap, pId, cleanName, normName) {
@@ -157,9 +157,10 @@ export function enrichItemsWithCache(items, catalogMap = {}) {
     const bagWeight = resolveBagWeight(item, catProd, name)
     const rawUnit = item.unit || catProd?.unit || ''
     const rawUnitName = item.unit_name || catProd?.unit_name || ''
+    const innerUnit = catProd?.unit || rawUnit || 'kg'
 
     const unitStr = (bagWeight > 1)
-      ? `${rawUnitName || 'Bag'} (${bagWeight} ${rawUnit || 'kg'})`
+      ? `${rawUnitName || 'Bag'} (${bagWeight} ${innerUnit})`
       : (item.unitLabel || item.subtext || rawUnit || '')
 
     const priceCovers = Number.parseFloat(item.price_covers ?? catProd?.price_covers ?? 0)

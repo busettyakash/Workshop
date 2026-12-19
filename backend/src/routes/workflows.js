@@ -10,6 +10,7 @@ import { sendEmail } from '../lib/smtp.js'
 import { generateInvoicePdfBuffer } from '../utils/generateInvoicePdf.js'
 import { getOrderConfirmationTemplate, getQuoteDeclinedTemplate } from '../utils/emailTemplates.js'
 import { getProductHsnMap, enrichItemsWithCache } from '../lib/productCache.js'
+import { mergeLineItemMetadata, parseItemsArray } from '../lib/packDisplay.js'
 
 import { processPendingOutboxBatch } from '../lib/workflowOutbox.js'
 
@@ -215,7 +216,11 @@ async function resolveWorkflowBill(quote, run) {
   }
   if (bill?.id) {
     const biRes = await query('SELECT * FROM bill_items WHERE bill_id = $1', [bill.id]).catch(() => ({ rows: [] }))
-    billItems = biRes.rows || []
+    const billJsonItems = parseItemsArray(bill.items)
+    const fallbackItems = billJsonItems.length > 0 ? billJsonItems : (quote?.line_items || [])
+    billItems = biRes.rows?.length
+      ? mergeLineItemMetadata(biRes.rows, fallbackItems)
+      : mergeLineItemMetadata([], fallbackItems)
   }
   return { bill, billItems }
 }

@@ -1,5 +1,11 @@
 import PDFDocument from 'pdfkit'
 import { getProductHsnMap } from '../lib/productCache.js'
+import {
+  parseItemsArray,
+  mergeLineItemMetadata,
+  getExplicitLineDiscount,
+  resolveInvoiceLinePresentation
+} from '../lib/packDisplay.js'
 
 // ─────────────────────────────────────────────
 // Helpers
@@ -14,16 +20,7 @@ function escapeHtml(str) {
     .replaceAll("'", '&#039;')
 }
 
-function parseItems(items) {
-  if (Array.isArray(items)) return items
-  if (!items) return []
-  try {
-    const parsed = JSON.parse(items)
-    return Array.isArray(parsed) ? parsed : []
-  } catch {
-    return []
-  }
-}
+const parseItems = parseItemsArray
 
 function INR(v) {
   return '₹' + Number(v || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
@@ -34,110 +31,6 @@ function fmtDate(d) {
   try {
     return new Date(d).toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' })
   } catch { return String(d) }
-}
-
-function resolveProdName(prodName, dbUnit) {
-  if (typeof prodName === 'string' && prodName.trim()) return prodName
-  if (typeof dbUnit === 'string' && !['kgs', 'kg', 'ltrs', 'ltr', 'pcs', 'bag', 'bags'].includes(dbUnit.toLowerCase())) {
-    return dbUnit
-  }
-  return ''
-}
-
-function inferBagWeight(bw, pNameLower) {
-  if (bw > 1 || !pNameLower) return bw
-  const nameWeightMatch = pNameLower.match(/\b(\d{1,6})\s*(kgs?|ltrs?|liters?|mtrs?)\b/i)
-  if (nameWeightMatch?.[1]) {
-    return Number.parseFloat(nameWeightMatch[1])
-  }
-  if (pNameLower.includes('soddalu')) return 50
-  if (pNameLower.includes('kurnool') || pNameLower.includes('rice')) return 26
-  return bw
-}
-
-function cleanUnitStr(rawUnit) {
-  let uClean = String(rawUnit || '').trim()
-  const lower = uClean.toLowerCase()
-  if (lower.includes('bag')) return 'bag'
-  if (lower.includes('box') || lower.includes('carton')) return 'box'
-  if (lower.includes('pack') || lower.includes('pkt')) return 'pack'
-  if (uClean.includes(':') || uClean.includes('₹') || uClean.includes('/')) {
-    if (lower.includes('/ltr') || lower.includes('ltr')) return 'ltrs'
-    if (lower.includes('/kg') || lower.includes('kg')) return 'kgs'
-    if (lower.includes('/mtr') || lower.includes('mtr')) return 'mtrs'
-    return uClean.split(':')[0].trim()
-  }
-  return uClean
-}
-
-function getExplicitLineDiscount(li) {
-  const explicit = Number.parseFloat(li.discount ?? li.discount_amount ?? li.discountAmount ?? li.disc ?? Number.NaN)
-  if (!Number.isNaN(explicit) && explicit >= 0) return explicit
-  const qty = Number.parseFloat(li.quantity || li.qty || 1)
-  const rate = Number.parseFloat(li.rate || li.price || 0)
-  const lineGross = qty * rate
-  const lineAmt = Number.parseFloat(li.amount ?? li.line_total ?? Number.NaN)
-  if (!Number.isNaN(lineAmt) && lineGross > lineAmt + 0.01) {
-    return Math.round((lineGross - lineAmt) * 100) / 100
-  }
-  return 0
-}
-
-function resolveBoxUnit(u, qty, bw) {
-  if (!['box', 'boxes', 'carton', 'cartons', 'pkt', 'pack', 'packs'].includes(u)) return null
-  let unitName = 'Pack'
-  if (u === 'box' || u === 'boxes') {
-    unitName = qty === 1 ? 'Box' : 'Boxes'
-  }
-  const sub = bw > 1 ? `${bw} pcs/${unitName}` : unitName
-  return { displayQty: qty, displayUnit: unitName, subtext: sub }
-}
-
-function resolveCountUnit(u, qty) {
-  if (['pcs', 'pc', 'piece', 'pieces'].includes(u)) return { displayQty: qty, displayUnit: 'pcs', subtext: 'pcs' }
-  if (['doz', 'dozen'].includes(u)) return { displayQty: qty, displayUnit: 'doz', subtext: 'Dozen' }
-  if (['set', 'sets'].includes(u)) return { displayQty: qty, displayUnit: 'set', subtext: 'Set' }
-  return null
-}
-
-function resolveLengthUnit(u, qty, bw) {
-  if (['meters', 'meter', 'mtr', 'mtrs', 'm'].includes(u)) return { displayQty: qty, displayUnit: 'mtrs', subtext: bw > 1 ? `${bw}m Roll` : 'mtrs' }
-  if (['ft', 'feet', 'foot'].includes(u)) return { displayQty: qty, displayUnit: 'ft', subtext: bw > 1 ? `${bw}ft Bundle` : 'ft' }
-  return null
-}
-
-function resolveVolumeUnit(u, qty, bw) {
-  if (['litres', 'litre', 'ltr', 'ltrs', 'liter', 'liters', 'l'].includes(u)) return { displayQty: qty, displayUnit: 'ltrs', subtext: bw > 1 ? `${bw}L Drum` : 'ltrs' }
-  if (['ml', 'milliliter', 'milliliters'].includes(u)) return { displayQty: qty, displayUnit: 'ml', subtext: 'ml' }
-  return null
-}
-
-function resolveWeightUnit(u, qty, bw, isQuote = false) {
-  if (['bag', 'bags', 'kgs', 'kg', 'kilogram', 'kilograms'].includes(u) || bw > 1) {
-    if (isQuote) {
-      const bagUnit = Number.parseFloat(qty) === 1 ? 'Bag' : 'Bags'
-      const sub = bw > 1 ? `Bag (${bw}kg)` : 'Bag'
-      return { displayQty: qty, displayUnit: bagUnit, subtext: sub }
-    }
-    const sub = bw > 1 ? `Bag (${bw}kg)` : 'kgs'
-    return { displayQty: qty, displayUnit: 'kgs', subtext: sub }
-  }
-  return null
-}
-
-function resolvePackDisplay(rawUnit, qty, bagWeight, dbUnit, prodName = '', isQuote = false) {
-  const pName = resolveProdName(prodName, dbUnit)
-  const bw = inferBagWeight(Number.parseFloat(bagWeight || 1), pName.toLowerCase())
-  const uClean = cleanUnitStr(rawUnit)
-  const dbUnitStr = (typeof dbUnit === 'string' && ['kgs', 'kg', 'ltrs', 'ltr', 'pcs', 'pc', 'box', 'boxes', 'pack', 'doz', 'set', 'mtr', 'mtrs', 'bag', 'bags'].includes(dbUnit.toLowerCase())) ? dbUnit : ''
-  const u = (uClean || dbUnitStr).toLowerCase().trim()
-
-  return resolveBoxUnit(u, qty, bw) ||
-    resolveCountUnit(u, qty) ||
-    resolveLengthUnit(u, qty, bw) ||
-    resolveVolumeUnit(u, qty, bw) ||
-    resolveWeightUnit(u, qty, bw, isQuote) ||
-    { displayQty: qty, displayUnit: uClean || dbUnitStr || 'unit', subtext: uClean || dbUnitStr || 'unit' }
 }
 
 function resolveDocumentNumber({ quote, bill, isQuote }) {
@@ -250,72 +143,26 @@ function calculateInvoiceTotals({ items, doc, quote, bill }) {
 }
 
 function renderInvoiceItemRow(li, i, { items, grossSubtotal, lineDiscounts, totalDiscount, catalogMap, isQuote, halfTaxRate, taxAmt }) {
-  const qty = Number.parseFloat(li.qty || li.quantity || 1)
-  const price = Number.parseFloat(li.price || li.rate || 0)
-  const disc = getExplicitLineDiscount(li)
-  const lineTotalGross = price * qty
-  let itemDisc = disc
-  if (itemDisc === 0 && lineDiscounts === 0 && totalDiscount > 0) {
-    itemDisc = items.length === 1
-      ? totalDiscount
-      : Math.round(((lineTotalGross / (grossSubtotal || 1)) * totalDiscount) * 100) / 100
-  }
-  const pId = li.product_id || li.productId || li.id
-  const prodNameRaw = (typeof li === 'string' && li.trim())
-    ? li
-    : (li.name || li.product_name || li.productName || li.product || li.item_name || li.title || li.description || '')
-
-  const normSearch = prodNameRaw ? prodNameRaw.toLowerCase().replace(/[-_]/g, ' ').trim() : ''
-
-  const dbProd = (pId && catalogMap[String(pId)])
-    || (prodNameRaw && catalogMap[prodNameRaw.toLowerCase().trim()])
-    || (normSearch && catalogMap[normSearch])
-    || Object.values(catalogMap).find(p => {
-         if (!p.name) return false
-         const pNorm = p.name.toLowerCase().replace(/[-_]/g, ' ').trim()
-         return pNorm === normSearch || pNorm.includes(normSearch) || normSearch.includes(pNorm)
-       })
-
-  const prodName = prodNameRaw || dbProd?.name || 'Product Item'
-  const rawUnit = li.unit || li.unitLabel || dbProd?.unit || ''
-  const dbUnit = dbProd?.unit || ''
-
-  let bagWeight = Number.parseFloat(
-    li.package_quantity ?? li.packageQuantity ?? li.bag_weight ?? li.bagWeight ?? li.pack_weight ?? li.packWeight ??
-    dbProd?.package_quantity ?? dbProd?.packageQuantity ?? dbProd?.bag_weight ?? dbProd?.bagWeight ?? dbProd?.pack_weight ?? dbProd?.packWeight ?? 0
-  )
-
-  if (Number.isNaN(bagWeight) || bagWeight <= 0) {
-    const nameMatch = prodName.match(/\b(\d{1,6})\s*(kgs?|ltrs?|liters?|mtrs?)\b/i)
-    bagWeight = nameMatch?.[1] ? Number.parseFloat(nameMatch[1]) : 1
-  }
-
-  const { displayQty, displayUnit, subtext } = resolvePackDisplay(rawUnit, qty, bagWeight, dbUnit, prodName, isQuote)
-  const rawHsn = li.hsn_code || li.hsn || li.sku || dbProd?.hsn_code || dbProd?.sku || ''
-  const hsnCode = (!rawHsn || rawHsn === '—' || rawHsn === '-')
-    ? `1006${String(pId || (i + 1001)).padStart(4, '0')}`
-    : rawHsn
-
-  const pc = Number.parseFloat(dbProd?.price_covers ?? li.price_covers ?? 0)
-  const rawP = Number.parseFloat(dbProd?.updated_price || dbProd?.price || price || 0)
-  let uomShort = String(dbProd?.unit || rawUnit || '').toLowerCase().replace(/s$/, '')
-  if (!uomShort || ['bag', 'pack', 'unit'].includes(uomShort)) {
-    uomShort = 'kg'
-  }
-
-  let benchmarkRate = price
-  let benchmarkLabel = ''
-  let hasBenchmark = false
-
-  if (pc > 0 && bagWeight > 0 && pc !== bagWeight) {
-    benchmarkRate = (rawP / bagWeight) * pc
-    benchmarkLabel = `${pc} ${uomShort} price`
-    hasBenchmark = true
-  } else if (pc > 0) {
-    benchmarkRate = rawP
-    benchmarkLabel = `${pc} ${uomShort} price`
-    hasBenchmark = true
-  }
+  const {
+    hsnCode,
+    prodName,
+    subtext,
+    displayQty,
+    displayUnit,
+    price,
+    hasBenchmark,
+    benchmarkRate,
+    benchmarkLabel,
+    lineTotalGross,
+    itemDisc
+  } = resolveInvoiceLinePresentation(li, i, {
+    catalogMap,
+    items,
+    grossSubtotal,
+    lineDiscounts,
+    totalDiscount,
+    isQuoteFlow: isQuote
+  })
 
   const safeHsn = escapeHtml(hsnCode)
   const safeProdName = escapeHtml(prodName)
@@ -334,9 +181,9 @@ function renderInvoiceItemRow(li, i, { items, grossSubtotal, lineDiscounts, tota
       <div style="font-weight:700;color:#0f172a;">${INR(hasBenchmark ? benchmarkRate : price)}</div>
       ${safeBenchmarkLabel ? `<div style="font-size:9px;color:#64748b;font-weight:500;">${safeBenchmarkLabel}</div>` : ''}
     </td>
-    <td style="text-align:right;font-weight:700;padding:10px 12px;border:1px solid #cbd5e1;font-size:11.5px;line-height:1.4">${INR(lineTotalGross)}</td>
+    <td style="text-align:center;font-weight:700;padding:10px 12px;border:1px solid #cbd5e1;font-size:11.5px;line-height:1.4">${INR(lineTotalGross)}</td>
     <td style="text-align:right;font-weight:700;padding:10px 12px;border:1px solid #cbd5e1;font-size:11.5px;line-height:1.4;color:${itemDisc > 0.01 ? '#dc2626' : '#64748b'}">
-      ${itemDisc > 0.01 ? `-${INR(itemDisc)}` : '-'}
+      ${itemDisc > 0.01 ? `-${INR(itemDisc)}` : '—'}
     </td>
     <td style="text-align:right;font-size:10.5px;color:#475569;padding:10px 12px;border:1px solid #cbd5e1;line-height:1.4">
       ${taxAmt > 0 ? `CGST (${halfTaxRate}%) + SGST (${halfTaxRate}%)` : '-'}
@@ -384,7 +231,9 @@ function buildInvoiceHtml({ quote = {}, bill = {}, billItems = [], shop = {}, ca
     (quote.customer_city ? (quote.customer_city + custStateStr) : ''))
 
   const doc = { ...quote, ...bill }
-  const items = parseItems(billItems.length ? billItems : (bill.items || quote.line_items || []))
+  const rawItems = parseItems(billItems.length ? billItems : (bill.items || quote.line_items || []))
+  const fallbackMetaItems = parseItems(bill.items || quote.line_items || [])
+  const items = mergeLineItemMetadata(rawItems, fallbackMetaItems)
 
   const {
     grossSubtotal,
@@ -655,22 +504,24 @@ function calculatePdfKitAmounts(items, quote, bill) {
 
   const rawTaxRate = quote.tax_rate ?? bill.tax_rate
   const hasTaxRate = rawTaxRate !== undefined && rawTaxRate !== null && rawTaxRate !== '' && !Number.isNaN(Number.parseFloat(rawTaxRate))
-  const explicitTaxRate = hasTaxRate ? Number.parseFloat(rawTaxRate) : 18.00
+  const explicitTaxRate = hasTaxRate ? Number.parseFloat(rawTaxRate) : null
 
   const rawTaxAmt = quote.tax_amount ?? bill.tax_amount
   const hasTaxAmt = rawTaxAmt !== undefined && rawTaxAmt !== null && rawTaxAmt !== '' && !Number.isNaN(Number.parseFloat(rawTaxAmt))
+  const explicitTotal = Number.parseFloat(bill.amount || quote.total_amount || 0)
 
   let taxAmt = 0
   if (hasTaxAmt && Number.parseFloat(rawTaxAmt) >= 0) {
     taxAmt = Number.parseFloat(rawTaxAmt)
-  } else {
+  } else if (explicitTaxRate !== null && explicitTaxRate > 0) {
     taxAmt = taxableSubtotal * (explicitTaxRate / 100)
+  } else if (explicitTotal > taxableSubtotal + 0.01) {
+    taxAmt = explicitTotal - taxableSubtotal
   }
 
-  const explicitTotal = Number.parseFloat(bill.amount || quote.total_amount || 0)
   const totalAmount = explicitTotal > 0 ? explicitTotal : (taxableSubtotal + taxAmt)
-
-  const halfRate = (explicitTaxRate / 2).toFixed(2).replace(/\.00$/, '')
+  const effectiveTaxRate = calculateInvoiceEffectiveTaxRate(explicitTaxRate, taxAmt, taxableSubtotal)
+  const halfRate = effectiveTaxRate > 0 ? (effectiveTaxRate / 2).toFixed(2).replace(/\.00$/, '') : '0'
   const cgst = taxAmt / 2
   const sgst = taxAmt / 2
 
@@ -679,7 +530,7 @@ function calculatePdfKitAmounts(items, quote, bill) {
     lineDiscounts,
     totalDiscount,
     taxableSubtotal,
-    explicitTaxRate,
+    explicitTaxRate: effectiveTaxRate,
     taxAmt,
     totalAmount,
     halfRate,
@@ -693,7 +544,7 @@ function formatPdfKitINR(v) {
 }
 
 // ─────────────────────────────────────────────
-// PDFKit Template Matching Screenshot Exactly
+// PDFKit Template Matching BillPreview.jsx
 // ─────────────────────────────────────────────
 export async function generatePdfKitFallback({ quote = {}, bill = {}, billItems = [], shop = {}, catalogMap = {}, type = '' } = {}) {
   return new Promise((resolve) => {
@@ -715,32 +566,42 @@ export async function generatePdfKitFallback({ quote = {}, bill = {}, billItems 
         (bill.order_number && /^ORD-/i.test(String(bill.order_number))) ||
         (quote.order_number && /^ORD-/i.test(String(quote.order_number)))
       )
-      const isQuote = type === 'quote' || type === 'quotation' || (!bill?.id && quote?.quote_number)
+      const isQuote = type === 'quote' || type === 'quotation' || (!bill?.id && Boolean(quote?.quote_number))
       const bannerLabel = isQuote ? 'QUOTATION' : 'TAX INVOICE'
-      const docId = isQuote ? (quote.quote_number || 'QT-001') : (bill.bill_number || `INV-${String(bill.id || 1).padStart(6, '0')}`)
+      const docId = resolveDocumentNumber({ quote, bill, isQuote })
       const orderId = quote.order_number || bill.order_number || ''
       const sectionTitle1 = isQuote ? '1. QUOTATION DETAILS' : '1. INVOICE DETAILS'
       const docTypeTitle = isQuote ? 'Commercial Quotation' : 'Tax Invoice'
 
-      const companyName = shop.shop_name || shop.name || quote.shop_name || bill.shop_name || (shop.first_name ? `${shop.first_name}'s Store` : 'Store')
+      const companyName = shop.shop_name || shop.name || quote.shop_name || bill.shop_name || (shop.first_name ? `${shop.first_name}'s Store` : 'Workshop')
       const companyGstin = shop.gstin || quote.shop_gstin || bill.shop_gstin || ''
       const companyPhone = shop.phone || quote.shop_phone || bill.shop_phone || ''
       const companyAddress = shop.address || quote.shop_address || bill.shop_address || ''
 
       const customerName = quote.customer_name || bill.customer_name || 'Customer'
       const customerCompany = quote.customer_company || bill.customer_company || ''
+      const customerGstin = quote.customer_gstin || bill.customer_gstin || ''
       const customerPhone = quote.customer_phone || bill.customer_phone || ''
-      const customerAddress = quote.customer_address || bill.customer_address || ''
+      let custCityState = ''
+      if (quote.customer_city) {
+        custCityState = quote.customer_state ? `${quote.customer_city}, ${quote.customer_state}` : quote.customer_city
+      }
+      const customerAddress = quote.customer_address || bill.customer_address || custCityState || ''
 
-      const items = parseItems(billItems.length ? billItems : (bill.items || quote.line_items || []))
-      
+      const rawItems = parseItems(billItems.length ? billItems : (bill.items || quote.line_items || []))
+      const fallbackMetaItems = parseItems(bill.items || quote.line_items || [])
+      const items = mergeLineItemMetadata(rawItems, fallbackMetaItems)
+
       const issueDate = fmtDate(quote.issue_date || bill.created_at || quote.created_at || new Date())
-      const validUntilDate = fmtDate(quote.valid_until || new Date(Date.now() + 30 * 86400000))
+      const rawDue = quote.valid_until || bill.due_date || quote.due_date
+      const validUntilDate = fmtDate(rawDue || new Date(Date.now() + 30 * 86400000))
 
       const {
         grossSubtotal,
+        lineDiscounts,
         totalDiscount,
         taxableSubtotal,
+        taxAmt,
         totalAmount,
         halfRate,
         cgst,
@@ -749,135 +610,245 @@ export async function generatePdfKitFallback({ quote = {}, bill = {}, billItems 
 
       const W = 535
       const X = 30
-      let curY = 30
+      const pageTopY = 30
+      let curY = pageTopY
 
-      // ── Outer Page Card Border ──
-      doc.roundedRect(X, curY, W, 782, 8).strokeColor('#cbd5e1').lineWidth(1).stroke()
+      // ── Measure Banner Content Dynamically (Prevents clipping/overflow on multi-line addresses) ──
+      const leftX = X + 20
+      const leftW = 300
+      const rightW = 175
+      const rightX = X + W - 20 - rightW
 
-      // ── Banner Header (Blue Gradient Style) ──
-      doc.save()
-      doc.roundedRect(X + 1, curY + 1, W - 2, 80, 7).fill('#2563eb')
-      
-      // Banner Content - Left
-      doc.fontSize(16).fillColor('#ffffff').font('Helvetica-Bold').text(companyName, X + 18, curY + 16)
-      doc.fontSize(8.5).fillColor('#ffffff').font('Helvetica')
-      const metaLine1 = [companyPhone && `Phone: ${companyPhone}`, companyGstin && `GSTIN: ${companyGstin.toUpperCase()}`].filter(Boolean).join('  ·  ')
-      if (metaLine1) {
-        doc.text(metaLine1, X + 18, curY + 38, { opacity: 0.9 })
+      doc.fontSize(16).font('Helvetica-Bold')
+      const nameH = doc.heightOfString(companyName, { width: leftW })
+
+      doc.fontSize(8.5).font('Helvetica')
+      const addrH = companyAddress ? doc.heightOfString(companyAddress, { width: leftW, lineGap: 1.5 }) : 0
+
+      const metaParts = [
+        companyPhone && `Phone: ${companyPhone}`,
+        companyGstin && `GSTIN: ${companyGstin.toUpperCase()}`
+      ].filter(Boolean)
+      let metaLine1 = metaParts.join('  ·  ')
+      if (!companyGstin && isQuote) {
+        metaLine1 = metaLine1 ? `${metaLine1}\nOfficial Supplier & Goods Provider` : 'Official Supplier & Goods Provider'
       }
+      const metaH = metaLine1 ? doc.heightOfString(metaLine1, { width: leftW, lineGap: 1.5 }) : 0
+
+      const leftBlockH = nameH + (addrH ? 5 + addrH : 0) + (metaH ? 4 + metaH : 0)
+
+      doc.fontSize(9).font('Helvetica-Bold')
+      const labelH = doc.heightOfString(bannerLabel, { width: rightW })
+      doc.fontSize(17).font('Helvetica-Bold')
+      const docIdH = doc.heightOfString(docId, { width: rightW })
+      doc.fontSize(8.5).font('Helvetica')
+      const dateStr = `Date: ${issueDate}`
+      const dateH = doc.heightOfString(dateStr, { width: rightW })
+      let extraRightStr = ''
+      if (isQuote) {
+        extraRightStr = `Valid Until: ${validUntilDate}`
+      } else if (bill.due_date || quote.due_date) {
+        extraRightStr = `Due: ${fmtDate(bill.due_date || quote.due_date)}`
+      }
+      const extraRightH = extraRightStr ? doc.heightOfString(extraRightStr, { width: rightW }) : 0
+      const rightBlockH = labelH + 3 + docIdH + 5 + dateH + (extraRightH ? 3 + extraRightH : 0)
+
+      const bannerPadY = 18
+      const bannerH = Math.max(88, Math.ceil(Math.max(leftBlockH, rightBlockH) + bannerPadY * 2))
+
+      // ── Banner Header (Blue Card Top, Clipped Cleanly to Outer Card Corners) ──
+      doc.save()
+      doc.roundedRect(X, pageTopY, W, 782, 8).clip()
+      doc.rect(X, pageTopY, W, bannerH).fill('#2563eb')
+      doc.fillOpacity(0.10).circle(X + W - 24, pageTopY + 18, 66).fill('#ffffff')
+      doc.fillOpacity(0.07).circle(X + W - 92, pageTopY + bannerH + 8, 48).fill('#ffffff')
+      doc.fillOpacity(1)
+
+      // Banner Content - Left
+      let leftY = pageTopY + bannerPadY
+      doc.fontSize(16).fillColor('#ffffff').font('Helvetica-Bold')
+        .text(companyName, leftX, leftY, { width: leftW })
+      leftY += nameH
+
       if (companyAddress) {
-        doc.fontSize(7.5).text(companyAddress, X + 18, curY + 52, { width: 280, opacity: 0.85 })
+        leftY += 5
+        doc.fontSize(8.5).fillColor('#ffffff').fillOpacity(0.88).font('Helvetica')
+          .text(companyAddress, leftX, leftY, { width: leftW, lineGap: 1.5 })
+        leftY += addrH
+      }
+      if (metaLine1) {
+        leftY += 4
+        doc.fontSize(8.5).fillColor('#ffffff').fillOpacity(0.92).font('Helvetica')
+          .text(metaLine1, leftX, leftY, { width: leftW, lineGap: 1.5 })
       }
 
       // Banner Content - Right
-      doc.fontSize(9.5).fillColor('#ffffff').font('Helvetica-Bold').text(bannerLabel, X + W - 180, curY + 14, { width: 162, align: 'right', opacity: 0.85 })
-      doc.fontSize(16).fillColor('#ffffff').font('Helvetica-Bold').text(docId, X + W - 180, curY + 28, { width: 162, align: 'right' })
-      doc.fontSize(8).fillColor('#ffffff').font('Helvetica')
-      doc.text(`Date: ${issueDate}`, X + W - 180, curY + 50, { width: 162, align: 'right', opacity: 0.9 })
-      if (isQuote) {
-        doc.text(`Valid Until: ${validUntilDate}`, X + W - 180, curY + 62, { width: 162, align: 'right', opacity: 0.9 })
+      let rightY = pageTopY + bannerPadY
+      doc.fontSize(9).fillColor('#ffffff').fillOpacity(0.82).font('Helvetica-Bold')
+        .text(bannerLabel, rightX, rightY, { width: rightW, align: 'right' })
+      rightY += labelH + 3
+      doc.fontSize(17).fillColor('#ffffff').fillOpacity(1).font('Helvetica-Bold')
+        .text(docId, rightX, rightY, { width: rightW, align: 'right' })
+      rightY += docIdH + 5
+      doc.fontSize(8.5).fillColor('#ffffff').fillOpacity(0.92).font('Helvetica')
+        .text(dateStr, rightX, rightY, { width: rightW, align: 'right' })
+      if (extraRightStr) {
+        rightY += dateH + 3
+        doc.text(extraRightStr, rightX, rightY, { width: rightW, align: 'right' })
       }
       doc.restore()
 
-      curY += 92
+      curY += bannerH + 14
+
+      const drawSectionHeader = (title) => {
+        doc.fontSize(8.5).fillColor('#334155').font('Helvetica-Bold').text(title, X + 14, curY)
+        doc.strokeColor('#e2e8f0').lineWidth(0.75).moveTo(X + 14, curY + 12).lineTo(X + W - 14, curY + 12).stroke()
+        curY += 17
+      }
 
       // ── Section 1: Details ──
-      doc.fontSize(8.5).fillColor('#475569').font('Helvetica-Bold').text(sectionTitle1, X + 14, curY)
-      curY += 14
+      drawSectionHeader(sectionTitle1)
 
       doc.roundedRect(X + 14, curY, W - 28, 48, 4).fillAndStroke('#f8fafc', '#e2e8f0')
       const colW4 = (W - 28) / 4
 
       // Col 1: Doc No
-      doc.fontSize(7).fillColor('#64748b').font('Helvetica-Bold').text(isQuote ? 'QUOTATION NO' : 'INVOICE NO', X + 22, curY + 10)
-      doc.fontSize(9).fillColor('#0f172a').font('Helvetica-Bold').text(docId, X + 22, curY + 22)
+      doc.fontSize(7).fillColor('#64748b').font('Helvetica-Bold').text(isQuote ? 'QUOTATION NO' : 'INVOICE NO', X + 22, curY + 10, { width: colW4 - 12 })
+      doc.fontSize(9).fillColor('#0f172a').font('Helvetica-Bold').text(docId, X + 22, curY + 22, { width: colW4 - 12 })
 
       // Col 2: Order No / Type
       if (orderId) {
-        doc.fontSize(7).fillColor('#64748b').font('Helvetica-Bold').text('ORDER NO', X + 22 + colW4, curY + 10)
-        doc.fontSize(9).fillColor('#2563eb').font('Helvetica-Bold').text(orderId, X + 22 + colW4, curY + 22)
+        doc.fontSize(7).fillColor('#64748b').font('Helvetica-Bold').text('ORDER NO', X + 22 + colW4, curY + 10, { width: colW4 - 12 })
+        doc.fontSize(9).fillColor('#2563eb').font('Helvetica-Bold').text(orderId, X + 22 + colW4, curY + 22, { width: colW4 - 12 })
       } else {
-        doc.fontSize(7).fillColor('#64748b').font('Helvetica-Bold').text('DOCUMENT TYPE', X + 22 + colW4, curY + 10)
-        doc.fontSize(9).fillColor('#0f172a').font('Helvetica-Bold').text(docTypeTitle, X + 22 + colW4, curY + 22)
+        doc.fontSize(7).fillColor('#64748b').font('Helvetica-Bold').text('DOCUMENT TYPE', X + 22 + colW4, curY + 10, { width: colW4 - 12 })
+        doc.fontSize(9).fillColor('#0f172a').font('Helvetica-Bold').text(docTypeTitle, X + 22 + colW4, curY + 22, { width: colW4 - 12 })
       }
 
       // Col 3: Generated Date
-      doc.fontSize(7).fillColor('#64748b').font('Helvetica-Bold').text('GENERATED DATE', X + 22 + colW4 * 2, curY + 10)
-      doc.fontSize(9).fillColor('#0f172a').font('Helvetica-Bold').text(issueDate, X + 22 + colW4 * 2, curY + 22)
+      doc.fontSize(7).fillColor('#64748b').font('Helvetica-Bold').text('GENERATED DATE', X + 22 + colW4 * 2, curY + 10, { width: colW4 - 12 })
+      doc.fontSize(9).fillColor('#0f172a').font('Helvetica-Bold').text(issueDate, X + 22 + colW4 * 2, curY + 22, { width: colW4 - 12 })
 
-      // Col 4: Valid Until / GSTIN
+      // Col 4: Valid Until / Document Type
       if (isQuote) {
-        doc.fontSize(7).fillColor('#64748b').font('Helvetica-Bold').text('VALID UNTIL', X + 22 + colW4 * 3, curY + 10)
-        doc.fontSize(9).fillColor('#0f172a').font('Helvetica-Bold').text(validUntilDate, X + 22 + colW4 * 3, curY + 22)
+        doc.fontSize(7).fillColor('#64748b').font('Helvetica-Bold').text('VALID UNTIL', X + 22 + colW4 * 3, curY + 10, { width: colW4 - 12 })
+        doc.fontSize(9).fillColor('#0f172a').font('Helvetica-Bold').text(validUntilDate, X + 22 + colW4 * 3, curY + 22, { width: colW4 - 12 })
       } else {
-        doc.fontSize(7).fillColor('#64748b').font('Helvetica-Bold').text('DOCUMENT TYPE', X + 22 + colW4 * 3, curY + 10)
-        doc.fontSize(9).fillColor('#0f172a').font('Helvetica-Bold').text(docTypeTitle, X + 22 + colW4 * 3, curY + 22)
+        doc.fontSize(7).fillColor('#64748b').font('Helvetica-Bold').text('DOCUMENT TYPE', X + 22 + colW4 * 3, curY + 10, { width: colW4 - 12 })
+        doc.fontSize(9).fillColor('#0f172a').font('Helvetica-Bold').text(docTypeTitle, X + 22 + colW4 * 3, curY + 22, { width: colW4 - 12 })
       }
 
       curY += 60
 
-      // ── Section 2: Address Details ──
-      doc.fontSize(8.5).fillColor('#475569').font('Helvetica-Bold').text('2. ADDRESS DETAILS', X + 14, curY)
-      curY += 14
+      // ── Section 2: Address Details (Mirrors BillPreview.jsx / Image 2) ──
+      drawSectionHeader('2. ADDRESS DETAILS')
 
       const cardW = (W - 38) / 2
-      const cardH = 92
+      const addrTextW = cardW - 22
+      const normalizedCompanyAddr = companyAddress
+        ? companyAddress.split(/\r?\n/).map(s => s.trim()).filter(Boolean).join(' ')
+        : ''
+      const normalizedCustomerAddr = customerAddress
+        ? customerAddress.split(/\r?\n/).map(s => s.trim()).filter(Boolean).join(' ')
+        : ''
+
+      doc.fontSize(10).font('Helvetica-Bold')
+      const fromNameH = doc.heightOfString(companyName, { width: addrTextW })
+      const toNameH = doc.heightOfString(customerName, { width: addrTextW })
+
+      doc.fontSize(8).font('Helvetica')
+      const fromGstinH = companyGstin ? doc.heightOfString(`GSTIN: ${companyGstin.toUpperCase()}`, { width: addrTextW }) + 4 : 0
+      const fromAddrLblH = normalizedCompanyAddr ? 11 : 0
+      const fromAddrH = normalizedCompanyAddr ? doc.heightOfString(normalizedCompanyAddr, { width: addrTextW, lineGap: 1.5 }) + 4 : 0
+      const fromPhoneH = companyPhone ? doc.heightOfString(`Phone: ${companyPhone}`, { width: addrTextW }) + 4 : 0
+      const fromTotalH = 27 + fromNameH + 4 + fromGstinH + fromAddrLblH + fromAddrH + fromPhoneH + 10
+
+      const toGstinH = customerGstin ? doc.heightOfString(`GSTIN: ${customerGstin.toUpperCase()}`, { width: addrTextW }) + 4 : 0
+      const toCompH = customerCompany ? doc.heightOfString(customerCompany, { width: addrTextW }) + 4 : 0
+      const toAddrLblH = normalizedCustomerAddr ? 11 : 0
+      const toAddrH = normalizedCustomerAddr ? doc.heightOfString(normalizedCustomerAddr, { width: addrTextW, lineGap: 1.5 }) + 4 : 0
+      const toPhoneH = customerPhone ? doc.heightOfString(`Phone: ${customerPhone}`, { width: addrTextW }) + 4 : 0
+      const toTotalH = 27 + toNameH + 4 + toGstinH + toCompH + toAddrLblH + toAddrH + toPhoneH + 10
+
+      const cardH = Math.max(96, Math.ceil(Math.max(fromTotalH, toTotalH)))
 
       // Card 1: FROM (SUPPLIER)
       doc.roundedRect(X + 14, curY, cardW, cardH, 4).fillAndStroke('#ffffff', '#cbd5e1')
-      doc.fontSize(7.5).fillColor('#475569').font('Helvetica-Bold').text('FROM (SUPPLIER)', X + 24, curY + 8)
-      doc.strokeColor('#f1f5f9').lineWidth(0.5).moveTo(X + 24, curY + 20).lineTo(X + 14 + cardW - 10, curY + 20).stroke()
-      doc.fontSize(10).fillColor('#0f172a').font('Helvetica-Bold').text(companyName, X + 24, curY + 25)
-      doc.fontSize(7.5).fillColor('#475569').font('Helvetica')
-      let fromY = curY + 38
+      doc.fontSize(7.5).fillColor('#475569').font('Helvetica-Bold').text('FROM (SUPPLIER)', X + 25, curY + 9)
+      doc.strokeColor('#f1f5f9').lineWidth(0.5).moveTo(X + 25, curY + 21).lineTo(X + 14 + cardW - 11, curY + 21).stroke()
+      doc.fontSize(10).fillColor('#0f172a').font('Helvetica-Bold').text(companyName, X + 25, curY + 26, { width: addrTextW })
+      let fromY = curY + 26 + fromNameH + 4
       if (companyGstin) {
-        doc.text(`GSTIN: ${companyGstin.toUpperCase()}`, X + 24, fromY, { width: cardW - 20, lineBreak: false })
-        fromY += 11
+        doc.fontSize(8).fillColor('#475569').font('Helvetica-Bold')
+          .text('GSTIN: ', X + 25, fromY, { width: addrTextW, continued: true })
+          .font('Helvetica')
+          .text(companyGstin.toUpperCase())
+        fromY += fromGstinH
       }
-      if (companyAddress) {
-        doc.text(`Dispatch From: ${companyAddress}`, X + 24, fromY, { width: cardW - 20, height: 22, ellipsis: true })
-        fromY += (companyAddress.length > 36 ? 21 : 12)
+      if (normalizedCompanyAddr) {
+        doc.fontSize(8).fillColor('#0f172a').font('Helvetica-Bold')
+          .text(':: Dispatch From ::', X + 25, fromY, { width: addrTextW })
+        fromY += fromAddrLblH
+        doc.fontSize(8).fillColor('#475569').font('Helvetica')
+          .text(normalizedCompanyAddr, X + 25, fromY, { width: addrTextW, lineGap: 1.5 })
+        fromY += fromAddrH
       }
-      if (companyPhone && fromY <= curY + cardH - 12) {
-        doc.text(`Phone: ${companyPhone}`, X + 24, fromY, { width: cardW - 20, lineBreak: false })
+      if (companyPhone) {
+        doc.fontSize(8).fillColor('#475569').font('Helvetica')
+          .text(`Phone: ${companyPhone}`, X + 25, fromY, { width: addrTextW })
+      } else if (!companyGstin && !normalizedCompanyAddr) {
+        doc.fontSize(8).fillColor('#64748b').font('Helvetica')
+          .text('Official Registered Supplier', X + 25, fromY, { width: addrTextW })
       }
 
       // Card 2: TO (BUYER)
-      doc.roundedRect(X + 24 + cardW, curY, cardW, cardH, 4).fillAndStroke('#ffffff', '#cbd5e1')
-      doc.fontSize(7.5).fillColor('#475569').font('Helvetica-Bold').text('TO (BUYER)', X + 34 + cardW, curY + 8)
-      doc.strokeColor('#f1f5f9').lineWidth(0.5).moveTo(X + 34 + cardW, curY + 20).lineTo(X + 24 + cardW * 2 - 10, curY + 20).stroke()
-      doc.fontSize(10).fillColor('#0f172a').font('Helvetica-Bold').text(customerName, X + 34 + cardW, curY + 25)
-      doc.fontSize(7.5).fillColor('#475569').font('Helvetica')
-      let toY = curY + 38
+      const toBoxX = X + 24 + cardW
+      doc.roundedRect(toBoxX, curY, cardW, cardH, 4).fillAndStroke('#ffffff', '#cbd5e1')
+      doc.fontSize(7.5).fillColor('#475569').font('Helvetica-Bold').text('TO (BUYER)', toBoxX + 11, curY + 9)
+      doc.strokeColor('#f1f5f9').lineWidth(0.5).moveTo(toBoxX + 11, curY + 21).lineTo(toBoxX + cardW - 11, curY + 21).stroke()
+      doc.fontSize(10).fillColor('#0f172a').font('Helvetica-Bold').text(customerName, toBoxX + 11, curY + 26, { width: addrTextW })
+      let toY = curY + 26 + toNameH + 4
+      if (customerGstin) {
+        doc.fontSize(8).fillColor('#475569').font('Helvetica-Bold')
+          .text('GSTIN: ', toBoxX + 11, toY, { width: addrTextW, continued: true })
+          .font('Helvetica')
+          .text(customerGstin.toUpperCase())
+        toY += toGstinH
+      }
       if (customerCompany) {
-        doc.text(customerCompany, X + 34 + cardW, toY, { width: cardW - 20, lineBreak: false })
-        toY += 11
+        doc.fontSize(8).fillColor('#475569').font('Helvetica')
+          .text(customerCompany, toBoxX + 11, toY, { width: addrTextW })
+        toY += toCompH
       }
-      if (customerAddress) {
-        doc.text(`Ship To: ${customerAddress}`, X + 34 + cardW, toY, { width: cardW - 20, height: 22, ellipsis: true })
-        toY += (customerAddress.length > 36 ? 21 : 12)
+      if (normalizedCustomerAddr) {
+        doc.fontSize(8).fillColor('#0f172a').font('Helvetica-Bold')
+          .text(':: Ship To ::', toBoxX + 11, toY, { width: addrTextW })
+        toY += toAddrLblH
+        doc.fontSize(8).fillColor('#475569').font('Helvetica')
+          .text(normalizedCustomerAddr, toBoxX + 11, toY, { width: addrTextW, lineGap: 1.5 })
+        toY += toAddrH
       }
-      if (customerPhone && toY <= curY + cardH - 12) {
-        doc.text(`Phone: ${customerPhone}`, X + 34 + cardW, toY, { width: cardW - 20, lineBreak: false })
+      if (customerPhone) {
+        doc.fontSize(8).fillColor('#475569').font('Helvetica')
+          .text(`Phone: ${customerPhone}`, toBoxX + 11, toY, { width: addrTextW })
       }
 
       curY += cardH + 16
 
       // ── Section 3: Goods Details ──
-      doc.fontSize(8.5).fillColor('#475569').font('Helvetica-Bold').text('3. GOODS DETAILS', X + 14, curY)
-      curY += 14
+      drawSectionHeader('3. GOODS DETAILS')
 
       const tableX = X + 14
       const tableW = W - 28
 
       const tableCols = [
-        { id: 'hsn', label: 'HSN CODE', width: 62, align: 'left', padL: 6, padR: 4 },
-        { id: 'name', label: 'PRODUCT NAME & DESC.', width: 146, align: 'left', padL: 6, padR: 4 },
-        { id: 'qty', label: 'QUANTITY', width: 56, align: 'center', padL: 2, padR: 2 },
-        { id: 'rate', label: 'RATE', width: 65, align: 'right', padL: 2, padR: 6 },
-        { id: 'gross', label: 'GROSS SUBTOTAL', width: 68, align: 'right', padL: 2, padR: 6 },
-        { id: 'disc', label: 'DISCOUNT', width: 45, align: 'right', padL: 2, padR: 6 },
-        { id: 'tax', label: 'TAX RATE (C+S+I)', width: 65, align: 'right', padL: 2, padR: 6 }
+        { id: 'hsn', label: 'HSN CODE', width: 56, align: 'left', padL: 6, padR: 4 },
+        { id: 'name', label: 'PRODUCT NAME & DESC.', width: 145, align: 'left', padL: 6, padR: 4 },
+        { id: 'qty', label: 'QUANTITY', width: 54, align: 'center', padL: 2, padR: 2 },
+        { id: 'rate', label: 'RATE', width: 68, align: 'right', padL: 2, padR: 6 },
+        { id: 'gross', label: 'GROSS SUBTOTAL', width: 68, align: 'center', padL: 2, padR: 4 },
+        { id: 'disc', label: 'DISCOUNT', width: 44, align: 'right', padL: 2, padR: 6 },
+        { id: 'tax', label: 'TAX RATE (C+S+I)', width: 72, align: 'right', padL: 2, padR: 6 }
       ]
 
       let colAccX = tableX
@@ -886,53 +857,65 @@ export async function generatePdfKitFallback({ quote = {}, bill = {}, billItems 
         colAccX += col.width
       }
 
-      // Table Header Row
-      const headerH = 26
+      // Table Header Row (wraps multi-word headers cleanly)
+      const headerH = 28
       doc.rect(tableX, curY, tableW, headerH).fill('#f8fafc')
       doc.strokeColor('#cbd5e1').lineWidth(0.75).rect(tableX, curY, tableW, headerH).stroke()
 
-      // Header vertical grid borders between columns
       doc.strokeColor('#cbd5e1').lineWidth(0.5)
       for (let i = 1; i < tableCols.length; i++) {
         doc.moveTo(tableCols[i].x, curY).lineTo(tableCols[i].x, curY + headerH).stroke()
       }
 
-      // Header Labels
-      doc.fontSize(6.8).fillColor('#475569').font('Helvetica-Bold')
+      doc.fontSize(6.6).fillColor('#475569').font('Helvetica-Bold')
       for (const col of tableCols) {
         const textX = col.x + col.padL
         const textW = col.width - col.padL - col.padR
-        doc.text(col.label, textX, curY + 9, { width: textW, align: col.align, lineBreak: false })
+        const lblH = doc.heightOfString(col.label, { width: textW, align: col.align })
+        const lblY = curY + Math.max(4, Math.round((headerH - lblH) / 2))
+        doc.text(col.label, textX, lblY, { width: textW, align: col.align })
       }
 
       curY += headerH
 
-      // Table Item Rows
-      items.forEach((it) => {
-        const name = it.product_name || it.name || 'Item'
-        const hsn = it.hsn_code || '70534921'
-        const qty = Number.parseFloat(it.quantity || it.qty || 1)
-        const rate = Number.parseFloat(it.price || it.rate || 0)
-        const gross = qty * rate
-        const disc = getExplicitLineDiscount(it)
-
-        const pId = it.product_id || it.productId || it.id
-        const dbProd = (pId && catalogMap[String(pId)]) || null
-        const bw = Number.parseFloat(it.package_quantity ?? it.packageQuantity ?? it.bag_weight ?? it.bagWeight ?? dbProd?.package_quantity ?? dbProd?.bag_weight ?? 0)
-        const packInfo = resolvePackDisplay(it.unit || dbProd?.unit, qty, bw, dbProd?.unit, name, hasQuoteRef)
-        let fallbackUnit = 'kgs'
-        if (bw > 1 && hasQuoteRef) {
-          fallbackUnit = qty === 1 ? 'Bag' : 'Bags'
-        }
-        const displayUnit = packInfo.displayUnit || it.unit || fallbackUnit
-        const defaultSubtext = bw > 1 ? `Bag (${bw}kg)` : ''
-        const packSubtext = it.subtext || packInfo.subtext || defaultSubtext
+      // Table Item Rows (Mirrors BillPreview.jsx / Image 2 exactly)
+      items.forEach((it, idx) => {
+        const {
+          hsnCode,
+          prodName,
+          subtext,
+          displayQty,
+          displayUnit,
+          price,
+          hasBenchmark,
+          benchmarkRate,
+          benchmarkLabel,
+          lineTotalGross,
+          itemDisc
+        } = resolveInvoiceLinePresentation(it, idx, {
+          catalogMap,
+          items,
+          grossSubtotal,
+          lineDiscounts,
+          totalDiscount,
+          isQuoteFlow: hasQuoteRef
+        })
 
         const nameColW = tableCols[1].width - tableCols[1].padL - tableCols[1].padR
-        doc.fontSize(8.5).font('Helvetica-Bold')
-        const nameH = doc.heightOfString(name, { width: nameColW, align: 'left' })
-        const rowH = Math.max(34, Math.ceil(6 + nameH + (packSubtext ? 15 : 8)))
-        const midY = curY + Math.round((rowH - 9) / 2)
+        const rateColW = tableCols[3].width - tableCols[3].padL - tableCols[3].padR
+        const taxColW = tableCols[6].width - tableCols[6].padL - tableCols[6].padR
+
+        doc.fontSize(8.3).font('Helvetica-Bold')
+        const nameH = doc.heightOfString(prodName, { width: nameColW, align: 'left' })
+        doc.fontSize(7).font('Helvetica')
+        const subH = subtext ? doc.heightOfString(subtext, { width: nameColW, align: 'left' }) + 2 : 0
+        const rateBlockH = benchmarkLabel ? 21 : 10
+        const taxText = taxAmt > 0 ? `CGST (${halfRate}%) + SGST (${halfRate}%)` : '—'
+        doc.fontSize(7).font('Helvetica')
+        const taxH = doc.heightOfString(taxText, { width: taxColW, align: 'right' })
+
+        const rowH = Math.max(36, Math.ceil(Math.max(nameH + subH, rateBlockH, taxH) + 14))
+        const topRowY = curY + 7
 
         doc.rect(tableX, curY, tableW, rowH).fill('#ffffff')
         doc.strokeColor('#cbd5e1').lineWidth(0.5).rect(tableX, curY, tableW, rowH).stroke()
@@ -944,31 +927,22 @@ export async function generatePdfKitFallback({ quote = {}, bill = {}, billItems 
         }
 
         // Col 0: HSN CODE
-        doc.fontSize(7.5).fillColor('#334155').font('Helvetica')
-          .text(hsn, tableCols[0].x + tableCols[0].padL, midY, {
+        doc.fontSize(7.5).fillColor('#475569').font('Helvetica')
+          .text(hsnCode, tableCols[0].x + tableCols[0].padL, topRowY, {
             width: tableCols[0].width - tableCols[0].padL - tableCols[0].padR,
             align: 'left',
             lineBreak: false
           })
 
         // Col 1: PRODUCT NAME & DESC
-        if (packSubtext) {
-          doc.fontSize(8.5).fillColor('#0f172a').font('Helvetica-Bold')
-            .text(name, tableCols[1].x + tableCols[1].padL, curY + 6, {
-              width: nameColW,
-              align: 'left'
-            })
+        doc.fontSize(8.3).fillColor('#0f172a').font('Helvetica-Bold')
+          .text(prodName, tableCols[1].x + tableCols[1].padL, topRowY, {
+            width: nameColW,
+            align: 'left'
+          })
+        if (subtext) {
           doc.fontSize(7).fillColor('#64748b').font('Helvetica')
-            .text(packSubtext, tableCols[1].x + tableCols[1].padL, curY + 6 + nameH + 2, {
-              width: nameColW,
-              align: 'left',
-              lineBreak: false,
-              ellipsis: true
-            })
-        } else {
-          const textTopY = curY + Math.max(6, Math.round((rowH - nameH) / 2))
-          doc.fontSize(8.5).fillColor('#0f172a').font('Helvetica-Bold')
-            .text(name, tableCols[1].x + tableCols[1].padL, textTopY, {
+            .text(subtext, tableCols[1].x + tableCols[1].padL, topRowY + nameH + 2, {
               width: nameColW,
               align: 'left'
             })
@@ -976,59 +950,57 @@ export async function generatePdfKitFallback({ quote = {}, bill = {}, billItems 
 
         // Col 2: QUANTITY
         doc.fontSize(8).fillColor('#0f172a').font('Helvetica-Bold')
-          .text(`${qty} ${displayUnit}`, tableCols[2].x + tableCols[2].padL, midY, {
+          .text(`${displayQty} ${displayUnit}`, tableCols[2].x + tableCols[2].padL, topRowY, {
             width: tableCols[2].width - tableCols[2].padL - tableCols[2].padR,
+            align: 'center'
+          })
+
+        // Col 3: RATE (with benchmark price & label)
+        doc.fontSize(8).fillColor('#0f172a').font('Helvetica-Bold')
+          .text(formatPdfKitINR(hasBenchmark ? benchmarkRate : price), tableCols[3].x + tableCols[3].padL, topRowY, {
+            width: rateColW,
+            align: 'right',
+            lineBreak: false
+          })
+        if (benchmarkLabel) {
+          doc.fontSize(6.6).fillColor('#64748b').font('Helvetica')
+            .text(benchmarkLabel, tableCols[3].x + tableCols[3].padL, topRowY + 11, {
+              width: rateColW,
+              align: 'right',
+              lineBreak: false
+            })
+        }
+
+        // Col 4: GROSS SUBTOTAL
+        doc.fontSize(8).fillColor('#0f172a').font('Helvetica-Bold')
+          .text(formatPdfKitINR(lineTotalGross), tableCols[4].x + tableCols[4].padL, topRowY, {
+            width: tableCols[4].width - tableCols[4].padL - tableCols[4].padR,
             align: 'center',
             lineBreak: false
           })
 
-        // Col 3: RATE
-        doc.fontSize(8).fillColor('#0f172a').font('Helvetica-Bold')
-          .text(formatPdfKitINR(rate), tableCols[3].x + tableCols[3].padL, midY, {
-            width: tableCols[3].width - tableCols[3].padL - tableCols[3].padR,
-            align: 'right',
-            lineBreak: false
-          })
-
-        // Col 4: GROSS SUBTOTAL
-        doc.fontSize(8).fillColor('#0f172a').font('Helvetica-Bold')
-          .text(formatPdfKitINR(gross), tableCols[4].x + tableCols[4].padL, midY, {
-            width: tableCols[4].width - tableCols[4].padL - tableCols[4].padR,
-            align: 'right',
-            lineBreak: false
-          })
-
         // Col 5: DISCOUNT
-        if (disc > 0) {
+        if (itemDisc > 0.01) {
           doc.fontSize(8).fillColor('#dc2626').font('Helvetica-Bold')
-            .text(`-${formatPdfKitINR(disc)}`, tableCols[5].x + tableCols[5].padL, midY, {
+            .text(`-${formatPdfKitINR(itemDisc)}`, tableCols[5].x + tableCols[5].padL, topRowY, {
               width: tableCols[5].width - tableCols[5].padL - tableCols[5].padR,
               align: 'right',
               lineBreak: false
             })
         } else {
-          doc.fontSize(8).fillColor('#94a3b8').font('Helvetica')
-            .text('—', tableCols[5].x + tableCols[5].padL, midY, {
+          doc.fontSize(8).fillColor('#64748b').font('Helvetica-Bold')
+            .text('—', tableCols[5].x + tableCols[5].padL, topRowY, {
               width: tableCols[5].width - tableCols[5].padL - tableCols[5].padR,
-              align: 'center',
+              align: 'right',
               lineBreak: false
             })
         }
 
         // Col 6: TAX RATE (C+S+I)
-        const totalTaxPercent = (Number(halfRate) * 2).toFixed(0)
-        const taxTopY = curY + Math.round((rowH - 20) / 2)
-        doc.fontSize(7.5).fillColor('#334155').font('Helvetica-Bold')
-          .text(`${totalTaxPercent}% GST`, tableCols[6].x + tableCols[6].padL, taxTopY, {
-            width: tableCols[6].width - tableCols[6].padL - tableCols[6].padR,
-            align: 'right',
-            lineBreak: false
-          })
-        doc.fontSize(6.5).fillColor('#64748b').font('Helvetica')
-          .text(`(${halfRate}%+${halfRate}%)`, tableCols[6].x + tableCols[6].padL, taxTopY + 12, {
-            width: tableCols[6].width - tableCols[6].padL - tableCols[6].padR,
-            align: 'right',
-            lineBreak: false
+        doc.fontSize(7).fillColor('#475569').font('Helvetica')
+          .text(taxText, tableCols[6].x + tableCols[6].padL, topRowY, {
+            width: taxColW,
+            align: 'right'
           })
 
         curY += rowH
@@ -1037,7 +1009,11 @@ export async function generatePdfKitFallback({ quote = {}, bill = {}, billItems 
       curY += 8
 
       // ── 6-Box Summary Grid Row ──
-      const sumBoxCount = totalDiscount > 0 ? 6 : 5
+      const hasTax = taxAmt > 0
+      const hasDisc = totalDiscount > 0
+      let sumBoxCount = 2
+      if (hasDisc) sumBoxCount += 2
+      if (hasTax) sumBoxCount += 2
       const sumBoxW = tableW / sumBoxCount
       const sumBoxH = 38
 
@@ -1046,14 +1022,14 @@ export async function generatePdfKitFallback({ quote = {}, bill = {}, billItems 
 
       let bX = tableX
 
-      // Box 1: Gross Subtotal
-      doc.fontSize(6.5).fillColor('#64748b').font('Helvetica-Bold').text('GROSS SUBTOTAL', bX + 2, curY + 7, { width: sumBoxW - 4, align: 'center', lineBreak: false })
-      doc.fontSize(8.5).fillColor('#0f172a').font('Helvetica-Bold').text(formatPdfKitINR(grossSubtotal), bX + 2, curY + 20, { width: sumBoxW - 4, align: 'center', lineBreak: false })
-      bX += sumBoxW
-      doc.strokeColor('#cbd5e1').lineWidth(0.5).moveTo(bX, curY).lineTo(bX, curY + sumBoxH).stroke()
+      if (hasDisc) {
+        // Gross Subtotal
+        doc.fontSize(6.5).fillColor('#64748b').font('Helvetica-Bold').text('GROSS SUBTOTAL', bX + 2, curY + 7, { width: sumBoxW - 4, align: 'center', lineBreak: false })
+        doc.fontSize(8.5).fillColor('#0f172a').font('Helvetica-Bold').text(formatPdfKitINR(grossSubtotal), bX + 2, curY + 20, { width: sumBoxW - 4, align: 'center', lineBreak: false })
+        bX += sumBoxW
+        doc.strokeColor('#cbd5e1').lineWidth(0.5).moveTo(bX, curY).lineTo(bX, curY + sumBoxH).stroke()
 
-      // Box 2: Total Discount (if discount > 0)
-      if (totalDiscount > 0) {
+        // Total Discount
         doc.rect(bX, curY, sumBoxW, sumBoxH).fill('#fef2f2')
         doc.fontSize(6.5).fillColor('#991b1b').font('Helvetica-Bold').text('TOTAL DISCOUNT', bX + 2, curY + 7, { width: sumBoxW - 4, align: 'center', lineBreak: false })
         doc.fontSize(8.5).fillColor('#dc2626').font('Helvetica-Bold').text(`- ${formatPdfKitINR(totalDiscount)}`, bX + 2, curY + 20, { width: sumBoxW - 4, align: 'center', lineBreak: false })
@@ -1061,27 +1037,29 @@ export async function generatePdfKitFallback({ quote = {}, bill = {}, billItems 
         doc.strokeColor('#cbd5e1').lineWidth(0.5).moveTo(bX, curY).lineTo(bX, curY + sumBoxH).stroke()
       }
 
-      // Box 3: Taxable Subtotal
+      // Taxable Subtotal
       doc.fontSize(6.5).fillColor('#64748b').font('Helvetica-Bold').text("TOT. TAX'BLE AMT", bX + 2, curY + 7, { width: sumBoxW - 4, align: 'center', lineBreak: false })
       doc.fontSize(8.5).fillColor('#0f172a').font('Helvetica-Bold').text(formatPdfKitINR(taxableSubtotal), bX + 2, curY + 20, { width: sumBoxW - 4, align: 'center', lineBreak: false })
       bX += sumBoxW
       doc.strokeColor('#cbd5e1').lineWidth(0.5).moveTo(bX, curY).lineTo(bX, curY + sumBoxH).stroke()
 
-      // Box 4: CGST
-      doc.fontSize(6.5).fillColor('#64748b').font('Helvetica-Bold').text('CGST AMT', bX + 2, curY + 7, { width: sumBoxW - 4, align: 'center', lineBreak: false })
-      doc.fontSize(8.5).fillColor('#0f172a').font('Helvetica-Bold').text(formatPdfKitINR(cgst), bX + 2, curY + 20, { width: sumBoxW - 4, align: 'center', lineBreak: false })
-      bX += sumBoxW
-      doc.strokeColor('#cbd5e1').lineWidth(0.5).moveTo(bX, curY).lineTo(bX, curY + sumBoxH).stroke()
+      if (hasTax) {
+        // CGST
+        doc.fontSize(6.5).fillColor('#64748b').font('Helvetica-Bold').text('CGST AMT', bX + 2, curY + 7, { width: sumBoxW - 4, align: 'center', lineBreak: false })
+        doc.fontSize(8.5).fillColor('#0f172a').font('Helvetica-Bold').text(formatPdfKitINR(cgst), bX + 2, curY + 20, { width: sumBoxW - 4, align: 'center', lineBreak: false })
+        bX += sumBoxW
+        doc.strokeColor('#cbd5e1').lineWidth(0.5).moveTo(bX, curY).lineTo(bX, curY + sumBoxH).stroke()
 
-      // Box 5: SGST
-      doc.fontSize(6.5).fillColor('#64748b').font('Helvetica-Bold').text('SGST AMT', bX + 2, curY + 7, { width: sumBoxW - 4, align: 'center', lineBreak: false })
-      doc.fontSize(8.5).fillColor('#0f172a').font('Helvetica-Bold').text(formatPdfKitINR(sgst), bX + 2, curY + 20, { width: sumBoxW - 4, align: 'center', lineBreak: false })
-      bX += sumBoxW
-      doc.strokeColor('#cbd5e1').lineWidth(0.5).moveTo(bX, curY).lineTo(bX, curY + sumBoxH).stroke()
+        // SGST
+        doc.fontSize(6.5).fillColor('#64748b').font('Helvetica-Bold').text('SGST AMT', bX + 2, curY + 7, { width: sumBoxW - 4, align: 'center', lineBreak: false })
+        doc.fontSize(8.5).fillColor('#0f172a').font('Helvetica-Bold').text(formatPdfKitINR(sgst), bX + 2, curY + 20, { width: sumBoxW - 4, align: 'center', lineBreak: false })
+        bX += sumBoxW
+        doc.strokeColor('#cbd5e1').lineWidth(0.5).moveTo(bX, curY).lineTo(bX, curY + sumBoxH).stroke()
+      }
 
-      // Box 6: Final Total Box (Solid Dark Navy)
+      // Final Total Box (Solid Dark Navy)
       doc.rect(bX, curY, sumBoxW, sumBoxH).fill('#0f172a')
-      doc.fontSize(6.5).fillColor('#94a3b8').font('Helvetica-Bold').text(isQuote ? 'TOTAL QUOTE AMT' : 'TOTAL INVOICE AMT', bX + 2, curY + 7, { width: sumBoxW - 4, align: 'center', lineBreak: false })
+      doc.fontSize(6.5).fillColor('#94a3b8').font('Helvetica-Bold').text(isQuote ? 'TOTAL QUOTE.AMT' : 'TOTAL INV.AMT', bX + 2, curY + 7, { width: sumBoxW - 4, align: 'center', lineBreak: false })
       doc.fontSize(9.5).fillColor('#ffffff').font('Helvetica-Bold').text(formatPdfKitINR(totalAmount), bX + 2, curY + 20, { width: sumBoxW - 4, align: 'center', lineBreak: false })
 
       curY += sumBoxH + 18
@@ -1089,7 +1067,7 @@ export async function generatePdfKitFallback({ quote = {}, bill = {}, billItems 
       // ── Centered Barcode ──
       const barcodeX = X + (W - 160) / 2
       const barcodePart = String(docId).replace(/\D/g, '') || '793358'
-      
+
       doc.rect(barcodeX, curY, 2, 22).fill('#000000')
       doc.rect(barcodeX + 4, curY, 4, 22).fill('#000000')
       doc.rect(barcodeX + 11, curY, 2, 22).fill('#000000')
@@ -1123,6 +1101,9 @@ export async function generatePdfKitFallback({ quote = {}, bill = {}, billItems 
       // ── Footer Line ──
       doc.strokeColor('#e2e8f0').lineWidth(0.5).moveTo(tableX, curY + 40).lineTo(tableX + tableW, curY + 40).stroke()
       doc.fontSize(7.5).fillColor('#94a3b8').font('Helvetica').text(`Official ${docTypeTitle} generated by Workshop · ${issueDate}`, tableX, curY + 48, { width: tableW, align: 'center' })
+
+      // ── Outer Page Card Border drawn last so banner corners and card frame align cleanly ──
+      doc.roundedRect(X, pageTopY, W, 782, 8).strokeColor('#cbd5e1').lineWidth(1).stroke()
 
       doc.end()
     } catch (err) {

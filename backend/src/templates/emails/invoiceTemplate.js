@@ -1,3 +1,5 @@
+import { getExplicitLineDiscount, resolveInvoiceLinePresentation } from '../../lib/packDisplay.js'
+
 function escapeHtml(str) {
   return String(str ?? '')
     .replaceAll('&', '&amp;')
@@ -12,97 +14,6 @@ function formatNonClickablePhone(phone) {
   const escaped = escapeHtml(phone)
   const unlinked = escaped.split('').join('&#8204;')
   return `<span class="no-phone-link" style="color:#475569; text-decoration:none !important; pointer-events:none; cursor:default;">${unlinked}</span>`
-}
-
-function formatRateSubtext(hasBenchmark, rate, bw, uomShort, displayUnit) {
-  if (!hasBenchmark) return ''
-  const formattedRate = rate.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
-  const bwPrefix = bw > 1 ? `${bw}${escapeHtml(uomShort)} ` : ''
-  const unitLabel = escapeHtml(String(displayUnit || 'Bag').replace(/s$/, ''))
-  return `<div style="font-size:9.5px; color:#0d9488; font-weight:600;">(₹${formattedRate} / ${bwPrefix}${unitLabel})</div>`
-}
-
-function normalizeUnitRaw(rawUnit) {
-  let uRaw = String(rawUnit || '').trim()
-  const lower = uRaw.toLowerCase()
-  if (lower.includes('bag')) return 'bag'
-  if (lower.includes('box') || lower.includes('carton')) return 'box'
-  if (lower.includes('pack') || lower.includes('pkt')) return 'pack'
-  if (uRaw.includes(':') || uRaw.includes('₹') || uRaw.includes('/')) {
-    if (lower.includes('/ltr') || lower.includes('ltr')) return 'ltrs'
-    if (lower.includes('/kg') || lower.includes('kg')) return 'kgs'
-    if (lower.includes('/mtr') || lower.includes('mtr')) return 'mtrs'
-    return uRaw.split(':')[0].trim()
-  }
-  return uRaw
-}
-
-function resolveBoxUnit(u, qty, bw) {
-  if (!['box', 'boxes', 'carton', 'cartons', 'pkt', 'pack', 'packs'].includes(u)) return null
-  let unitName = 'Pack'
-  if (u === 'box' || u === 'boxes') {
-    unitName = qty === 1 ? 'Box' : 'Boxes'
-  }
-  const sub = bw > 1 ? `${bw} pcs/${unitName}` : unitName
-  return { displayQty: qty, displayUnit: unitName, subtext: sub }
-}
-
-function resolveCountUnit(u, qty) {
-  if (['pcs', 'pc', 'piece', 'pieces'].includes(u)) return { displayQty: qty, displayUnit: 'pcs', subtext: 'pcs' }
-  if (['doz', 'dozen'].includes(u)) return { displayQty: qty, displayUnit: 'doz', subtext: 'Dozen' }
-  if (['set', 'sets'].includes(u)) return { displayQty: qty, displayUnit: 'set', subtext: 'Set' }
-  return null
-}
-
-function resolveLengthUnit(u, qty, bw) {
-  if (['meters', 'meter', 'mtr', 'mtrs', 'm'].includes(u)) return { displayQty: qty, displayUnit: 'mtrs', subtext: bw > 1 ? `${bw}m Roll` : 'mtrs' }
-  if (['ft', 'feet', 'foot'].includes(u)) return { displayQty: qty, displayUnit: 'ft', subtext: bw > 1 ? `${bw}ft Bundle` : 'ft' }
-  return null
-}
-
-function resolveVolumeUnit(u, qty, bw) {
-  if (['litres', 'litre', 'ltr', 'ltrs', 'liter', 'liters', 'l'].includes(u)) return { displayQty: qty, displayUnit: 'ltrs', subtext: bw > 1 ? `${bw}L Drum` : 'ltrs' }
-  if (['ml', 'milliliter', 'milliliters'].includes(u)) return { displayQty: qty, displayUnit: 'ml', subtext: 'ml' }
-  return null
-}
-
-function resolveWeightUnit(u, qty, bw, isQuoteFlow = false) {
-  if (['bag', 'bags', 'kgs', 'kg', 'kilogram', 'kilograms'].includes(u) || bw > 1) {
-    if (isQuoteFlow) {
-      const bagUnit = Number.parseFloat(qty) === 1 ? 'Bag' : 'Bags'
-      const sub = bw > 1 ? `Bag (${bw}kg)` : 'Bag'
-      return { displayQty: qty, displayUnit: bagUnit, subtext: sub }
-    }
-    const sub = bw > 1 ? `Bag (${bw}kg)` : 'kgs'
-    return { displayQty: qty, displayUnit: 'kgs', subtext: sub }
-  }
-  return null
-}
-
-function resolvePackDisplay(rawUnit, qty, bagWeight, isQuoteFlow = false) {
-  const bw = Number.parseFloat(bagWeight || 1)
-  const uRaw = normalizeUnitRaw(rawUnit)
-  const u = uRaw.toLowerCase().trim()
-
-  return resolveBoxUnit(u, qty, bw) ||
-    resolveCountUnit(u, qty) ||
-    resolveLengthUnit(u, qty, bw) ||
-    resolveVolumeUnit(u, qty, bw) ||
-    resolveWeightUnit(u, qty, bw, isQuoteFlow) ||
-    { displayQty: qty, displayUnit: uRaw || u || 'unit', subtext: uRaw || u || 'unit' }
-}
-
-function getExplicitLineDiscount(it) {
-  const explicit = Number.parseFloat(it.discount ?? it.discount_amount ?? it.discountAmount ?? it.disc ?? Number.NaN)
-  if (!Number.isNaN(explicit) && explicit >= 0) return explicit
-  const qty = Number.parseFloat(it.quantity || it.qty || 1)
-  const rate = Number.parseFloat(it.price || it.rate || 0)
-  const lineGross = qty * rate
-  const lineAmt = Number.parseFloat(it.amount ?? it.line_total ?? Number.NaN)
-  if (!Number.isNaN(lineAmt) && lineGross > lineAmt + 0.01) {
-    return Math.round((lineGross - lineAmt) * 100) / 100
-  }
-  return 0
 }
 
 function computeInvoiceTax({ grossSubtotalVal, totalDiscountVal, totalAmount, bill, quote }) {
@@ -138,68 +49,44 @@ function resolveInvoiceParties(quote, bill, shop = {}) {
   }
 }
 
-function buildInvoiceItemRow(item, catalogMap, isQuoteFlow, realTaxAmt, halfRate) {
-  const qty = Number.parseFloat(item.quantity || item.qty || 1)
-  const rate = Number.parseFloat(item.price || item.rate || 0)
-  const itemDisc = getExplicitLineDiscount(item)
-  const lineTotalGross = rate * qty
-  const prodName = item.product_name || item.name || item.productName || 'Product Item'
-  
-  const catMap = catalogMap || {}
-  const catProd = (item.product_id && catMap[String(item.product_id)])
-    || (item.id && catMap[String(item.id)])
-    || (prodName && catMap[prodName.toLowerCase().trim()])
-  const bw = Number.parseFloat(item.package_quantity ?? item.packageQuantity ?? item.bag_weight ?? item.bagWeight ?? item.pack_weight ?? item.packWeight ?? catProd?.package_quantity ?? catProd?.bag_weight ?? 1)
-
-  const rawUnit = item.unit || item.unitLabel || ''
-  const { displayQty, displayUnit, subtext } = resolvePackDisplay(rawUnit, qty, bw, isQuoteFlow)
-
-  const rawHsn = item.hsn_code || item.hsn || ''
-  const hsnCode = (!rawHsn || rawHsn === '—' || rawHsn === '-') ? '—' : rawHsn
-
-  const pc = Number.parseFloat(catProd?.price_covers ?? item.price_covers ?? 0)
-  const rawP = rate
-  let uomShort = String(catProd?.unit || item.unit || '').toLowerCase().replace(/s$/, '')
-  if (!uomShort || ['bag', 'pack', 'unit'].includes(uomShort)) {
-    uomShort = 'kg'
-  }
-
-  let benchmarkRate = rate
-  let benchmarkLabel = ''
-  let hasBenchmark = false
-
-  if (pc > 0 && bw > 0 && pc !== bw) {
-    benchmarkRate = (rawP / bw) * pc
-    benchmarkLabel = `${pc} ${uomShort} price`
-    hasBenchmark = true
-  } else if (pc > 0) {
-    benchmarkRate = rawP
-    benchmarkLabel = `${pc} ${uomShort} price`
-    hasBenchmark = true
-  }
-
-  const rateSubtextHtml = formatRateSubtext(hasBenchmark, rate, bw, uomShort, displayUnit)
+function buildInvoiceItemRow(item, idx, itemsList, catalogMap, isQuoteFlow, realTaxAmt, halfRate) {
+  const {
+    hsnCode,
+    prodName,
+    subtext,
+    displayQty,
+    displayUnit,
+    price,
+    hasBenchmark,
+    benchmarkRate,
+    benchmarkLabel,
+    lineTotalGross,
+    itemDisc
+  } = resolveInvoiceLinePresentation(item, idx, {
+    catalogMap,
+    items: itemsList,
+    isQuoteFlow
+  })
 
   return `
     <tr>
-      <td style="padding:10px 12px; font-size:11px; font-family:monospace; color:#475569; border:1px solid #cbd5e1;">${escapeHtml(hsnCode)}</td>
-      <td style="padding:10px 12px; font-size:12.5px; border:1px solid #cbd5e1;">
+      <td style="padding:10px 12px; font-size:11px; font-family:monospace; color:#475569; border:1px solid #cbd5e1; vertical-align:top;">${escapeHtml(hsnCode)}</td>
+      <td style="padding:10px 12px; font-size:12.5px; border:1px solid #cbd5e1; vertical-align:top;">
         <div style="font-weight:700; color:#0f172a;">${escapeHtml(prodName)}</div>
         ${subtext ? `<div style="font-size:11px; color:#64748b; margin-top:2px;">${escapeHtml(subtext)}</div>` : ''}
       </td>
-      <td align="center" style="padding:10px 12px; font-size:12px; font-weight:700; color:#0f172a; border:1px solid #cbd5e1; text-align:center;">
+      <td align="center" style="padding:10px 12px; font-size:12px; font-weight:700; color:#0f172a; border:1px solid #cbd5e1; text-align:center; vertical-align:top;">
         <div>${escapeHtml(displayQty ? `${displayQty} ${displayUnit}` : displayUnit)}</div>
       </td>
-      <td align="right" style="padding:10px 12px; font-size:11.5px; border:1px solid #cbd5e1; text-align:right; line-height:1.4;">
-        <div style="font-weight:700; color:#0f172a;">₹${(hasBenchmark ? benchmarkRate : rate).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
+      <td align="right" style="padding:10px 12px; font-size:11.5px; border:1px solid #cbd5e1; text-align:right; line-height:1.4; vertical-align:top;">
+        <div style="font-weight:700; color:#0f172a;">₹${(hasBenchmark ? benchmarkRate : price).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
         ${benchmarkLabel ? `<div style="font-size:9.5px; color:#64748b; font-weight:500;">${escapeHtml(benchmarkLabel)}</div>` : ''}
-        ${rateSubtextHtml}
       </td>
-      <td align="right" style="padding:10px 12px; font-size:12.5px; font-weight:700; color:#0f172a; border:1px solid #cbd5e1; text-align:right;">₹${lineTotalGross.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
-      <td align="right" style="padding:10px 12px; font-size:12px; font-weight:700; color:${itemDisc > 0.01 ? '#dc2626' : '#64748b'}; border:1px solid #cbd5e1; text-align:right;">
-        ${itemDisc > 0.01 ? `-₹${itemDisc.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : '-'}
+      <td align="center" style="padding:10px 12px; font-size:12.5px; font-weight:700; color:#0f172a; border:1px solid #cbd5e1; text-align:center; vertical-align:top;">₹${lineTotalGross.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
+      <td align="right" style="padding:10px 12px; font-size:12px; font-weight:700; color:${itemDisc > 0.01 ? '#dc2626' : '#64748b'}; border:1px solid #cbd5e1; text-align:right; vertical-align:top;">
+        ${itemDisc > 0.01 ? `-₹${itemDisc.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : '—'}
       </td>
-      <td align="right" style="padding:10px 12px; font-size:11.5px; color:#475569; border:1px solid #cbd5e1; text-align:right;">${realTaxAmt > 0 ? `CGST (${halfRate}%) + SGST (${halfRate}%)` : '0.00% + 0.00%'}</td>
+      <td align="right" style="padding:10px 12px; font-size:11.5px; color:#475569; border:1px solid #cbd5e1; text-align:right; vertical-align:top;">${realTaxAmt > 0 ? `CGST (${halfRate}%) + SGST (${halfRate}%)` : '-'}</td>
     </tr>
   `
 }
@@ -212,7 +99,7 @@ function buildInvoiceTableRows(itemsList, catalogMap, isQuoteFlow, realTaxAmt, h
       </tr>
     `
   }
-  return itemsList.map(item => buildInvoiceItemRow(item, catalogMap, isQuoteFlow, realTaxAmt, halfRate)).join('')
+  return itemsList.map((item, idx) => buildInvoiceItemRow(item, idx, itemsList, catalogMap, isQuoteFlow, realTaxAmt, halfRate)).join('')
 }
 
 function resolveSummaryCellWidth(hasTax, hasDisc) {

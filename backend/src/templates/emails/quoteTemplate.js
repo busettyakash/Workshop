@@ -1,3 +1,5 @@
+import { getExplicitLineDiscount, resolveInvoiceLinePresentation } from '../../lib/packDisplay.js'
+
 function escapeHtml(str) {
   return String(str ?? '')
     .replaceAll('&', '&amp;')
@@ -12,89 +14,6 @@ function formatNonClickablePhone(phone) {
   const escaped = escapeHtml(phone)
   const unlinked = escaped.split('').join('&#8204;')
   return `<span class="no-phone-link" style="color:inherit; text-decoration:none !important; pointer-events:none; cursor:default;">${unlinked}</span>`
-}
-
-function getExplicitLineDiscount(li) {
-  const explicit = Number.parseFloat(li.discount ?? li.discount_amount ?? li.discountAmount ?? li.disc ?? Number.NaN)
-  if (!Number.isNaN(explicit) && explicit >= 0) return explicit
-  const qty = Number.parseFloat(li.quantity || li.qty || 1)
-  const rate = Number.parseFloat(li.rate || li.price || 0)
-  const lineGross = qty * rate
-  const lineAmt = Number.parseFloat(li.amount ?? li.line_total ?? Number.NaN)
-  if (!Number.isNaN(lineAmt) && lineGross > lineAmt + 0.01) {
-    return Math.round((lineGross - lineAmt) * 100) / 100
-  }
-  return 0
-}
-
-function normalizeUnitRaw(rawUnit) {
-  let uRaw = String(rawUnit || '').trim()
-  const lower = uRaw.toLowerCase()
-  if (lower.includes('bag')) return 'bag'
-  if (lower.includes('box') || lower.includes('carton')) return 'box'
-  if (lower.includes('pack') || lower.includes('pkt')) return 'pack'
-  if (uRaw.includes(':') || uRaw.includes('₹') || uRaw.includes('/')) {
-    if (lower.includes('/ltr') || lower.includes('ltr')) return 'ltrs'
-    if (lower.includes('/kg') || lower.includes('kg')) return 'kgs'
-    if (lower.includes('/mtr') || lower.includes('mtr')) return 'mtrs'
-    return uRaw.split(':')[0].trim()
-  }
-  return uRaw
-}
-
-function resolveBoxUnit(u, qty, bw) {
-  if (!['box', 'boxes', 'carton', 'cartons', 'pkt', 'pack', 'packs'].includes(u)) return null
-  let unitName = 'Pack'
-  if (u === 'box' || u === 'boxes') {
-    unitName = qty === 1 ? 'Box' : 'Boxes'
-  }
-  const sub = bw > 1 ? `${bw} pcs/${unitName}` : unitName
-  return { displayQty: qty, displayUnit: unitName, subtext: sub }
-}
-
-function resolveCountUnit(u, qty) {
-  if (['pcs', 'pc', 'piece', 'pieces'].includes(u)) return { displayQty: qty, displayUnit: 'pcs', subtext: 'pcs' }
-  if (['doz', 'dozen'].includes(u)) return { displayQty: qty, displayUnit: 'doz', subtext: 'Dozen' }
-  if (['set', 'sets'].includes(u)) return { displayQty: qty, displayUnit: 'set', subtext: 'Set' }
-  return null
-}
-
-function resolveLengthUnit(u, qty, bw) {
-  if (['meters', 'meter', 'mtr', 'mtrs', 'm'].includes(u)) return { displayQty: qty, displayUnit: 'mtrs', subtext: bw > 1 ? `${bw}m Roll` : 'mtrs' }
-  if (['ft', 'feet', 'foot'].includes(u)) return { displayQty: qty, displayUnit: 'ft', subtext: bw > 1 ? `${bw}ft Bundle` : 'ft' }
-  return null
-}
-
-function resolveVolumeUnit(u, qty, bw) {
-  if (['litres', 'litre', 'ltr', 'ltrs', 'liter', 'liters', 'l'].includes(u)) return { displayQty: qty, displayUnit: 'ltrs', subtext: bw > 1 ? `${bw}L Drum` : 'ltrs' }
-  if (['ml', 'milliliter', 'milliliters'].includes(u)) return { displayQty: qty, displayUnit: 'ml', subtext: 'ml' }
-  return null
-}
-
-function resolveWeightUnit(u, qty, bw) {
-  const isBag = ['bag', 'bags'].includes(u) || bw > 1
-  if (isBag) {
-    const bagUnit = Number.parseFloat(qty) === 1 ? 'Bag' : 'Bags'
-    const sub = bw > 1 ? `Bag (${bw}kg)` : 'Bag'
-    return { displayQty: qty, displayUnit: bagUnit, subtext: sub }
-  }
-  if (['kgs', 'kg', 'kilogram', 'kilograms'].includes(u)) {
-    return { displayQty: qty, displayUnit: 'kgs', subtext: 'kgs' }
-  }
-  return null
-}
-
-function resolvePackDisplay(rawUnit, qty, bagWeight) {
-  const bw = Number.parseFloat(bagWeight || 1)
-  const uRaw = normalizeUnitRaw(rawUnit)
-  const u = uRaw.toLowerCase().trim()
-
-  return resolveBoxUnit(u, qty, bw) ||
-    resolveCountUnit(u, qty) ||
-    resolveLengthUnit(u, qty, bw) ||
-    resolveVolumeUnit(u, qty, bw) ||
-    resolveWeightUnit(u, qty, bw) ||
-    { displayQty: qty, displayUnit: uRaw || u || 'unit', subtext: uRaw || u || 'unit' }
 }
 
 function computeQuoteTotals(quote, items) {
@@ -142,50 +61,28 @@ function computeQuoteTotals(quote, items) {
   }
 }
 
-function buildQuoteItemRow(li, catalogMap, totalsContext = {}) {
-  const { lineDiscounts, totalDiscount, grossSubtotal, taxAmt, halfTaxRate, totalItems } = totalsContext
-  const qty = Number.parseFloat(li.quantity || li.qty || 1)
-  const rate = Number.parseFloat(li.rate || li.price || 0)
-  const disc = getExplicitLineDiscount(li)
-  const lineTotalGross = rate * qty
-  let itemDisc = disc
-  if (itemDisc === 0 && lineDiscounts === 0 && totalDiscount > 0) {
-    itemDisc = totalItems === 1
-      ? totalDiscount
-      : Math.round(((lineTotalGross / (grossSubtotal || 1)) * totalDiscount) * 100) / 100
-  }
-  const prodName = li.name || li.product_name || li.productName || 'Product Item'
-  const catMap = catalogMap || {}
-  const catProd = (li.product_id && catMap[String(li.product_id)])
-    || (li.id && catMap[String(li.id)])
-    || (prodName && catMap[prodName.toLowerCase().trim()])
-  const bw = Number.parseFloat(li.package_quantity ?? li.packageQuantity ?? li.bag_weight ?? li.bagWeight ?? li.pack_weight ?? catProd?.package_quantity ?? catProd?.bag_weight ?? 1)
-  const rawUnit = li.unit || li.unitLabel || ''
-  const { displayQty, displayUnit, subtext } = resolvePackDisplay(rawUnit, qty, bw)
-
-  const rawHsn = li.hsn_code || li.hsn || ''
-  const hsnCode = (!rawHsn || rawHsn === '—' || rawHsn === '-') ? '—' : rawHsn
-
-  const pc = Number.parseFloat(catProd?.price_covers ?? li.price_covers ?? 0)
-  const rawP = rate
-  let uomShort = String(catProd?.unit || li.unit || '').toLowerCase().replace(/s$/, '')
-  if (!uomShort || ['bag', 'pack', 'unit'].includes(uomShort)) {
-    uomShort = 'kg'
-  }
-
-  let benchmarkRate = rate
-  let benchmarkLabel = ''
-  let hasBenchmark = false
-
-  if (pc > 0 && bw > 0 && pc !== bw) {
-    benchmarkRate = (rawP / bw) * pc
-    benchmarkLabel = `${pc} ${uomShort} price`
-    hasBenchmark = true
-  } else if (pc > 0) {
-    benchmarkRate = rawP
-    benchmarkLabel = `${pc} ${uomShort} price`
-    hasBenchmark = true
-  }
+function buildQuoteItemRow(li, idx, catalogMap, totalsContext = {}) {
+  const { items, lineDiscounts, totalDiscount, grossSubtotal, taxAmt, halfTaxRate } = totalsContext
+  const {
+    hsnCode,
+    prodName,
+    subtext,
+    displayQty,
+    displayUnit,
+    price,
+    hasBenchmark,
+    benchmarkRate,
+    benchmarkLabel,
+    lineTotalGross,
+    itemDisc
+  } = resolveInvoiceLinePresentation(li, idx, {
+    catalogMap,
+    items,
+    grossSubtotal,
+    lineDiscounts,
+    totalDiscount,
+    isQuoteFlow: true
+  })
 
   return `
     <tr>
@@ -198,7 +95,7 @@ function buildQuoteItemRow(li, catalogMap, totalsContext = {}) {
         ${escapeHtml(displayQty ? `${displayQty} ${displayUnit}` : displayUnit)}
       </td>
       <td align="right" style="padding:8px 6px; font-size:11px; border:1px solid #cbd5e1; text-align:right; line-height:1.35; vertical-align:top;">
-        <div style="font-weight:700; color:#0f172a;">₹${(hasBenchmark ? benchmarkRate : rate).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
+        <div style="font-weight:700; color:#0f172a;">₹${(hasBenchmark ? benchmarkRate : price).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
         ${benchmarkLabel ? `<div style="font-size:9.5px; color:#64748b; font-weight:500; margin-top:2px;">${escapeHtml(benchmarkLabel)}</div>` : ''}
       </td>
       <td align="center" style="padding:8px 6px; font-size:11px; font-weight:700; color:#0f172a; border:1px solid #cbd5e1; text-align:center; line-height:1.35; vertical-align:top;">₹${lineTotalGross.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
@@ -218,8 +115,8 @@ function buildQuoteItemRows(items, catalogMap, lineDiscounts, totalDiscount, gro
       </tr>
     `
   }
-  const totalsContext = { lineDiscounts, totalDiscount, grossSubtotal, taxAmt, halfTaxRate, totalItems: items.length }
-  return items.map(li => buildQuoteItemRow(li, catalogMap, totalsContext)).join('')
+  const totalsContext = { items, lineDiscounts, totalDiscount, grossSubtotal, taxAmt, halfTaxRate }
+  return items.map((li, idx) => buildQuoteItemRow(li, idx, catalogMap, totalsContext)).join('')
 }
 
 export const getQuoteEmailTemplate = ({ quote, _itemsHtml, acceptUrl, declineUrl, issueDateFmt, validUntilFmt, catalogMap = {}, shop = {} }) => {

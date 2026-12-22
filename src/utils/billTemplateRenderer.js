@@ -28,33 +28,6 @@ function buildItemRowsHtml(items = []) {
     .join('')
 }
 
-const AUTO_TOKENS = new Set([
-  'shopname', 'shop_name', 'companyname', 'supplier_name', 'suppliername',
-  'shopgstin', 'shop_gstin', 'companygstin', 'supplier_gstin', 'gstin',
-  'shopphone', 'shop_phone', 'supplier_phone',
-  'shopaddress', 'shop_address', 'supplier_address', 'supplier_address_line1', 'supplier_address_line2',
-  'supplier_city', 'supplier_state', 'supplier_pincode',
-  'invoiceid', 'invoice_id', 'invoiceno', 'billno', 'billnumber', 'bill_number',
-  'quotenumber', 'quote_number',
-  'date', 'invoicedate', 'invoice_date', 'duedate', 'due_date',
-  'terms', 'status', 'customerid', 'customer_id',
-  'customername', 'customer_name', 'buyer_name', 'buyername',
-  'customercompany', 'customer_company', 'buyer_company',
-  'buyer_phone', 'customeremail', 'customer_email',
-  'buyer_address', 'buyer_city', 'buyer_state', 'buyer_pincode',
-  'buyer_gstin',
-  'subtotal', 'total_taxable_amount', 'totaltaxableamount', 'grosssubtotal', 'discount',
-  'taxrate', 'tax_rate', 'halftaxrate', 'cgst', 'cgst_amount', 'sgst', 'sgst_amount',
-  'igst_amount', 'cess_amount', 'cess_non_advol_amount', 'other_amount',
-  'tax', 'taxamount', 'tax_amount', 'total', 'totalamount', 'total_amount',
-  'total_invoice_amount', 'totalinvoiceamount', 'notes', 'billtype', 'bill_type',
-  'hsn', 'hsn_code', 'amountinwords', 'amount_in_words', 'taxamountinwords', 'tax_amount_in_words',
-  'totalquantity', 'total_quantity',
-  'index', 'name', 'product_name', 'productname', 'description', 'subtext', 'qty', 'qtydisplay', 'quantity',
-  'unit', 'unitprice', 'unit_price', 'rate', 'rateformatted', 'discountformatted', 'linetotal',
-  'totalformatted', 'price', 'amount', 'taxable_amount', 'taxableamount',
-])
-
 /**
  * Returns the placeholder names in an uploaded template that need manual input for a bill.
  * Built-in tokens (customer, totals, items, amount in words...) are filled automatically.
@@ -75,7 +48,6 @@ export function getTemplateFields(templateHtml) {
   while ((match = regex.exec(html)) !== null) {
     const key = match[1]
     const lower = key.toLowerCase()
-    if (AUTO_TOKENS.has(lower)) continue
     if (seen.has(lower)) continue
     seen.add(lower)
     fields.push(key)
@@ -395,11 +367,13 @@ export function buildTokenMap(data) {
 export function getManualTemplateFields(templateHtml, data) {
   const candidates = getTemplateFields(templateHtml)
   const tokenMap = buildTokenMap(data || {})
+  const systemKeys = new Set(Object.keys(tokenMap).map(k => k.toLowerCase()))
   return candidates.filter(key => {
+    if (systemKeys.has(String(key).toLowerCase())) return false
     const val = lookupToken(tokenMap, key)
     if (val === undefined || val === null) return true
-    const s = String(val).trim()
-    if (s === '' || s === '—' || s === '₹0.00' || s === '0.00' || s === '0%') return true
+    const text = String(val).trim()
+    if (text === '' || text === '—' || text === '₹0.00' || text === '0.00' || text === '0%') return true
     return false
   })
 }

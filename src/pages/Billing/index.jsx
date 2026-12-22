@@ -77,23 +77,6 @@ function prettifyField(key) {
     .replace(/\b\w/g, c => c.toUpperCase())
 }
 
-function groupTemplateFields(fields) {
-  const groups = {}
-  const order = ['Buyer', 'Order & References', 'Dispatch & Delivery', 'Bank Details', 'Other']
-  const lower = (s) => String(s).toLowerCase()
-  for (const key of fields) {
-    const k = lower(key)
-    let group = 'Other'
-    if (k.includes('customer') || k.includes('buyer')) group = 'Buyer'
-    else if (k.includes('bank') || k.includes('account') || k.includes('branch') || k.includes('ifsc')) group = 'Bank Details'
-    else if (k.includes('delivery') || k.includes('dispatch') || k.includes('destination') || k.includes('vehicle') || k.includes('receipt') || k.includes('port') || k.includes('termsofdelivery') || k.includes('terms_of_delivery')) group = 'Dispatch & Delivery'
-    else if (k.includes('order') || k.includes('payment') || k.includes('reference') || k.includes('quote') || k.includes('other')) group = 'Order & References'
-    if (!groups[group]) groups[group] = []
-    groups[group].push({ key, label: prettifyField(key), type: /date/i.test(key) ? 'date' : 'text' })
-  }
-  return order.filter(g => groups[g]?.length).map(g => ({ title: g, items: groups[g] }))
-}
-
 function getBillGstInfo(bill) {
   const rate = Number.parseFloat(bill.effective_tax_rate ?? bill.tax_rate ?? 0) || 0
   const amt = Number.parseFloat(bill.effective_tax_amount ?? bill.tax_amount ?? 0) || 0
@@ -675,7 +658,6 @@ export default function Billing() {
   const [templateFieldsValues, setTemplateFieldsValues] = useState({})
   const [templateFieldsSaving, setTemplateFieldsSaving] = useState(false)
   const [templateFieldsError, setTemplateFieldsError] = useState('')
-  const [templateFieldsCollapsed, setTemplateFieldsCollapsed] = useState(() => new Set())
   const [templateFieldsZoom, setTemplateFieldsZoom] = useState(null)
   const [templateFieldsFitScale, setTemplateFieldsFitScale] = useState(0.6)
   const templateFieldsPreviewRef = useRef(null)
@@ -972,7 +954,6 @@ export default function Billing() {
       for (const f of fields) values[f] = existing[f] ?? ''
       setTemplateFieldsBill(bill)
       setTemplateFieldsValues(values)
-      setTemplateFieldsCollapsed(new Set())
       setTemplateFieldsZoom(null)
     } catch {
       dispatch(addToast({ message: 'Failed to load template', type: 'error' }))
@@ -1031,7 +1012,11 @@ export default function Billing() {
   const templateFieldsPreviewHtml = (templateFieldsTemplate && templateFieldsPreviewData)
     ? renderCustomBillTemplate(templateFieldsTemplate, { ...templateFieldsPreviewData, customFields: templateFieldsValues })
     : ''
-  const templateFieldGroups = useMemo(() => groupTemplateFields(Object.keys(templateFieldsValues)), [templateFieldsValues])
+  const templateFieldItems = useMemo(() => Object.keys(templateFieldsValues).map(key => ({
+    key,
+    label: prettifyField(key),
+    type: /date/i.test(key) ? 'date' : 'text',
+  })), [templateFieldsValues])
 
   useEffect(() => {
     if (!templateFieldsBill) return
@@ -1662,39 +1647,20 @@ export default function Billing() {
                 </p>
               </div>
               <div style={{ flex: 1, overflowY: 'auto', padding: '0 20px 16px' }}>
-                {templateFieldGroups.map(group => (
-                  <div key={group.title} style={{ marginBottom: 12, border: '1px solid #e5e7eb', borderRadius: 8, overflow: 'hidden' }}>
-                    <button
-                      type="button"
-                      onClick={() => setTemplateFieldsCollapsed(prev => {
-                        const next = new Set(prev)
-                        if (next.has(group.title)) next.delete(group.title)
-                        else next.add(group.title)
-                        return next
-                      })}
-                      style={{ width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '10px 12px', border: 'none', background: '#f8fafc', cursor: 'pointer', fontSize: 13, fontWeight: 700, color: '#0f172a' }}
-                    >
-                      <span>{group.title}</span>
-                      <span style={{ fontSize: 12, color: '#64748b' }}>{templateFieldsCollapsed.has(group.title) ? '▸' : '▾'}</span>
-                    </button>
-                    {!templateFieldsCollapsed.has(group.title) && (
-                      <div className="tf-fields-grid" style={{ display: 'grid', gap: 12, padding: 12 }}>
-                        {group.items.map(item => (
-                          <label key={item.key} style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 13, fontWeight: 600, color: '#334155' }}>
-                            {item.label}
-                            <input
-                              type={item.type === 'date' ? 'date' : 'text'}
-                              value={templateFieldsValues[item.key] ?? ''}
-                              onChange={(e) => setTemplateFieldsValues(prev => ({ ...prev, [item.key]: e.target.value }))}
-                              placeholder={`Enter ${item.label.toLowerCase()}`}
-                              style={{ height: 36, padding: '0 10px', border: '1px solid #cbd5e1', borderRadius: 8, fontSize: 14, fontFamily: 'inherit', outline: 'none', width: '100%', boxSizing: 'border-box' }}
-                            />
-                          </label>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                ))}
+                <div className="tf-fields-grid" style={{ display: 'grid', gap: 12 }}>
+                  {templateFieldItems.map(item => (
+                    <label key={item.key} style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 13, fontWeight: 600, color: '#334155' }}>
+                      {item.label}
+                      <input
+                        type={item.type === 'date' ? 'date' : 'text'}
+                        value={templateFieldsValues[item.key] ?? ''}
+                        onChange={(e) => setTemplateFieldsValues(prev => ({ ...prev, [item.key]: e.target.value }))}
+                        placeholder={`Enter ${item.label.toLowerCase()}`}
+                        style={{ height: 36, padding: '0 10px', border: '1px solid #cbd5e1', borderRadius: 8, fontSize: 14, fontFamily: 'inherit', outline: 'none', width: '100%', boxSizing: 'border-box' }}
+                      />
+                    </label>
+                  ))}
+                </div>
                 {Object.keys(templateFieldsValues).length === 0 && (
                   <div style={{ color: '#94a3b8', fontSize: 13 }}>No fields need input.</div>
                 )}

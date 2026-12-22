@@ -16,7 +16,7 @@ import PageLoader from '../../components/ui/PageLoader'
 import TablePagination from '../../components/ui/TablePagination'
 import BillPreview from './BillPreview'
 import DOMPurify from 'dompurify'
-import { renderCustomBillTemplate, getTemplateFields } from '../../utils/billTemplateRenderer'
+import { renderCustomBillTemplate, getManualTemplateFields } from '../../utils/billTemplateRenderer'
 import { useNavigate } from 'react-router'
 import { usePermissions, getFirstAccessibleRoute } from '../../utils/permissionUtils'
 import { useColumnReorder } from '../../hooks/useColumnReorder'
@@ -935,9 +935,10 @@ export default function Billing() {
         dispatch(addToast({ message: 'Set a default template first in Template Manager', type: 'warning' }))
         return
       }
-      const fields = getTemplateFields(tpl.html)
+      const previewData = buildRealPreviewData(bill, shopInfo)
+      const fields = getManualTemplateFields(tpl.html, previewData)
       if (!fields.length) {
-        dispatch(addToast({ message: 'This template has no custom fields. Add placeholders like {{vehicleNumber}} to the template HTML, then set it as default.', type: 'info' }))
+        dispatch(addToast({ message: 'This template has no fields that need input. All fields are already filled from bill, customer, shop or calculations.', type: 'info' }))
         return
       }
       setTemplateFieldsTemplate(tpl?.html || null)

@@ -2,7 +2,7 @@ import React, { useRef, useState, useEffect } from 'react'
 import { X, Printer } from 'lucide-react'
 import api from '../../api/client'
 import { getBulkUnitDetails, resolveProductUnitDisplay, UOM_ALIASES } from '../../utils/unitHelpers'
-import { renderCustomBillTemplate, getTemplateFields } from '../../utils/billTemplateRenderer'
+import { renderCustomBillTemplate } from '../../utils/billTemplateRenderer'
 import './BillPreview.css'
 
 const INR = (v) => '₹' + Number(v || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
@@ -93,7 +93,7 @@ export default function BillPreview({ bill, quote, type, shopName, shopGstin, sh
   const [productsMap, setProductsMap] = useState({})
   const [activeTemplate, setActiveTemplate] = useState(null)
   const [templateLoading, setTemplateLoading] = useState(!isQuote)
-  const [customFields, setCustomFields] = useState(() => {
+  const [customFields] = useState(() => {
     const raw = doc.template_fields ?? bill?.template_fields
     if (!raw) return {}
     if (typeof raw === 'string') {
@@ -104,10 +104,6 @@ export default function BillPreview({ bill, quote, type, shopName, shopGstin, sh
     }
     return (typeof raw === 'object' && !Array.isArray(raw)) ? raw : {}
   })
-  const [showFieldsModal, setShowFieldsModal] = useState(false)
-  const [fieldValues, setFieldValues] = useState({})
-  const [savingFields, setSavingFields] = useState(false)
-  const [fieldsError, setFieldsError] = useState('')
 
   useEffect(() => {
     let active = true
@@ -370,39 +366,6 @@ export default function BillPreview({ bill, quote, type, shopName, shopGstin, sh
   const resolvedItems = resolveBillItems()
 
   const useCustomTemplate = !isQuote && Boolean(activeTemplate?.html)
-  const templateFields = useCustomTemplate ? getTemplateFields(activeTemplate.html) : []
-
-  const prettifyField = (key) => String(key)
-    .replace(/[_-]+/g, ' ')
-    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
-    .replace(/\b\w/g, c => c.toUpperCase())
-
-  const handleOpenFieldsModal = () => {
-    const values = {}
-    for (const key of templateFields) {
-      values[key] = customFields[key] ?? ''
-    }
-    setFieldValues(values)
-    setFieldsError('')
-    setShowFieldsModal(true)
-  }
-
-  const handleSaveFields = async () => {
-    setSavingFields(true)
-    setFieldsError('')
-    try {
-      const billId = bill?.id || doc.id
-      if (billId) {
-        await api.patch(`/billing/${billId}/template-fields`, { template_fields: fieldValues })
-      }
-      setCustomFields(fieldValues)
-      setShowFieldsModal(false)
-    } catch {
-      setFieldsError('Failed to save template fields')
-    } finally {
-      setSavingFields(false)
-    }
-  }
 
   const renderedCustomHtml = useCustomTemplate
     ? renderCustomBillTemplate(activeTemplate.html, {
@@ -543,11 +506,6 @@ export default function BillPreview({ bill, quote, type, shopName, shopGstin, sh
             <span style={{ background: '#e2e8f0', color: '#334155', padding: '2px 8px', borderRadius: 6, fontSize: '0.78rem', fontWeight: 700 }}>{docId}</span>
           </div>
           <div className="bp-toolbar-actions">
-            {useCustomTemplate && templateFields.length > 0 && (
-              <button type="button" className="bp-btn" onClick={handleOpenFieldsModal}>
-                Fill Template Fields
-              </button>
-            )}
             <button type="button" className="bp-btn" onClick={handlePrint}>
               <Printer size={15} /> Print / Save PDF
             </button>
@@ -801,42 +759,6 @@ export default function BillPreview({ bill, quote, type, shopName, shopGstin, sh
           )}
         </div>
 
-        {showFieldsModal && (
-          <div style={{ position: 'absolute', inset: 0, background: 'rgba(15,23,42,0.45)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 20, padding: 16 }} onClick={() => setShowFieldsModal(false)}>
-            <div style={{ background: '#fff', borderRadius: 12, padding: 18, width: '100%', maxWidth: 460, maxHeight: '85%', overflowY: 'auto', boxShadow: '0 20px 50px rgba(15,23,42,0.25)' }} onClick={(e) => e.stopPropagation()}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
-                <strong style={{ fontSize: 14, color: '#0f172a' }}>Template Fields</strong>
-                <button type="button" onClick={() => setShowFieldsModal(false)} style={{ border: 'none', background: 'transparent', cursor: 'pointer', color: '#64748b', display: 'flex' }}><X size={16} /></button>
-              </div>
-              <p style={{ fontSize: 12, color: '#64748b', margin: '0 0 12px' }}>
-                These fields come from your active template. They apply to this bill only.
-              </p>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                {templateFields.map(key => (
-                  <label key={key} style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, fontWeight: 600, color: '#334155' }}>
-                    {prettifyField(key)}
-                    <input
-                      type="text"
-                      value={fieldValues[key] ?? ''}
-                      onChange={(e) => setFieldValues(prev => ({ ...prev, [key]: e.target.value }))}
-                      placeholder={`Enter ${prettifyField(key).toLowerCase()}`}
-                      style={{ height: 32, padding: '0 10px', border: '1px solid #cbd5e1', borderRadius: 8, fontSize: 13, fontFamily: 'inherit', outline: 'none' }}
-                    />
-                  </label>
-                ))}
-              </div>
-              {fieldsError && <div style={{ color: '#dc2626', fontSize: 12, marginTop: 8 }}>{fieldsError}</div>}
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 16 }}>
-                <button type="button" onClick={() => setShowFieldsModal(false)} style={{ padding: '7px 14px', borderRadius: 8, border: '1px solid #cbd5e1', background: '#fff', color: '#334155', fontSize: 12.5, fontWeight: 600, cursor: 'pointer' }}>
-                  Cancel
-                </button>
-                <button type="button" onClick={handleSaveFields} disabled={savingFields} style={{ padding: '7px 14px', borderRadius: 8, border: 'none', background: '#3d68f5', color: '#fff', fontSize: 12.5, fontWeight: 600, cursor: savingFields ? 'not-allowed' : 'pointer', opacity: savingFields ? 0.7 : 1 }}>
-                  {savingFields ? 'Saving...' : 'Save'}
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
       </div>
     </div>
   )

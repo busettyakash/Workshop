@@ -481,6 +481,24 @@ router.get('/:id/stock-history', async (req, res) => {
   }
 })
 
+/* GET /api/products/categories */
+router.get('/categories', async (req, res) => {
+  const userId = req.workspaceId
+  try {
+    const { rows } = await query(
+      `SELECT DISTINCT TRIM(category) AS category
+       FROM products
+       WHERE (user_id::text = $1::text OR user_id = 'default-user' OR $1 = 'default-user')
+         AND NULLIF(TRIM(category), '') IS NOT NULL
+       ORDER BY category ASC`,
+      [userId]
+    )
+    return res.json(rows.map(r => r.category))
+  } catch (err) {
+    return res.status(500).json({ error: err.message })
+  }
+})
+
 /* GET /api/products/:id */
 router.get('/:id', async (req, res) => {
   const userId = req.workspaceId

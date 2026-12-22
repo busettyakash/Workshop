@@ -619,6 +619,7 @@ export default function PriceHistory() {
   ], [])
   const { orderedColumns: orderedHistoryCols, getHeaderDragProps } = useColumnReorder('price-history', priceHistoryColumns)
   const [filterCategory, setFilterCategory] = useState('')
+  const [categoryOptions, setCategoryOptions] = useState([])
   const [filterStatus, setFilterStatus] = useState('active')
   const [showFilterBar, setShowFilterBar] = useState(false)
 
@@ -661,6 +662,14 @@ export default function PriceHistory() {
       void fetchProducts(page, debouncedSearch, controller.signal)
       return () => controller.abort()
     }, [dispatch, page, debouncedSearch, sort, filterCategory, filterStatus])
+
+    useEffect(() => {
+      let active = true
+      api.get('/products/categories')
+        .then(res => { if (active) setCategoryOptions(Array.isArray(res.data) ? res.data : []) })
+        .catch(() => { if (active) setCategoryOptions([]) })
+      return () => { active = false }
+    }, [])
 
     const getStockBadgeClass = (stock, looseKg = 0, bagWeight = 1) => {
       const s = Number.parseFloat(stock || 0)
@@ -756,10 +765,9 @@ export default function PriceHistory() {
                           onChange={(e) => { setFilterCategory(e.target.value); setPage(1); }}
                         >
                           <option value="">All Categories</option>
-                          <option value="Food">Food</option>
-                          <option value="Electronics">Electronics</option>
-                          <option value="Grocery">Grocery</option>
-                          <option value="Other">Other</option>
+                          {categoryOptions.map(cat => (
+                            <option key={cat} value={cat}>{cat}</option>
+                          ))}
                         </select>
                       </div>
 

@@ -490,6 +490,7 @@ export default function Products() {
   const debouncedSearch = useDebouncedValue(search, 300)
   const [sort, setSort] = useState('') // '' (default), 'name_asc', 'name_desc'
   const [filterCategory, setFilterCategory] = useState('')
+  const [categoryOptions, setCategoryOptions] = useState([])
   const [filterStatus, setFilterStatus] = useState('active') // default active
   const [showFilterBar, setShowFilterBar] = useState(false)
   const fetchRequestRef = useRef(0)
@@ -542,6 +543,14 @@ export default function Products() {
       void fetchProducts(page, debouncedSearch, controller.signal)
       return () => controller.abort()
     }, [dispatch, page, debouncedSearch, sort, filterCategory, filterStatus, canRead])
+
+    useEffect(() => {
+      let active = true
+      api.get('/products/categories')
+        .then(res => { if (active) setCategoryOptions(Array.isArray(res.data) ? res.data : []) })
+        .catch(() => { if (active) setCategoryOptions([]) })
+      return () => { active = false }
+    }, [])
 
     const productColumns = React.useMemo(() => [
       { key: 'name', label: 'PRODUCT NAME', dragLabel: 'Product Name' },
@@ -692,10 +701,9 @@ export default function Products() {
                       onChange={(e) => { setFilterCategory(e.target.value); setPage(1); }}
                     >
                       <option value="">All Categories</option>
-                      <option value="Food">Food</option>
-                      <option value="Electronics">Electronics</option>
-                      <option value="Grocery">Grocery</option>
-                      <option value="Other">Other</option>
+                      {categoryOptions.map(cat => (
+                        <option key={cat} value={cat}>{cat}</option>
+                      ))}
                     </select>
                   </div>
 

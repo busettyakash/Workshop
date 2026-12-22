@@ -1655,7 +1655,7 @@ export default function Billing() {
           </div>
           <div style={{ flex: 1, display: 'flex', minHeight: 0 }}>
             {/* Left: fields */}
-            <div style={{ flex: '0 0 440px', maxWidth: '45%', display: 'flex', flexDirection: 'column', borderRight: '1px solid #e5e7eb', minHeight: 0 }}>
+            <div style={{ flex: '0 1 440px', maxWidth: '100%', display: 'flex', flexDirection: 'column', borderRight: '1px solid #e5e7eb', minHeight: 0 }}>
               <div style={{ padding: '16px 20px 8px' }}>
                 <p style={{ fontSize: 13, color: '#64748b', margin: '0 0 4px' }}>
                   Bill: {templateFieldsBill.bill_number || `INV-${String(templateFieldsBill.id).padStart(5, '0')}`}. These fields come from your default template. They apply to this bill only.

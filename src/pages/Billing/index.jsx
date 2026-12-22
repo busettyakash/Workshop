@@ -975,7 +975,7 @@ export default function Billing() {
       }
       const fields = getTemplateFields(tpl.html)
       if (!fields.length) {
-        dispatch(addToast({ message: 'This template has no custom fields', type: 'info' }))
+        dispatch(addToast({ message: 'This template has no custom fields. Add placeholders like {{vehicleNumber}} to the template HTML, then set it as default.', type: 'info' }))
         return
       }
       const raw = bill.template_fields

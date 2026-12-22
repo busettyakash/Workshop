@@ -45,6 +45,69 @@ function renderIfBlocks(html, context) {
   })
 }
 
+const ONES = ['', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten', 'Eleven', 'Twelve', 'Thirteen', 'Fourteen', 'Fifteen', 'Sixteen', 'Seventeen', 'Eighteen', 'Nineteen']
+const TENS = ['', '', 'Twenty', 'Thirty', 'Forty', 'Fifty', 'Sixty', 'Seventy', 'Eighty', 'Ninety']
+
+function twoDigitWords(n) {
+  if (n < 20) return ONES[n]
+  const tens = TENS[Math.floor(n / 10)]
+  const ones = ONES[n % 10]
+  return ones ? `${tens} ${ones}` : tens
+}
+
+function threeDigitWords(n) {
+  const hundred = Math.floor(n / 100)
+  const rest = n % 100
+  const parts = []
+  if (hundred) parts.push(`${ONES[hundred]} Hundred`)
+  if (rest) parts.push(twoDigitWords(rest))
+  return parts.join(' ')
+}
+
+/** Convert a number to Indian numbering words, e.g. 18390 → "Eighteen Thousand Three Hundred Ninety" */
+function numberToIndianWords(value) {
+  let n = Math.floor(Math.abs(Number(value) || 0))
+  if (n === 0) return 'Zero'
+  const parts = []
+  const crore = Math.floor(n / 10000000)
+  n %= 10000000
+  const lakh = Math.floor(n / 100000)
+  n %= 100000
+  const thousand = Math.floor(n / 1000)
+  n %= 1000
+  if (crore) parts.push(`${numberToIndianWords(crore)} Crore`)
+  if (lakh) parts.push(`${twoDigitWords(lakh)} Lakh`)
+  if (thousand) parts.push(`${twoDigitWords(thousand)} Thousand`)
+  if (n) parts.push(threeDigitWords(n))
+  return parts.join(' ')
+}
+
+/** Parse a formatted amount like "₹18,390.00" or 18390 and return the Indian rupee words. */
+function formatAmountInWords(raw) {
+  const cleaned = String(raw ?? '').replace(/[^0-9.]/g, '')
+  const num = Number.parseFloat(cleaned)
+  if (!Number.isFinite(num)) return ''
+  // Work in whole paise so rounding never gives "100 paise".
+  const totalPaise = Math.round(Math.abs(num) * 100)
+  const rupees = Math.floor(totalPaise / 100)
+  const paise = totalPaise % 100
+  const rupeeWords = `Indian Rupees ${numberToIndianWords(rupees)}`
+  return paise > 0
+    ? `${rupeeWords} and ${numberToIndianWords(paise)} paise Only`
+    : `${rupeeWords} Only`
+}
+
+function buildTotalQuantity(items = []) {
+  if (items.length === 0) return ''
+  const units = new Set(items.map(it => String(it.unit || '').trim()).filter(Boolean))
+  // Do not add quantities with different units together.
+  if (units.size > 1) return ''
+  const rawTotal = items.reduce((sum, it) => sum + (Number.parseFloat(it.qty ?? it.quantity ?? 0) || 0), 0)
+  const total = Math.round(rawTotal * 1000) / 1000
+  const unit = [...units][0] || ''
+  return unit ? `${total} ${unit}` : String(total)
+}
+
 const GST_STATE_CODES = {
   '01': 'Jammu & Kashmir', '02': 'Himachal Pradesh', '03': 'Punjab', '04': 'Chandigarh',
   '05': 'Uttarakhand', '06': 'Haryana', '07': 'Delhi', '08': 'Rajasthan',
@@ -94,12 +157,10 @@ function parseAddressParts(rawAddress, gstin = '', explicitCity = '', explicitSt
     state = resolveStateFromGstin(gstin)
   }
 
-  if (!city) {
-    if (parts.length >= 2) {
-      city = parts.at(-2)
-    } else if (parts.length === 1 && !explicitState) {
-      city = parts[0]
-    }
+  // Only a multi-line address separates a city line. A single line is street text
+  // and must not be repeated as the city.
+  if (!city && parts.length >= 2) {
+    city = parts.at(-2)
   }
 
   const streetCount = Math.max(0, parts.length - (parts.length >= 2 ? 2 : 0))
@@ -157,7 +218,13 @@ export function renderCustomBillTemplate(templateHtml, data) {
   const rawHtml = String(templateHtml || '')
   if (!rawHtml.trim()) return ''
 
-  const itemsRowsHtml = buildItemRowsHtml(data.items || [])
+  const items = Array.isArray(data.items) ? data.items : []
+  const itemsRowsHtml = buildItemRowsHtml(items)
+  const firstItem = items[0] || {}
+  const firstHsn = firstItem.hsn || firstItem.hsn_code || ''
+  const amountInWords = data.amountInWords || formatAmountInWords(data.total)
+  const taxAmountInWords = data.taxAmountInWords || formatAmountInWords(data.taxAmount)
+  const totalQuantity = data.totalQuantity || buildTotalQuantity(items)
   const supplierAddr = parseAddressParts(data.shopAddress, data.shopGstin, data.shopCity, data.shopState, data.shopPincode)
   const buyerAddr = parseAddressParts(data.customerAddress, data.customerGstin, data.customerCity, data.customerState, data.customerPincode)
 
@@ -254,9 +321,17 @@ export function renderCustomBillTemplate(templateHtml, data) {
     notes: data.notes,
     billType: data.billType,
     bill_type: data.billType,
+    hsn: firstHsn,
+    hsn_code: firstHsn,
+    amountInWords,
+    amount_in_words: amountInWords,
+    taxAmountInWords,
+    tax_amount_in_words: taxAmountInWords,
+    totalQuantity,
+    total_quantity: totalQuantity,
   }
 
-  let output = renderEachItemsBlocks(rawHtml, data.items || [])
+  let output = renderEachItemsBlocks(rawHtml, items)
   output = renderIfBlocks(output, tokenMap)
 
   // Replace raw HTML table rows token without escaping HTML tags

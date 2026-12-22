@@ -6,7 +6,7 @@ import { setActiveNav, selectSidebarOpen, addToast } from '../../redux/slices/ui
 import {
   Plus, Receipt, TrendingUp, Clock, CheckCircle,
   Trash2, Loader2, Check, Eye, Upload, Calendar,
-  FileText, Star, X, ChevronLeft, ChevronRight, Search, ArrowUpDown
+  FileText, Star, X, ChevronLeft, ChevronRight, Search, ArrowUpDown, Edit3
 } from 'lucide-react'
 import { getAvatarColor, getSingleLetter, getPillStyle } from '../../utils/tableHelpers'
 import api from '../../api/client'
@@ -16,7 +16,7 @@ import PageLoader from '../../components/ui/PageLoader'
 import TablePagination from '../../components/ui/TablePagination'
 import BillPreview from './BillPreview'
 import DOMPurify from 'dompurify'
-import { renderCustomBillTemplate } from '../../utils/billTemplateRenderer'
+import { renderCustomBillTemplate, getTemplateFields } from '../../utils/billTemplateRenderer'
 import { useNavigate } from 'react-router'
 import { usePermissions, getFirstAccessibleRoute } from '../../utils/permissionUtils'
 import { useColumnReorder } from '../../hooks/useColumnReorder'
@@ -691,6 +691,10 @@ export default function Billing() {
   const [loading, setLoading] = useState(() => !cachedView)
   const [confirmDelete, setConfirmDelete] = useState({ isOpen: false, id: null, displayId: '' })
   const [previewBill, setPreviewBill] = useState(null)
+  const [templateFieldsBill, setTemplateFieldsBill] = useState(null)
+  const [templateFieldsValues, setTemplateFieldsValues] = useState({})
+  const [templateFieldsSaving, setTemplateFieldsSaving] = useState(false)
+  const [templateFieldsError, setTemplateFieldsError] = useState('')
   const [showTemplates, setShowTemplates] = useState(false)
   const [shopInfo, setShopInfo] = useState({ shopName: '', gstin: '', phone: '', address: '' })
 
@@ -958,6 +962,48 @@ export default function Billing() {
       setPreviewBill(res.data)
     } catch {
       setPreviewBill(bill)
+    }
+  }
+
+  const handleOpenTemplateFields = async (bill) => {
+    try {
+      const res = await api.get('/bill-templates/default/active')
+      const tpl = res.data
+      if (!tpl?.html) {
+        dispatch(addToast({ message: 'Set a default template first in Template Manager', type: 'warning' }))
+        return
+      }
+      const fields = getTemplateFields(tpl.html)
+      if (!fields.length) {
+        dispatch(addToast({ message: 'This template has no custom fields', type: 'info' }))
+        return
+      }
+      const raw = bill.template_fields
+      const existing = typeof raw === 'string'
+        ? (() => { try { return JSON.parse(raw) || {} } catch { return {} } })()
+        : (raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {})
+      const values = {}
+      for (const f of fields) values[f] = existing[f] ?? ''
+      setTemplateFieldsBill(bill)
+      setTemplateFieldsValues(values)
+    } catch {
+      dispatch(addToast({ message: 'Failed to load template', type: 'error' }))
+    }
+  }
+
+  const handleSaveTemplateFields = async () => {
+    if (!templateFieldsBill) return
+    setTemplateFieldsSaving(true)
+    setTemplateFieldsError('')
+    try {
+      await api.patch(`/billing/${templateFieldsBill.id}/template-fields`, { template_fields: templateFieldsValues })
+      setBills(prev => prev.map(b => b.id === templateFieldsBill.id ? { ...b, template_fields: templateFieldsValues } : b))
+      setTemplateFieldsBill(null)
+      dispatch(addToast({ message: 'Template fields saved', type: 'success' }))
+    } catch {
+      setTemplateFieldsError('Failed to save template fields')
+    } finally {
+      setTemplateFieldsSaving(false)
     }
   }
 
@@ -1523,6 +1569,15 @@ export default function Billing() {
                                 >
                                   <Eye size={13} />
                                 </button>
+                                {/* Fill Template Fields */}
+                                <button
+                                  className="ws-chat-history-delete-btn"
+                                  style={{ color: '#7c3aed', padding: 6, backgroundColor: '#f5f3ff' }}
+                                  onClick={() => handleOpenTemplateFields(bill)}
+                                  title="Fill Template Fields"
+                                >
+                                  <Edit3 size={13} />
+                                </button>
                                 {/* Mark Paid */}
                                 {canEdit && bill.status === 'unpaid' && (
                                   <button
@@ -1579,6 +1634,44 @@ export default function Billing() {
           shopAddress={shopInfo.address}
           onClose={() => setPreviewBill(null)}
         />
+      )}
+
+      {/* Template Fields Modal */}
+      {templateFieldsBill && (
+        <div style={{ position: 'fixed', inset: 0, background: 'rgba(15,23,42,0.45)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 2000, padding: 16 }} onClick={() => setTemplateFieldsBill(null)}>
+          <div style={{ background: '#fff', borderRadius: 12, padding: 18, width: '100%', maxWidth: 460, maxHeight: '85%', overflowY: 'auto', boxShadow: '0 20px 50px rgba(15,23,42,0.25)' }} onClick={(e) => e.stopPropagation()}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+              <strong style={{ fontSize: 14, color: '#0f172a' }}>Template Fields</strong>
+              <button type="button" onClick={() => setTemplateFieldsBill(null)} style={{ border: 'none', background: 'transparent', cursor: 'pointer', color: '#64748b', display: 'flex' }}><X size={16} /></button>
+            </div>
+            <p style={{ fontSize: 12, color: '#64748b', margin: '0 0 12px' }}>
+              Bill: {templateFieldsBill.bill_number || `INV-${String(templateFieldsBill.id).padStart(5, '0')}`}. These fields come from your default template. They apply to this bill only.
+            </p>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              {Object.keys(templateFieldsValues).map(key => (
+                <label key={key} style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, fontWeight: 600, color: '#334155' }}>
+                  {key.replace(/[_-]+/g, ' ').replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/\b\w/g, c => c.toUpperCase())}
+                  <input
+                    type="text"
+                    value={templateFieldsValues[key] ?? ''}
+                    onChange={(e) => setTemplateFieldsValues(prev => ({ ...prev, [key]: e.target.value }))}
+                    placeholder={`Enter ${key.replace(/[_-]+/g, ' ').replace(/([a-z0-9])([A-Z])/g, '$1 $2').toLowerCase()}`}
+                    style={{ height: 32, padding: '0 10px', border: '1px solid #cbd5e1', borderRadius: 8, fontSize: 13, fontFamily: 'inherit', outline: 'none' }}
+                  />
+                </label>
+              ))}
+            </div>
+            {templateFieldsError && <div style={{ color: '#dc2626', fontSize: 12, marginTop: 8 }}>{templateFieldsError}</div>}
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 16 }}>
+              <button type="button" onClick={() => setTemplateFieldsBill(null)} style={{ padding: '7px 14px', borderRadius: 8, border: '1px solid #cbd5e1', background: '#fff', color: '#334155', fontSize: 12.5, fontWeight: 600, cursor: 'pointer' }}>
+                Cancel
+              </button>
+              <button type="button" onClick={handleSaveTemplateFields} disabled={templateFieldsSaving} style={{ padding: '7px 14px', borderRadius: 8, border: 'none', background: '#3d68f5', color: '#fff', fontSize: 12.5, fontWeight: 600, cursor: templateFieldsSaving ? 'not-allowed' : 'pointer', opacity: templateFieldsSaving ? 0.7 : 1 }}>
+                {templateFieldsSaving ? 'Saving...' : 'Save'}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {/* Template Manager Modal */}

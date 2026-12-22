@@ -85,11 +85,11 @@ async function ensureWorkspaceTable() {
          AND column_name = 'permissions') AS wm_col,
       (SELECT COUNT(*) FROM information_schema.columns
        WHERE table_schema = 'public' AND table_name = 'shop_profiles'
-         AND column_name IN ('password','first_name','last_name','phone','gstin','address','logo_url','avatar_url')) AS sp_cols
+         AND column_name IN ('password','first_name','last_name','phone','gstin','address','logo_url','avatar_url','workspace_handle','billing_country','referral_source','usage_type')) AS sp_cols
   `).catch(() => ({ rows: [] }))
 
   const row = checkRes.rows[0]
-  if (Number(row?.wm_col) === 1 && Number(row?.sp_cols) === 8) {
+  if (Number(row?.wm_col) === 1 && Number(row?.sp_cols) === 12) {
     return
   }
 
@@ -116,6 +116,10 @@ async function ensureWorkspaceTable() {
     ALTER TABLE shop_profiles ADD COLUMN IF NOT EXISTS address TEXT;
     ALTER TABLE shop_profiles ADD COLUMN IF NOT EXISTS logo_url TEXT;
     ALTER TABLE shop_profiles ADD COLUMN IF NOT EXISTS avatar_url TEXT;
+    ALTER TABLE shop_profiles ADD COLUMN IF NOT EXISTS workspace_handle VARCHAR(100);
+    ALTER TABLE shop_profiles ADD COLUMN IF NOT EXISTS billing_country VARCHAR(100);
+    ALTER TABLE shop_profiles ADD COLUMN IF NOT EXISTS referral_source VARCHAR(100);
+    ALTER TABLE shop_profiles ADD COLUMN IF NOT EXISTS usage_type VARCHAR(100);
 
     CREATE INDEX IF NOT EXISTS idx_workspace_members_member_email ON workspace_members (LOWER(member_email));
     CREATE INDEX IF NOT EXISTS idx_workspace_members_owner_id ON workspace_members (workspace_owner_id);

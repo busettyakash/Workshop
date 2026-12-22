@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react'
+import React, { useState, useEffect, useRef, useMemo } from 'react'
 import Sidebar from '../../components/layout/Sidebar'
 import Topbar from '../../components/layout/Topbar'
 import { useAppDispatch, useAppSelector } from '../../redux/hooks'
@@ -677,7 +677,6 @@ export default function Billing() {
   const [templateFieldsError, setTemplateFieldsError] = useState('')
   const [templateFieldsCollapsed, setTemplateFieldsCollapsed] = useState(() => new Set())
   const [templateFieldsZoom, setTemplateFieldsZoom] = useState(null)
-  const templateFieldsZoomInitRef = useRef(false)
   const [templateFieldsFitScale, setTemplateFieldsFitScale] = useState(0.6)
   const templateFieldsPreviewRef = useRef(null)
   const [showTemplates, setShowTemplates] = useState(false)
@@ -974,7 +973,6 @@ export default function Billing() {
       setTemplateFieldsBill(bill)
       setTemplateFieldsValues(values)
       setTemplateFieldsCollapsed(new Set())
-      templateFieldsZoomInitRef.current = false
       setTemplateFieldsZoom(null)
     } catch {
       dispatch(addToast({ message: 'Failed to load template', type: 'error' }))
@@ -1033,6 +1031,7 @@ export default function Billing() {
   const templateFieldsPreviewHtml = (templateFieldsTemplate && templateFieldsPreviewData)
     ? renderCustomBillTemplate(templateFieldsTemplate, { ...templateFieldsPreviewData, customFields: templateFieldsValues })
     : ''
+  const templateFieldGroups = useMemo(() => groupTemplateFields(Object.keys(templateFieldsValues)), [templateFieldsValues])
 
   useEffect(() => {
     if (!templateFieldsBill) return
@@ -1042,10 +1041,6 @@ export default function Billing() {
       const w = el.clientWidth || 1
       const scale = Math.min(1, Math.max(0.3, (w - 40) / 794))
       setTemplateFieldsFitScale(scale)
-      if (!templateFieldsZoomInitRef.current) {
-        templateFieldsZoomInitRef.current = true
-        setTemplateFieldsZoom(scale)
-      }
     }
     update()
     const ro = new ResizeObserver(update)
@@ -1656,7 +1651,7 @@ export default function Billing() {
         <div style={{ position: 'fixed', inset: 0, background: '#fff', zIndex: 2000, display: 'flex', flexDirection: 'column' }}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '12px 20px', borderBottom: '1px solid #e5e7eb' }}>
             <h2 style={{ fontSize: 18, fontWeight: 700, color: '#0f172a', margin: 0 }}>Template Fields</h2>
-            <button type="button" onClick={() => { setTemplateFieldsBill(null); setTemplateFieldsTemplate(null); templateFieldsZoomInitRef.current = false }} style={{ border: 'none', background: 'transparent', cursor: 'pointer', color: '#64748b', display: 'flex' }}><X size={20} /></button>
+            <button type="button" onClick={() => { setTemplateFieldsBill(null); setTemplateFieldsTemplate(null) }} style={{ border: 'none', background: 'transparent', cursor: 'pointer', color: '#64748b', display: 'flex' }}><X size={20} /></button>
           </div>
           <div style={{ flex: 1, display: 'flex', minHeight: 0 }}>
             {/* Left: fields */}
@@ -1667,7 +1662,7 @@ export default function Billing() {
                 </p>
               </div>
               <div style={{ flex: 1, overflowY: 'auto', padding: '0 20px 16px' }}>
-                {groupTemplateFields(Object.keys(templateFieldsValues)).map(group => (
+                {templateFieldGroups.map(group => (
                   <div key={group.title} style={{ marginBottom: 12, border: '1px solid #e5e7eb', borderRadius: 8, overflow: 'hidden' }}>
                     <button
                       type="button"
@@ -1683,7 +1678,7 @@ export default function Billing() {
                       <span style={{ fontSize: 12, color: '#64748b' }}>{templateFieldsCollapsed.has(group.title) ? '▸' : '▾'}</span>
                     </button>
                     {!templateFieldsCollapsed.has(group.title) && (
-                      <div className="tf-fields-grid" style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 12, padding: 12 }}>
+                      <div className="tf-fields-grid" style={{ display: 'grid', gap: 12, padding: 12 }}>
                         {group.items.map(item => (
                           <label key={item.key} style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 13, fontWeight: 600, color: '#334155' }}>
                             {item.label}
@@ -1706,7 +1701,7 @@ export default function Billing() {
                 {templateFieldsError && <div style={{ color: '#dc2626', fontSize: 13, marginTop: 12 }}>{templateFieldsError}</div>}
               </div>
               <div style={{ padding: '12px 20px', borderTop: '1px solid #e5e7eb', display: 'flex', justifyContent: 'flex-end', gap: 10, background: '#fff' }}>
-                <button type="button" onClick={() => { setTemplateFieldsBill(null); setTemplateFieldsTemplate(null); templateFieldsZoomInitRef.current = false }} style={{ padding: '9px 18px', borderRadius: 8, border: '1px solid #cbd5e1', background: '#fff', color: '#334155', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}>
+                <button type="button" onClick={() => { setTemplateFieldsBill(null); setTemplateFieldsTemplate(null) }} style={{ padding: '9px 18px', borderRadius: 8, border: '1px solid #cbd5e1', background: '#fff', color: '#334155', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}>
                   Cancel
                 </button>
                 <button type="button" onClick={handleSaveTemplateFields} disabled={templateFieldsSaving} style={{ padding: '9px 18px', borderRadius: 8, border: 'none', background: '#3d68f5', color: '#fff', fontSize: 13, fontWeight: 600, cursor: templateFieldsSaving ? 'not-allowed' : 'pointer', opacity: templateFieldsSaving ? 0.7 : 1 }}>
@@ -1719,8 +1714,8 @@ export default function Billing() {
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
                 <div style={{ fontSize: 13, fontWeight: 700, color: '#0f172a' }}>Preview</div>
                 <div style={{ display: 'flex', gap: 6 }}>
-                  <button type="button" onClick={() => setTemplateFieldsZoom(z => Math.max(0.3, +(z - 0.1).toFixed(2)))} style={{ padding: '4px 8px', borderRadius: 6, border: '1px solid #cbd5e1', background: '#fff', cursor: 'pointer', fontSize: 12 }}>Zoom out</button>
-                  <button type="button" onClick={() => setTemplateFieldsZoom(z => Math.min(2, +(z + 0.1).toFixed(2)))} style={{ padding: '4px 8px', borderRadius: 6, border: '1px solid #cbd5e1', background: '#fff', cursor: 'pointer', fontSize: 12 }}>Zoom in</button>
+                  <button type="button" onClick={() => setTemplateFieldsZoom(z => Math.max(0.3, +((z ?? templateFieldsFitScale) - 0.1).toFixed(2)))} style={{ padding: '4px 8px', borderRadius: 6, border: '1px solid #cbd5e1', background: '#fff', cursor: 'pointer', fontSize: 12 }}>Zoom out</button>
+                  <button type="button" onClick={() => setTemplateFieldsZoom(z => Math.min(2, +((z ?? templateFieldsFitScale) + 0.1).toFixed(2)))} style={{ padding: '4px 8px', borderRadius: 6, border: '1px solid #cbd5e1', background: '#fff', cursor: 'pointer', fontSize: 12 }}>Zoom in</button>
                   <button type="button" onClick={() => setTemplateFieldsZoom(templateFieldsFitScale)} style={{ padding: '4px 8px', borderRadius: 6, border: '1px solid #cbd5e1', background: '#fff', cursor: 'pointer', fontSize: 12 }}>Fit page</button>
                 </div>
               </div>

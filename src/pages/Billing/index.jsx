@@ -173,6 +173,11 @@ function buildRealPreviewData(bill, shopInfo) {
     taxAmount: fmtCurrency(taxNum),
     total: fmtCurrency(totalNum),
     notes: bill.notes || '',
+    vehicleNumber: bill.vehicle_number || '',
+    bankName: bill.bank_name || '',
+    bankAccountNo: bill.bank_account_no || '',
+    bankIfsc: bill.bank_ifsc || '',
+    bankBranch: bill.bank_branch || '',
     items: parsedItems.map(li => {
       const qty = Number(li.qty || li.quantity || 1)
       const price = Number(li.price || li.rate || 0)
@@ -193,6 +198,34 @@ function buildRealPreviewData(bill, shopInfo) {
     }),
   }
 }
+
+/* ── Sample template for download ───────────────────────── */
+const SAMPLE_BILL_TEMPLATE = `<!doctype html>
+<html><head><meta charset="utf-8"><title>Bill Sample</title>
+<style>
+body{font-family:Arial,sans-serif;font-size:12px;color:#0f172a;margin:0;padding:16px}
+h1{font-size:18px;margin:0 0 4px}
+table{width:100%;border-collapse:collapse;margin-top:10px}
+th,td{border:1px solid #94a3b8;padding:4px 6px;text-align:left}
+th{background:#f1f5f9}
+.r{text-align:right}.n{white-space:nowrap}
+.box{border:1px solid #94a3b8;padding:8px;margin-top:10px}
+</style></head><body>
+<h1>{{shopName}}</h1>
+<div>{{shopAddress}}<br>Mob: {{shopPhone}}<br>GSTIN: {{shopGstin}}</div>
+<table><tr><td>Invoice No: <b>{{invoiceId}}</b></td><td>Date: <b>{{date}}</b></td><td>Order: {{orderNumber}}</td></tr></table>
+<div class="box"><b>Bill To</b><br>{{customerName}}<br>{{customerAddress}}<br>GSTIN: {{customerGstin}}<br>Phone: {{customerPhone}}</div>
+{{#if vehicleNumber}}<div class="box">Vehicle No: <b>{{vehicleNumber}}</b></div>{{/if}}
+<table>
+<thead><tr><th>#</th><th>Item</th><th>HSN</th><th>Qty</th><th class="r">Rate</th><th class="r">Amount</th></tr></thead>
+<tbody>
+{{#each items}}<tr><td>{{index}}</td><td>{{name}}</td><td class="n">{{hsn}}</td><td class="n">{{qtyDisplay}}</td><td class="r n">{{rateFormatted}}</td><td class="r n">{{lineTotal}}</td></tr>{{/each}}
+<tr><td colspan="3" class="r"><b>Total Qty</b></td><td class="n"><b>{{totalQuantity}}</b></td><td class="r"><b>Total</b></td><td class="r n"><b>{{total}}</b></td></tr>
+</tbody></table>
+{{#if amountInWords}}<div class="box">Amount in words: <b>{{amountInWords}}</b></div>{{/if}}
+{{#if bankName}}<div class="box"><b>Bank Details</b><br>Bank: {{bankName}}<br>A/c No: {{accountNo}}<br>IFSC: {{ifscCode}}<br>Branch: {{branchName}}</div>{{/if}}
+<div class="r">For {{shopName}}</div>
+</body></html>`
 
 /* ── Template Manager Modal ──────────────────────────────── */
 function TemplateManagerModal({ onClose, previewBill = null, shopInfo = null }) {
@@ -303,6 +336,16 @@ function TemplateManagerModal({ onClose, previewBill = null, shopInfo = null }) 
     }
   }
 
+  const handleDownloadSample = () => {
+    const blob = new Blob([SAMPLE_BILL_TEMPLATE], { type: 'text/html' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = 'sample_bill_template.html'
+    a.click()
+    URL.revokeObjectURL(url)
+  }
+
   const handlePreviewSaved = async (tpl) => {
     if (tpl?.html) {
       setPreviewTemplate(tpl)
@@ -397,7 +440,14 @@ function TemplateManagerModal({ onClose, previewBill = null, shopInfo = null }) 
               <code style={{ background: '#f3f4f6', padding: '1px 4px', borderRadius: 3 }}>{'{{#each items}}...{{/each}}'}</code>,{' '}
               <code style={{ background: '#f3f4f6', padding: '1px 4px', borderRadius: 3 }}>{'{{subtotal}}'}</code>,{' '}
               <code style={{ background: '#f3f4f6', padding: '1px 4px', borderRadius: 3 }}>{'{{taxAmount}}'}</code>,{' '}
-              <code style={{ background: '#f3f4f6', padding: '1px 4px', borderRadius: 3 }}>{'{{total}}'}</code>.
+              <code style={{ background: '#f3f4f6', padding: '1px 4px', borderRadius: 3 }}>{'{{total}}'}</code>,{' '}
+              <code style={{ background: '#f3f4f6', padding: '1px 4px', borderRadius: 3 }}>{'{{amountInWords}}'}</code>,{' '}
+              <code style={{ background: '#f3f4f6', padding: '1px 4px', borderRadius: 3 }}>{'{{vehicleNumber}}'}</code>,{' '}
+              <code style={{ background: '#f3f4f6', padding: '1px 4px', borderRadius: 3 }}>{'{{bankName}}'}</code>,{' '}
+              <code style={{ background: '#f3f4f6', padding: '1px 4px', borderRadius: 3 }}>{'{{accountNo}}'}</code>,{' '}
+              <code style={{ background: '#f3f4f6', padding: '1px 4px', borderRadius: 3 }}>{'{{ifscCode}}'}</code>,{' '}
+              <code style={{ background: '#f3f4f6', padding: '1px 4px', borderRadius: 3 }}>{'{{branchName}}'}</code>.
+              Each placeholder shows only if it is in your template.
             </p>
             <input
               type="text"
@@ -432,6 +482,15 @@ function TemplateManagerModal({ onClose, previewBill = null, shopInfo = null }) 
               >
                 <Upload size={14} />
                 Choose HTML File &amp; Upload
+              </button>
+            )}
+            {!uploading && (
+              <button
+                type="button"
+                onClick={handleDownloadSample}
+                style={{ marginLeft: 8, padding: '8px 14px', background: '#fff', color: '#334155', border: '1px solid #cbd5e1', borderRadius: 8, fontSize: '0.8125rem', fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit' }}
+              >
+                Download sample template
               </button>
             )}
 

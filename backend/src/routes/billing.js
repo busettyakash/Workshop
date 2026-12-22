@@ -57,6 +57,9 @@ async function ensureBillingSchema() {
        WHERE table_schema = 'public' AND table_name = 'bills'
          AND column_name IN ('bill_number','created_by_name','created_by_email','created_by_role','tax_rate','tax_amount')) AS b_cols,
       (SELECT COUNT(*) FROM information_schema.columns
+       WHERE table_schema = 'public' AND table_name = 'bills'
+         AND column_name IN ('vehicle_number','bank_name','bank_account_no','bank_ifsc','bank_branch')) AS b_extra,
+      (SELECT COUNT(*) FROM information_schema.columns
        WHERE table_schema = 'public' AND table_name = 'shop_profiles'
          AND column_name = 'address') AS sp_col,
       (SELECT COUNT(*) FROM information_schema.columns
@@ -71,7 +74,7 @@ async function ensureBillingSchema() {
   `).catch(() => ({ rows: [] }))
 
   const row = checkRes.rows[0]
-  if (Number(row?.b_cols) === 6 && Number(row?.sp_col) === 1 && Number(row?.ppl_col) === 1 && Number(row?.p_col) === 1 && Number(row?.b_idxs) === 2) {
+  if (Number(row?.b_cols) === 6 && Number(row?.b_extra) === 5 && Number(row?.sp_col) === 1 && Number(row?.ppl_col) === 1 && Number(row?.p_col) === 1 && Number(row?.b_idxs) === 2) {
     return
   }
 
@@ -85,6 +88,11 @@ async function ensureBillingSchema() {
     ALTER TABLE bills ADD COLUMN IF NOT EXISTS created_by_role VARCHAR(50);
     ALTER TABLE bills ADD COLUMN IF NOT EXISTS tax_rate NUMERIC(5, 2) DEFAULT 0;
     ALTER TABLE bills ADD COLUMN IF NOT EXISTS tax_amount NUMERIC(12, 2) DEFAULT 0;
+    ALTER TABLE bills ADD COLUMN IF NOT EXISTS vehicle_number VARCHAR(100);
+    ALTER TABLE bills ADD COLUMN IF NOT EXISTS bank_name VARCHAR(255);
+    ALTER TABLE bills ADD COLUMN IF NOT EXISTS bank_account_no VARCHAR(100);
+    ALTER TABLE bills ADD COLUMN IF NOT EXISTS bank_ifsc VARCHAR(50);
+    ALTER TABLE bills ADD COLUMN IF NOT EXISTS bank_branch VARCHAR(255);
     ALTER TABLE bills DROP CONSTRAINT IF EXISTS bills_customer_id_fkey;
     ALTER TABLE products ADD COLUMN IF NOT EXISTS loose_kg NUMERIC(10, 2) DEFAULT 0;
     CREATE INDEX IF NOT EXISTS idx_bills_user_id_status ON bills (user_id, status);
@@ -816,11 +824,16 @@ async function insertBillRecord({
   createdByName,
   createdByEmail,
   createdByRole,
+  vehicleNumber,
+  bankName,
+  bankAccountNo,
+  bankIfsc,
+  bankBranch,
   dbQuery = query
 }) {
   const resDb = await dbQuery(
-    `INSERT INTO bills (customer_id, bill_number, items, amount, discount, tax_rate, tax_amount, due_date, notes, status, user_id, created_by_name, created_by_email, created_by_role, created_at, updated_at)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, NOW(), NOW())
+    `INSERT INTO bills (customer_id, bill_number, items, amount, discount, tax_rate, tax_amount, due_date, notes, status, user_id, created_by_name, created_by_email, created_by_role, vehicle_number, bank_name, bank_account_no, bank_ifsc, bank_branch, created_at, updated_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, NOW(), NOW())
      RETURNING *`,
     [
       parsedCustomerId,
@@ -836,7 +849,12 @@ async function insertBillRecord({
       userId,
       createdByName || null,
       createdByEmail || null,
-      createdByRole || null
+      createdByRole || null,
+      vehicleNumber || null,
+      bankName || null,
+      bankAccountNo || null,
+      bankIfsc || null,
+      bankBranch || null
     ]
   )
   return resDb.rows
@@ -860,7 +878,12 @@ async function insertBillItems(billId, items, dbQuery = query) {
 /* POST /api/billing */
 router.post('/', async (req, res) => {
   const userId = req.workspaceId
-  const { customer_id, bill_number: customBillNum, items, amount, due_date, notes, discount, status, tax_rate, tax_amount } = req.body
+  const { customer_id, bill_number: customBillNum, items, amount, due_date, notes, discount, status, tax_rate, tax_amount, vehicle_number, bank_name, bank_account_no, bank_ifsc, bank_branch } = req.body
+  const cleanVehicleNumber = String(vehicle_number || '').trim()
+  const cleanBankName = String(bank_name || '').trim()
+  const cleanBankAccountNo = String(bank_account_no || '').trim()
+  const cleanBankIfsc = String(bank_ifsc || '').trim()
+  const cleanBankBranch = String(bank_branch || '').trim()
 
   const finalAmount = calculateBillAmount(items, amount, discount, tax_rate)
   const parsedCustomerId = Number.isInteger(Number(customer_id)) && Number(customer_id) > 0 ? Number.parseInt(customer_id, 10) : null
@@ -911,6 +934,11 @@ router.post('/', async (req, res) => {
       createdByName: creatorName,
       createdByEmail: creatorEmail,
       createdByRole: creatorRole,
+      vehicleNumber: cleanVehicleNumber,
+      bankName: cleanBankName,
+      bankAccountNo: cleanBankAccountNo,
+      bankIfsc: cleanBankIfsc,
+      bankBranch: cleanBankBranch,
       dbQuery: txQuery
     })
 

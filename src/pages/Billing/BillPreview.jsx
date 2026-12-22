@@ -394,6 +394,11 @@ export default function BillPreview({ bill, quote, type, shopName, shopGstin, sh
       total: INR(totalAmount),
       notes: doc.notes || '',
       billType: doc.bill_type || (taxAmt > 0 ? 'gst' : 'non_gst'),
+      vehicleNumber: doc.vehicle_number || bill?.vehicle_number || '',
+      bankName: doc.bank_name || bill?.bank_name || '',
+      bankAccountNo: doc.bank_account_no || bill?.bank_account_no || '',
+      bankIfsc: doc.bank_ifsc || bill?.bank_ifsc || '',
+      bankBranch: doc.bank_branch || bill?.bank_branch || '',
       items: resolvedItems.map(it => ({
         hsn: it.hsnCode,
         name: it.prodName,

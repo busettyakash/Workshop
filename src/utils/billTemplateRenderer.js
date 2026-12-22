@@ -225,6 +225,12 @@ export function renderCustomBillTemplate(templateHtml, data) {
   const amountInWords = data.amountInWords || formatAmountInWords(data.total)
   const taxAmountInWords = data.taxAmountInWords || formatAmountInWords(data.taxAmount)
   const totalQuantity = data.totalQuantity || buildTotalQuantity(items)
+  const vehicleNumber = data.vehicleNumber || data.vehicle_number || ''
+  const bankName = data.bankName || data.bank_name || ''
+  const accountNumber = data.accountNumber || data.account_number || data.bankAccountNo || data.bank_account_no || ''
+  const ifscCode = data.ifscCode || data.ifsc_code || data.bankIfsc || data.bank_ifsc || ''
+  const branchName = data.branchName || data.branch_name || data.bankBranch || data.bank_branch || ''
+  const upiId = data.upiId || data.upi_id || ''
   const supplierAddr = parseAddressParts(data.shopAddress, data.shopGstin, data.shopCity, data.shopState, data.shopPincode)
   const buyerAddr = parseAddressParts(data.customerAddress, data.customerGstin, data.customerCity, data.customerState, data.customerPincode)
 
@@ -329,6 +335,25 @@ export function renderCustomBillTemplate(templateHtml, data) {
     tax_amount_in_words: taxAmountInWords,
     totalQuantity,
     total_quantity: totalQuantity,
+    vehicleNumber,
+    vehicle_number: vehicleNumber,
+    vehicleNo: vehicleNumber,
+    vehicle_no: vehicleNumber,
+    bankName,
+    bank_name: bankName,
+    accountNumber,
+    account_number: accountNumber,
+    accountNo: accountNumber,
+    account_no: accountNumber,
+    ifscCode,
+    ifsc_code: ifscCode,
+    ifsc: ifscCode,
+    branchName,
+    branch_name: branchName,
+    bankBranch: branchName,
+    bank_branch: branchName,
+    upiId,
+    upi_id: upiId,
   }
 
   let output = renderEachItemsBlocks(rawHtml, items)

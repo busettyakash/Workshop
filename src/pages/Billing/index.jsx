@@ -173,11 +173,14 @@ function buildRealPreviewData(bill, shopInfo) {
     taxAmount: fmtCurrency(taxNum),
     total: fmtCurrency(totalNum),
     notes: bill.notes || '',
-    vehicleNumber: bill.vehicle_number || '',
-    bankName: bill.bank_name || '',
-    bankAccountNo: bill.bank_account_no || '',
-    bankIfsc: bill.bank_ifsc || '',
-    bankBranch: bill.bank_branch || '',
+    customFields: (() => {
+      const raw = bill.template_fields
+      if (!raw) return {}
+      if (typeof raw === 'string') {
+        try { return JSON.parse(raw) || {} } catch { return {} }
+      }
+      return (typeof raw === 'object' && !Array.isArray(raw)) ? raw : {}
+    })(),
     items: parsedItems.map(li => {
       const qty = Number(li.qty || li.quantity || 1)
       const price = Number(li.price || li.rate || 0)
@@ -441,13 +444,17 @@ function TemplateManagerModal({ onClose, previewBill = null, shopInfo = null }) 
               <code style={{ background: '#f3f4f6', padding: '1px 4px', borderRadius: 3 }}>{'{{subtotal}}'}</code>,{' '}
               <code style={{ background: '#f3f4f6', padding: '1px 4px', borderRadius: 3 }}>{'{{taxAmount}}'}</code>,{' '}
               <code style={{ background: '#f3f4f6', padding: '1px 4px', borderRadius: 3 }}>{'{{total}}'}</code>,{' '}
-              <code style={{ background: '#f3f4f6', padding: '1px 4px', borderRadius: 3 }}>{'{{amountInWords}}'}</code>,{' '}
+              <code style={{ background: '#f3f4f6', padding: '1px 4px', borderRadius: 3 }}>{'{{amountInWords}}'}</code>.
+              Each placeholder shows only if it is in your template.
+            </p>
+            <p style={{ fontSize: '0.8rem', color: '#6b7280', marginBottom: 12, lineHeight: 1.5 }}>
+              Need more fields? Add your own placeholders in the template, like{' '}
               <code style={{ background: '#f3f4f6', padding: '1px 4px', borderRadius: 3 }}>{'{{vehicleNumber}}'}</code>,{' '}
               <code style={{ background: '#f3f4f6', padding: '1px 4px', borderRadius: 3 }}>{'{{bankName}}'}</code>,{' '}
               <code style={{ background: '#f3f4f6', padding: '1px 4px', borderRadius: 3 }}>{'{{accountNo}}'}</code>,{' '}
               <code style={{ background: '#f3f4f6', padding: '1px 4px', borderRadius: 3 }}>{'{{ifscCode}}'}</code>,{' '}
               <code style={{ background: '#f3f4f6', padding: '1px 4px', borderRadius: 3 }}>{'{{branchName}}'}</code>.
-              Each placeholder shows only if it is in your template.
+              Then open a bill preview and click <b>Fill Template Fields</b>. You fill only the fields of the active template for that bill.
             </p>
             <input
               type="text"

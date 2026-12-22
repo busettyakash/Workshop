@@ -28,6 +28,61 @@ function buildItemRowsHtml(items = []) {
     .join('')
 }
 
+const AUTO_TOKENS = new Set([
+  'shopname', 'shop_name', 'companyname', 'supplier_name', 'suppliername',
+  'shopgstin', 'shop_gstin', 'companygstin', 'supplier_gstin', 'gstin',
+  'shopphone', 'shop_phone', 'supplier_phone', 'shopemail', 'shop_email',
+  'shopaddress', 'shop_address', 'supplier_address', 'supplier_address_line1', 'supplier_address_line2',
+  'supplier_city', 'supplier_state', 'supplier_pincode',
+  'invoiceid', 'invoice_id', 'invoiceno', 'billno', 'billnumber', 'bill_number',
+  'ordernumber', 'order_number', 'quotenumber', 'quote_number',
+  'date', 'invoicedate', 'invoice_date', 'duedate', 'due_date',
+  'terms', 'paymentterms', 'payment_terms', 'status', 'customerid', 'customer_id',
+  'customername', 'customer_name', 'buyer_name', 'buyername',
+  'customercompany', 'customer_company', 'buyer_company',
+  'customerphone', 'customer_phone', 'buyer_phone', 'customeremail', 'customer_email',
+  'customeraddress', 'customer_address', 'buyer_address', 'buyer_city', 'buyer_state', 'buyer_pincode',
+  'customergstin', 'customer_gstin', 'buyer_gstin',
+  'subtotal', 'total_taxable_amount', 'totaltaxableamount', 'grosssubtotal', 'discount',
+  'taxrate', 'tax_rate', 'halftaxrate', 'cgst', 'cgst_amount', 'sgst', 'sgst_amount',
+  'igst_amount', 'cess_amount', 'cess_non_advol_amount', 'other_amount',
+  'tax', 'taxamount', 'tax_amount', 'total', 'totalamount', 'total_amount',
+  'total_invoice_amount', 'totalinvoiceamount', 'notes', 'billtype', 'bill_type',
+  'hsn', 'hsn_code', 'amountinwords', 'amount_in_words', 'taxamountinwords', 'tax_amount_in_words',
+  'totalquantity', 'total_quantity',
+  'index', 'name', 'product_name', 'productname', 'description', 'subtext', 'qty', 'qtydisplay', 'quantity',
+  'unit', 'unitprice', 'unit_price', 'rate', 'rateformatted', 'discountformatted', 'linetotal',
+  'totalformatted', 'price', 'amount', 'taxable_amount', 'taxableamount',
+])
+
+/**
+ * Returns the placeholder names in an uploaded template that need manual input for a bill.
+ * Built-in tokens (customer, totals, items, amount in words...) are filled automatically.
+ */
+export function getTemplateFields(templateHtml) {
+  let html = String(templateHtml || '')
+  if (!html.trim()) return []
+  // Remove item loops so item-only tokens are not treated as bill fields.
+  html = html
+    .replace(/\{\{#each\s+(?:items|line_items)\}\}[\s\S]*?\{\{\/each\}\}/gi, '')
+    .replace(/\{\{#(items|line_items)\}\}[\s\S]*?\{\{\/\1\}\}/gi, '')
+    .replace(/\{\{\{\s*(items|itemsRows|items_rows)\s*\}\}\}/gi, '')
+    .replace(/\{\{\s*(items|itemsRows|items_rows)\s*\}\}/gi, '')
+  const fields = []
+  const seen = new Set()
+  const regex = /\{\{\s*([A-Za-z_]\w*)\s*\}\}/g
+  let match
+  while ((match = regex.exec(html)) !== null) {
+    const key = match[1]
+    const lower = key.toLowerCase()
+    if (AUTO_TOKENS.has(lower)) continue
+    if (seen.has(lower)) continue
+    seen.add(lower)
+    fields.push(key)
+  }
+  return fields
+}
+
 function lookupToken(map, rawKey) {
   const key = String(rawKey || '').trim()
   if (!key) return undefined
@@ -225,12 +280,6 @@ export function renderCustomBillTemplate(templateHtml, data) {
   const amountInWords = data.amountInWords || formatAmountInWords(data.total)
   const taxAmountInWords = data.taxAmountInWords || formatAmountInWords(data.taxAmount)
   const totalQuantity = data.totalQuantity || buildTotalQuantity(items)
-  const vehicleNumber = data.vehicleNumber || data.vehicle_number || ''
-  const bankName = data.bankName || data.bank_name || ''
-  const accountNumber = data.accountNumber || data.account_number || data.bankAccountNo || data.bank_account_no || ''
-  const ifscCode = data.ifscCode || data.ifsc_code || data.bankIfsc || data.bank_ifsc || ''
-  const branchName = data.branchName || data.branch_name || data.bankBranch || data.bank_branch || ''
-  const upiId = data.upiId || data.upi_id || ''
   const supplierAddr = parseAddressParts(data.shopAddress, data.shopGstin, data.shopCity, data.shopState, data.shopPincode)
   const buyerAddr = parseAddressParts(data.customerAddress, data.customerGstin, data.customerCity, data.customerState, data.customerPincode)
 
@@ -335,25 +384,16 @@ export function renderCustomBillTemplate(templateHtml, data) {
     tax_amount_in_words: taxAmountInWords,
     totalQuantity,
     total_quantity: totalQuantity,
-    vehicleNumber,
-    vehicle_number: vehicleNumber,
-    vehicleNo: vehicleNumber,
-    vehicle_no: vehicleNumber,
-    bankName,
-    bank_name: bankName,
-    accountNumber,
-    account_number: accountNumber,
-    accountNo: accountNumber,
-    account_no: accountNumber,
-    ifscCode,
-    ifsc_code: ifscCode,
-    ifsc: ifscCode,
-    branchName,
-    branch_name: branchName,
-    bankBranch: branchName,
-    bank_branch: branchName,
-    upiId,
-    upi_id: upiId,
+  }
+
+  // Values typed by the user for placeholders that are specific to this template.
+  const customFields = data.customFields || data.custom_fields || data.template_fields || {}
+  if (customFields && typeof customFields === 'object' && !Array.isArray(customFields)) {
+    for (const [key, val] of Object.entries(customFields)) {
+      if (/^\w+$/.test(key) && tokenMap[key] === undefined) {
+        tokenMap[key] = val
+      }
+    }
   }
 
   let output = renderEachItemsBlocks(rawHtml, items)

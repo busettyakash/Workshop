@@ -299,12 +299,7 @@ export default function BillForm() {
     due_date: '',
     discount: 0,
     tax_rate: 0,
-    notes: '',
-    vehicle_number: '',
-    bank_name: '',
-    bank_account_no: '',
-    bank_ifsc: '',
-    bank_branch: ''
+    notes: ''
   })
   const [lineItems, setLineItems] = useState([])
 
@@ -637,11 +632,6 @@ export default function BillForm() {
         tax_rate: Number.parseFloat(form.tax_rate || 0),
         tax_amount: Number(taxAmount.toFixed(2)),
         notes: form.notes,
-        vehicle_number: form.vehicle_number,
-        bank_name: form.bank_name,
-        bank_account_no: form.bank_account_no,
-        bank_ifsc: form.bank_ifsc,
-        bank_branch: form.bank_branch,
         items: lineItems.map(li => ({
           product_id: li.product_id,
           name: li.name || li.product_name || li.productName || 'Product',
@@ -1448,30 +1438,6 @@ export default function BillForm() {
                     <div style={form.status === 'paid' ? { gridColumn: '1 / -1' } : {}}>
                       <label style={{ ...S.label, fontSize: '0.78rem', marginBottom: 4 }}>Global Discount (₹)</label>
                       <input name="discount" type="number" min="0" value={form.discount === 0 ? '' : form.discount} onChange={handleChange} placeholder="0" style={{ ...inp('discount'), height: 30, padding: '0 8px', fontSize: '0.8125rem' }} onFocus={() => setFocus('discount')} onBlur={() => setFocus(null)} />
-                    </div>
-
-                    {/* Vehicle Number */}
-                    <div style={{ gridColumn: '1 / -1' }}>
-                      <label style={{ ...S.label, fontSize: '0.78rem', marginBottom: 4 }}>Vehicle No. (optional)</label>
-                      <input name="vehicle_number" value={form.vehicle_number} onChange={handleChange} placeholder="e.g. TN 01 AB 1234" style={{ ...inp('vehicle_number'), height: 30, padding: '0 8px', fontSize: '0.8125rem' }} onFocus={() => setFocus('vehicle_number')} onBlur={() => setFocus(null)} />
-                    </div>
-
-                    {/* Bank Details */}
-                    <div>
-                      <label style={{ ...S.label, fontSize: '0.78rem', marginBottom: 4 }}>Bank Name (optional)</label>
-                      <input name="bank_name" value={form.bank_name} onChange={handleChange} placeholder="Bank name" style={{ ...inp('bank_name'), height: 30, padding: '0 8px', fontSize: '0.8125rem' }} onFocus={() => setFocus('bank_name')} onBlur={() => setFocus(null)} />
-                    </div>
-                    <div>
-                      <label style={{ ...S.label, fontSize: '0.78rem', marginBottom: 4 }}>A/c No. (optional)</label>
-                      <input name="bank_account_no" value={form.bank_account_no} onChange={handleChange} placeholder="Account number" style={{ ...inp('bank_account_no'), height: 30, padding: '0 8px', fontSize: '0.8125rem' }} onFocus={() => setFocus('bank_account_no')} onBlur={() => setFocus(null)} />
-                    </div>
-                    <div>
-                      <label style={{ ...S.label, fontSize: '0.78rem', marginBottom: 4 }}>IFSC Code (optional)</label>
-                      <input name="bank_ifsc" value={form.bank_ifsc} onChange={handleChange} placeholder="IFSC code" style={{ ...inp('bank_ifsc'), height: 30, padding: '0 8px', fontSize: '0.8125rem' }} onFocus={() => setFocus('bank_ifsc')} onBlur={() => setFocus(null)} />
-                    </div>
-                    <div>
-                      <label style={{ ...S.label, fontSize: '0.78rem', marginBottom: 4 }}>Branch (optional)</label>
-                      <input name="bank_branch" value={form.bank_branch} onChange={handleChange} placeholder="Branch name" style={{ ...inp('bank_branch'), height: 30, padding: '0 8px', fontSize: '0.8125rem' }} onFocus={() => setFocus('bank_branch')} onBlur={() => setFocus(null)} />
                     </div>
 
                     {/* Notes */}

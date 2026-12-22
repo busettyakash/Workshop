@@ -77,62 +77,19 @@ function prettifyField(key) {
     .replace(/\b\w/g, c => c.toUpperCase())
 }
 
-const TEMPLATE_FIELD_META = {
-  customerAddress: { label: 'Customer Address', group: 'Buyer' },
-  customer_address: { label: 'Customer Address', group: 'Buyer' },
-  customerGstin: { label: 'Customer GSTIN', group: 'Buyer' },
-  customer_gstin: { label: 'Customer GSTIN', group: 'Buyer' },
-  customerPhone: { label: 'Customer Phone', group: 'Buyer' },
-  customer_phone: { label: 'Customer Phone', group: 'Buyer' },
-  paymentTerms: { label: 'Payment Terms', group: 'Order & References' },
-  payment_terms: { label: 'Payment Terms', group: 'Order & References' },
-  orderNumber: { label: 'Order Number', group: 'Order & References' },
-  order_number: { label: 'Order Number', group: 'Order & References' },
-  orderDate: { label: 'Order Date', group: 'Order & References', type: 'date' },
-  order_date: { label: 'Order Date', group: 'Order & References', type: 'date' },
-  quoteNumber: { label: 'Reference No.', group: 'Order & References' },
-  quote_number: { label: 'Reference No.', group: 'Order & References' },
-  referenceNo: { label: 'Reference No.', group: 'Order & References' },
-  reference_no: { label: 'Reference No.', group: 'Order & References' },
-  otherReferences: { label: 'Other References', group: 'Order & References' },
-  other_references: { label: 'Other References', group: 'Order & References' },
-  deliveryNote: { label: 'Delivery Note', group: 'Dispatch & Delivery' },
-  delivery_note: { label: 'Delivery Note', group: 'Dispatch & Delivery' },
-  deliveryNoteDate: { label: 'Delivery Note Date', group: 'Dispatch & Delivery', type: 'date' },
-  delivery_note_date: { label: 'Delivery Note Date', group: 'Dispatch & Delivery', type: 'date' },
-  dispatchDocNo: { label: 'Dispatch Doc No.', group: 'Dispatch & Delivery' },
-  dispatch_doc_no: { label: 'Dispatch Doc No.', group: 'Dispatch & Delivery' },
-  dispatchedThrough: { label: 'Dispatched Through', group: 'Dispatch & Delivery' },
-  dispatched_through: { label: 'Dispatched Through', group: 'Dispatch & Delivery' },
-  destination: { label: 'Destination', group: 'Dispatch & Delivery' },
-  vehicleNumber: { label: 'Vehicle Number', group: 'Dispatch & Delivery' },
-  vehicle_number: { label: 'Vehicle Number', group: 'Dispatch & Delivery' },
-  placeOfReceipt: { label: 'Place of Receipt', group: 'Dispatch & Delivery' },
-  place_of_receipt: { label: 'Place of Receipt', group: 'Dispatch & Delivery' },
-  portOfLoading: { label: 'Port of Loading', group: 'Dispatch & Delivery' },
-  port_of_loading: { label: 'Port of Loading', group: 'Dispatch & Delivery' },
-  portOfDischarge: { label: 'Port of Discharge', group: 'Dispatch & Delivery' },
-  port_of_discharge: { label: 'Port of Discharge', group: 'Dispatch & Delivery' },
-  termsOfDelivery: { label: 'Terms of Delivery', group: 'Dispatch & Delivery' },
-  terms_of_delivery: { label: 'Terms of Delivery', group: 'Dispatch & Delivery' },
-  bankName: { label: 'Bank Name', group: 'Bank Details' },
-  bank_name: { label: 'Bank Name', group: 'Bank Details' },
-  accountNo: { label: 'Account No.', group: 'Bank Details' },
-  account_no: { label: 'Account No.', group: 'Bank Details' },
-  branchName: { label: 'Branch Name', group: 'Bank Details' },
-  branch_name: { label: 'Branch Name', group: 'Bank Details' },
-  ifscCode: { label: 'IFSC Code', group: 'Bank Details' },
-  ifsc_code: { label: 'IFSC Code', group: 'Bank Details' },
-}
-
 function groupTemplateFields(fields) {
   const groups = {}
   const order = ['Buyer', 'Order & References', 'Dispatch & Delivery', 'Bank Details', 'Other']
+  const lower = (s) => String(s).toLowerCase()
   for (const key of fields) {
-    const meta = TEMPLATE_FIELD_META[key]
-    const group = meta?.group || 'Other'
+    const k = lower(key)
+    let group = 'Other'
+    if (k.includes('customer') || k.includes('buyer')) group = 'Buyer'
+    else if (k.includes('bank') || k.includes('account') || k.includes('branch') || k.includes('ifsc')) group = 'Bank Details'
+    else if (k.includes('delivery') || k.includes('dispatch') || k.includes('destination') || k.includes('vehicle') || k.includes('receipt') || k.includes('port') || k.includes('termsofdelivery') || k.includes('terms_of_delivery')) group = 'Dispatch & Delivery'
+    else if (k.includes('order') || k.includes('payment') || k.includes('reference') || k.includes('quote') || k.includes('other')) group = 'Order & References'
     if (!groups[group]) groups[group] = []
-    groups[group].push({ key, label: meta?.label || prettifyField(key), type: meta?.type || 'text' })
+    groups[group].push({ key, label: prettifyField(key), type: /date/i.test(key) ? 'date' : 'text' })
   }
   return order.filter(g => groups[g]?.length).map(g => ({ title: g, items: groups[g] }))
 }

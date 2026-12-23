@@ -104,8 +104,8 @@ const createPool = (connectionString = activeDbUrl) => new Pool({
   maxUses: 500,
 })
 
-let pool = globalThis.__workshopPgPool || createPool(activeDbUrl)
-globalThis.__workshopPgPool = pool
+let activePool = globalThis.__workshopPgPool || createPool(activeDbUrl)
+globalThis.__workshopPgPool = activePool
 
 const attachPoolListeners = (targetPool) => {
   targetPool.on('error', (err) => {
@@ -117,7 +117,7 @@ const attachPoolListeners = (targetPool) => {
     }
   })
 }
-attachPoolListeners(pool)
+attachPoolListeners(activePool)
 
 let prismaFallbackActivated = false
 const activateDirectPrismaPool = async () => {
@@ -125,13 +125,20 @@ const activateDirectPrismaPool = async () => {
   prismaFallbackActivated = true
   activeDbUrl = directPrismaFallbackUrl
   console.warn('[DB] pooled.db.prisma.io failed upstream; switching pool to direct db.prisma.io for reliability & speed.')
-  const oldPool = pool
-  pool = createPool(activeDbUrl)
-  attachPoolListeners(pool)
-  globalThis.__workshopPgPool = pool
+  const oldPool = activePool
+  activePool = createPool(activeDbUrl)
+  attachPoolListeners(activePool)
+  globalThis.__workshopPgPool = activePool
   oldPool.end().catch(() => { })
   return true
 }
+
+const pool = new Proxy({}, {
+  get(_target, prop) {
+    const value = activePool[prop]
+    return typeof value === 'function' ? value.bind(activePool) : value
+  }
+})
 
 // Warm up the pool with a ready connection so queries never hit cold TLS handshake delay
 try {

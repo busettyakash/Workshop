@@ -563,19 +563,17 @@ function ProductPriceHistoryDetail({ product, onBack }) {
                                   const matchUnit = notes.match(/(?:Deducted|Added|Adjusted|Imported)\s+\d+(?:\.\d+)?\s+([a-z]+)/i)
                                   if (matchUnit?.[1]) {
                                     const u = matchUnit[1].trim()
-                                    if (['bag', 'bags', 'kg', 'kgs', 'ltr', 'ltrs', 'box', 'boxes', 'pc', 'pcs', 'roll', 'rolls', 'drum', 'drums'].includes(u.toLowerCase())) {
+                                    if (!['for', 'from', 'to', 'of', 'in'].includes(u.toLowerCase())) {
                                       unitLabel = u
                                     }
                                   }
                                 }
 
-                                if (!unitLabel) {
-                                  const bw = getPackageQuantity(product, 1)
-                                  if (bw > 1) {
-                                    unitLabel = qtyVal === 1 ? (bulkUnit?.name || 'Bag') : (bulkUnit?.pluralName || 'Bags')
-                                  } else {
-                                    unitLabel = product?.unit || ''
-                                  }
+                                const bw = getPackageQuantity(product, 1)
+                                if (bw > 1 && product?.unit_name && /\(\d+(?:\.\d+)?\s*[a-z]+\)/i.test(notes)) {
+                                  unitLabel = product.unit_name
+                                } else if (!unitLabel) {
+                                  unitLabel = product?.unit_name || product?.unit || ''
                                 }
 
                                 return `${sign}${qtyVal} ${unitLabel}`

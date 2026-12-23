@@ -1,5 +1,6 @@
 import { Router } from 'express'
 import { query } from '../lib/db.js'
+import { ensureSchemaOnce } from '../lib/schemaReady.js'
 import { requireAuth, requirePermission } from '../middleware/auth.js'
 import { apiLimiter } from '../middleware/rateLimit.js'
 import { parsePaginationParams, encodeCursor } from '../utils/pagination.js'
@@ -19,8 +20,6 @@ export async function clearOrdersCache(userId) {
     // Intentionally ignored: cache invalidation failure should not throw
   }
 }
-
-let ensureOrdersSchemaPromise
 
 async function ensureOrdersSchema() {
   const checkRes = await query(`
@@ -46,11 +45,7 @@ async function ensureOrdersSchema() {
 
 router.use(async (_req, _res, next) => {
   try {
-    ensureOrdersSchemaPromise ||= ensureOrdersSchema().catch((err) => {
-      ensureOrdersSchemaPromise = null
-      throw err
-    })
-    await ensureOrdersSchemaPromise
+    await ensureSchemaOnce('orders', ensureOrdersSchema)
     next()
   } catch (err) {
     next(err)

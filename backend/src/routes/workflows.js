@@ -4,13 +4,14 @@ import { query } from '../lib/db.js'
 import { requireAuth } from '../middleware/auth.js'
 import { apiLimiter } from '../middleware/rateLimit.js'
 import redis from '../lib/redis.js'
-import { getCached, setCached, getMemoryCache, setMemoryCache, deleteMemoryCache, deleteCachedPattern, clearMemoryCachePrefix, withTimeout } from '../lib/fastCache.js'
+import { getCached, setCached, getMemoryCache, setMemoryCache, deleteMemoryCache, clearMemoryCachePrefix, withTimeout } from '../lib/fastCache.js'
 import { verifyQStashSignature, setLocalStepRunner } from '../lib/qstash.js'
 import { sendEmail } from '../lib/smtp.js'
 import { generateInvoicePdfBuffer } from '../utils/generateInvoicePdf.js'
 import { getOrderConfirmationTemplate, getQuoteDeclinedTemplate } from '../utils/emailTemplates.js'
 import { getProductHsnMap, enrichItemsWithCache } from '../lib/productCache.js'
 import { mergeLineItemMetadata, parseItemsArray } from '../lib/packDisplay.js'
+import { clearBillingCache } from './billing.js'
 
 import { processPendingOutboxBatch } from '../lib/workflowOutbox.js'
 
@@ -592,16 +593,7 @@ async function executeBillingAction(currentAction, run, companyName, _logKey, _s
         ]
       ).catch(e => console.error('[Workflow Auto Bill Insert Error]', e.message))
 
-      clearMemoryCachePrefix('billing:')
-      clearMemoryCachePrefix('reports:')
-      clearMemoryCachePrefix(`orders:${targetUserId}:`)
-      await Promise.all([
-        deleteCachedPattern(redis, `billing:list:${targetUserId}:*`),
-        deleteCachedPattern(redis, `billing:summary:${targetUserId}:*`),
-        deleteCachedPattern(redis, `billing:daily-stats:${targetUserId}:*`),
-        deleteCachedPattern(redis, `orders:${targetUserId}:*`),
-        deleteCachedPattern(redis, 'reports:*')
-      ]).catch(() => { })
+      await clearBillingCache(targetUserId)
     }
 
     return `Generate Bill: Auto-generated Tax Invoice (${invNum}) and created order in Unpaid Bills for '${companyName}'.`

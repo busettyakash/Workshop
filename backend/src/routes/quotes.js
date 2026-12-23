@@ -1,6 +1,7 @@
 import express from 'express'
 import crypto from 'node:crypto'
 import { query } from '../lib/db.js'
+import { ensureSchemaOnce } from '../lib/schemaReady.js'
 import { sendEmail } from '../lib/smtp.js'
 import { requireAuth, requirePermission } from '../middleware/auth.js'
 import { apiLimiter, emailLimiter } from '../middleware/rateLimit.js'
@@ -24,7 +25,6 @@ const router = express.Router()
 router.use(apiLimiter)
 
 // One-time schema migration — runs in parallel only once per server start
-let _initSchemaPromise = null
 async function initSchema() {
   const checkRes = await query(`
     SELECT
@@ -80,12 +80,7 @@ async function initSchema() {
 }
 router.use(async (_req, _res, next) => {
   try {
-    _initSchemaPromise ||= initSchema().catch(e => {
-      _initSchemaPromise = null
-      console.warn('[Quotes Init Schema Warning]', e.message)
-      throw e
-    })
-    await _initSchemaPromise
+    await ensureSchemaOnce('quotes', initSchema)
     next()
   } catch (err) {
     next(err)

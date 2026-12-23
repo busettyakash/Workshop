@@ -8,7 +8,6 @@
  */
 import dns from 'dns'
 import { ImapFlow } from 'imapflow'
-import { simpleParser } from 'mailparser'
 import { query } from './db.js'
 
 // ── DNS patch (same as smtp.js) ── Only active in development mode to avoid affecting production
@@ -219,6 +218,7 @@ export async function syncGmailInbox(ownerUserId, opts = {}) {
       const total = status.messages || 0
       const startSeq = Math.max(1, total - limit + 1)
 
+      const { simpleParser } = await import('mailparser')
       const relatedEmails = []
       for await (const msg of client.fetch(`${startSeq}:*`, {
         envelope: true,

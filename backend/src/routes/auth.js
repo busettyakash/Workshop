@@ -1,6 +1,7 @@
 import { Router } from 'express'
 import insforge from '../lib/insforge.js'
 import pool, { query } from '../lib/db.js'
+import { ensureSchemaOnce } from '../lib/schemaReady.js'
 import redis from '../lib/redis.js'
 import { deleteCached, deleteCachedPattern, getCached, setCached, getMemoryCache, setMemoryCache, deleteMemoryCache } from '../lib/fastCache.js'
 import { sendEmail } from '../lib/smtp.js'
@@ -133,15 +134,10 @@ async function ensureWorkspaceTable() {
   })
 }
 
-let ensureWorkspaceTablePromise = null
 router.use(authLimiter)
 router.use(async (_req, _res, next) => {
   try {
-    ensureWorkspaceTablePromise ||= ensureWorkspaceTable().catch((err) => {
-      ensureWorkspaceTablePromise = null
-      throw err
-    })
-    await ensureWorkspaceTablePromise
+    await ensureSchemaOnce('auth_workspace', ensureWorkspaceTable)
     next()
   } catch (err) {
     console.warn('[DB Init Warning]', err.message)

@@ -1,6 +1,7 @@
 import { Router } from 'express'
 import crypto from 'node:crypto'
 import pool, { query } from '../lib/db.js'
+import { ensureSchemaOnce } from '../lib/schemaReady.js'
 import { requireAuth } from '../middleware/auth.js'
 import { apiLimiter } from '../middleware/rateLimit.js'
 import redis from '../lib/redis.js'
@@ -47,8 +48,6 @@ export async function clearBillingCache(userId) {
 const router = Router()
 router.use(apiLimiter)
 router.use(requireAuth)
-
-let ensureBillingSchemaPromise
 
 async function ensureBillingSchema() {
   const checkRes = await query(`
@@ -102,12 +101,7 @@ async function ensureBillingSchema() {
 
 router.use(async (_req, _res, next) => {
   try {
-    ensureBillingSchemaPromise ||= ensureBillingSchema().catch((err) => {
-      ensureBillingSchemaPromise = null
-      console.warn('[Billing Schema Warning]', err.message)
-      throw err
-    })
-    await ensureBillingSchemaPromise
+    await ensureSchemaOnce('billing', ensureBillingSchema)
     next()
   } catch (err) {
     next(err)

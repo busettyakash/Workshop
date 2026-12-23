@@ -47,12 +47,12 @@ export async function getCached(redis, key, timeoutMs = 400) {
   const effectiveTimeout = Math.max(Number(timeoutMs) || 350, 200)
   const redisValue = await withTimeout(redis.get(key).catch(() => null), effectiveTimeout)
   if (redisValue !== null && redisValue !== undefined) {
-    // Parse JSON if string, store as object in memory with short TTL (15s)
-    // to prevent cross-container stale cache divergence while still buffering rapid bursts
+    // Parse JSON if string, store in memory with a short TTL (3s on Vercel serverless to avoid
+    // cross-instance stale reads after mutations on another container, 15s on single-process Node)
     const parsed = typeof redisValue === 'string'
       ? (() => { try { return JSON.parse(redisValue) } catch { return redisValue } })()
       : redisValue
-    setMemoryCache(key, parsed, 60)
+    setMemoryCache(key, parsed, process.env.VERCEL ? 3 : 15)
     return parsed
   }
 
@@ -60,8 +60,8 @@ export async function getCached(redis, key, timeoutMs = 400) {
 }
 
 export async function setCached(redis, key, value, ttlSeconds = 300) {
-  // Keep warm hits in local RAM (up to 60s on multi-container serverless, full TTL on single-process Node)
-  const memTtl = process.env.VERCEL ? Math.min(ttlSeconds, 60) : ttlSeconds
+  // Keep warm hits in local RAM briefly (3s on Vercel multi-container, full TTL on single-process Node)
+  const memTtl = process.env.VERCEL ? Math.min(ttlSeconds, 3) : ttlSeconds
   setMemoryCache(key, value, memTtl)
   // Store JSON string in Redis
   const str = typeof value === 'string' ? value : JSON.stringify(value)

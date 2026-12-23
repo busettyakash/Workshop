@@ -1,5 +1,6 @@
 import { Router } from 'express'
 import { query } from '../lib/db.js'
+import { ensureSchemaOnce } from '../lib/schemaReady.js'
 import { requireAuth, requireOwnerOrAdmin } from '../middleware/auth.js'
 import { apiLimiter } from '../middleware/rateLimit.js'
 import redis from '../lib/redis.js'
@@ -12,11 +13,8 @@ const router = Router()
 router.use(apiLimiter)
 router.use(requireAuth)
 
-let ensureUomsTablePromise
-
 async function ensureUomsTable() {
-  if (!ensureUomsTablePromise) {
-    ensureUomsTablePromise = (async () => {
+  return ensureSchemaOnce('uoms', async () => {
       const checkRes = await query(`
         SELECT COUNT(*) AS tbl
         FROM information_schema.tables
@@ -41,13 +39,7 @@ async function ensureUomsTable() {
           updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
         )
       `)
-    })().catch((err) => {
-      ensureUomsTablePromise = null
-      throw err
-    })
-  }
-
-  return ensureUomsTablePromise
+  })
 }
 
 /* GET /api/uoms - List UOMs created for the workspace */

@@ -83,7 +83,7 @@ const directPrismaFallbackUrl = getDirectPrismaUrl(rawDbUrl)
 const getPoolMax = () => {
   const configuredMax = Number.parseInt(process.env.PG_POOL_MAX, 10)
   if (Number.isInteger(configuredMax) && configuredMax > 0) return configuredMax
-  if (process.env.VERCEL) return 3  // Vercel: serverless — keep very small
+  if (process.env.VERCEL) return 5  // Vercel: PgBouncer upstream handles pooling; 5 prevents Promise.all queuing
   return 6 // Safe default for database with 30 max connections
 }
 

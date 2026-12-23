@@ -1,5 +1,6 @@
 import { Router } from 'express'
 import { query } from '../lib/db.js'
+import { ensureSchemaOnce } from '../lib/schemaReady.js'
 import { requireAuth, requirePermission } from '../middleware/auth.js'
 import { apiLimiter } from '../middleware/rateLimit.js'
 import { clearProductHsnCache } from '../lib/productCache.js'
@@ -43,8 +44,6 @@ export async function clearProductsCache(userId) {
 }
 
 import { parsePaginationParams, encodeCursor } from '../utils/pagination.js'
-
-let ensureProductsSchemaPromise
 
 async function ensureProductsSchema() {
   const checkRes = await query(`
@@ -126,12 +125,7 @@ async function ensureProductsSchema() {
 
 router.use(async (_req, _res, next) => {
   try {
-    ensureProductsSchemaPromise ||= ensureProductsSchema().catch((err) => {
-      ensureProductsSchemaPromise = null
-      console.warn('[Products Schema Warning]', err.message)
-      throw err
-    })
-    await ensureProductsSchemaPromise
+    await ensureSchemaOnce('products', ensureProductsSchema)
     next()
   } catch (err) {
     next(err)

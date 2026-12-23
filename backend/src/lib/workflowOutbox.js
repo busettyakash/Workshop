@@ -1,6 +1,6 @@
 import pool, { query, isConnectionError } from './db.js'
+import { ensureSchemaOnce } from './schemaReady.js'
 
-let ensureOutboxPromise = null
 let outboxExecutor = null
 let workerTimer = null
 
@@ -9,8 +9,7 @@ export function setOutboxExecutor(fn) {
 }
 
 export async function ensureWorkflowOutboxTable() {
-  if (!ensureOutboxPromise) {
-    ensureOutboxPromise = (async () => {
+  return ensureSchemaOnce('workflow_outbox', async () => {
       const checkRes = await query(`
         SELECT COUNT(*) AS tbl
         FROM information_schema.tables
@@ -52,12 +51,7 @@ export async function ensureWorkflowOutboxTable() {
             OR (select current_setting('app.bypass_rls', true)) = 'on'
           );
       `)
-    })().catch((err) => {
-      ensureOutboxPromise = null
-      throw err
-    })
-  }
-  return ensureOutboxPromise
+  })
 }
 
 export async function linkOutboxRunId(outboxId, runId) {

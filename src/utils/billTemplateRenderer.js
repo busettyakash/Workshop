@@ -109,16 +109,19 @@ function numberToIndianWords(value) {
   return parts.join(' ')
 }
 
-/** Parse a formatted amount like "₹18,390.00" or 18390 and return the Indian rupee words. */
+/** Parse a formatted amount like "₹18,390.00" or -500 and return the Indian rupee words. */
 function formatAmountInWords(raw) {
-  const cleaned = String(raw ?? '').replace(/[^0-9.]/g, '')
+  const rawStr = String(raw ?? '').trim()
+  const isNegative = rawStr.startsWith('-')
+  const cleaned = rawStr.replace(/[^0-9.]/g, '')
   const num = Number.parseFloat(cleaned)
   if (!Number.isFinite(num)) return ''
   // Work in whole paise so rounding never gives "100 paise".
   const totalPaise = Math.round(Math.abs(num) * 100)
   const rupees = Math.floor(totalPaise / 100)
   const paise = totalPaise % 100
-  const rupeeWords = `Indian Rupees ${numberToIndianWords(rupees)}`
+  const prefix = isNegative && totalPaise > 0 ? 'Minus ' : ''
+  const rupeeWords = `${prefix}Indian Rupees ${numberToIndianWords(rupees)}`
   return paise > 0
     ? `${rupeeWords} and ${numberToIndianWords(paise)} paise Only`
     : `${rupeeWords} Only`
@@ -126,12 +129,18 @@ function formatAmountInWords(raw) {
 
 function buildTotalQuantity(items = []) {
   if (items.length === 0) return ''
-  const units = new Set(items.map(it => String(it.unit || '').trim()).filter(Boolean))
+  const unitMap = new Map()
+  for (const it of items) {
+    const rawUnit = String(it.unit || '').trim()
+    if (!rawUnit) continue
+    const key = rawUnit.toLowerCase()
+    if (!unitMap.has(key)) unitMap.set(key, rawUnit)
+  }
   // Do not add quantities with different units together.
-  if (units.size > 1) return ''
+  if (unitMap.size > 1) return ''
   const rawTotal = items.reduce((sum, it) => sum + (Number.parseFloat(it.qty ?? it.quantity ?? 0) || 0), 0)
   const total = Math.round(rawTotal * 1000) / 1000
-  const unit = [...units][0] || ''
+  const unit = unitMap.values().next().value || ''
   return unit ? `${total} ${unit}` : String(total)
 }
 
@@ -362,20 +371,13 @@ export function buildTokenMap(data) {
 
 /**
  * Returns only the template fields that need manual input for the given bill data.
- * Fields already filled from bill/customer/shop/calculations are excluded.
+ * Built-in system tokens filled from bill/customer/shop/calculations are excluded.
  */
 export function getManualTemplateFields(templateHtml, data) {
   const candidates = getTemplateFields(templateHtml)
   const tokenMap = buildTokenMap(data || {})
   const systemKeys = new Set(Object.keys(tokenMap).map(k => k.toLowerCase()))
-  return candidates.filter(key => {
-    if (systemKeys.has(String(key).toLowerCase())) return false
-    const val = lookupToken(tokenMap, key)
-    if (val === undefined || val === null) return true
-    const text = String(val).trim()
-    if (text === '' || text === '—' || text === '₹0.00' || text === '0.00' || text === '0%') return true
-    return false
-  })
+  return candidates.filter(key => !systemKeys.has(String(key).toLowerCase()))
 }
 
 /**
@@ -388,13 +390,15 @@ export function renderCustomBillTemplate(templateHtml, data) {
   const items = Array.isArray(data.items) ? data.items : []
   const itemsRowsHtml = buildItemRowsHtml(items)
   const tokenMap = buildTokenMap(data)
+  const existingKeysLower = new Set(Object.keys(tokenMap).map(k => k.toLowerCase()))
 
   // Values typed by the user for placeholders that are specific to this template.
   const customFields = data.customFields || data.custom_fields || data.template_fields || {}
   if (customFields && typeof customFields === 'object' && !Array.isArray(customFields)) {
     for (const [key, val] of Object.entries(customFields)) {
-      if (/^\w+$/.test(key) && tokenMap[key] === undefined) {
+      if (/^\w+$/.test(key) && !existingKeysLower.has(key.toLowerCase())) {
         tokenMap[key] = val
+        existingKeysLower.add(key.toLowerCase())
       }
     }
   }

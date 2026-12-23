@@ -6,7 +6,7 @@ import { setActiveNav, selectSidebarOpen, addToast } from '../../redux/slices/ui
 import {
   Plus, Receipt, TrendingUp, Clock, CheckCircle,
   Trash2, Loader2, Check, Eye, Upload, Calendar,
-  FileText, Star, X, ChevronLeft, ChevronRight, Search, ArrowUpDown
+  FileText, Star, X, ChevronLeft, ChevronRight, Search, ArrowUpDown, ArrowLeft, Copy
 } from 'lucide-react'
 import { getAvatarColor, getSingleLetter, getPillStyle } from '../../utils/tableHelpers'
 import api from '../../api/client'
@@ -211,6 +211,36 @@ function buildRealPreviewData(bill, shopInfo) {
   }
 }
 
+const AI_BILL_TEMPLATE_PROMPT = `I've attached a photo of my bill. Create an HTML bill template that copies
+its layout, for use in my billing app.
+
+Rules
+- Return one complete HTML file with all CSS inside it. No JavaScript.
+- Start with <!DOCTYPE html>. Match the page size and orientation of my
+  bill (A4 portrait if unclear).
+- Remove all real details from the photo and use placeholders.
+- Copy the layout, boxes, headings and alignment. Don't cut off or hide
+  long text.
+
+Use these placeholders where they apply
+Shop: {{shopName}} {{shopAddress}} {{shopPhone}} {{shopGstin}}
+Customer: {{customerName}} {{customerAddress}} {{customerPhone}}
+{{customerGstin}}
+Bill: {{invoiceId}} {{date}} {{orderNumber}} {{paymentTerms}}
+Totals: {{subtotal}} {{halfTaxRate}} {{cgst}} {{sgst}} {{taxAmount}}
+{{total}} {{totalQuantity}} {{amountInWords}} {{taxAmountInWords}}
+Bank: {{bankName}} {{accountNo}} {{branchName}} {{ifscCode}}
+
+Item rows must be written like this
+{{#each items}}
+  {{index}} {{name}} {{subtext}} {{hsn}} {{qtyDisplay}} {{unit}}
+  {{price}} {{lineTotal}}
+{{/each}}
+
+For any other blank on my bill, create a clearly named placeholder such as
+{{vehicleNumber}}. Don't invent any values. After the file, list the
+placeholders you used.`
+
 /* ── Template Manager Modal ──────────────────────────────── */
 function TemplateManagerModal({ onClose, previewBill = null, shopInfo = null }) {
   const dispatch = useAppDispatch()
@@ -225,6 +255,18 @@ function TemplateManagerModal({ onClose, previewBill = null, shopInfo = null }) 
   const [previewLoadingId, setPreviewLoadingId] = useState(null)
   const [templateName, setTemplateName] = useState('')
   const [setAsDefaultOnUpload, setSetAsDefaultOnUpload] = useState(false)
+  const [promptCopied, setPromptCopied] = useState(false)
+
+  const handleCopyPrompt = async () => {
+    try {
+      await navigator.clipboard.writeText(AI_BILL_TEMPLATE_PROMPT)
+      setPromptCopied(true)
+      dispatch(addToast({ message: 'AI prompt copied! Paste it with your bill photo in Claude or any AI tool.', type: 'success' }))
+      setTimeout(() => setPromptCopied(false), 2000)
+    } catch {
+      dispatch(addToast({ message: 'Could not copy automatically. Please select and copy the prompt text.', type: 'error' }))
+    }
+  }
 
   useEffect(() => {
     void fetchTemplates()
@@ -400,6 +442,61 @@ function TemplateManagerModal({ onClose, previewBill = null, shopInfo = null }) 
         </div>
 
         <div className="ws-modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+          {/* AI Prompt Helper section */}
+          <div style={{ background: '#eff6ff', border: '1px solid #bfdbfe', borderRadius: 10, padding: 14 }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginBottom: 8, flexWrap: 'wrap' }}>
+              <div>
+                <div style={{ fontWeight: 700, fontSize: '0.85rem', color: '#1e3a8a' }}>
+                  Generate HTML Template from a Bill Photo
+                </div>
+                <div style={{ fontSize: '0.76rem', color: '#3b82f6', marginTop: 2 }}>
+                  Copy this prompt, attach your bill photo in Claude or any AI tool, then upload the returned HTML file below.
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={handleCopyPrompt}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 6,
+                  padding: '6px 12px',
+                  borderRadius: 7,
+                  border: promptCopied ? '1px solid #86efac' : '1px solid #93c5fd',
+                  background: promptCopied ? '#dcfce7' : '#ffffff',
+                  color: promptCopied ? '#15803d' : '#1d4ed8',
+                  fontSize: '0.78rem',
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                  fontFamily: 'inherit',
+                  flexShrink: 0,
+                }}
+              >
+                {promptCopied ? <Check size={13} /> : <Copy size={13} />}
+                {promptCopied ? 'Copied!' : 'Copy Prompt'}
+              </button>
+            </div>
+            <pre
+              style={{
+                margin: 0,
+                padding: '10px 12px',
+                background: '#ffffff',
+                border: '1px solid #dbeafe',
+                borderRadius: 8,
+                fontSize: '0.74rem',
+                lineHeight: 1.5,
+                color: '#334155',
+                whiteSpace: 'pre-wrap',
+                wordBreak: 'break-word',
+                maxHeight: 165,
+                overflowY: 'auto',
+                fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
+              }}
+            >
+              {AI_BILL_TEMPLATE_PROMPT}
+            </pre>
+          </div>
+
           {/* Upload section */}
           <div style={{ background: '#f8fafc', border: '1px dashed #cbd5e1', borderRadius: 10, padding: 18 }}>
             <div style={{ fontWeight: 600, fontSize: '0.875rem', color: '#111827', marginBottom: 6 }}>
@@ -1009,15 +1106,26 @@ export default function Billing() {
   const gstBadgeText = getGstFilterBadgeLabel(filterGstType)
   const activePreset = getActiveDatePreset({ filterDate, filterStartDate, filterEndDate, todayStr, last7Start, thisMonthStart })
 
-  const templateFieldsPreviewData = templateFieldsBill ? buildRealPreviewData(templateFieldsBill, shopInfo) : null
-  const templateFieldsPreviewHtml = (templateFieldsTemplate && templateFieldsPreviewData)
-    ? renderCustomBillTemplate(templateFieldsTemplate, { ...templateFieldsPreviewData, customFields: templateFieldsValues })
-    : ''
-  const templateFieldItems = useMemo(() => Object.keys(templateFieldsValues).map(key => ({
-    key,
-    label: prettifyField(key),
-    type: /date/i.test(key) ? 'date' : 'text',
-  })), [templateFieldsValues])
+  const debouncedTemplateFieldsValues = useDebouncedValue(templateFieldsValues, 300)
+  const templateFieldsPreviewData = useMemo(
+    () => (templateFieldsBill ? buildRealPreviewData(templateFieldsBill, shopInfo) : null),
+    [templateFieldsBill, shopInfo]
+  )
+  const templateFieldsPreviewHtml = useMemo(
+    () => ((templateFieldsTemplate && templateFieldsPreviewData)
+      ? renderCustomBillTemplate(templateFieldsTemplate, { ...templateFieldsPreviewData, customFields: debouncedTemplateFieldsValues })
+      : ''),
+    [templateFieldsTemplate, templateFieldsPreviewData, debouncedTemplateFieldsValues]
+  )
+  const templateFieldKeysStr = Object.keys(templateFieldsValues).join('\0')
+  const templateFieldItems = useMemo(
+    () => (templateFieldKeysStr ? templateFieldKeysStr.split('\0') : []).map(key => ({
+      key,
+      label: prettifyField(key),
+      type: /date/i.test(key) ? 'date' : 'text',
+    })),
+    [templateFieldKeysStr]
+  )
 
   useEffect(() => {
     if (!templateFieldsBill) return
@@ -1630,73 +1738,104 @@ export default function Billing() {
 
       {/* Template Fields Full Page */}
       {templateFieldsBill && (
-        <div style={{ position: 'fixed', inset: 0, background: '#fff', zIndex: 2000, display: 'flex', flexDirection: 'column' }}>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '12px 20px', borderBottom: '1px solid #e5e7eb' }}>
-            <h2 style={{ fontSize: 18, fontWeight: 700, color: '#0f172a', margin: 0 }}>Template Fields</h2>
-            <button type="button" onClick={() => { setTemplateFieldsBill(null); setTemplateFieldsTemplate(null) }} style={{ border: 'none', background: 'transparent', cursor: 'pointer', color: '#64748b', display: 'flex' }}><X size={20} /></button>
-          </div>
-          <div style={{ flex: 1, display: 'flex', minHeight: 0 }}>
-            {/* Left: fields */}
-            <div style={{ flex: '0 1 440px', maxWidth: '100%', display: 'flex', flexDirection: 'column', borderRight: '1px solid #e5e7eb', minHeight: 0 }}>
-              <div style={{ padding: '16px 20px 8px' }}>
-                <p style={{ fontSize: 13, color: '#64748b', margin: '0 0 4px' }}>
-                  Bill: {templateFieldsBill.bill_number || `INV-${String(templateFieldsBill.id).padStart(5, '0')}`}. These fields come from your default template. They apply to this bill only.
-                </p>
-              </div>
-              <div style={{ flex: 1, overflowY: 'auto', padding: '0 20px 16px' }}>
-                <div className="tf-fields-grid" style={{ display: 'grid', gap: 12 }}>
-                  {templateFieldItems.map(item => (
-                    <label key={item.key} style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 13, fontWeight: 600, color: '#334155' }}>
-                      {item.label}
-                      <input
-                        type={item.type === 'date' ? 'date' : 'text'}
-                        value={templateFieldsValues[item.key] ?? ''}
-                        onChange={(e) => setTemplateFieldsValues(prev => ({ ...prev, [item.key]: e.target.value }))}
-                        placeholder={`Enter ${item.label.toLowerCase()}`}
-                        style={{ height: 36, padding: '0 10px', border: '1px solid #cbd5e1', borderRadius: 8, fontSize: 14, fontFamily: 'inherit', outline: 'none', width: '100%', boxSizing: 'border-box' }}
-                      />
-                    </label>
-                  ))}
+        <div className="ws-dash-layout" style={{ position: 'fixed', inset: 0, zIndex: 2000, background: '#f8fafc', overflow: 'hidden' }}>
+          <Sidebar />
+          <div className={`ws-dash-content ${sidebarOpen ? 'sidebar-open' : 'sidebar-closed'}`} style={{ height: '100vh', display: 'flex', flexDirection: 'column', minHeight: 0 }}>
+            <Topbar />
+            <main className="ws-dash-body" style={{ flex: 1, display: 'flex', flexDirection: 'column', minHeight: 0, overflow: 'hidden', paddingBottom: 16 }}>
+              {/* Standard Workshop Page Header */}
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 14, marginBottom: 16, flexShrink: 0 }}>
+                <div>
+                  <h1 style={{ fontSize: '1.25rem', fontWeight: 700, color: '#111827', letterSpacing: '-0.02em', margin: 0 }}>
+                    Template Fields
+                  </h1>
+                  <p style={{ fontSize: '0.8125rem', color: '#6b7280', margin: '1px 0 0' }}>
+                    Billing / {templateFieldsBill.bill_number || `INV-${String(templateFieldsBill.id).padStart(5, '0')}`}
+                  </p>
                 </div>
-                {Object.keys(templateFieldsValues).length === 0 && (
-                  <div style={{ color: '#94a3b8', fontSize: 13 }}>No fields need input.</div>
-                )}
-                {templateFieldsError && <div style={{ color: '#dc2626', fontSize: 13, marginTop: 12 }}>{templateFieldsError}</div>}
-              </div>
-              <div style={{ padding: '12px 20px', borderTop: '1px solid #e5e7eb', display: 'flex', justifyContent: 'flex-end', gap: 10, background: '#fff' }}>
-                <button type="button" onClick={() => { setTemplateFieldsBill(null); setTemplateFieldsTemplate(null) }} style={{ padding: '9px 18px', borderRadius: 8, border: '1px solid #cbd5e1', background: '#fff', color: '#334155', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}>
-                  Cancel
-                </button>
-                <button type="button" onClick={handleSaveTemplateFields} disabled={templateFieldsSaving} style={{ padding: '9px 18px', borderRadius: 8, border: 'none', background: '#3d68f5', color: '#fff', fontSize: 13, fontWeight: 600, cursor: templateFieldsSaving ? 'not-allowed' : 'pointer', opacity: templateFieldsSaving ? 0.7 : 1 }}>
-                  {templateFieldsSaving ? 'Saving...' : 'Save'}
+                <button
+                  type="button"
+                  onClick={() => { setTemplateFieldsBill(null); setTemplateFieldsTemplate(null) }}
+                  className="btn-blue"
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexShrink: 0 }}
+                >
+                  <ArrowLeft size={14} />
+                  Back to Billing
                 </button>
               </div>
-            </div>
-            {/* Right: preview */}
-            <div ref={templateFieldsPreviewRef} style={{ flex: 1, padding: 20, background: '#f8fafc', overflow: 'hidden', display: 'flex', flexDirection: 'column', minHeight: 0 }}>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
-                <div style={{ fontSize: 13, fontWeight: 700, color: '#0f172a' }}>Preview</div>
-                <div style={{ display: 'flex', gap: 6 }}>
-                  <button type="button" onClick={() => setTemplateFieldsZoom(z => Math.max(0.3, +((z ?? templateFieldsFitScale) - 0.1).toFixed(2)))} style={{ padding: '4px 8px', borderRadius: 6, border: '1px solid #cbd5e1', background: '#fff', cursor: 'pointer', fontSize: 12 }}>Zoom out</button>
-                  <button type="button" onClick={() => setTemplateFieldsZoom(z => Math.min(2, +((z ?? templateFieldsFitScale) + 0.1).toFixed(2)))} style={{ padding: '4px 8px', borderRadius: 6, border: '1px solid #cbd5e1', background: '#fff', cursor: 'pointer', fontSize: 12 }}>Zoom in</button>
-                  <button type="button" onClick={() => setTemplateFieldsZoom(templateFieldsFitScale)} style={{ padding: '4px 8px', borderRadius: 6, border: '1px solid #cbd5e1', background: '#fff', cursor: 'pointer', fontSize: 12 }}>Fit page</button>
-                </div>
-              </div>
-              <div style={{ flex: 1, overflow: 'hidden', display: 'flex', alignItems: 'flex-start', justifyContent: 'center' }}>
-                {templateFieldsPreviewHtml ? (
-                  <div style={{ width: 794, height: 1123, transform: `scale(${templateFieldsZoom ?? templateFieldsFitScale})`, transformOrigin: 'top center' }}>
-                    <iframe
-                      title="Template Fields Preview"
-                      sandbox="allow-same-origin"
-                      srcDoc={templateFieldsPreviewHtml}
-                      style={{ width: '100%', height: '100%', border: '1px solid #cbd5e1', borderRadius: 8, background: '#fff' }}
-                    />
+
+              {/* Left: Input Box Card | Right: Live Preview Card */}
+              <div style={{ flex: 1, display: 'flex', gap: 20, minHeight: 0, alignItems: 'stretch' }}>
+                {/* Left: fields */}
+                <div style={{ flex: '0 1 440px', maxWidth: '100%', display: 'flex', flexDirection: 'column', background: '#fff', border: '1px solid #e5e7eb', borderRadius: 12, overflow: 'hidden', minHeight: 0 }}>
+                  <div style={{ padding: '14px 20px', borderBottom: '1px solid #f3f4f6' }}>
+                    <p style={{ fontWeight: 600, color: '#111827', fontSize: '0.9375rem', margin: 0 }}>Bill Template Details</p>
+                    <p style={{ fontSize: 12.5, color: '#64748b', margin: '2px 0 0' }}>
+                      These fields come from your default template and apply to this bill only.
+                    </p>
                   </div>
-                ) : (
-                  <div style={{ color: '#94a3b8', fontSize: 13 }}>No preview available.</div>
-                )}
+                  <div style={{ flex: 1, overflowY: 'scroll', scrollbarGutter: 'stable', padding: '16px 20px' }}>
+                    <div className="tf-fields-grid" style={{ display: 'grid', gap: 12 }}>
+                      {templateFieldItems.map(item => (
+                        <label key={item.key} style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 13, fontWeight: 600, color: '#334155' }}>
+                          {item.label}
+                          <input
+                            type={item.type === 'date' ? 'date' : 'text'}
+                            value={templateFieldsValues[item.key] ?? ''}
+                            onChange={(e) => setTemplateFieldsValues(prev => ({ ...prev, [item.key]: e.target.value }))}
+                            placeholder={`Enter ${item.label.toLowerCase()}`}
+                            style={{ height: 36, padding: '0 10px', border: '1px solid #cbd5e1', borderRadius: 8, fontSize: 14, fontFamily: 'inherit', outline: 'none', width: '100%', boxSizing: 'border-box' }}
+                          />
+                        </label>
+                      ))}
+                    </div>
+                    {Object.keys(templateFieldsValues).length === 0 && (
+                      <div style={{ color: '#94a3b8', fontSize: 13 }}>No fields need input.</div>
+                    )}
+                    {templateFieldsError && <div style={{ color: '#dc2626', fontSize: 13, marginTop: 12 }}>{templateFieldsError}</div>}
+                  </div>
+                  <div style={{ padding: '12px 20px', borderTop: '1px solid #e5e7eb', display: 'flex', justifyContent: 'flex-end', gap: 10, background: '#fff' }}>
+                    <button type="button" onClick={() => { setTemplateFieldsBill(null); setTemplateFieldsTemplate(null) }} style={{ padding: '9px 18px', borderRadius: 8, border: '1px solid #cbd5e1', background: '#fff', color: '#334155', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}>
+                      Cancel
+                    </button>
+                    <button type="button" onClick={handleSaveTemplateFields} disabled={templateFieldsSaving} style={{ padding: '9px 18px', borderRadius: 8, border: 'none', background: '#3d68f5', color: '#fff', fontSize: 13, fontWeight: 600, cursor: templateFieldsSaving ? 'not-allowed' : 'pointer', opacity: templateFieldsSaving ? 0.7 : 1 }}>
+                      {templateFieldsSaving ? 'Saving...' : 'Save'}
+                    </button>
+                  </div>
+                </div>
+
+                {/* Right: preview */}
+                <div ref={templateFieldsPreviewRef} style={{ flex: 1, padding: '14px 20px 20px', background: '#fff', border: '1px solid #e5e7eb', borderRadius: 12, overflow: 'hidden', display: 'flex', flexDirection: 'column', minHeight: 0, minWidth: 0 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10, paddingBottom: 10, borderBottom: '1px solid #f3f4f6' }}>
+                    <div style={{ fontSize: '0.9375rem', fontWeight: 600, color: '#111827' }}>Preview</div>
+                    <div style={{ display: 'flex', gap: 6 }}>
+                      <button type="button" onClick={() => setTemplateFieldsZoom(z => Math.max(0.3, +((z ?? templateFieldsFitScale) - 0.1).toFixed(2)))} style={{ padding: '4px 8px', borderRadius: 6, border: '1px solid #cbd5e1', background: '#fff', cursor: 'pointer', fontSize: 12 }}>Zoom out</button>
+                      <button type="button" onClick={() => setTemplateFieldsZoom(z => Math.min(2, +((z ?? templateFieldsFitScale) + 0.1).toFixed(2)))} style={{ padding: '4px 8px', borderRadius: 6, border: '1px solid #cbd5e1', background: '#fff', cursor: 'pointer', fontSize: 12 }}>Zoom in</button>
+                      <button type="button" onClick={() => setTemplateFieldsZoom(templateFieldsFitScale)} style={{ padding: '4px 8px', borderRadius: 6, border: '1px solid #cbd5e1', background: '#fff', cursor: 'pointer', fontSize: 12 }}>Fit page</button>
+                    </div>
+                  </div>
+                  <div style={{ flex: 1, overflow: 'auto', scrollbarGutter: 'stable', display: 'flex', alignItems: 'flex-start', justifyContent: 'center', background: '#f8fafc', borderRadius: 8, padding: 12 }}>
+                    {templateFieldsPreviewHtml ? (() => {
+                      const scale = templateFieldsZoom ?? templateFieldsFitScale
+                      return (
+                        <div style={{ width: Math.round(794 * scale), height: Math.round(1123 * scale), position: 'relative', flexShrink: 0, overflow: 'hidden' }}>
+                          <div style={{ width: 794, height: 1123, transform: `scale(${scale})`, transformOrigin: 'top left', position: 'absolute', top: 0, left: 0 }}>
+                            <iframe
+                              title="Template Fields Preview"
+                              sandbox="allow-same-origin"
+                              srcDoc={templateFieldsPreviewHtml}
+                              style={{ width: '100%', height: '100%', border: '1px solid #cbd5e1', borderRadius: 8, background: '#fff' }}
+                            />
+                          </div>
+                        </div>
+                      )
+                    })() : (
+                      <div style={{ color: '#94a3b8', fontSize: 13, alignSelf: 'center' }}>No preview available.</div>
+                    )}
+                  </div>
+                </div>
               </div>
-            </div>
+            </main>
           </div>
         </div>
       )}

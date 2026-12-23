@@ -21,7 +21,6 @@ function buildProductMap(rows) {
       unit: p.unit,
       unit_name: p.unit_name || '',
       package_quantity: pkgQty,
-      bag_weight: pkgQty,
       price_covers: pc,
       price,
       updated_price: updatedPrice
@@ -130,16 +129,16 @@ function resolveHsnCode(rawHsn, catProd, catalogMap, cleanName, pId, idx) {
   return hsnCode
 }
 
-function resolveBagWeight(item, catProd, name) {
-  let bagWeight = Number.parseFloat(
-    item.package_quantity ?? item.packageQuantity ?? item.bag_weight ?? item.bagWeight ?? item.pack_weight ?? catProd?.package_quantity ?? catProd?.bag_weight ?? 0
+function resolveItemPackageQuantity(item, catProd, name) {
+  let pkgQty = Number.parseFloat(
+    item.package_quantity ?? item.packageQuantity ?? catProd?.package_quantity ?? 0
   )
 
-  if (Number.isNaN(bagWeight) || bagWeight <= 0) {
-    const weightMatch = name.match(/\b(\d{1,6})\s*(kgs?|ltrs?|liters?|mtrs?)\b/i)
-    bagWeight = weightMatch?.[1] ? Number.parseFloat(weightMatch[1]) : 1
+  if (Number.isNaN(pkgQty) || pkgQty <= 0) {
+    const qtyMatch = name.match(/\b(\d{1,6})\s*(kgs?|ltrs?|liters?|mtrs?)\b/i)
+    pkgQty = qtyMatch?.[1] ? Number.parseFloat(qtyMatch[1]) : 1
   }
-  return bagWeight
+  return pkgQty
 }
 
 export function enrichItemsWithCache(items, catalogMap = {}) {
@@ -154,13 +153,13 @@ export function enrichItemsWithCache(items, catalogMap = {}) {
     const catProd = findCatalogProduct(catalogMap, pId, cleanName, normName)
     const name = rawName || catProd?.name || 'Product Item'
     const hsnCode = resolveHsnCode(item.hsn_code || item.hsn || item.sku || '', catProd, catalogMap, cleanName, pId, idx)
-    const bagWeight = resolveBagWeight(item, catProd, name)
+    const pkgQty = resolveItemPackageQuantity(item, catProd, name)
     const rawUnit = item.unit || catProd?.unit || ''
     const rawUnitName = item.unit_name || catProd?.unit_name || ''
     const innerUnit = catProd?.unit || rawUnit || 'kg'
 
-    const unitStr = (bagWeight > 1)
-      ? `${rawUnitName || 'Bag'} (${bagWeight} ${innerUnit})`
+    const unitStr = (pkgQty > 1)
+      ? `${rawUnitName || innerUnit} (${pkgQty} ${innerUnit})`
       : (item.unitLabel || item.subtext || rawUnit || '')
 
     const priceCovers = Number.parseFloat(item.price_covers ?? catProd?.price_covers ?? 0)
@@ -176,11 +175,7 @@ export function enrichItemsWithCache(items, catalogMap = {}) {
       hsn: hsnCode,
       unit: rawUnit,
       unit_name: rawUnitName,
-      package_quantity: bagWeight,
-      bag_weight: bagWeight,
-      bagWeight,
-      pack_weight: bagWeight,
-      packWeight: bagWeight,
+      package_quantity: pkgQty,
       price_covers: priceCovers,
       price: prodPrice,
       updated_price: updatedPrice,

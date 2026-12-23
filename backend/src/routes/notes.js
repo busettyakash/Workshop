@@ -3,7 +3,7 @@ import { query } from '../lib/db.js'
 import { requireAuth } from '../middleware/auth.js'
 import redis from '../lib/redis.js'
 import { apiLimiter } from '../middleware/rateLimit.js'
-import { getCached, setCached, deleteCachedPattern } from '../lib/fastCache.js'
+import { getCached, setCached, getMemoryCache, setMemoryCache, deleteCachedPattern } from '../lib/fastCache.js'
 
 const router = Router()
 router.use(apiLimiter)
@@ -13,8 +13,15 @@ const clearNotesCache = async (userId) => {
   await deleteCachedPattern(redis, `notes:${userId}:*`).catch(() => {})
 }
 
-/* Ensure table exists */
+/* Ensure table exists (cached in memory + Redis to skip information_schema reads on cold starts) */
 const ensureTable = async () => {
+  const schemaKey = 'notes:schema_ready:v1'
+  const cachedReady = getMemoryCache(schemaKey) || await getCached(redis, schemaKey, 150)
+  if (cachedReady === '1' || cachedReady === true) {
+    setMemoryCache(schemaKey, '1', 3600)
+    return
+  }
+
   const checkRes = await query(`
     SELECT COUNT(*) AS cols
     FROM information_schema.columns
@@ -24,6 +31,8 @@ const ensureTable = async () => {
   `).catch(() => ({ rows: [] }))
 
   if (Number(checkRes.rows[0]?.cols) === 2) {
+    setMemoryCache(schemaKey, '1', 3600)
+    void setCached(redis, schemaKey, '1', 86400)
     return
   }
 
@@ -42,6 +51,9 @@ const ensureTable = async () => {
     ALTER TABLE notes ADD COLUMN IF NOT EXISTS attachment_name TEXT;
     ALTER TABLE notes ADD COLUMN IF NOT EXISTS attachment_data TEXT;
   `).catch(err => console.warn('[Notes Table Init Warning]', err.message))
+
+  setMemoryCache(schemaKey, '1', 3600)
+  void setCached(redis, schemaKey, '1', 86400)
 }
 
 let ensureTablePromise

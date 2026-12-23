@@ -963,8 +963,8 @@ function resolveKolkataBucketKey(createdAt, groupBy, buckets) {
 }
 
 async function buildBillingOverview(userId, timeConfig) {
-  const { customStart, customEnd, daysBack, monthsBack } = timeConfig.dateBounds
-  const params = [userId, customStart, customEnd, daysBack, monthsBack]
+  const { rangeStartUtc, rangeEndUtc } = buildUtcBoundsFromReportFilter(timeConfig.dateBounds)
+  const params = [userId, rangeStartUtc, rangeEndUtc]
   const { buckets, groupBy } = timeConfig
 
   const billsRes = await query(
@@ -974,17 +974,8 @@ async function buildBillingOverview(userId, timeConfig) {
               b.customer_id
        FROM bills b
        WHERE (b.user_id::text = $1::text OR b.user_id = 'default-user' OR $1 = 'default-user')
-         AND (
-           CASE
-             WHEN $2::date IS NOT NULL AND $3::date IS NOT NULL
-               THEN (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date BETWEEN $2::date AND $3::date
-             WHEN $4::integer IS NOT NULL
-               THEN (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata') >= ((NOW() AT TIME ZONE 'Asia/Kolkata')::date - make_interval(days => COALESCE($4::integer, 0)))
-             WHEN $5::integer IS NOT NULL
-               THEN (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata') >= DATE_TRUNC('month', (NOW() AT TIME ZONE 'Asia/Kolkata') - make_interval(months => COALESCE($5::integer, 0)))
-             ELSE TRUE
-           END
-         )
+         AND (::timestamptz IS NULL OR b.created_at >= ::timestamptz)
+         AND (::timestamptz IS NULL OR b.created_at < ::timestamptz)
      ),
      bi_agg AS (
        SELECT bi.bill_id,

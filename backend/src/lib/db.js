@@ -62,7 +62,23 @@ const normalizeConnectionString = (urlStr) => {
     return urlStr
   }
 }
-const dbUrl = normalizeConnectionString(rawDbUrl)
+const getDirectPrismaUrl = (urlStr) => {
+  if (!urlStr) return null
+  try {
+    const parsed = new URL(urlStr)
+    if (parsed.hostname === 'pooled.db.prisma.io') {
+      parsed.hostname = 'db.prisma.io'
+      return normalizeConnectionString(parsed.toString())
+    }
+  } catch { }
+  return null
+}
+const isPrismaUpstreamError = (err) => {
+  const msg = (err?.message || '').toLowerCase()
+  return msg.includes('failed to connect to upstream database')
+}
+let activeDbUrl = normalizeConnectionString(rawDbUrl)
+const directPrismaFallbackUrl = getDirectPrismaUrl(rawDbUrl)
 
 const getPoolMax = () => {
   const configuredMax = Number.parseInt(process.env.PG_POOL_MAX, 10)
@@ -71,12 +87,12 @@ const getPoolMax = () => {
   return 6 // Safe default for database with 30 max connections
 }
 
-const createPool = () => new Pool({
-  connectionString: dbUrl,
+const createPool = (connectionString = activeDbUrl) => new Pool({
+  connectionString,
   application_name: process.env.PG_APPLICATION_NAME || 'workshop-backend',
   ssl: { rejectUnauthorized: false },
   max: getPoolMax(),
-  min: 0,
+  min: process.env.VERCEL ? 0 : 1,
   idleTimeoutMillis: 25000,
   connectionTimeoutMillis: 6000,
   statement_timeout: 15000,
@@ -88,23 +104,48 @@ const createPool = () => new Pool({
   maxUses: 500,
 })
 
-const pool = globalThis.__workshopPgPool || createPool()
+let pool = globalThis.__workshopPgPool || createPool(activeDbUrl)
 globalThis.__workshopPgPool = pool
 
-pool.on('error', (err) => {
-  console.error('[DB Pool Error]', err.message)
-})
+const attachPoolListeners = (targetPool) => {
+  targetPool.on('error', (err) => {
+    console.error('[DB Pool Error]', err.message)
+  })
+  targetPool.on('connect', () => {
+    if (isDevelopment) {
+      console.log('[DB] New client connected to pool')
+    }
+  })
+}
+attachPoolListeners(pool)
 
-pool.on('connect', () => {
-  if (isDevelopment) {
-    console.log('[DB] New client connected to pool')
-  }
-})
+let prismaFallbackActivated = false
+const activateDirectPrismaPool = async () => {
+  if (!directPrismaFallbackUrl || prismaFallbackActivated) return false
+  prismaFallbackActivated = true
+  activeDbUrl = directPrismaFallbackUrl
+  console.warn('[DB] pooled.db.prisma.io failed upstream; switching pool to direct db.prisma.io for reliability & speed.')
+  const oldPool = pool
+  pool = createPool(activeDbUrl)
+  attachPoolListeners(pool)
+  globalThis.__workshopPgPool = pool
+  oldPool.end().catch(() => { })
+  return true
+}
 
 // Warm up the pool with a ready connection so queries never hit cold TLS handshake delay
 try {
   if (isDevelopment) {
-    const client = await pool.connect()
+    let client
+    try {
+      client = await pool.connect()
+    } catch (err) {
+      if (isPrismaUpstreamError(err) && await activateDirectPrismaPool()) {
+        client = await pool.connect()
+      } else {
+        throw err
+      }
+    }
     client.release()
     console.log('[DB] Pool warm & ready ✅')
 
@@ -228,6 +269,9 @@ export const query = async (text, params) => {
   try {
     return await executeOnce()
   } catch (err) {
+    if (isPrismaUpstreamError(err) && await activateDirectPrismaPool()) {
+      return await executeOnce()
+    }
     if (isConnectionError(err)) {
       console.warn('[DB] Stale/severed connection detected, retrying query once with fresh connection...')
       return await executeOnce()
@@ -287,6 +331,9 @@ export const querySerial = async (queries) => {
   try {
     return await executeOnce()
   } catch (err) {
+    if (isPrismaUpstreamError(err) && await activateDirectPrismaPool()) {
+      return await executeOnce()
+    }
     if (isConnectionError(err)) {
       console.warn('[DB Serial] Severed connection detected, retrying with fresh connection...')
       return await executeOnce()

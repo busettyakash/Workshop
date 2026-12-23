@@ -292,6 +292,16 @@ async function executeMultiContactAction(currentAction, run, companyName, logKey
   const totalValFormatted = Number.parseFloat(quote.total_amount || bill.amount || run.test_value || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 
   let pdfBuffer = sharedContext?.pdfBuffer || null
+  if (!pdfBuffer && quote?.id) {
+    const cachedPdf = await query(
+      `SELECT pdf_base64 FROM quote_pdf_cache WHERE quote_id = $1 LIMIT 1`,
+      [quote.id]
+    ).catch(() => ({ rows: [] }))
+    if (cachedPdf.rows[0]?.pdf_base64) {
+      pdfBuffer = Buffer.from(cachedPdf.rows[0].pdf_base64, 'base64')
+      if (sharedContext && pdfBuffer.length > 0) sharedContext.pdfBuffer = pdfBuffer
+    }
+  }
   if (!pdfBuffer) {
     pdfBuffer = await generateInvoicePdfBuffer({
       quote,
@@ -415,6 +425,16 @@ async function executeCustomerInvoiceEmailAction(currentAction, run, companyName
   })
 
   let pdfBuffer = sharedContext?.pdfBuffer || null
+  if (!pdfBuffer && quote?.id) {
+    const cachedPdf = await query(
+      `SELECT pdf_base64 FROM quote_pdf_cache WHERE quote_id = $1 LIMIT 1`,
+      [quote.id]
+    ).catch(() => ({ rows: [] }))
+    if (cachedPdf.rows[0]?.pdf_base64) {
+      pdfBuffer = Buffer.from(cachedPdf.rows[0].pdf_base64, 'base64')
+      if (sharedContext && pdfBuffer.length > 0) sharedContext.pdfBuffer = pdfBuffer
+    }
+  }
   if (!pdfBuffer) {
     pdfBuffer = await generateInvoicePdfBuffer({
       quote,

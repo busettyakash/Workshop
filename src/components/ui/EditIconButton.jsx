@@ -3,10 +3,11 @@ import { Edit3 } from 'lucide-react'
 import './EditIconButton.css'
 
 export default function EditIconButton({ onClick, title = 'Edit', label, size = 13, className = '', ...props }) {
+  const btnClass = ['ws-edit-icon-btn', label ? 'ws-edit-icon-btn--label' : '', className].filter(Boolean).join(' ')
   return (
     <button
       type="button"
-      className={`ws-edit-icon-btn${label ? ' ws-edit-icon-btn--label' : ''}${className ? ` ${className}` : ''}`}
+      className={btnClass}
       onClick={onClick}
       title={title}
       aria-label={title}

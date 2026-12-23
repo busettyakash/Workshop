@@ -4,13 +4,14 @@ import { query } from '../lib/db.js'
 import { requireAuth } from '../middleware/auth.js'
 import { apiLimiter } from '../middleware/rateLimit.js'
 import redis from '../lib/redis.js'
-import { getCached, setCached, getMemoryCache, setMemoryCache, deleteMemoryCache, deleteCachedPattern, clearMemoryCachePrefix, withTimeout } from '../lib/fastCache.js'
+import { getCached, setCached, getMemoryCache, setMemoryCache, deleteMemoryCache, clearMemoryCachePrefix, withTimeout } from '../lib/fastCache.js'
 import { verifyQStashSignature, setLocalStepRunner } from '../lib/qstash.js'
 import { sendEmail } from '../lib/smtp.js'
 import { generateInvoicePdfBuffer } from '../utils/generateInvoicePdf.js'
 import { getOrderConfirmationTemplate, getQuoteDeclinedTemplate } from '../utils/emailTemplates.js'
 import { getProductHsnMap, enrichItemsWithCache } from '../lib/productCache.js'
 import { mergeLineItemMetadata, parseItemsArray } from '../lib/packDisplay.js'
+import { clearBillingCache } from './billing.js'
 
 import { processPendingOutboxBatch } from '../lib/workflowOutbox.js'
 
@@ -292,6 +293,16 @@ async function executeMultiContactAction(currentAction, run, companyName, logKey
   const totalValFormatted = Number.parseFloat(quote.total_amount || bill.amount || run.test_value || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 
   let pdfBuffer = sharedContext?.pdfBuffer || null
+  if (!pdfBuffer && quote?.id) {
+    const cachedPdf = await query(
+      `SELECT pdf_base64 FROM quote_pdf_cache WHERE quote_id = $1 LIMIT 1`,
+      [quote.id]
+    ).catch(() => ({ rows: [] }))
+    if (cachedPdf.rows[0]?.pdf_base64) {
+      pdfBuffer = Buffer.from(cachedPdf.rows[0].pdf_base64, 'base64')
+      if (sharedContext && pdfBuffer.length > 0) sharedContext.pdfBuffer = pdfBuffer
+    }
+  }
   if (!pdfBuffer) {
     pdfBuffer = await generateInvoicePdfBuffer({
       quote,
@@ -415,6 +426,16 @@ async function executeCustomerInvoiceEmailAction(currentAction, run, companyName
   })
 
   let pdfBuffer = sharedContext?.pdfBuffer || null
+  if (!pdfBuffer && quote?.id) {
+    const cachedPdf = await query(
+      `SELECT pdf_base64 FROM quote_pdf_cache WHERE quote_id = $1 LIMIT 1`,
+      [quote.id]
+    ).catch(() => ({ rows: [] }))
+    if (cachedPdf.rows[0]?.pdf_base64) {
+      pdfBuffer = Buffer.from(cachedPdf.rows[0].pdf_base64, 'base64')
+      if (sharedContext && pdfBuffer.length > 0) sharedContext.pdfBuffer = pdfBuffer
+    }
+  }
   if (!pdfBuffer) {
     pdfBuffer = await generateInvoicePdfBuffer({
       quote,
@@ -572,16 +593,7 @@ async function executeBillingAction(currentAction, run, companyName, _logKey, _s
         ]
       ).catch(e => console.error('[Workflow Auto Bill Insert Error]', e.message))
 
-      clearMemoryCachePrefix('billing:')
-      clearMemoryCachePrefix('reports:')
-      clearMemoryCachePrefix(`orders:${targetUserId}:`)
-      await Promise.all([
-        deleteCachedPattern(redis, `billing:list:${targetUserId}:*`),
-        deleteCachedPattern(redis, `billing:summary:${targetUserId}:*`),
-        deleteCachedPattern(redis, `billing:daily-stats:${targetUserId}:*`),
-        deleteCachedPattern(redis, `orders:${targetUserId}:*`),
-        deleteCachedPattern(redis, 'reports:*')
-      ]).catch(() => { })
+      await clearBillingCache(targetUserId)
     }
 
     return `Generate Bill: Auto-generated Tax Invoice (${invNum}) and created order in Unpaid Bills for '${companyName}'.`

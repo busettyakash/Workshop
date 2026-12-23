@@ -1,6 +1,7 @@
 import express from 'express'
 import crypto from 'node:crypto'
-import pool from '../lib/db.js'
+import { query } from '../lib/db.js'
+import { ensureSchemaOnce } from '../lib/schemaReady.js'
 import { sendEmail } from '../lib/smtp.js'
 import { requireAuth, requirePermission } from '../middleware/auth.js'
 import { apiLimiter, emailLimiter } from '../middleware/rateLimit.js'
@@ -24,9 +25,8 @@ const router = express.Router()
 router.use(apiLimiter)
 
 // One-time schema migration — runs in parallel only once per server start
-let _initSchemaPromise = null
 async function initSchema() {
-  const checkRes = await pool.query(`
+  const checkRes = await query(`
     SELECT
       (SELECT COUNT(*) FROM information_schema.columns
        WHERE table_schema = 'public' AND table_name = 'quotes'
@@ -50,7 +50,7 @@ async function initSchema() {
     return
   }
 
-  await pool.query(`
+  await query(`
     CREATE TABLE IF NOT EXISTS bill_items (
       id SERIAL PRIMARY KEY,
       bill_id INT,
@@ -80,12 +80,7 @@ async function initSchema() {
 }
 router.use(async (_req, _res, next) => {
   try {
-    _initSchemaPromise ||= initSchema().catch(e => {
-      _initSchemaPromise = null
-      console.warn('[Quotes Init Schema Warning]', e.message)
-      throw e
-    })
-    await _initSchemaPromise
+    await ensureSchemaOnce('quotes', initSchema)
     next()
   } catch (err) {
     next(err)
@@ -111,7 +106,7 @@ router.get('/respond', emailLimiter, async (req, res) => {
       return res.status(400).send('<h3>Invalid quotation response request.</h3>')
     }
 
-    const quoteRes = await pool.query('SELECT * FROM quotes WHERE id = $1', [id])
+    const quoteRes = await query('SELECT * FROM quotes WHERE id = $1', [id])
     if (quoteRes.rows.length === 0) {
       return res.status(404).send('<h3>Quotation not found.</h3>')
     }
@@ -135,7 +130,7 @@ router.get('/respond', emailLimiter, async (req, res) => {
     if (['accepted', 'declined', 'converted', 'expired'].includes(currentStatus)) {
       let billInfo = null
       if (['accepted', 'converted'].includes(currentStatus)) {
-        const bRes = await pool.query(
+        const bRes = await query(
           `SELECT bill_number FROM bills
            WHERE user_id::text = $3::text
              AND (($1::text <> '' AND order_number = $1) OR ($2::text IS NOT NULL AND notes LIKE $2))
@@ -150,7 +145,7 @@ router.get('/respond', emailLimiter, async (req, res) => {
     const generatedOrderNum = (quote.order_number && quote.order_number !== 'null') ? quote.order_number : `ORD-${crypto.randomInt(10000, 100000)}`
 
     // Atomically claim the quotation only if it has not yet been accepted or declined
-    const updateRes = await pool.query(
+    const updateRes = await query(
       `UPDATE quotes 
        SET status = $1, order_number = $2, updated_at = NOW() 
        WHERE id = $3 AND LOWER(status) NOT IN ('accepted', 'declined', 'converted', 'expired')
@@ -159,10 +154,10 @@ router.get('/respond', emailLimiter, async (req, res) => {
     )
 
     if (updateRes.rows.length === 0) {
-      const latestQuote = await pool.query('SELECT * FROM quotes WHERE id = $1', [id]).catch(() => ({ rows: [quote] }))
+      const latestQuote = await query('SELECT * FROM quotes WHERE id = $1', [id]).catch(() => ({ rows: [quote] }))
       const finalQuote = latestQuote.rows[0] || quote
       let billInfo = null
-      const bRes = await pool.query(
+      const bRes = await query(
         `SELECT bill_number FROM bills
          WHERE user_id::text = $3::text
            AND (($1::text <> '' AND order_number = $1) OR ($2::text IS NOT NULL AND notes LIKE $2))
@@ -175,7 +170,7 @@ router.get('/respond', emailLimiter, async (req, res) => {
 
     const updatedQuote = updateRes.rows[0]
 
-    const inboxRecordPromise = pool.query(
+    const inboxRecordPromise = query(
       `INSERT INTO emails (from_name, from_email, subject, body, preview, direction, is_read, user_id, created_at, updated_at)
        VALUES ($1, $2, $3, $4, $5, 'inbox', false, $6, NOW(), NOW())`,
       [
@@ -228,7 +223,7 @@ const triggerWorkflowForQuote = async (userId, quote, actionName = 'Record creat
 
     // If outbox retry is resuming an already-created workflow run, pick up from next unfinished step
     if (existingRunId) {
-      const existingRes = await pool.query('SELECT * FROM workflow_runs WHERE id = $1', [existingRunId]).catch(() => ({ rows: [] }))
+      const existingRes = await query('SELECT * FROM workflow_runs WHERE id = $1', [existingRunId]).catch(() => ({ rows: [] }))
       const existingRun = existingRes.rows[0]
       if (existingRun) {
         if (existingRun.status === 'Completed') {
@@ -251,7 +246,7 @@ const triggerWorkflowForQuote = async (userId, quote, actionName = 'Record creat
     await redis.set(dedupKey, '1', { ex: 10 }).catch(() => { })
 
     // 1. Fetch only active LIVE workflows
-    const wfRes = await pool.query(
+    const wfRes = await query(
       `SELECT id, name, is_live FROM workflows 
        WHERE is_live = true 
          AND COALESCE(nodes->>'workflowType', 'quotation') = 'quotation'
@@ -285,7 +280,7 @@ const triggerWorkflowForQuote = async (userId, quote, actionName = 'Record creat
       const quoteNum = quote.quote_number || `QT-${quote.id || 'New'}`
       const companyLabel = isDeclined ? `${custName} (${quoteNum}) · Declined` : `${custName} (${quoteNum})`
 
-      const runRes = await pool.query(
+      const runRes = await query(
         `INSERT INTO workflow_runs (workflow_id, user_id, status, test_company, test_value, current_step, created_at)
          VALUES ($1, $2, 'Executing', $3, $4, 0, NOW()) RETURNING *`,
         [wfId, effectiveUserId, companyLabel, totalVal]
@@ -380,7 +375,7 @@ const decreaseProductStockForQuote = async (items, userId, quoteRef) => {
     source: 'Quote',
     sourceRef: quoteRef,
     actionLabel: 'quote acceptance',
-    dbQuery: (sqlText, sqlParams) => pool.query(sqlText, sqlParams)
+    dbQuery: (sqlText, sqlParams) => query(sqlText, sqlParams)
   })
   if (userId) {
     await Promise.all([
@@ -437,7 +432,7 @@ function extractWorkflowStepsToCheck(nodes, branch) {
 
 const isEmailStepActiveInWorkflow = async (userId, branch = 'accepted') => {
   try {
-    const wfRes = await pool.query(
+    const wfRes = await query(
       `SELECT nodes, is_live, name FROM workflows 
        WHERE COALESCE(nodes->>'workflowType', 'quotation') = 'quotation'
          AND (user_id::text = $1::text OR user_id::text = '00000000-0000-0000-0000-000000000000' OR $1::text = '00000000-0000-0000-0000-000000000000' OR user_id::text = 'default-user' OR $1::text = 'default-user')
@@ -482,14 +477,19 @@ const sendInvoiceEmailToCustomer = async (quote, bill, billItems, _orderNumber =
     return
   }
 
-  const shopProfileRes = await pool.query('SELECT shop_name, phone, gstin, email, address FROM shop_profiles WHERE user_id::text = $1::text LIMIT 1', [quote.user_id || 'default-user']).catch(() => ({ rows: [] }))
+  const [shopProfileRes, catalogMap, cachedPdfRes] = await Promise.all([
+    query('SELECT shop_name, phone, gstin, email, address FROM shop_profiles WHERE user_id::text = $1::text LIMIT 1', [quote.user_id || 'default-user']).catch(() => ({ rows: [] })),
+    getProductHsnMap(quote.user_id),
+    quote?.id
+      ? query(`SELECT pdf_base64 FROM quote_pdf_cache WHERE quote_id = $1`, [quote.id]).catch(() => ({ rows: [] }))
+      : Promise.resolve({ rows: [] })
+  ])
   const shop = shopProfileRes.rows[0] || {}
   const sellerName = shop.shop_name || shop.name || quote.shop_name || bill?.shop_name || 'Workshop'
   const invNum = bill?.bill_number || `INV-${String(bill?.id || 1).padStart(4, '0')}`
   const totalAmount = Number.parseFloat(bill?.amount || bill?.total_amount || quote?.total_amount || 0)
   const totalFormatted = totalAmount.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 
-  const catalogMap = await getProductHsnMap(quote.user_id)
   const billJsonItems = parseItemsArray(bill?.items)
   const fallbackSource = billJsonItems.length > 0 ? billJsonItems : (quote?.line_items || [])
   const mergedBillItems = mergeLineItemMetadata(billItems, fallbackSource)
@@ -498,10 +498,15 @@ const sendInvoiceEmailToCustomer = async (quote, bill, billItems, _orderNumber =
   // Generate Email HTML using external template file (invoiceTemplate.js)
   const invoiceHtml = getInvoiceEmailTemplate({ quote, bill, billItems: enrichedBillItems, shop, catalogMap, documentType: 'invoice' })
 
-  const pdfBuffer = await generateInvoicePdfBuffer({ quote, bill, billItems: enrichedBillItems, shop, type: 'invoice' }).catch(e => {
-    console.error('[Invoice PDF Generation Error]', e.message)
-    return null
-  })
+  let pdfBuffer = cachedPdfRes.rows[0]?.pdf_base64
+    ? Buffer.from(cachedPdfRes.rows[0].pdf_base64, 'base64')
+    : null
+  if (!pdfBuffer || pdfBuffer.length === 0) {
+    pdfBuffer = await generateInvoicePdfBuffer({ quote, bill, billItems: enrichedBillItems, shop, type: 'invoice' }).catch(e => {
+      console.error('[Invoice PDF Generation Error]', e.message)
+      return null
+    })
+  }
 
   const attachments = pdfBuffer ? [
     {
@@ -531,7 +536,7 @@ const sendInvoiceEmailToCustomer = async (quote, bill, billItems, _orderNumber =
   }
 
   // 3. Save Email Log Record
-  await pool.query(
+  await query(
     `INSERT INTO emails (from_name, from_email, to_email, subject, body, preview, direction, user_id, created_at, updated_at)
      VALUES ($1, $2, $3, $4, $5, $6, 'sent', $7, NOW(), NOW())`,
     [
@@ -571,14 +576,14 @@ router.get('/', async (req, res) => {
     const statusParam = (status && status !== 'all') ? status : null
 
     const [countRes, dataRes] = await Promise.all([
-      pool.query(
+      query(
         `SELECT COUNT(*) FROM quotes
          WHERE (user_id::text = $1::text OR user_id = 'default-user' OR $1 = 'default-user')
            AND ($2::text IS NULL OR COALESCE(quote_number, '') ILIKE $2 OR COALESCE(order_number, '') ILIKE $2 OR COALESCE(customer_name, '') ILIKE $2 OR COALESCE(customer_email, '') ILIKE $2)
            AND ($3::text IS NULL OR status ILIKE $3)`,
         [userId, searchPattern, statusParam]
       ),
-      pool.query(
+      query(
         `SELECT quotes.*,
           COALESCE(NULLIF(TRIM(quotes.customer_address), ''), cp.address, '') AS customer_address,
           sp.gstin AS shop_gstin,
@@ -879,7 +884,7 @@ async function resolveCustomerForQuote(quote, userId) {
   let customerId = quote.person_id || null
   if (customerId) return customerId
 
-  const personRes = await pool.query(
+  const personRes = await query(
     'SELECT id FROM people WHERE (name ILIKE $1 OR email ILIKE $2) AND (user_id::text = $3::text OR user_id = \'default-user\') LIMIT 1',
     [quote.customer_name || '', quote.customer_email || 'xyz', userId || 'default-user']
   ).catch(() => ({ rows: [] }))
@@ -888,7 +893,7 @@ async function resolveCustomerForQuote(quote, userId) {
     return personRes.rows[0].id
   }
 
-  const newPerson = await pool.query(
+  const newPerson = await query(
     `INSERT INTO people (name, phone, email, address, persona, user_id) VALUES ($1, $2, $3, $4, 'Customer', $5) RETURNING id`,
     [quote.customer_name || 'Customer', quote.customer_phone || '', quote.customer_email || '', quote.customer_address || '', userId || 'default-user']
   ).catch(e => {
@@ -917,7 +922,7 @@ async function insertBillItemsForConvertedQuote(billId, items) {
   const createdItems = await insertBillItemsBatch({
     billId,
     items: validItems,
-    dbQuery: (sqlText, sqlParams) => pool.query(sqlText, sqlParams),
+    dbQuery: (sqlText, sqlParams) => query(sqlText, sqlParams),
     returnRows: true
   })
   clearMemoryCachePrefix('reports:')
@@ -937,7 +942,7 @@ async function handleQuoteAcceptedResponse(quote, generatedOrderNum) {
     const quoteTotal = Number.parseFloat(quote.total_amount || 0)
     const numericDiscount = lineSum > quoteTotal ? (lineSum - quoteTotal) : 0
 
-    const billRes = await pool.query(
+    const billRes = await query(
       `INSERT INTO bills (customer_id, bill_number, order_number, items, amount, discount, tax_rate, tax_amount, status, due_date, notes, user_id, paid_at, created_at)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'unpaid', NOW() + INTERVAL '15 days', $9, $10, NULL, NOW())
        RETURNING *`,
@@ -1061,7 +1066,7 @@ async function convertQuoteToBillRecord(quote, userId) {
   const quoteTotal = Number.parseFloat(quote.total_amount || 0)
   const numericDiscount = lineSum > quoteTotal ? (lineSum - quoteTotal) : 0
 
-  const billRes = await pool.query(
+  const billRes = await query(
     `INSERT INTO bills (customer_id, items, amount, discount, tax_rate, tax_amount, status, due_date, notes, user_id, paid_at, created_at)
      VALUES ($1, $2, $3, $4, $5, $6, 'unpaid', NOW() + INTERVAL '15 days', $7, $8, NULL, NOW())
      RETURNING *`,
@@ -1082,7 +1087,7 @@ async function convertQuoteToBillRecord(quote, userId) {
   await clearBillingCache(userId)
 
   const orderNum = quote.order_number || `ORD-${quote.quote_number ? quote.quote_number.replace(/^QT-?/i, '') : quote.id}`
-  await pool.query("UPDATE quotes SET status = 'Accepted', order_number = $1, updated_at = NOW() WHERE id = $2", [orderNum, quote.id])
+  await query("UPDATE quotes SET status = 'Accepted', order_number = $1, updated_at = NOW() WHERE id = $2", [orderNum, quote.id])
 
   await decreaseProductStockForQuote(items, userId, quote.quote_number || quote.id)
 
@@ -1100,7 +1105,7 @@ router.post('/:id/convert-to-bill', requirePermission('quotes', 'edit'), async (
     const userId = getUserId(req)
     const { id } = req.params
 
-    const quoteRes = await pool.query('SELECT * FROM quotes WHERE id = $1 AND user_id = $2', [id, userId])
+    const quoteRes = await query('SELECT * FROM quotes WHERE id = $1 AND user_id = $2', [id, userId])
     if (quoteRes.rows.length === 0) {
       return res.status(404).json({ error: 'Quote not found' })
     }
@@ -1108,7 +1113,7 @@ router.post('/:id/convert-to-bill', requirePermission('quotes', 'edit'), async (
     const existingQuote = quoteRes.rows[0]
     if (String(existingQuote.status || '').trim().toLowerCase() === 'accepted') {
       const orderNum = existingQuote.order_number || `ORD-${existingQuote.quote_number ? existingQuote.quote_number.replace(/^QT-?/i, '') : existingQuote.id}`
-      const existingBillRes = await pool.query(
+      const existingBillRes = await query(
         'SELECT * FROM bills WHERE (notes ILIKE $1 OR order_number = $2) AND (user_id::text = $3::text OR user_id = \'default-user\') ORDER BY id DESC LIMIT 1',
         [`%Quotation #${existingQuote.quote_number}%`, orderNum, userId]
       ).catch(() => ({ rows: [] }))
@@ -1128,7 +1133,7 @@ router.post('/:id/convert-to-bill', requirePermission('quotes', 'edit'), async (
 
 async function markQuoteSendFailed(quoteId, userId, currentStatus) {
   if (!quoteId || String(currentStatus || '').trim().toLowerCase() === 'accepted') return
-  await pool.query(
+  await query(
     "UPDATE quotes SET status = 'Send Failed', updated_at = NOW() WHERE id = $1 AND user_id = $2",
     [quoteId, userId]
   ).catch((e) => console.warn('[Mark Quote Send Failed Warning]', e.message))
@@ -1146,7 +1151,7 @@ function formatQuoteEmailDate(d) {
   }
 }
 
-export async function dispatchQuoteEmail({ quote, userId, req, catalogMap = null }) {
+export async function dispatchQuoteEmail({ quote, userId, req, catalogMap = null, pdfAttachment = null }) {
   if (!quote) {
     return { ok: false, statusCode: 404, error: 'Quote not found' }
   }
@@ -1181,16 +1186,16 @@ export async function dispatchQuoteEmail({ quote, userId, req, catalogMap = null
 
   const [resolvedCatalog, shopRes, personRes] = await Promise.all([
     catalogMap ? Promise.resolve(catalogMap) : getProductHsnMap(userId),
-    pool.query(
+    query(
       `SELECT shop_name, gstin, phone, address, email FROM shop_profiles WHERE user_id::text = $1::text LIMIT 1`,
       [userId]
     ).catch(() => ({ rows: [] })),
     quote.customer_address
       ? Promise.resolve({ rows: [] })
-      : pool.query(
-          `SELECT address FROM people WHERE user_id::text = $1::text AND (LOWER(email) = LOWER($2) OR LOWER(name) = LOWER($3)) LIMIT 1`,
-          [userId, quote.customer_email || '', quote.customer_name || '']
-        ).catch(() => ({ rows: [] }))
+      : query(
+        `SELECT address FROM people WHERE user_id::text = $1::text AND (LOWER(email) = LOWER($2) OR LOWER(name) = LOWER($3)) LIMIT 1`,
+        [userId, quote.customer_email || '', quote.customer_name || '']
+      ).catch(() => ({ rows: [] }))
   ])
   const shop = shopRes.rows[0] || {}
   const resolvedCustomerAddress = quote.customer_address || personRes.rows[0]?.address || ''
@@ -1217,10 +1222,19 @@ export async function dispatchQuoteEmail({ quote, userId, req, catalogMap = null
     catalogMap: resolvedCatalog
   })
 
+  const attachments = pdfAttachment?.content
+    ? [{
+      filename: pdfAttachment.filename || `Quotation_${quote.quote_number || quote.id}.pdf`,
+      content: pdfAttachment.content,
+      contentType: 'application/pdf'
+    }]
+    : []
+
   const { data, error } = await sendEmail({
     to: quote.customer_email,
     subject: `Quotation #${quote.quote_number} from Workshop`,
-    html: emailHtml
+    html: emailHtml,
+    attachments
   })
 
   if (error) {
@@ -1229,8 +1243,8 @@ export async function dispatchQuoteEmail({ quote, userId, req, catalogMap = null
   }
 
   await Promise.all([
-    pool.query("UPDATE quotes SET status = 'Sent', updated_at = NOW() WHERE id = $1", [quote.id]),
-    pool.query(
+    query("UPDATE quotes SET status = 'Sent', updated_at = NOW() WHERE id = $1", [quote.id]),
+    query(
       `INSERT INTO emails (from_name, from_email, subject, body, preview, direction, user_id, created_at, updated_at)
        VALUES ($1, $2, $3, $4, $5, 'sent', $6, NOW(), NOW())`,
       [
@@ -1260,7 +1274,7 @@ router.post('/:id/send-email', emailLimiter, async (req, res) => {
   const { id } = req.params
   try {
     const [quoteRes, catalogMap] = await Promise.all([
-      pool.query('SELECT * FROM quotes WHERE id = $1 AND user_id = $2', [id, userId]),
+      query('SELECT * FROM quotes WHERE id = $1 AND user_id = $2', [id, userId]),
       getProductHsnMap(userId)
     ])
     if (quoteRes.rows.length === 0) {
@@ -1268,7 +1282,23 @@ router.post('/:id/send-email', emailLimiter, async (req, res) => {
     }
 
     quote = quoteRes.rows[0]
-    const result = await dispatchQuoteEmail({ quote, userId, req, catalogMap })
+    let cachePdfPromise = Promise.resolve()
+    const rawPdfBase64 = typeof req.body?.pdfBase64 === 'string' ? req.body.pdfBase64.trim() : ''
+    if (rawPdfBase64 && rawPdfBase64.length <= 2_000_000 && /^[A-Za-z0-9+/=]+$/.test(rawPdfBase64)) {
+      const rawFilename = typeof req.body?.pdfFilename === 'string' ? req.body.pdfFilename : ''
+      const safeBase = rawFilename.replace(/[^a-zA-Z0-9._-]/g, '_').replace(/\.pdf$/i, '')
+      const pdfFilename = safeBase ? `${safeBase}.pdf` : `Quotation_${quote.quote_number || quote.id}.pdf`
+      cachePdfPromise = query(
+        `INSERT INTO quote_pdf_cache (quote_id, user_id, pdf_base64, filename, updated_at)
+         VALUES ($1, $2, $3, $4, NOW())
+         ON CONFLICT (quote_id) DO UPDATE SET pdf_base64 = EXCLUDED.pdf_base64, filename = EXCLUDED.filename, updated_at = NOW()`,
+        [quote.id, userId, rawPdfBase64, pdfFilename]
+      ).catch(e => console.warn('[Quote PDF Cache Save Warning]', e.message))
+    }
+    const [result] = await Promise.all([
+      dispatchQuoteEmail({ quote, userId, req, catalogMap }),
+      cachePdfPromise
+    ])
     if (!result.ok) {
       const payload = { error: result.error }
       if (result.status) payload.status = result.status
@@ -1307,7 +1337,7 @@ router.post('/', async (req, res) => {
 
     let finalShopName = shop_name
     if (!finalShopName || finalShopName === 'Workshop Store') {
-      const shopRes = await pool.query(
+      const shopRes = await query(
         'SELECT shop_name FROM shop_profiles WHERE user_id::text = $1 OR email = $2 LIMIT 1',
         [userId, req.user?.email || '']
       ).catch(() => ({ rows: [] }))
@@ -1322,7 +1352,7 @@ router.post('/', async (req, res) => {
     const itemsJson = JSON.stringify(line_items)
 
     // Check if quote with this quote_number already exists for this user/workspace
-    const existingQuoteRes = await pool.query(
+    const existingQuoteRes = await query(
       `SELECT * FROM quotes WHERE quote_number = $1 AND (user_id::text = $2::text OR user_id = 'default-user' OR $2::text = 'default-user') LIMIT 1`,
       [qNum, userId]
     ).catch(() => ({ rows: [] }))
@@ -1341,7 +1371,7 @@ router.post('/', async (req, res) => {
         ? 'Accepted'
         : (status || existingQuoteRes.rows[0].status)
 
-      const updateRes = await pool.query(
+      const updateRes = await query(
         `UPDATE quotes SET
           shop_name = COALESCE($1, shop_name),
           customer_company = $2,
@@ -1368,7 +1398,7 @@ router.post('/', async (req, res) => {
       )
       quoteRecord = updateRes.rows[0]
     } else {
-      const result = await pool.query(
+      const result = await query(
         `INSERT INTO quotes (
           quote_number, shop_name, customer_company, customer_name, customer_phone, customer_email, customer_address,
           total_amount, tax_amount, tax_rate, status, issue_date, valid_until, 
@@ -1400,7 +1430,7 @@ router.post('/', async (req, res) => {
 
 async function handleQuoteUpdateAccepted(updatedQuote, userId) {
   const orderNum = updatedQuote.order_number || `ORD-${crypto.randomInt(10000, 100000)}`
-  await pool.query(
+  await query(
     "UPDATE quotes SET order_number = $1, updated_at = NOW() WHERE id = $2",
     [orderNum, updatedQuote.id]
   ).catch(() => { })
@@ -1411,7 +1441,7 @@ async function handleQuoteUpdateAccepted(updatedQuote, userId) {
     await decreaseProductStockForQuote(itemsToDeduct, userId, updatedQuote.quote_number || updatedQuote.id)
   }
 
-  const existingBillRes = await pool.query(
+  const existingBillRes = await query(
     'SELECT id FROM bills WHERE (notes ILIKE $1 OR order_number = $2) AND (user_id::text = $3::text OR user_id = \'default-user\') LIMIT 1',
     [`%Quotation #${updatedQuote.quote_number}%`, orderNum, userId]
   ).catch(() => ({ rows: [] }))
@@ -1419,7 +1449,7 @@ async function handleQuoteUpdateAccepted(updatedQuote, userId) {
   if (existingBillRes.rows.length === 0) {
     const autoBillNum = `INV-${crypto.randomInt(100000, 1000000)}`
     const quoteTotal = Number.parseFloat(updatedQuote.total_amount || 0)
-    await pool.query(
+    await query(
       `INSERT INTO bills (bill_number, order_number, items, amount, tax_rate, tax_amount, status, due_date, notes, user_id, created_at)
        VALUES ($1, $2, $3, $4, $5, $6, 'unpaid', NOW() + INTERVAL '15 days', $7, $8, NOW())`,
       [
@@ -1458,7 +1488,7 @@ router.get('/:id', async (req, res, next) => {
       }
     }
 
-    const { rows } = await pool.query(
+    const { rows } = await query(
       `SELECT quotes.*,
          COALESCE(NULLIF(TRIM(quotes.customer_address), ''), cp.address, '') AS customer_address,
          sp.gstin AS shop_gstin,
@@ -1513,7 +1543,7 @@ router.put('/:id', requirePermission('quotes', 'edit'), async (req, res) => {
       line_items
     } = req.body
 
-    const prevQuoteRes = await pool.query(
+    const prevQuoteRes = await query(
       "SELECT status FROM quotes WHERE id = $1 AND (user_id::text = $2::text OR user_id = 'default-user' OR $2 = 'default-user') LIMIT 1",
       [id, userId]
     ).catch(() => ({ rows: [] }))
@@ -1521,7 +1551,7 @@ router.put('/:id', requirePermission('quotes', 'edit'), async (req, res) => {
 
     const itemsJson = line_items !== undefined ? JSON.stringify(line_items) : null
 
-    const result = await pool.query(
+    const result = await query(
       `UPDATE quotes SET
         quote_number = COALESCE($1, quote_number),
         shop_name = COALESCE($2, shop_name),
@@ -1579,7 +1609,7 @@ router.patch('/:id/status', requirePermission('quotes', 'edit'), async (req, res
       return res.status(400).json({ error: 'Status is required' })
     }
 
-    const quoteRes = await pool.query(
+    const quoteRes = await query(
       'SELECT * FROM quotes WHERE id = $1 AND (user_id::text = $2::text OR user_id = \'default-user\' OR $2 = \'default-user\')',
       [id, userId]
     )
@@ -1605,7 +1635,7 @@ router.patch('/:id/status', requirePermission('quotes', 'edit'), async (req, res
         await decreaseProductStockForQuote(itemsToDeduct, userId, quote.quote_number || quote.id)
       }
       // Ensure Invoice bill is created in bills table if not already present
-      const existingBillRes = await pool.query(
+      const existingBillRes = await query(
         'SELECT id FROM bills WHERE (notes ILIKE $1 OR order_number = $2) AND (user_id::text = $3::text OR user_id = \'default-user\') LIMIT 1',
         [`%Quotation #${quote.quote_number}%`, orderNum, userId]
       ).catch(() => ({ rows: [] }))
@@ -1613,7 +1643,7 @@ router.patch('/:id/status', requirePermission('quotes', 'edit'), async (req, res
       if (existingBillRes.rows.length === 0) {
         const autoBillNum = `INV-${crypto.randomInt(100000, 1000000)}`
         const quoteTotal = Number.parseFloat(quote.total_amount || 0)
-        await pool.query(
+        await query(
           `INSERT INTO bills (bill_number, order_number, items, amount, tax_rate, tax_amount, status, due_date, notes, user_id, created_at)
            VALUES ($1, $2, $3, $4, $5, $6, 'unpaid', NOW() + INTERVAL '15 days', $7, $8, NOW())`,
           [
@@ -1634,7 +1664,7 @@ router.patch('/:id/status', requirePermission('quotes', 'edit'), async (req, res
       }
     }
 
-    const updateRes = await pool.query(
+    const updateRes = await query(
       'UPDATE quotes SET status = $1, order_number = COALESCE($2, order_number), updated_at = NOW() WHERE id = $3 RETURNING *',
       [status, orderNum || null, id]
     )
@@ -1660,7 +1690,7 @@ router.delete('/:id', async (req, res) => {
     const userId = getUserId(req)
     const { id } = req.params
 
-    const result = await pool.query(
+    const result = await query(
       `DELETE FROM quotes 
        WHERE (id::text = $1::text OR quote_number = $1)
          AND (user_id::text = $2::text OR user_id = 'default-user' OR $2 = 'default-user')
@@ -1671,7 +1701,7 @@ router.delete('/:id', async (req, res) => {
     await clearQuoteCache(userId)
 
     if (result.rows.length === 0) {
-      const exists = await pool.query(
+      const exists = await query(
         'SELECT id FROM quotes WHERE id::text = $1::text OR quote_number = $1',
         [id]
       ).catch(() => ({ rows: [] }))

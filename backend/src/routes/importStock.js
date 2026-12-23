@@ -1,5 +1,6 @@
 import { Router } from 'express'
 import { query } from '../lib/db.js'
+import { ensureSchemaOnce } from '../lib/schemaReady.js'
 import { requireAuth, requirePermission } from '../middleware/auth.js'
 import { apiLimiter } from '../middleware/rateLimit.js'
 import redis from '../lib/redis.js'
@@ -16,7 +17,6 @@ const LOG_PREFIX = '[ImportStock]'
 
 import { parsePaginationParams, encodeCursor } from '../utils/pagination.js'
 
-let ensureImportStockSchemaPromise
 
 async function clearImportStockCache(userId, { includeProducts = true, noteId = null } = {}) {
   try {
@@ -187,13 +187,9 @@ async function syncImportStockFinancials(importStockId, userId) {
 
 router.use(async (req, _res, next) => {
   try {
-    ensureImportStockSchemaPromise ||= ensureImportStockSchema().catch((err) => {
-      ensureImportStockSchemaPromise = null
-      console.warn('[ImportStock Schema Warning]', err.message)
-      throw err
-    })
+    const schemaPromise = ensureSchemaOnce('import_stock', ensureImportStockSchema)
     if (req.method !== 'GET' && req.method !== 'HEAD') {
-      await ensureImportStockSchemaPromise
+      await schemaPromise
     }
     next()
   } catch (err) {

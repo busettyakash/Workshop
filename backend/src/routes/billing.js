@@ -1,6 +1,7 @@
 import { Router } from 'express'
 import crypto from 'node:crypto'
 import pool, { query } from '../lib/db.js'
+import { ensureSchemaOnce } from '../lib/schemaReady.js'
 import { requireAuth } from '../middleware/auth.js'
 import { apiLimiter } from '../middleware/rateLimit.js'
 import redis from '../lib/redis.js'
@@ -47,8 +48,6 @@ export async function clearBillingCache(userId) {
 const router = Router()
 router.use(apiLimiter)
 router.use(requireAuth)
-
-let ensureBillingSchemaPromise
 
 async function ensureBillingSchema() {
   const checkRes = await query(`
@@ -102,12 +101,7 @@ async function ensureBillingSchema() {
 
 router.use(async (_req, _res, next) => {
   try {
-    ensureBillingSchemaPromise ||= ensureBillingSchema().catch((err) => {
-      ensureBillingSchemaPromise = null
-      console.warn('[Billing Schema Warning]', err.message)
-      throw err
-    })
-    await ensureBillingSchemaPromise
+    await ensureSchemaOnce('billing', ensureBillingSchema)
     next()
   } catch (err) {
     next(err)
@@ -527,21 +521,56 @@ router.get('/summary', async (req, res) => {
     let rows = []
 
     if (!gstFilter) {
-      // Fast summary ("All" tab): skip bill_items and quotes lateral joins completely
-      const summaryRes = await query(
-        `SELECT b.status, COUNT(*) AS count, COALESCE(SUM(b.amount), 0) AS total
-         FROM bills b
-         LEFT JOIN people p ON b.customer_id = p.id
-         WHERE (b.user_id::text = $1::text OR b.user_id = 'default-user' OR $1 = 'default-user')
-           AND ($2::text IS NULL OR COALESCE(p.name, '') ILIKE $2 OR COALESCE(b.bill_number, '') ILIKE $2 OR COALESCE(b.order_number, '') ILIKE $2 OR CAST(b.id AS TEXT) ILIKE $2)
-           AND ($3::date IS NULL OR (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date = $3)
-           AND ($4::integer IS NULL OR EXTRACT(YEAR FROM (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')) = $4)
-           AND ($5::integer IS NULL OR EXTRACT(MONTH FROM (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')) = $5)
-           AND ($6::date IS NULL OR (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date >= $6)
-           AND ($7::date IS NULL OR (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date <= $7)
-         GROUP BY b.status`,
-        [userId, searchPattern, exactDate, yearInt, monthInt, startDateVal, endDateVal]
-      )
+      let rangeStartDate = null
+      let rangeEndExclusiveDate = null
+      let monthOnly = null
+
+      if (exactDate) {
+        rangeStartDate = exactDate
+        const d = new Date(`${exactDate}T00:00:00Z`)
+        d.setUTCDate(d.getUTCDate() + 1)
+        rangeEndExclusiveDate = d.toISOString().slice(0, 10)
+      } else if (startDateVal || endDateVal) {
+        rangeStartDate = startDateVal || null
+        if (endDateVal) {
+          const d = new Date(`${endDateVal}T00:00:00Z`)
+          d.setUTCDate(d.getUTCDate() + 1)
+          rangeEndExclusiveDate = d.toISOString().slice(0, 10)
+        }
+      } else if (yearInt !== null && monthInt !== null) {
+        rangeStartDate = `${yearInt}-${String(monthInt).padStart(2, '0')}-01`
+        const d = new Date(Date.UTC(yearInt, monthInt, 1))
+        rangeEndExclusiveDate = d.toISOString().slice(0, 10)
+      } else if (yearInt !== null) {
+        rangeStartDate = `${yearInt}-01-01`
+        rangeEndExclusiveDate = `${yearInt + 1}-01-01`
+      } else if (monthInt !== null) {
+        monthOnly = monthInt
+      }
+
+      const summaryRes = searchPattern
+        ? await query(
+          `SELECT b.status, COUNT(*) AS count, COALESCE(SUM(b.amount), 0) AS total
+           FROM bills b
+           LEFT JOIN people p ON b.customer_id = p.id
+           WHERE (b.user_id::text = $1::text OR b.user_id = 'default-user' OR $1 = 'default-user')
+             AND (COALESCE(p.name, '') ILIKE $2 OR COALESCE(b.bill_number, '') ILIKE $2 OR COALESCE(b.order_number, '') ILIKE $2 OR CAST(b.id AS TEXT) ILIKE $2)
+             AND ($3::date IS NULL OR b.created_at >= ($3::date AT TIME ZONE 'Asia/Kolkata'))
+             AND ($4::date IS NULL OR b.created_at < ($4::date AT TIME ZONE 'Asia/Kolkata'))
+             AND ($5::integer IS NULL OR EXTRACT(MONTH FROM (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')) = $5)
+           GROUP BY b.status`,
+          [userId, searchPattern, rangeStartDate, rangeEndExclusiveDate, monthOnly]
+        )
+        : await query(
+          `SELECT b.status, COUNT(*) AS count, COALESCE(SUM(b.amount), 0) AS total
+           FROM bills b
+           WHERE (b.user_id::text = $1::text OR b.user_id = 'default-user' OR $1 = 'default-user')
+             AND ($2::date IS NULL OR b.created_at >= ($2::date AT TIME ZONE 'Asia/Kolkata'))
+             AND ($3::date IS NULL OR b.created_at < ($3::date AT TIME ZONE 'Asia/Kolkata'))
+             AND ($4::integer IS NULL OR EXTRACT(MONTH FROM (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')) = $4)
+           GROUP BY b.status`,
+          [userId, rangeStartDate, rangeEndExclusiveDate, monthOnly]
+        )
       rows = summaryRes.rows
     } else {
       const summaryRes = await query(
@@ -995,22 +1024,45 @@ router.patch('/:id/pay', async (req, res) => {
 /* PATCH /api/billing/:id/template-fields — Save custom field values for the bill template */
 router.patch('/:id/template-fields', async (req, res) => {
   const userId = req.workspaceId
+  const billId = Number.parseInt(req.params.id, 10)
+  if (!Number.isInteger(billId) || billId <= 0 || String(billId) !== String(req.params.id).trim()) {
+    return res.status(400).json({ error: 'Invalid bill ID' })
+  }
+
   const rawFields = req.body?.template_fields
   if (!rawFields || typeof rawFields !== 'object' || Array.isArray(rawFields)) {
     return res.status(400).json({ error: 'template_fields must be an object' })
   }
+
+  const entries = Object.entries(rawFields)
+  if (entries.length > 100) {
+    return res.status(400).json({ error: 'Too many template fields (maximum 100)' })
+  }
+
+  const sanitizedFields = {}
+  for (const [key, val] of entries) {
+    if (!/^\w{1,64}$/.test(key)) {
+      return res.status(400).json({ error: `Invalid template field key: ${key}` })
+    }
+    if (val !== null && val !== undefined && typeof val === 'object') {
+      return res.status(400).json({ error: `Template field "${key}" must be a primitive value` })
+    }
+    sanitizedFields[key] = val === null || val === undefined ? '' : String(val).slice(0, 500)
+  }
+
   try {
     const { rows } = await query(
       `UPDATE bills SET template_fields = $1::jsonb, updated_at = NOW()
-       WHERE id = $2 AND (user_id::text = $3::text OR user_id = 'default-user' OR $3 = 'default-user')
+       WHERE id = $2::int AND (user_id::text = $3::text OR user_id = 'default-user' OR $3 = 'default-user')
        RETURNING id, template_fields`,
-      [JSON.stringify(rawFields), req.params.id, userId]
+      [JSON.stringify(sanitizedFields), billId, userId]
     )
     if (!rows.length) return res.status(404).json({ error: 'Bill not found' })
     await clearBillingCache(userId)
     return res.json(rows[0])
   } catch (err) {
-    return res.status(500).json({ error: err.message })
+    console.error('[Billing Template Fields Error]', err.message)
+    return res.status(500).json({ error: 'Failed to save template fields' })
   }
 })
 

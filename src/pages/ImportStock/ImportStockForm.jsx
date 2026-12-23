@@ -10,7 +10,14 @@ import PageLoader from '../../components/ui/PageLoader'
 import ImportCalculatorButton from '../../components/ui/ImportCalculator'
 import api from '../../api/client'
 import { getRandomInt } from '../../utils/cryptoUtils'
-import { getPackageQuantity, isContainerUomName } from '../../utils/unitHelpers'
+function getPackageQuantity(item, fallback = 1) {
+  const parsed = Number.parseFloat(item?.package_quantity ?? item?.packageQuantity)
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback
+}
+function isContainerUomName(unitName) {
+  const clean = String(unitName || '').trim().toLowerCase()
+  return Boolean(clean)
+}
 import { usePermissions, getFirstAccessibleRoute } from '../../utils/permissionUtils'
 import '../Dashboard/Dashboard.css'
 
@@ -1058,12 +1065,12 @@ Total Quantity (Base Units): ${(Number.parseFloat(form.stock || 0) * (isContaine
                       </div>
 
                       <div style={{ background: '#fff', border: '1px solid #dcfce7', padding: 10, borderRadius: 6 }}>
-                         <div style={{ fontSize: '0.7rem', color: '#64748b' }}>Price for Package Quantity</div>
+                        <div style={{ fontSize: '0.7rem', color: '#64748b' }}>Price for Package Quantity</div>
                         <div style={{ fontSize: '0.9rem', fontWeight: 700, color: '#0f766e' }}>
                           ₹{Number.parseFloat(form.price || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                         </div>
                         <div style={{ fontSize: '0.68rem', color: '#64748b', marginTop: 2 }}>
-                           ₹{Number.parseFloat(form.price || 0).toFixed(2)} / {bw} {uomName}
+                          ₹{Number.parseFloat(form.price || 0).toFixed(2)} / {bw} {uomName}
                         </div>
                       </div>
 
@@ -1099,7 +1106,7 @@ Total Quantity (Base Units): ${(Number.parseFloat(form.stock || 0) * (isContaine
                       {form.add_stock_qty && Number.parseFloat(form.add_stock_qty) > 0 && (
                         <div style={{ color: '#15803d', fontWeight: 600 }}>Adding to Stock: <strong>+{form.add_stock_qty} {uomName}</strong></div>
                       )}
-                       <div>Package Quantity: <strong>{bw} {uomName}</strong></div>
+                      <div>Package Quantity: <strong>{bw} {uomName}</strong></div>
                     </div>
                   </div>
 

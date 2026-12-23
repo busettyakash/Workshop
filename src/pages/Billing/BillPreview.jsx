@@ -1,7 +1,6 @@
-import React, { useRef, useState, useEffect } from 'react'
+import React, { useRef, useState, useEffect, useMemo } from 'react'
 import { X, Printer } from 'lucide-react'
 import api from '../../api/client'
-import { getBulkUnitDetails, resolveProductUnitDisplay, UOM_ALIASES } from '../../utils/unitHelpers'
 import { renderCustomBillTemplate } from '../../utils/billTemplateRenderer'
 import './BillPreview.css'
 
@@ -17,49 +16,23 @@ const fmtDate = (d) => {
   return valid.toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'long', year: 'numeric' })
 }
 
-// Picks the singular or plural unit name by quantity (keeps ternaries un-nested).
-function pickUnitName(qty, unitDisplay) {
-  return Number.parseFloat(qty) === 1 ? unitDisplay.name : unitDisplay.pluralName
-}
-
-function resolvePackDisplay(rawUnit, qty, bagWeight, dbUnit, isQuoteFlow = false, customUnitName = '') {
-  let bw = Number.parseFloat(bagWeight || 1)
+function resolvePackDisplay(rawUnit, qty, packageQuantity, dbUnit, isQuoteFlow = false, customUnitName = '') {
+  const bw = Number.parseFloat(packageQuantity || 1)
   let uRaw = String(rawUnit || '').trim()
-
-  const lower = uRaw.toLowerCase()
-  const matchedAlias = Object.values(UOM_ALIASES).flat().find(alias => lower.includes(alias))
-  if (matchedAlias) {
-    uRaw = matchedAlias
-  } else if (uRaw.includes(':') || uRaw.includes('/')) {
+  if (uRaw.includes(':') || uRaw.includes('/')) {
     uRaw = uRaw.split(':')[0].trim()
   }
 
   const dbUnitStr = (typeof dbUnit === 'string' && dbUnit.trim()) ? dbUnit.trim() : ''
   const cleanUnitName = String(customUnitName || '').trim()
-
-  if (cleanUnitName) {
-    const uRawLow = uRaw.toLowerCase()
-    const dbLow = dbUnitStr.toLowerCase()
-    const isLengthAlias = UOM_ALIASES.length.includes(uRawLow) && UOM_ALIASES.length.includes(dbLow)
-    const isWeightAlias = UOM_ALIASES.weight.includes(uRawLow) && UOM_ALIASES.weight.includes(dbLow)
-    const codeLabel = (isLengthAlias || isWeightAlias || !uRaw || (bw <= 1 && dbUnitStr))
-      ? (dbUnitStr || uRaw || cleanUnitName)
-      : uRaw
-    const unitCode = dbUnitStr || codeLabel
-    const sub = bw > 1 ? `${cleanUnitName} (${bw} ${unitCode})` : cleanUnitName
-    const unitDisplay = resolveProductUnitDisplay({ unit: dbUnitStr || uRaw, unit_name: cleanUnitName })
-    let displayUnit = codeLabel
-    if (isQuoteFlow) displayUnit = pickUnitName(qty, unitDisplay)
-    return { displayQty: qty, displayUnit, subtext: sub }
+  const unitCode = dbUnitStr || uRaw
+  const unitName = cleanUnitName || uRaw || unitCode
+  const displayUnit = isQuoteFlow ? unitName : (unitCode || unitName)
+  const innerUnit = dbUnitStr && dbUnitStr.toLowerCase() !== unitName.toLowerCase() ? dbUnitStr : ''
+  let sub = ''
+  if (bw > 1) {
+    sub = innerUnit ? `${unitName} (${bw} ${innerUnit})` : unitName
   }
-
-  const unitCode = uRaw || dbUnitStr || ''
-  const unitDisplay = resolveProductUnitDisplay({ unit: unitCode, unit_name: cleanUnitName })
-  let displayUnit = unitCode
-  if (isQuoteFlow && cleanUnitName) displayUnit = pickUnitName(qty, unitDisplay)
-  const sub = bw > 1 && unitCode
-    ? `${displayUnit} (${bw} ${unitCode})`
-    : displayUnit
   return { displayQty: qty, displayUnit, subtext: sub }
 }
 
@@ -92,8 +65,8 @@ export default function BillPreview({ bill, quote, type, shopName, shopGstin, sh
   })
   const [productsMap, setProductsMap] = useState({})
   const [activeTemplate, setActiveTemplate] = useState(null)
-  const [templateLoading, setTemplateLoading] = useState(!isQuote)
-  const [customFields] = useState(() => {
+  const [templateLoading, setTemplateLoading] = useState(true)
+  const customFields = useMemo(() => {
     const raw = doc.template_fields ?? bill?.template_fields
     if (!raw) return {}
     if (typeof raw === 'string') {
@@ -103,7 +76,7 @@ export default function BillPreview({ bill, quote, type, shopName, shopGstin, sh
       } catch { return {} }
     }
     return (typeof raw === 'object' && !Array.isArray(raw)) ? raw : {}
-  })
+  }, [doc.template_fields, bill?.template_fields])
 
   useEffect(() => {
     let active = true
@@ -112,7 +85,7 @@ export default function BillPreview({ bill, quote, type, shopName, shopGstin, sh
       try {
         const [resProds, resTpl, resProf] = await Promise.all([
           api.get('/products?limit=500').catch(() => null),
-          isQuote ? Promise.resolve(null) : api.get('/bill-templates/default/active').catch(() => null),
+          api.get('/bill-templates/default/active').catch(() => null),
           hasShopAddr ? Promise.resolve(null) : api.get('/auth/profile').catch(() => null),
         ])
         if (!active) return
@@ -199,7 +172,7 @@ export default function BillPreview({ bill, quote, type, shopName, shopGstin, sh
     taxAmt = explicitTaxAmt
   } else if (explicitTaxRate !== null && explicitTaxRate > 0) {
     taxAmt = tempTaxable * (explicitTaxRate / 100)
-  } else if (explicitTotalAmount > 0 && explicitTotalAmount > tempTaxable) {
+  } else if (explicitTaxRate === null && explicitTotalAmount > 0 && explicitTotalAmount > tempTaxable) {
     taxAmt = explicitTotalAmount - tempTaxable
   }
 
@@ -212,7 +185,7 @@ export default function BillPreview({ bill, quote, type, shopName, shopGstin, sh
   const totalAmount = explicitTotalAmount > 0 ? explicitTotalAmount : (subtotal + taxAmt)
 
   let effectiveTaxRate = 0
-  if (explicitTaxRate !== null && explicitTaxRate !== undefined && !Number.isNaN(explicitTaxRate) && explicitTaxRate >= 0) {
+  if (explicitTaxRate !== null && explicitTaxRate !== undefined && !Number.isNaN(explicitTaxRate) && explicitTaxRate > 0) {
     effectiveTaxRate = explicitTaxRate
   } else if (taxAmt > 0 && subtotal > 0) {
     effectiveTaxRate = Math.round((taxAmt / subtotal) * 100)
@@ -299,20 +272,19 @@ export default function BillPreview({ bill, quote, type, shopName, shopGstin, sh
       const prodName = prodNameRaw || dbProd?.name || 'Product Item'
       const unitRaw = li.unit || li.unitLabel || (dbProd?.unit || '')
 
-      let bagWeight = Number.parseFloat(
-        li.package_quantity ?? li.packageQuantity ?? li.bag_weight ?? li.bagWeight ?? li.pack_weight ?? li.packWeight ??
-        dbProd?.package_quantity ?? dbProd?.packageQuantity ?? dbProd?.bag_weight ?? dbProd?.bagWeight ?? dbProd?.pack_weight ?? dbProd?.packWeight ?? 0
+      let pkgQty = Number.parseFloat(
+        li.package_quantity ?? li.packageQuantity ??
+        dbProd?.package_quantity ?? dbProd?.packageQuantity ?? 0
       )
 
-      if (Number.isNaN(bagWeight) || bagWeight <= 0) {
-        bagWeight = 1
+      if (Number.isNaN(pkgQty) || pkgQty <= 0) {
+        pkgQty = 1
       }
 
-      const { displayQty, displayUnit, subtext } = resolvePackDisplay(unitRaw, qty, bagWeight, dbProd?.unit, isQuoteFlow, dbProd?.unit_name || li.unit_name)
-      const bulkUnit = getBulkUnitDetails(dbProd?.unit || unitRaw, dbProd?.unit_name || li.unit_name)
-      const uomShort = dbProd?.unit || unitRaw || bulkUnit?.short || dbProd?.unit_name || li.unit_name || ''
+      const { displayQty, displayUnit, subtext } = resolvePackDisplay(unitRaw, qty, pkgQty, dbProd?.unit, isQuoteFlow, dbProd?.unit_name || li.unit_name)
+      const uomShort = String(dbProd?.unit || unitRaw || dbProd?.unit_name || li.unit_name || '').trim()
       const pc = Number.parseFloat(dbProd?.price_covers ?? li.price_covers ?? 0)
-      const bw = bagWeight
+      const bw = pkgQty
       const rawP = Number.parseFloat(dbProd?.updated_price || dbProd?.price || price || 0)
 
       let benchmarkRate = price
@@ -335,7 +307,26 @@ export default function BillPreview({ bill, quote, type, shopName, shopGstin, sh
         : rawHsn
 
       const explicitDisc = Number.parseFloat(li.discount ?? li.discount_amount ?? li.discountAmount ?? li.disc ?? 0)
-      const lineTotalGross = price * qty
+      let effectivePrice = price
+      let lineTotalGross = price * qty
+      if (
+        items.length === 1 &&
+        taxAmt === 0 &&
+        totalDiscount === 0 &&
+        explicitDisc === 0 &&
+        explicitTotalAmount > 0 &&
+        qty > 0 &&
+        Math.abs(lineTotalGross - explicitTotalAmount) > 0.01
+      ) {
+        const impliedUnitPrice = Math.round((explicitTotalAmount / qty) * 100) / 100
+        if (rawP > 0 && Math.abs((rawP * qty) - explicitTotalAmount) <= 0.05) {
+          effectivePrice = rawP
+          lineTotalGross = explicitTotalAmount
+        } else {
+          effectivePrice = impliedUnitPrice
+          lineTotalGross = explicitTotalAmount
+        }
+      }
       let itemDisc = 0
       if (explicitDisc > 0) {
         itemDisc = explicitDisc
@@ -353,7 +344,7 @@ export default function BillPreview({ bill, quote, type, shopName, shopGstin, sh
         displayQty,
         displayUnit,
         qty,
-        price,
+        price: effectivePrice,
         hasBenchmark,
         benchmarkRate,
         benchmarkLabel,
@@ -365,7 +356,7 @@ export default function BillPreview({ bill, quote, type, shopName, shopGstin, sh
 
   const resolvedItems = resolveBillItems()
 
-  const useCustomTemplate = !isQuote && Boolean(activeTemplate?.html)
+  const useCustomTemplate = Boolean(activeTemplate?.html)
 
   const renderedCustomHtml = useCustomTemplate
     ? renderCustomBillTemplate(activeTemplate.html, {

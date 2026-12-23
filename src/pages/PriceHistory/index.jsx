@@ -6,7 +6,35 @@ import { useAppDispatch, useAppSelector } from '../../redux/hooks'
 import { setActiveNav, selectSidebarOpen, addToast } from '../../redux/slices/uiSlice'
 import { Filter, ArrowUpDown, X, Search, ArrowLeft } from 'lucide-react'
 import { getAvatarColor, getSingleLetter, getCategoryTagStyle } from '../../utils/tableHelpers'
-import { getBulkUnitDetails, formatStockDisplay, getPackageQuantity } from '../../utils/unitHelpers'
+function getPackageQuantity(item, fallback = 1) {
+  const parsed = Number.parseFloat(item?.package_quantity ?? item?.packageQuantity)
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback
+}
+function isContainerUomName(unitName) {
+  const clean = String(unitName || '').trim().toLowerCase()
+  return Boolean(clean)
+}
+function getBulkUnitDetails(unit, unitName = '') {
+  const short = String(unit || '').trim()
+  const rawName = String(unitName || '').trim()
+  if (!short && !rawName) return null
+  const name = rawName || short
+  return { isBulk: Boolean(rawName && isContainerUomName(rawName)), short: short || name, name, pluralName: rawName || name, unitName: name }
+}
+function formatStockDisplay(stock, packageQuantity = 1, unit = '', looseKg = 0, unitName = '') {
+  const packs = Number.parseFloat(stock || 0) || 0
+  const loose = Number.parseFloat(looseKg || 0) || 0
+  const pkgQty = Number.parseFloat(packageQuantity || 1) || 1
+  const code = String(unit || '').trim()
+  const rawName = String(unitName || '').trim()
+  if (rawName && isContainerUomName(rawName) && pkgQty > 1) {
+    if (packs > 0 && loose > 0) return `${packs} ${rawName} ${loose} ${code}`.trim()
+    if (packs > 0) return `${packs} ${rawName}`.trim()
+    if (loose > 0) return `${loose} ${code}`.trim()
+    return `0 ${rawName}`.trim()
+  }
+  return `${packs} ${rawName || code}`.trim()
+}
 import api from '../../api/client'
 import '../Dashboard/Dashboard.css'
 import '../Products/Products.css'
@@ -535,19 +563,17 @@ function ProductPriceHistoryDetail({ product, onBack }) {
                                   const matchUnit = notes.match(/(?:Deducted|Added|Adjusted|Imported)\s+\d+(?:\.\d+)?\s+([a-z]+)/i)
                                   if (matchUnit?.[1]) {
                                     const u = matchUnit[1].trim()
-                                    if (['bag', 'bags', 'kg', 'kgs', 'ltr', 'ltrs', 'box', 'boxes', 'pc', 'pcs', 'roll', 'rolls', 'drum', 'drums'].includes(u.toLowerCase())) {
+                                    if (!['for', 'from', 'to', 'of', 'in'].includes(u.toLowerCase())) {
                                       unitLabel = u
                                     }
                                   }
                                 }
 
-                                if (!unitLabel) {
-                                  const bw = getPackageQuantity(product, 1)
-                                  if (bw > 1) {
-                                    unitLabel = qtyVal === 1 ? (bulkUnit?.name || 'Bag') : (bulkUnit?.pluralName || 'Bags')
-                                  } else {
-                                    unitLabel = product?.unit || ''
-                                  }
+                                const bw = getPackageQuantity(product, 1)
+                                if (bw > 1 && product?.unit_name && /\(\d+(?:\.\d+)?\s*[a-z]+\)/i.test(notes)) {
+                                  unitLabel = product.unit_name
+                                } else if (!unitLabel) {
+                                  unitLabel = product?.unit_name || product?.unit || ''
                                 }
 
                                 return `${sign}${qtyVal} ${unitLabel}`

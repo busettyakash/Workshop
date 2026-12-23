@@ -1,5 +1,6 @@
 import { Router } from 'express'
 import { query } from '../lib/db.js'
+import { ensureSchemaOnce } from '../lib/schemaReady.js'
 import { requireAuth } from '../middleware/auth.js'
 import { apiLimiter } from '../middleware/rateLimit.js'
 import redis from '../lib/redis.js'
@@ -48,15 +49,9 @@ const ensureTable = async () => {
   `)
 }
 
-let ensureTablePromise
 router.use(async (_req, _res, next) => {
   try {
-    ensureTablePromise ||= ensureTable().catch((err) => {
-      ensureTablePromise = null
-      console.warn('[People Table Warning]', err.message)
-      throw err
-    })
-    await ensureTablePromise
+    await ensureSchemaOnce('people', ensureTable)
     next()
   } catch (err) {
     next(err)

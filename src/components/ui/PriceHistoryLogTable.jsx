@@ -1,5 +1,4 @@
 import React from 'react'
-import { getBulkUnitDetails, getPackageQuantity } from '../../utils/unitHelpers'
 
 const formatINR = (val) => {
   if (val === null || val === undefined || val === '') return '—'
@@ -63,10 +62,10 @@ export default function PriceHistoryLogTable({
   compact = false,
   stickyHeader = false
 }) {
-  const bulkUnit = getBulkUnitDetails(product?.unit, product?.unit_name)
-  const bw = getPackageQuantity(product, 1)
+  const rawBw = Number.parseFloat(product?.package_quantity ?? product?.packageQuantity)
+  const bw = Number.isFinite(rawBw) && rawBw > 0 ? rawBw : 1
   const pc = Number.parseFloat(product?.price_covers || 0)
-  const uomShort = product?.unit || bulkUnit?.short || 'unit'
+  const uomShort = String(product?.unit || product?.unit_name || 'unit').trim()
   const rateLabelQty = pc > 0 ? pc : bw
   const showPackBreakdown = bw > 1 && pc > 0 && pc !== bw
 

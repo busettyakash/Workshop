@@ -1,5 +1,6 @@
 import { Router } from 'express'
 import { query } from '../lib/db.js'
+import { ensureSchemaOnce } from '../lib/schemaReady.js'
 import { requireAuth, requirePermission } from '../middleware/auth.js'
 import { apiLimiter } from '../middleware/rateLimit.js'
 import { clearProductHsnCache } from '../lib/productCache.js'
@@ -43,8 +44,6 @@ export async function clearProductsCache(userId) {
 }
 
 import { parsePaginationParams, encodeCursor } from '../utils/pagination.js'
-
-let ensureProductsSchemaPromise
 
 async function ensureProductsSchema() {
   const checkRes = await query(`
@@ -126,12 +125,7 @@ async function ensureProductsSchema() {
 
 router.use(async (_req, _res, next) => {
   try {
-    ensureProductsSchemaPromise ||= ensureProductsSchema().catch((err) => {
-      ensureProductsSchemaPromise = null
-      console.warn('[Products Schema Warning]', err.message)
-      throw err
-    })
-    await ensureProductsSchemaPromise
+    await ensureSchemaOnce('products', ensureProductsSchema)
     next()
   } catch (err) {
     next(err)
@@ -201,6 +195,7 @@ async function fetchProductsWithCursor(res, { userId, searchPattern, categoryFil
   const cursorId = cursor.id || null
   const { rows } = await query(
     `SELECT products.*, 
+       COALESCE(NULLIF(TRIM(products.unit_name), ''), uom_fb.name) AS unit_name,
        COALESCE(
          NULLIF(TRIM(products.created_by_name), 'Admin'),
          NULLIF(TRIM(CONCAT(sp.first_name, ' ', sp.last_name)), ''),
@@ -210,6 +205,12 @@ async function fetchProductsWithCursor(res, { userId, searchPattern, categoryFil
         CASE WHEN products.created_by_role ILIKE 'member' THEN 'Member' ELSE 'Admin' END AS created_by_role 
      FROM products
      LEFT JOIN shop_profiles sp ON products.user_id::text = sp.user_id::text
+     LEFT JOIN LATERAL (
+       SELECT name FROM uoms u
+       WHERE u.user_id::text = products.user_id::text
+         AND LOWER(TRIM(u.code)) = LOWER(TRIM(products.unit))
+       ORDER BY u.id ASC LIMIT 1
+     ) uom_fb ON (products.unit_name IS NULL OR TRIM(products.unit_name) = '')
      WHERE (products.user_id::text = $1::text OR products.user_id = 'default-user' OR $1 = 'default-user')
        AND ($2::text IS NULL OR COALESCE(products.name, '') ILIKE $2 OR COALESCE(products.sku, '') ILIKE $2 OR COALESCE(products.hsn_code, '') ILIKE $2)
        AND ($3::text IS NULL OR products.category = $3)
@@ -237,6 +238,7 @@ async function fetchProductsWithCursor(res, { userId, searchPattern, categoryFil
 async function fetchProductsWithOffset({ userId, searchPattern, categoryFilter, finalStatus, page, limit, offset, sortMode }) {
   const { rows: rawRows } = await query(
     `SELECT products.*, 
+       COALESCE(NULLIF(TRIM(products.unit_name), ''), uom_fb.name) AS unit_name,
        COALESCE(
          NULLIF(TRIM(products.created_by_name), 'Admin'),
          NULLIF(TRIM(CONCAT(sp.first_name, ' ', sp.last_name)), ''),
@@ -247,6 +249,12 @@ async function fetchProductsWithOffset({ userId, searchPattern, categoryFilter, 
        COUNT(*) OVER() AS _total_count 
      FROM products
      LEFT JOIN shop_profiles sp ON products.user_id::text = sp.user_id::text
+     LEFT JOIN LATERAL (
+       SELECT name FROM uoms u
+       WHERE u.user_id::text = products.user_id::text
+         AND LOWER(TRIM(u.code)) = LOWER(TRIM(products.unit))
+       ORDER BY u.id ASC LIMIT 1
+     ) uom_fb ON (products.unit_name IS NULL OR TRIM(products.unit_name) = '')
      WHERE (products.user_id::text = $1::text OR products.user_id = 'default-user' OR $1 = 'default-user')
        AND ($2::text IS NULL OR COALESCE(products.name, '') ILIKE $2 OR COALESCE(products.sku, '') ILIKE $2 OR COALESCE(products.hsn_code, '') ILIKE $2)
        AND ($3::text IS NULL OR products.category = $3)

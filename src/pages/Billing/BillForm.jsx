@@ -7,8 +7,46 @@ import { setActiveNav, selectSidebarOpen, addToast } from '../../redux/slices/ui
 import { ArrowLeft, Loader2, Plus, Minus, Trash2, Search, UserPlus, X, ChevronDown, ArrowRight, User } from 'lucide-react'
 import WorkflowJourneyHeader from '../../components/ui/WorkflowJourneyHeader'
 import api from '../../api/client'
-import { getBulkUnitDetails, formatStockDisplayFromBase, getPackageQuantity, resolveProductUnitDisplay, isContainerUomName } from '../../utils/unitHelpers'
 import { getRandomInt } from '../../utils/cryptoUtils'
+
+function getPackageQuantity(item, fallback = 1) {
+  const parsed = Number.parseFloat(item?.package_quantity ?? item?.packageQuantity)
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback
+}
+function isContainerUomName(unitName) {
+  const clean = String(unitName || '').trim().toLowerCase()
+  return Boolean(clean)
+}
+function resolveProductUnitDisplay(item) {
+  const code = String(item?.unit || '').trim()
+  const rawName = String(item?.unit_name || '').trim()
+  const name = rawName || code
+  const singular = rawName.length > 2 && rawName.toLowerCase().endsWith('s') ? rawName.slice(0, -1) : name
+  const pluralName = rawName || name
+  return { code, name: singular || name, pluralName, bulk: Boolean(rawName && isContainerUomName(rawName)), hasExplicitUnit: Boolean(code || rawName) }
+}
+function getBulkUnitDetails(unit, unitName = '') {
+  const short = String(unit || '').trim()
+  const rawName = String(unitName || '').trim()
+  if (!short && !rawName) return null
+  const name = rawName || short
+  return { isBulk: Boolean(rawName && isContainerUomName(rawName)), short: short || name, name, pluralName: rawName || name, unitName: name }
+}
+function formatStockDisplayFromBase(totalBaseQty, packageQuantity = 1, unit = '', unitName = '') {
+  const total = Number.parseFloat(totalBaseQty || 0) || 0
+  const pkgQty = Number.parseFloat(packageQuantity || 1) || 1
+  const code = String(unit || '').trim()
+  const rawName = String(unitName || '').trim()
+  if (rawName && isContainerUomName(rawName) && pkgQty > 1) {
+    const packs = Math.floor(total / pkgQty)
+    const loose = Math.round((total - packs * pkgQty) * 100) / 100
+    if (packs > 0 && loose > 0) return `${packs} ${rawName} ${loose} ${code}`.trim()
+    if (packs > 0) return `${packs} ${rawName}`.trim()
+    if (loose > 0) return `${loose} ${code}`.trim()
+    return `0 ${rawName}`.trim()
+  }
+  return `${total} ${rawName || code}`.trim()
+}
 import '../Dashboard/Dashboard.css'
 
 const S = {

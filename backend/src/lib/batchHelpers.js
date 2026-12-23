@@ -33,21 +33,15 @@ function calculateStockDeduction(currentStock, currentLoose, bw, qty, isBaseUnit
   return { newStock: totalBaseAfter, newLooseKg: 0 }
 }
 
-function buildDeductionNote({ isBaseUnit, bw, qty, rawUnit, prodUnit, actionLabel }) {
+function buildDeductionNote({ isBaseUnit, bw, qty, rawUnit, prodUnit, unitName, actionLabel }) {
   if (isBaseUnit || bw <= 1) {
     return `Deducted ${qty} ${rawUnit} for ${actionLabel}`
   }
-  const uomLower = (prodUnit || '').toLowerCase()
-  const containerLabel = resolveContainerUnitLabel(prodUnit, 1)
-
-  let baseShort = 'kg'
-  if (uomLower.includes('liter') || uomLower.includes('ltr')) baseShort = 'ltr'
-  else if (uomLower.includes('meter') || uomLower.includes('mtr')) baseShort = 'mtr'
-  else if (uomLower === 'ft' || uomLower.includes('feet')) baseShort = 'ft'
-  else if (uomLower.includes('box') || uomLower.includes('pc')) baseShort = 'pc'
-
+  const containerLabel = String(unitName || rawUnit || resolveContainerUnitLabel(prodUnit, 1) || prodUnit || '').trim()
+  const baseUnit = String(prodUnit || rawUnit || '').trim()
+  const unitSuffix = baseUnit ? ` ${baseUnit}` : ''
   const totalBase = +(qty * bw).toFixed(2)
-  return `Deducted ${qty} ${containerLabel} (${bw}${baseShort}) (${totalBase} ${baseShort}) for ${actionLabel}`
+  return `Deducted ${qty} ${containerLabel} (${bw}${unitSuffix}) (${totalBase}${unitSuffix}) for ${actionLabel}`
 }
 
 function matchProductForItem(item, products) {
@@ -155,7 +149,7 @@ export async function deductStockForItemsBatch({
       looseKgAfter: newLooseKg,
       source,
       sourceRef: sourceRef ? String(sourceRef) : null,
-      notes: buildDeductionNote({ isBaseUnit, bw: effectiveStockBw, qty, rawUnit, prodUnit: prod.unit, actionLabel })
+      notes: buildDeductionNote({ isBaseUnit, bw: effectiveStockBw, qty, rawUnit, prodUnit: prod.unit, unitName: prod.unit_name, actionLabel })
     })
   }
 

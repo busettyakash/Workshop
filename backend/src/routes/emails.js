@@ -156,26 +156,18 @@ router.get('/', async (req, res) => {
     }
 
     if (isSummary) {
-      const [listRes, countRes] = await Promise.all([
-        query(
-          `SELECT id, from_name, from_email, to_email, subject, preview, is_read, starred, direction, created_at
-           FROM emails
-           WHERE user_id = $1 AND direction = $2
-           ORDER BY created_at DESC
-           LIMIT 3`,
-          [userId, direction]
-        ),
-        query(
-          `SELECT COUNT(*)::int AS total
-           FROM emails
-           WHERE user_id = $1 AND direction = $2`,
-          [userId, direction]
-        ),
-      ])
-      const summaryPayload = {
-        data: listRes.rows,
-        total: countRes.rows[0]?.total ?? listRes.rows.length,
-      }
+      const { rows } = await query(
+        `SELECT id, from_name, from_email, to_email, subject, preview, is_read, starred, direction, created_at,
+                COUNT(*) OVER()::int AS _total
+         FROM emails
+         WHERE user_id = $1 AND direction = $2
+         ORDER BY created_at DESC
+         LIMIT 3`,
+        [userId, direction]
+      )
+      const total = rows.length > 0 ? rows[0]._total : 0
+      const data = rows.map(({ _total, ...rest }) => rest)
+      const summaryPayload = { data, total }
       if (cacheKey) {
         setMemoryCache(cacheKey, summaryPayload, 60)
         void setCached(redis, cacheKey, summaryPayload, 120)

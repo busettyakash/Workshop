@@ -1,8 +1,23 @@
 import React, { useState, useEffect } from 'react'
-import { Edit2, X } from 'lucide-react'
+import { X } from 'lucide-react'
 import api from '../../api/client'
-import { getBulkUnitDetails, resolveProductUnitDisplay } from '../../utils/unitHelpers'
 import WorkflowJourneyHeader from '../../components/ui/WorkflowJourneyHeader'
+import EditIconButton from '../../components/ui/EditIconButton'
+
+function resolveProductUnitDisplay(item) {
+  const code = String(item?.unit || '').trim()
+  const rawName = String(item?.unit_name || '').trim()
+  const name = rawName || code
+  const singular = rawName.length > 2 && rawName.toLowerCase().endsWith('s') ? rawName.slice(0, -1) : name
+  return { code, name: singular || name, pluralName: rawName || name, bulk: Boolean(rawName && rawName.toLowerCase() !== code.toLowerCase()), hasExplicitUnit: Boolean(code || rawName) }
+}
+function getBulkUnitDetails(unit, unitName = '') {
+  const short = String(unit || '').trim()
+  const rawName = String(unitName || '').trim()
+  if (!short && !rawName) return null
+  const name = rawName || short
+  return { isBulk: Boolean(rawName && rawName.toLowerCase() !== short.toLowerCase()), short: short || name, name, pluralName: rawName || name, unitName: name }
+}
 
 function parseItems(value) {
   if (Array.isArray(value)) return value
@@ -355,9 +370,7 @@ export default function QuotePreviewModal({ quote, products: initialProducts, on
         <div className="ws-modal-footer" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
             {onEdit && quote?.status !== 'Accepted' && (
-              <button className="attio-btn attio-btn-secondary" type="button" onClick={onEdit} style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                <Edit2 size={13} /> Edit Quote
-              </button>
+              <EditIconButton onClick={onEdit} title="Edit Quote" label="Edit Quote" />
             )}
             {onStatusChange && quote?.status !== 'Accepted' && (
               <button

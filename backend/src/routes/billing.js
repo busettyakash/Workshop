@@ -57,6 +57,9 @@ async function ensureBillingSchema() {
        WHERE table_schema = 'public' AND table_name = 'bills'
          AND column_name IN ('bill_number','created_by_name','created_by_email','created_by_role','tax_rate','tax_amount')) AS b_cols,
       (SELECT COUNT(*) FROM information_schema.columns
+       WHERE table_schema = 'public' AND table_name = 'bills'
+         AND column_name IN ('template_fields')) AS b_extra,
+      (SELECT COUNT(*) FROM information_schema.columns
        WHERE table_schema = 'public' AND table_name = 'shop_profiles'
          AND column_name = 'address') AS sp_col,
       (SELECT COUNT(*) FROM information_schema.columns
@@ -71,7 +74,7 @@ async function ensureBillingSchema() {
   `).catch(() => ({ rows: [] }))
 
   const row = checkRes.rows[0]
-  if (Number(row?.b_cols) === 6 && Number(row?.sp_col) === 1 && Number(row?.ppl_col) === 1 && Number(row?.p_col) === 1 && Number(row?.b_idxs) === 2) {
+  if (Number(row?.b_cols) === 6 && Number(row?.b_extra) === 1 && Number(row?.sp_col) === 1 && Number(row?.ppl_col) === 1 && Number(row?.p_col) === 1 && Number(row?.b_idxs) === 2) {
     return
   }
 
@@ -85,6 +88,7 @@ async function ensureBillingSchema() {
     ALTER TABLE bills ADD COLUMN IF NOT EXISTS created_by_role VARCHAR(50);
     ALTER TABLE bills ADD COLUMN IF NOT EXISTS tax_rate NUMERIC(5, 2) DEFAULT 0;
     ALTER TABLE bills ADD COLUMN IF NOT EXISTS tax_amount NUMERIC(12, 2) DEFAULT 0;
+    ALTER TABLE bills ADD COLUMN IF NOT EXISTS template_fields JSONB DEFAULT '{}'::jsonb;
     ALTER TABLE bills DROP CONSTRAINT IF EXISTS bills_customer_id_fkey;
     ALTER TABLE products ADD COLUMN IF NOT EXISTS loose_kg NUMERIC(10, 2) DEFAULT 0;
     CREATE INDEX IF NOT EXISTS idx_bills_user_id_status ON bills (user_id, status);
@@ -523,21 +527,56 @@ router.get('/summary', async (req, res) => {
     let rows = []
 
     if (!gstFilter) {
-      // Fast summary ("All" tab): skip bill_items and quotes lateral joins completely
-      const summaryRes = await query(
-        `SELECT b.status, COUNT(*) AS count, COALESCE(SUM(b.amount), 0) AS total
-         FROM bills b
-         LEFT JOIN people p ON b.customer_id = p.id
-         WHERE (b.user_id::text = $1::text OR b.user_id = 'default-user' OR $1 = 'default-user')
-           AND ($2::text IS NULL OR COALESCE(p.name, '') ILIKE $2 OR COALESCE(b.bill_number, '') ILIKE $2 OR COALESCE(b.order_number, '') ILIKE $2 OR CAST(b.id AS TEXT) ILIKE $2)
-           AND ($3::date IS NULL OR (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date = $3)
-           AND ($4::integer IS NULL OR EXTRACT(YEAR FROM (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')) = $4)
-           AND ($5::integer IS NULL OR EXTRACT(MONTH FROM (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')) = $5)
-           AND ($6::date IS NULL OR (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date >= $6)
-           AND ($7::date IS NULL OR (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date <= $7)
-         GROUP BY b.status`,
-        [userId, searchPattern, exactDate, yearInt, monthInt, startDateVal, endDateVal]
-      )
+      let rangeStartDate = null
+      let rangeEndExclusiveDate = null
+      let monthOnly = null
+
+      if (exactDate) {
+        rangeStartDate = exactDate
+        const d = new Date(`${exactDate}T00:00:00Z`)
+        d.setUTCDate(d.getUTCDate() + 1)
+        rangeEndExclusiveDate = d.toISOString().slice(0, 10)
+      } else if (startDateVal || endDateVal) {
+        rangeStartDate = startDateVal || null
+        if (endDateVal) {
+          const d = new Date(`${endDateVal}T00:00:00Z`)
+          d.setUTCDate(d.getUTCDate() + 1)
+          rangeEndExclusiveDate = d.toISOString().slice(0, 10)
+        }
+      } else if (yearInt !== null && monthInt !== null) {
+        rangeStartDate = `${yearInt}-${String(monthInt).padStart(2, '0')}-01`
+        const d = new Date(Date.UTC(yearInt, monthInt, 1))
+        rangeEndExclusiveDate = d.toISOString().slice(0, 10)
+      } else if (yearInt !== null) {
+        rangeStartDate = `${yearInt}-01-01`
+        rangeEndExclusiveDate = `${yearInt + 1}-01-01`
+      } else if (monthInt !== null) {
+        monthOnly = monthInt
+      }
+
+      const summaryRes = searchPattern
+        ? await query(
+          `SELECT b.status, COUNT(*) AS count, COALESCE(SUM(b.amount), 0) AS total
+           FROM bills b
+           LEFT JOIN people p ON b.customer_id = p.id
+           WHERE (b.user_id::text = $1::text OR b.user_id = 'default-user' OR $1 = 'default-user')
+             AND (COALESCE(p.name, '') ILIKE $2 OR COALESCE(b.bill_number, '') ILIKE $2 OR COALESCE(b.order_number, '') ILIKE $2 OR CAST(b.id AS TEXT) ILIKE $2)
+             AND ($3::date IS NULL OR b.created_at >= ($3::date AT TIME ZONE 'Asia/Kolkata'))
+             AND ($4::date IS NULL OR b.created_at < ($4::date AT TIME ZONE 'Asia/Kolkata'))
+             AND ($5::integer IS NULL OR EXTRACT(MONTH FROM (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')) = $5)
+           GROUP BY b.status`,
+          [userId, searchPattern, rangeStartDate, rangeEndExclusiveDate, monthOnly]
+        )
+        : await query(
+          `SELECT b.status, COUNT(*) AS count, COALESCE(SUM(b.amount), 0) AS total
+           FROM bills b
+           WHERE (b.user_id::text = $1::text OR b.user_id = 'default-user' OR $1 = 'default-user')
+             AND ($2::date IS NULL OR b.created_at >= ($2::date AT TIME ZONE 'Asia/Kolkata'))
+             AND ($3::date IS NULL OR b.created_at < ($3::date AT TIME ZONE 'Asia/Kolkata'))
+             AND ($4::integer IS NULL OR EXTRACT(MONTH FROM (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')) = $4)
+           GROUP BY b.status`,
+          [userId, rangeStartDate, rangeEndExclusiveDate, monthOnly]
+        )
       rows = summaryRes.rows
     } else {
       const summaryRes = await query(
@@ -816,11 +855,12 @@ async function insertBillRecord({
   createdByName,
   createdByEmail,
   createdByRole,
+  templateFields,
   dbQuery = query
 }) {
   const resDb = await dbQuery(
-    `INSERT INTO bills (customer_id, bill_number, items, amount, discount, tax_rate, tax_amount, due_date, notes, status, user_id, created_by_name, created_by_email, created_by_role, created_at, updated_at)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, NOW(), NOW())
+    `INSERT INTO bills (customer_id, bill_number, items, amount, discount, tax_rate, tax_amount, due_date, notes, status, user_id, created_by_name, created_by_email, created_by_role, template_fields, created_at, updated_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15::jsonb, NOW(), NOW())
      RETURNING *`,
     [
       parsedCustomerId,
@@ -836,7 +876,8 @@ async function insertBillRecord({
       userId,
       createdByName || null,
       createdByEmail || null,
-      createdByRole || null
+      createdByRole || null,
+      JSON.stringify(templateFields || {})
     ]
   )
   return resDb.rows
@@ -860,7 +901,8 @@ async function insertBillItems(billId, items, dbQuery = query) {
 /* POST /api/billing */
 router.post('/', async (req, res) => {
   const userId = req.workspaceId
-  const { customer_id, bill_number: customBillNum, items, amount, due_date, notes, discount, status, tax_rate, tax_amount } = req.body
+  const { customer_id, bill_number: customBillNum, items, amount, due_date, notes, discount, status, tax_rate, tax_amount, template_fields } = req.body
+  const cleanTemplateFields = (template_fields && typeof template_fields === 'object' && !Array.isArray(template_fields)) ? template_fields : {}
 
   const finalAmount = calculateBillAmount(items, amount, discount, tax_rate)
   const parsedCustomerId = Number.isInteger(Number(customer_id)) && Number(customer_id) > 0 ? Number.parseInt(customer_id, 10) : null
@@ -911,6 +953,7 @@ router.post('/', async (req, res) => {
       createdByName: creatorName,
       createdByEmail: creatorEmail,
       createdByRole: creatorRole,
+      templateFields: cleanTemplateFields,
       dbQuery: txQuery
     })
 
@@ -963,6 +1006,51 @@ router.patch('/:id/pay', async (req, res) => {
     res.json(rows[0])
   } catch (err) {
     res.status(500).json({ error: err.message })
+  }
+})
+
+/* PATCH /api/billing/:id/template-fields — Save custom field values for the bill template */
+router.patch('/:id/template-fields', async (req, res) => {
+  const userId = req.workspaceId
+  const billId = Number.parseInt(req.params.id, 10)
+  if (!Number.isInteger(billId) || billId <= 0 || String(billId) !== String(req.params.id).trim()) {
+    return res.status(400).json({ error: 'Invalid bill ID' })
+  }
+
+  const rawFields = req.body?.template_fields
+  if (!rawFields || typeof rawFields !== 'object' || Array.isArray(rawFields)) {
+    return res.status(400).json({ error: 'template_fields must be an object' })
+  }
+
+  const entries = Object.entries(rawFields)
+  if (entries.length > 100) {
+    return res.status(400).json({ error: 'Too many template fields (maximum 100)' })
+  }
+
+  const sanitizedFields = {}
+  for (const [key, val] of entries) {
+    if (!/^\w{1,64}$/.test(key)) {
+      return res.status(400).json({ error: `Invalid template field key: ${key}` })
+    }
+    if (val !== null && val !== undefined && typeof val === 'object') {
+      return res.status(400).json({ error: `Template field "${key}" must be a primitive value` })
+    }
+    sanitizedFields[key] = val === null || val === undefined ? '' : String(val).slice(0, 500)
+  }
+
+  try {
+    const { rows } = await query(
+      `UPDATE bills SET template_fields = $1::jsonb, updated_at = NOW()
+       WHERE id = $2::int AND (user_id::text = $3::text OR user_id = 'default-user' OR $3 = 'default-user')
+       RETURNING id, template_fields`,
+      [JSON.stringify(sanitizedFields), billId, userId]
+    )
+    if (!rows.length) return res.status(404).json({ error: 'Bill not found' })
+    await clearBillingCache(userId)
+    return res.json(rows[0])
+  } catch (err) {
+    console.error('[Billing Template Fields Error]', err.message)
+    return res.status(500).json({ error: 'Failed to save template fields' })
   }
 })
 

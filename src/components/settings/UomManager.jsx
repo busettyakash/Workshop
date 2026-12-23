@@ -1,11 +1,12 @@
 import React, { useState, useEffect } from 'react'
 import {
-  Scale, Plus, Trash2, Edit2, Search, Check, X, Loader2
+  Scale, Plus, Trash2, Search, Check, X, Loader2
 } from 'lucide-react'
 import api from '../../api/client'
 import { useAppDispatch } from '../../redux/hooks'
 import { addToast } from '../../redux/slices/uiSlice'
 import { getCategoryTagStyle, getPillStyle } from '../../utils/tableHelpers'
+import EditIconButton from '../ui/EditIconButton'
 import '../../pages/Dashboard/Dashboard.css'
 import '../../pages/Products/Products.css'
 
@@ -347,15 +348,10 @@ export default function UomManager() {
                       {/* Actions */}
                       <td style={{ textAlign: 'right' }}>
                         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 6 }}>
-                          <button
-                            type="button"
+                          <EditIconButton
                             onClick={() => handleOpenEdit(item)}
-                            className="attio-btn"
-                            style={{ fontSize: '0.75rem', padding: '4px 10px', gap: 4 }}
                             title="Edit UOM"
-                          >
-                            <Edit2 size={12} /> Edit
-                          </button>
+                          />
 
                           {deleteConfirmId === item.id ? (
                             <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>

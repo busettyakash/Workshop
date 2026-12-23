@@ -64,7 +64,6 @@ export function mergeLineItemMetadata(primaryItems, fallbackRaw) {
       hsn_code: item.hsn_code || item.hsn || match.hsn_code || match.hsn || '',
       sku: item.sku || match.sku || '',
       package_quantity: item.package_quantity ?? item.packageQuantity ?? match.package_quantity ?? match.packageQuantity,
-      bag_weight: item.bag_weight ?? item.bagWeight ?? match.bag_weight ?? match.bagWeight,
       price_covers: item.price_covers ?? match.price_covers,
       discount: item.discount ?? item.discount_amount ?? item.discountAmount ?? item.disc ?? match.discount ?? match.discount_amount ?? match.discountAmount ?? match.disc
     }
@@ -99,7 +98,7 @@ export function resolvePackDisplay(rawUnit, qty, bagWeight, dbUnit, isQuoteFlow 
   const dbUnitStr = (typeof dbUnit === 'string' && dbUnit.trim()) ? dbUnit.trim() : ''
   const cleanUnitName = String(customUnitName || '').trim()
   const unitCode = dbUnitStr || uRaw
-  const unitName = cleanUnitName || unitCode
+  const unitName = cleanUnitName || uRaw || unitCode
   const subtext = bw > 1 ? `${unitName} (${bw} ${unitCode})` : unitName
   return { displayQty: qty, displayUnit: isQuoteFlow ? unitName : unitCode, subtext }
 }
@@ -156,18 +155,18 @@ export function resolveInvoiceLinePresentation(li, idx, { catalogMap = {}, items
   const dbUnit = dbProd?.unit || ''
   const customUnitName = dbProd?.unit_name || li?.unit_name || ''
 
-  let bagWeight = Number.parseFloat(
-    li?.package_quantity ?? li?.packageQuantity ?? li?.bag_weight ?? li?.bagWeight ?? li?.pack_weight ?? li?.packWeight ??
-    dbProd?.package_quantity ?? dbProd?.packageQuantity ?? dbProd?.bag_weight ?? dbProd?.bagWeight ?? dbProd?.pack_weight ?? dbProd?.packWeight ?? 0
+  let pkgQty = Number.parseFloat(
+    li?.package_quantity ?? li?.packageQuantity ??
+    dbProd?.package_quantity ?? dbProd?.packageQuantity ?? 0
   )
-  if (Number.isNaN(bagWeight) || bagWeight <= 0) {
-    bagWeight = 1
+  if (Number.isNaN(pkgQty) || pkgQty <= 0) {
+    pkgQty = 1
   }
 
-  const { displayQty, displayUnit, subtext } = resolvePackDisplay(rawUnit, qty, bagWeight, dbUnit, isQuoteFlow, customUnitName)
+  const { displayQty, displayUnit, subtext } = resolvePackDisplay(rawUnit, qty, pkgQty, dbUnit, isQuoteFlow, customUnitName)
   const { benchmarkRate, benchmarkLabel, hasBenchmark } = resolveBenchmarkRate({
     price,
-    bagWeight,
+    bagWeight: pkgQty,
     priceCovers: li?.price_covers,
     dbProd,
     rawUnit

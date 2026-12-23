@@ -3,7 +3,7 @@ import Sidebar from '../../components/layout/Sidebar'
 import Topbar from '../../components/layout/Topbar'
 import { useAppDispatch, useAppSelector } from '../../redux/hooks'
 import { setActiveNav, selectSidebarOpen, addToast } from '../../redux/slices/uiSlice'
-import { Plus, Filter, ArrowUpDown, Trash2, Edit2, Search } from 'lucide-react'
+import { Plus, Filter, ArrowUpDown, Trash2, Search } from 'lucide-react'
 import api from '../../api/client'
 import '../Dashboard/Dashboard.css'
 import '../Products/Products.css'
@@ -12,6 +12,7 @@ import { useNavigate, useLocation } from 'react-router'
 import ConfirmModal from '../../components/ui/ConfirmModal'
 import TablePagination from '../../components/ui/TablePagination'
 import PageLoader from '../../components/ui/PageLoader'
+import EditIconButton from '../../components/ui/EditIconButton'
 import { getFirstAccessibleRoute, usePermissions } from '../../utils/permissionUtils'
 import { useColumnReorder } from '../../hooks/useColumnReorder'
 import { useDebouncedValue, isRequestCanceled } from '../../hooks/useDebouncedValue'
@@ -389,14 +390,10 @@ export default function People() {
                                 <td>
                                   <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
                                     {canEdit && (
-                                      <button
-                                        className="ws-chat-history-delete-btn"
-                                        style={{ padding: 6 }}
+                                      <EditIconButton
                                         onClick={() => navigate(`/people/edit/${row.id}`)}
                                         title="Edit Person"
-                                      >
-                                        <Edit2 size={13} />
-                                      </button>
+                                      />
                                     )}
                                     {canDelete && (
                                       <button

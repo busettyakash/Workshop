@@ -4,10 +4,11 @@ import Sidebar from '../../components/layout/Sidebar'
 import Topbar from '../../components/layout/Topbar'
 import { useAppDispatch, useAppSelector } from '../../redux/hooks'
 import { setActiveNav, selectSidebarOpen, addToast } from '../../redux/slices/uiSlice'
-import { Plus, Search, Trash2, Edit3, Loader2, Paperclip, X, ChevronLeft } from 'lucide-react'
+import { Plus, Search, Trash2, Loader2, Paperclip, X, ChevronLeft } from 'lucide-react'
 import api from '../../api/client'
 import { hasModulePermission, getFirstAccessibleRoute } from '../../utils/permissionUtils'
 import PageLoader from '../../components/ui/PageLoader'
+import EditIconButton from '../../components/ui/EditIconButton'
 import { isRequestCanceled } from '../../hooks/useDebouncedValue'
 import '../Dashboard/Dashboard.css'
 
@@ -408,9 +409,7 @@ export default function Notes() {
                       </>
                     ) : (
                       <>
-                        <button onClick={handleEdit} style={{ display: 'flex', alignItems: 'center', gap: 5, padding: '6px 12px', background: '#f9fafb', border: '1px solid #e5e7eb', borderRadius: 7, fontSize: '0.8rem', color: '#374151', cursor: 'pointer' }}>
-                          <Edit3 size={13} /> Edit
-                        </button>
+                        <EditIconButton onClick={handleEdit} title="Edit Note" label="Edit" />
                         <button onClick={() => handleDelete(selected.id)} style={{ display: 'flex', alignItems: 'center', gap: 5, padding: '6px 12px', background: '#fff1f2', border: '1px solid #fecdd3', borderRadius: 7, fontSize: '0.8rem', color: '#e11d48', cursor: 'pointer' }}>
                           <Trash2 size={13} /> Delete
                         </button>

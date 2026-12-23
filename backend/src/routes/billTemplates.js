@@ -3,7 +3,7 @@ import { query } from '../lib/db.js'
 import { requireAuth } from '../middleware/auth.js'
 import { apiLimiter } from '../middleware/rateLimit.js'
 import redis from '../lib/redis.js'
-import { setCached, clearMemoryCachePrefix, withTimeout } from '../lib/fastCache.js'
+import { setCached, getCached, getMemoryCache, setMemoryCache, clearMemoryCachePrefix, withTimeout } from '../lib/fastCache.js'
 
 const router = Router()
 router.use(apiLimiter)
@@ -245,6 +245,13 @@ function parseTemplateId(rawId) {
 }
 
 async function ensureBillTemplatesTable() {
+  const schemaKey = 'bill_templates:schema_ready:v1'
+  const cachedReady = getMemoryCache(schemaKey) || await getCached(redis, schemaKey, 150)
+  if (cachedReady === '1' || cachedReady === true) {
+    setMemoryCache(schemaKey, '1', 3600)
+    return
+  }
+
   const checkRes = await query(`
     SELECT
       (SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'bill_templates') AS tpl_tbl,
@@ -254,6 +261,8 @@ async function ensureBillTemplatesTable() {
 
   const meta = checkRes.rows[0] || {}
   if (Number(meta.tpl_tbl) === 1 && Number(meta.mem_tbl) === 0 && Number(meta.tpl_idxs) === 2) {
+    setMemoryCache(schemaKey, '1', 3600)
+    void setCached(redis, schemaKey, '1', 86400)
     return
   }
 
@@ -271,6 +280,9 @@ async function ensureBillTemplatesTable() {
     CREATE INDEX IF NOT EXISTS idx_bill_templates_user_created ON bill_templates (user_id, created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_bill_templates_user_default ON bill_templates (user_id) WHERE is_default = true;
   `).catch(() => {})
+
+  setMemoryCache(schemaKey, '1', 3600)
+  void setCached(redis, schemaKey, '1', 86400)
 }
 
 router.use(async (_req, _res, next) => {
@@ -407,19 +419,22 @@ router.post('/', async (req, res) => {
   const makeDefault = Boolean(is_default)
 
   try {
-    if (makeDefault) {
-      await query(
-        `UPDATE bill_templates SET is_default = false, updated_at = NOW() WHERE user_id = $1 AND is_default = true`,
-        [userId]
-      )
-    }
     const { rows } = await query(
-      `INSERT INTO bill_templates (user_id, name, html, is_default, created_at, updated_at)
-       VALUES ($1, $2, $3, $4, NOW(), NOW())
+      `WITH unset_prev AS (
+         UPDATE bill_templates
+         SET is_default = false, updated_at = NOW()
+         WHERE user_id = $1 AND $4::boolean = true AND is_default = true
+       )
+       INSERT INTO bill_templates (user_id, name, html, is_default, created_at, updated_at)
+       VALUES ($1, $2, $3, $4::boolean, NOW(), NOW())
        RETURNING id, name, html, is_default, created_at`,
       [userId, name, cleanHtml, makeDefault]
     )
-    await clearBillTemplatesCache(userId)
+    if (process.env.VERCEL) {
+      await clearBillTemplatesCache(userId)
+    } else {
+      void clearBillTemplatesCache(userId)
+    }
     return res.status(201).json(rows[0])
   } catch (err) {
     return res.status(500).json({ error: err.message })

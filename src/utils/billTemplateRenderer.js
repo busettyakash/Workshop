@@ -28,6 +28,33 @@ function buildItemRowsHtml(items = []) {
     .join('')
 }
 
+/**
+ * Returns the placeholder names in an uploaded template that need manual input for a bill.
+ * Built-in tokens (customer, totals, items, amount in words...) are filled automatically.
+ */
+export function getTemplateFields(templateHtml) {
+  let html = String(templateHtml || '')
+  if (!html.trim()) return []
+  // Remove item loops so item-only tokens are not treated as bill fields.
+  html = html
+    .replace(/\{\{#each\s+(?:items|line_items)\}\}[\s\S]*?\{\{\/each\}\}/gi, '')
+    .replace(/\{\{#(items|line_items)\}\}[\s\S]*?\{\{\/\1\}\}/gi, '')
+    .replace(/\{\{\{\s*(items|itemsRows|items_rows)\s*\}\}\}/gi, '')
+    .replace(/\{\{\s*(items|itemsRows|items_rows)\s*\}\}/gi, '')
+  const fields = []
+  const seen = new Set()
+  const regex = /\{\{\s*([A-Za-z_]\w*)\s*\}\}/g
+  let match
+  while ((match = regex.exec(html)) !== null) {
+    const key = match[1]
+    const lower = key.toLowerCase()
+    if (seen.has(lower)) continue
+    seen.add(lower)
+    fields.push(key)
+  }
+  return fields
+}
+
 function lookupToken(map, rawKey) {
   const key = String(rawKey || '').trim()
   if (!key) return undefined
@@ -82,16 +109,19 @@ function numberToIndianWords(value) {
   return parts.join(' ')
 }
 
-/** Parse a formatted amount like "₹18,390.00" or 18390 and return the Indian rupee words. */
+/** Parse a formatted amount like "₹18,390.00" or -500 and return the Indian rupee words. */
 function formatAmountInWords(raw) {
-  const cleaned = String(raw ?? '').replace(/[^0-9.]/g, '')
+  const rawStr = String(raw ?? '').trim()
+  const isNegative = rawStr.startsWith('-')
+  const cleaned = rawStr.replace(/[^0-9.]/g, '')
   const num = Number.parseFloat(cleaned)
   if (!Number.isFinite(num)) return ''
   // Work in whole paise so rounding never gives "100 paise".
   const totalPaise = Math.round(Math.abs(num) * 100)
   const rupees = Math.floor(totalPaise / 100)
   const paise = totalPaise % 100
-  const rupeeWords = `Indian Rupees ${numberToIndianWords(rupees)}`
+  const prefix = isNegative && totalPaise > 0 ? 'Minus ' : ''
+  const rupeeWords = `${prefix}Indian Rupees ${numberToIndianWords(rupees)}`
   return paise > 0
     ? `${rupeeWords} and ${numberToIndianWords(paise)} paise Only`
     : `${rupeeWords} Only`
@@ -99,12 +129,18 @@ function formatAmountInWords(raw) {
 
 function buildTotalQuantity(items = []) {
   if (items.length === 0) return ''
-  const units = new Set(items.map(it => String(it.unit || '').trim()).filter(Boolean))
+  const unitMap = new Map()
+  for (const it of items) {
+    const rawUnit = String(it.unit || '').trim()
+    if (!rawUnit) continue
+    const key = rawUnit.toLowerCase()
+    if (!unitMap.has(key)) unitMap.set(key, rawUnit)
+  }
   // Do not add quantities with different units together.
-  if (units.size > 1) return ''
+  if (unitMap.size > 1) return ''
   const rawTotal = items.reduce((sum, it) => sum + (Number.parseFloat(it.qty ?? it.quantity ?? 0) || 0), 0)
   const total = Math.round(rawTotal * 1000) / 1000
-  const unit = [...units][0] || ''
+  const unit = unitMap.values().next().value || ''
   return unit ? `${total} ${unit}` : String(total)
 }
 
@@ -212,115 +248,116 @@ function renderEachItemsBlocks(html, items) {
 }
 
 /**
- * Renders a user-uploaded HTML/HBS invoice template with invoice data and sanitizes unsafe scripts.
+ * Builds the map of auto-filled token values from bill/customer/shop data and calculations.
  */
-export function renderCustomBillTemplate(templateHtml, data) {
-  const rawHtml = String(templateHtml || '')
-  if (!rawHtml.trim()) return ''
-
-  const items = Array.isArray(data.items) ? data.items : []
-  const itemsRowsHtml = buildItemRowsHtml(items)
+export function buildTokenMap(data) {
+  const items = Array.isArray(data?.items) ? data.items : []
   const firstItem = items[0] || {}
   const firstHsn = firstItem.hsn || firstItem.hsn_code || ''
-  const amountInWords = data.amountInWords || formatAmountInWords(data.total)
-  const taxAmountInWords = data.taxAmountInWords || formatAmountInWords(data.taxAmount)
-  const totalQuantity = data.totalQuantity || buildTotalQuantity(items)
-  const supplierAddr = parseAddressParts(data.shopAddress, data.shopGstin, data.shopCity, data.shopState, data.shopPincode)
-  const buyerAddr = parseAddressParts(data.customerAddress, data.customerGstin, data.customerCity, data.customerState, data.customerPincode)
+  const amountInWords = data?.amountInWords || formatAmountInWords(data?.total)
+  const taxAmountInWords = data?.taxAmountInWords || formatAmountInWords(data?.taxAmount)
+  const totalQuantity = data?.totalQuantity || buildTotalQuantity(items)
+  const supplierAddr = parseAddressParts(data?.shopAddress, data?.shopGstin, data?.shopCity, data?.shopState, data?.shopPincode)
+  const buyerAddr = parseAddressParts(data?.customerAddress, data?.customerGstin, data?.customerCity, data?.customerState, data?.customerPincode)
 
-  const tokenMap = {
-    shopName: data.shopName,
-    shop_name: data.shopName,
-    companyName: data.shopName,
-    supplier_name: data.shopName,
-    supplierName: data.shopName,
-    shopGstin: data.shopGstin,
-    shop_gstin: data.shopGstin,
-    companyGstin: data.shopGstin,
-    supplier_gstin: data.shopGstin,
-    gstin: data.shopGstin,
-    shopPhone: data.shopPhone,
-    shop_phone: data.shopPhone,
-    supplier_phone: data.shopPhone,
-    shopEmail: data.shopEmail,
-    shop_email: data.shopEmail,
+  return {
+    shopName: data?.shopName,
+    shop_name: data?.shopName,
+    companyName: data?.shopName,
+    supplier_name: data?.shopName,
+    supplierName: data?.shopName,
+    shopGstin: data?.shopGstin,
+    shop_gstin: data?.shopGstin,
+    companyGstin: data?.shopGstin,
+    supplier_gstin: data?.shopGstin,
+    gstin: data?.shopGstin,
+    shopPhone: data?.shopPhone,
+    shop_phone: data?.shopPhone,
+    supplier_phone: data?.shopPhone,
+    shopEmail: data?.shopEmail,
+    shop_email: data?.shopEmail,
+    shopState: supplierAddr.state,
+    shop_state: supplierAddr.state,
     shopAddress: supplierAddr.full,
     shop_address: supplierAddr.full,
     supplier_address: supplierAddr.full,
-    supplier_address_line1: data.shopAddressLine1 || supplierAddr.line1,
-    supplier_address_line2: data.shopAddressLine2 || supplierAddr.line2,
+    supplier_address_line1: data?.shopAddressLine1 || supplierAddr.line1,
+    supplier_address_line2: data?.shopAddressLine2 || supplierAddr.line2,
     supplier_city: supplierAddr.city,
     supplier_state: supplierAddr.state,
     supplier_pincode: supplierAddr.pincode,
-    invoiceId: data.invoiceId,
-    invoice_id: data.invoiceId,
-    invoiceNo: data.invoiceId,
-    billNo: data.invoiceId,
-    billNumber: data.invoiceId,
-    bill_number: data.invoiceId,
-    orderNumber: data.orderNumber,
-    order_number: data.orderNumber,
-    quoteNumber: data.quoteNumber,
-    quote_number: data.quoteNumber,
-    date: data.date,
-    invoiceDate: data.date,
-    invoice_date: data.date,
-    dueDate: data.dueDate,
-    due_date: data.dueDate,
-    terms: data.terms || data.dueDate,
-    paymentTerms: data.terms || data.dueDate,
-    payment_terms: data.terms || data.dueDate,
-    status: data.status,
-    customerId: data.customerId,
-    customer_id: data.customerId,
-    customerName: data.customerName,
-    customer_name: data.customerName,
-    buyer_name: data.customerName,
-    buyerName: data.customerName,
-    customerCompany: data.customerCompany,
-    customer_company: data.customerCompany,
-    buyer_company: data.customerCompany,
-    customerPhone: data.customerPhone,
-    customer_phone: data.customerPhone,
-    buyer_phone: data.customerPhone,
-    customerEmail: data.customerEmail,
-    customer_email: data.customerEmail,
+    invoiceId: data?.invoiceId,
+    invoice_id: data?.invoiceId,
+    invoiceNo: data?.invoiceId,
+    billNo: data?.invoiceId,
+    billNumber: data?.invoiceId,
+    bill_number: data?.invoiceId,
+    orderNumber: data?.orderNumber,
+    order_number: data?.orderNumber,
+    quoteNumber: data?.quoteNumber,
+    quote_number: data?.quoteNumber,
+    date: data?.date,
+    invoiceDate: data?.date,
+    invoice_date: data?.date,
+    dueDate: data?.dueDate,
+    due_date: data?.dueDate,
+    terms: data?.terms || data?.dueDate,
+    paymentTerms: data?.terms || data?.dueDate,
+    payment_terms: data?.terms || data?.dueDate,
+    status: data?.status,
+    customerId: data?.customerId,
+    customer_id: data?.customerId,
+    customerName: data?.customerName,
+    customer_name: data?.customerName,
+    buyer_name: data?.customerName,
+    buyerName: data?.customerName,
+    customerCompany: data?.customerCompany,
+    customer_company: data?.customerCompany,
+    buyer_company: data?.customerCompany,
+    customerPhone: data?.customerPhone,
+    customer_phone: data?.customerPhone,
+    buyer_phone: data?.customerPhone,
+    customerEmail: data?.customerEmail,
+    customer_email: data?.customerEmail,
     customerAddress: buyerAddr.full,
     customer_address: buyerAddr.full,
     buyer_address: buyerAddr.full,
+    customerState: buyerAddr.state,
+    customer_state: buyerAddr.state,
     buyer_city: buyerAddr.city,
     buyer_state: buyerAddr.state,
     buyer_pincode: buyerAddr.pincode,
-    customerGstin: data.customerGstin,
-    customer_gstin: data.customerGstin,
-    buyer_gstin: data.customerGstin,
-    subtotal: data.subtotal,
-    total_taxable_amount: data.subtotal,
-    totalTaxableAmount: data.subtotal,
-    grossSubtotal: data.grossSubtotal,
-    discount: data.discount,
-    taxRate: data.taxRate,
-    tax_rate: data.taxRate,
-    halfTaxRate: data.halfTaxRate,
-    cgst: data.cgst,
-    cgst_amount: data.cgst,
-    sgst: data.sgst,
-    sgst_amount: data.sgst,
-    igst_amount: data.igst || '₹0.00',
-    cess_amount: data.cess || '₹0.00',
-    cess_non_advol_amount: data.cessNonAdvol || '₹0.00',
-    other_amount: data.otherAmount || '₹0.00',
-    tax: data.taxAmount,
-    taxAmount: data.taxAmount,
-    tax_amount: data.taxAmount,
-    total: data.total,
-    totalAmount: data.total,
-    total_amount: data.total,
-    total_invoice_amount: data.total,
-    totalInvoiceAmount: data.total,
-    notes: data.notes,
-    billType: data.billType,
-    bill_type: data.billType,
+    customerGstin: data?.customerGstin,
+    customer_gstin: data?.customerGstin,
+    buyer_gstin: data?.customerGstin,
+    subtotal: data?.subtotal,
+    total_taxable_amount: data?.subtotal,
+    totalTaxableAmount: data?.subtotal,
+    grossSubtotal: data?.grossSubtotal,
+    discount: data?.discount,
+    taxRate: data?.taxRate,
+    tax_rate: data?.taxRate,
+    halfTaxRate: data?.halfTaxRate,
+    cgst: data?.cgst,
+    cgst_amount: data?.cgst,
+    sgst: data?.sgst,
+    sgst_amount: data?.sgst,
+    igst_amount: data?.igst || '₹0.00',
+    cess_amount: data?.cess || '₹0.00',
+    cess_non_advol_amount: data?.cessNonAdvol || '₹0.00',
+    other_amount: data?.otherAmount || '₹0.00',
+    tax: data?.taxAmount,
+    taxAmount: data?.taxAmount,
+    tax_amount: data?.taxAmount,
+    total: data?.total,
+    totalAmount: data?.total,
+    total_amount: data?.total,
+    total_invoice_amount: data?.total,
+    totalInvoiceAmount: data?.total,
+    notes: data?.notes,
+    remarks: data?.notes,
+    billType: data?.billType,
+    bill_type: data?.billType,
     hsn: firstHsn,
     hsn_code: firstHsn,
     amountInWords,
@@ -329,6 +366,41 @@ export function renderCustomBillTemplate(templateHtml, data) {
     tax_amount_in_words: taxAmountInWords,
     totalQuantity,
     total_quantity: totalQuantity,
+  }
+}
+
+/**
+ * Returns only the template fields that need manual input for the given bill data.
+ * Built-in system tokens filled from bill/customer/shop/calculations are excluded.
+ */
+export function getManualTemplateFields(templateHtml, data) {
+  const candidates = getTemplateFields(templateHtml)
+  const tokenMap = buildTokenMap(data || {})
+  const systemKeys = new Set(Object.keys(tokenMap).map(k => k.toLowerCase()))
+  return candidates.filter(key => !systemKeys.has(String(key).toLowerCase()))
+}
+
+/**
+ * Renders a user-uploaded HTML/HBS invoice template with invoice data and sanitizes unsafe scripts.
+ */
+export function renderCustomBillTemplate(templateHtml, data) {
+  const rawHtml = String(templateHtml || '')
+  if (!rawHtml.trim()) return ''
+
+  const items = Array.isArray(data.items) ? data.items : []
+  const itemsRowsHtml = buildItemRowsHtml(items)
+  const tokenMap = buildTokenMap(data)
+  const existingKeysLower = new Set(Object.keys(tokenMap).map(k => k.toLowerCase()))
+
+  // Values typed by the user for placeholders that are specific to this template.
+  const customFields = data.customFields || data.custom_fields || data.template_fields || {}
+  if (customFields && typeof customFields === 'object' && !Array.isArray(customFields)) {
+    for (const [key, val] of Object.entries(customFields)) {
+      if (/^\w+$/.test(key) && !existingKeysLower.has(key.toLowerCase())) {
+        tokenMap[key] = val
+        existingKeysLower.add(key.toLowerCase())
+      }
+    }
   }
 
   let output = renderEachItemsBlocks(rawHtml, items)

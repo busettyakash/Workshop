@@ -6,11 +6,37 @@ import { useAppDispatch, useAppSelector } from '../../redux/hooks'
 import { setActiveNav, selectSidebarOpen, addToast } from '../../redux/slices/uiSlice'
 import WorkflowJourneyHeader from '../../components/ui/WorkflowJourneyHeader'
 import PriceHistoryLogTable from '../../components/ui/PriceHistoryLogTable'
+import { Edit3 } from 'lucide-react'
 import PageLoader from '../../components/ui/PageLoader'
 import ImportCalculatorButton from '../../components/ui/ImportCalculator'
 import { getSingleLetter } from '../../utils/tableHelpers'
-import { getBulkUnitDetails, formatStockDisplay } from '../../utils/unitHelpers'
 import api from '../../api/client'
+
+function isContainerUomName(unitName) {
+  const clean = String(unitName || '').trim().toLowerCase()
+  return Boolean(clean)
+}
+function getBulkUnitDetails(unit, unitName = '') {
+  const short = String(unit || '').trim()
+  const rawName = String(unitName || '').trim()
+  if (!short && !rawName) return null
+  const name = rawName || short
+  return { isBulk: Boolean(rawName && isContainerUomName(rawName)), short: short || name, name, pluralName: rawName || name, unitName: name }
+}
+function formatStockDisplay(stock, packageQuantity = 1, unit = '', looseKg = 0, unitName = '') {
+  const packs = Number.parseFloat(stock || 0) || 0
+  const loose = Number.parseFloat(looseKg || 0) || 0
+  const pkgQty = Number.parseFloat(packageQuantity || 1) || 1
+  const code = String(unit || '').trim()
+  const rawName = String(unitName || '').trim()
+  if (rawName && isContainerUomName(rawName) && pkgQty > 1) {
+    if (packs > 0 && loose > 0) return `${packs} ${rawName} ${loose} ${code}`.trim()
+    if (packs > 0) return `${packs} ${rawName}`.trim()
+    if (loose > 0) return `${loose} ${code}`.trim()
+    return `0 ${rawName}`.trim()
+  }
+  return `${packs} ${rawName || code}`.trim()
+}
 import '../Dashboard/Dashboard.css'
 import '../Products/Products.css'
 
@@ -255,6 +281,7 @@ export default function ImportStockPricing() {
             extraActions={<ImportCalculatorButton variant="journey" />}
             primaryAction={{
               label: 'Edit Product',
+              icon: <Edit3 size={13} aria-hidden="true" />,
               onClick: () => navigate(`/import-stock/edit/${item.id}`)
             }}
             onBack={() => navigate('/import-stock')}

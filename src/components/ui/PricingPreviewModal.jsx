@@ -4,7 +4,6 @@ import api from '../../api/client'
 import WorkflowJourneyHeader from './WorkflowJourneyHeader'
 import PriceHistoryLogTable from './PriceHistoryLogTable'
 import { getSingleLetter } from '../../utils/tableHelpers'
-import { getBulkUnitDetails, formatStockDisplay, getPackageQuantity } from '../../utils/unitHelpers'
 
 const formatINR = (val) => `₹${Number.parseFloat(val || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
 
@@ -20,9 +19,10 @@ export default function PricingPreviewModal({ product, onClose, titleLabel = 'Pr
   const [loadingHistory, setLoadingHistory] = useState(true)
 
   const targetId = product?.product_id || product?.id
-  const bulkUnit = getBulkUnitDetails(product?.unit, product?.unit_name)
-  const bagWeight = getPackageQuantity(product, 1)
-  const uomShort = product?.unit || bulkUnit?.short || 'unit'
+  const rawBw = Number.parseFloat(product?.package_quantity ?? product?.packageQuantity)
+  const bagWeight = Number.isFinite(rawBw) && rawBw > 0 ? rawBw : 1
+  const uomShort = String(product?.unit || product?.unit_name || 'unit').trim()
+  const bulkUnit = uomShort ? { short: uomShort, name: String(product?.unit_name || uomShort).trim() } : null
   const rawBuying = Number.parseFloat(product?.buying_price || 0)
   const rawBase = Number.parseFloat(product?.price || 0)
   const rawUpdated = Number.parseFloat(product?.updated_price || 0)
@@ -92,7 +92,17 @@ export default function PricingPreviewModal({ product, onClose, titleLabel = 'Pr
     badgeBorder = '#fde68a'
   }
 
-  const stockLabel = formatStockDisplay(product.stock, bagWeight, product.unit, product.loose_kg, product.unit_name)
+  const stockNum = Number.parseFloat(product.stock || 0) || 0
+  const looseNum = Number.parseFloat(product.loose_kg || 0) || 0
+  const uName = String(product.unit_name || '').trim()
+  const uCode = String(product.unit || '').trim()
+  const stockLabel = (() => {
+    if (uName && bagWeight > 1) {
+      if (looseNum > 0) return `${stockNum} ${uName} ${looseNum} ${uCode}`.trim()
+      return `${stockNum} ${uName}`.trim()
+    }
+    return `${stockNum} ${uName || uCode}`.trim()
+  })()
 
   return (
     <div

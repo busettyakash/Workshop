@@ -8,7 +8,17 @@ import { Loader2, Trash2, Check, ArrowLeft, IndianRupee, CheckCircle2, AlertTria
 import PageLoader from '../../components/ui/PageLoader'
 import ImportCalculatorButton from '../../components/ui/ImportCalculator'
 import api from '../../api/client'
-import { getBulkUnitDetails, isContainerUomName } from '../../utils/unitHelpers'
+function isContainerUomName(unitName) {
+  const clean = String(unitName || '').trim().toLowerCase()
+  return Boolean(clean)
+}
+function getBulkUnitDetails(unit, unitName = '') {
+  const short = String(unit || '').trim()
+  const rawName = String(unitName || '').trim()
+  if (!short && !rawName) return null
+  const name = rawName || short
+  return { isBulk: Boolean(rawName && isContainerUomName(rawName)), short: short || name, name, pluralName: rawName || name, unitName: name }
+}
 import '../Dashboard/Dashboard.css'
 import '../Products/Products.css'
 import ConfirmModal from '../../components/ui/ConfirmModal'

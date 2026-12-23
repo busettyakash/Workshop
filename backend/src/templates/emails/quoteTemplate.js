@@ -40,7 +40,7 @@ function computeQuoteTotals(quote, items) {
     : null
 
   let effectiveTaxRate = 0
-  if (explicitTaxRate !== null && !Number.isNaN(explicitTaxRate) && explicitTaxRate >= 0) {
+  if (explicitTaxRate !== null && !Number.isNaN(explicitTaxRate) && explicitTaxRate > 0) {
     effectiveTaxRate = explicitTaxRate
   } else if (taxAmt > 0 && subtotal > 0) {
     effectiveTaxRate = Math.round((taxAmt / subtotal) * 100)
@@ -322,6 +322,7 @@ export const getQuoteEmailTemplate = ({ quote, _itemsHtml, acceptUrl, declineUrl
                           <td width="${w}" style="padding:10px 4px; background:#0f172a; color:#ffffff;">
                             <div style="font-size:9px; font-weight:800; color:#94a3b8; text-transform:uppercase; white-space:nowrap; overflow:hidden;">TOTAL QUOTE.AMT</div>
                             <div style="font-size:12.5px; font-weight:900; color:#ffffff; margin-top:2px; white-space:nowrap; overflow:hidden;">₹${totalAmount.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
+                            <div style="font-size:8.5px; font-weight:600; color:${hasTax ? '#86efac' : '#cbd5e1'}; margin-top:2px; white-space:nowrap;">${hasTax ? 'Incl. Tax' : 'No Tax'}</div>
                           </td>
                         </tr>
                       </table>

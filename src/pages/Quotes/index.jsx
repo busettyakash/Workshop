@@ -566,9 +566,11 @@ function FullPageQuoteStepper({ quote, onBack, onSaved }) {
             type: 'warning'
           }))
         }
-        const unitLabel = isPack
-          ? (Number.parseFloat(qty) === 1 ? unitDisplay.name : unitDisplay.pluralName) || baseUnitLabel
-          : baseUnitLabel
+        let unitLabel = baseUnitLabel
+        if (isPack) {
+          const picked = Number.parseFloat(qty) === 1 ? unitDisplay.name : unitDisplay.pluralName
+          unitLabel = picked || baseUnitLabel
+        }
         const amt = qty * itemRate
         return {
           ...item,

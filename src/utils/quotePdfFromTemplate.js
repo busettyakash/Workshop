@@ -60,7 +60,10 @@ function resolveUnit(rawUnit, packageQuantity, dbUnit, customUnitName = '') {
   const unitCode = dbUnitStr || uRaw
   const unitName = cleanUnitName || uRaw || unitCode
   const innerUnit = dbUnitStr && dbUnitStr.toLowerCase() !== unitName.toLowerCase() ? dbUnitStr : ''
-  const subtext = bw > 1 && innerUnit ? `${unitName} (${bw} ${innerUnit})` : (bw > 1 ? unitName : '')
+  let subtext = ''
+  if (bw > 1) {
+    subtext = innerUnit ? `${unitName} (${bw} ${innerUnit})` : unitName
+  }
   return { displayUnit: unitName, subtext }
 }
 
@@ -130,9 +133,11 @@ function buildQuoteTemplateData(quote, productsMap, shopProfile) {
   const sgst = taxAmt / 2
 
   const quoteNumber = quote?.quote_number || (quote?.id ? `QT-${quote.id}` : 'QT-QUOTE')
-  const customerAddress = quote?.customer_address || (quote?.customer_city
-    ? (quote.customer_state ? `${quote.customer_city}, ${quote.customer_state}` : quote.customer_city)
-    : '')
+  let cityState = ''
+  if (quote?.customer_city) {
+    cityState = quote.customer_state ? `${quote.customer_city}, ${quote.customer_state}` : quote.customer_city
+  }
+  const customerAddress = quote?.customer_address || cityState
 
   const resolvedItems = items
     .map((li) => {
@@ -269,12 +274,13 @@ async function renderHtmlToPdfBase64(renderedHtml) {
   document.body.appendChild(iframe)
 
   try {
+    await new Promise((resolve) => {
+      iframe.addEventListener('load', resolve, { once: true })
+      iframe.srcdoc = renderedHtml
+    })
+
     const doc = iframe.contentDocument
     if (!doc) return null
-
-    doc.open()
-    doc.write(renderedHtml)
-    doc.close()
 
     if (doc.head) {
       const captureFixStyle = doc.createElement('style')
@@ -285,9 +291,7 @@ async function renderHtmlToPdfBase64(renderedHtml) {
       doc.head.appendChild(captureFixStyle)
     }
 
-    if (doc.fonts?.ready) {
-      await doc.fonts.ready.catch(() => {})
-    }
+    await doc.fonts?.ready?.catch(() => {})
     await new Promise((resolve) => setTimeout(resolve, 150))
     const target = doc.body
     if (!target) return null
@@ -363,9 +367,10 @@ export async function generateQuoteTemplatePdfBase64({ quote, products = [] }) {
     const activeTemplateHtml = tplRes?.data?.html
     if (!activeTemplateHtml) return null
 
-    const fetchedProds = prodsRes?.data
-      ? (Array.isArray(prodsRes.data) ? prodsRes.data : (prodsRes.data.data || []))
-      : []
+    let fetchedProds = []
+    if (prodsRes?.data) {
+      fetchedProds = Array.isArray(prodsRes.data) ? prodsRes.data : (prodsRes.data.data || [])
+    }
     const productsMap = buildProductsMap(fetchedProds.length > 0 ? fetchedProds : products)
     const { quoteNumber, data } = buildQuoteTemplateData(quote, productsMap, profRes?.data || null)
     const renderedHtml = renderCustomBillTemplate(activeTemplateHtml, data)

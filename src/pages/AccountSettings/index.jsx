@@ -8,6 +8,7 @@ import {
   Building2, Info, Camera, HelpCircle
 } from 'lucide-react'
 import '../Dashboard/Dashboard.css'
+import EditIconButton from '../../components/ui/EditIconButton'
 
 function getSanitizedImageUrl(url) {
   if (!url || typeof url !== 'string') return ''
@@ -465,22 +466,10 @@ export default function AccountSettings() {
                           color: '#0f172a'
                         }}
                       />
-                      <button
-                        type="button"
+                      <EditIconButton
                         onClick={() => dispatch(addToast({ message: 'Email edit requested', type: 'info' }))}
-                        style={{
-                          background: '#f8fafc',
-                          border: '1px solid #e2e8f0',
-                          borderRadius: 6,
-                          padding: '4px 12px',
-                          fontSize: '0.78rem',
-                          fontWeight: 500,
-                          color: '#334155',
-                          cursor: 'pointer'
-                        }}
-                      >
-                        Edit
-                      </button>
+                        title="Edit Email"
+                      />
                     </div>
                   </div>
 

@@ -12,6 +12,7 @@ import { authApi } from '../../services/authApi'
 import UomManager from '../../components/settings/UomManager'
 import MembersManager from '../../components/settings/MembersManager'
 import ConfirmModal from '../../components/ui/ConfirmModal'
+import EditIconButton from '../../components/ui/EditIconButton'
 import { usePermissions, isOwnerOrAdmin } from '../../utils/permissionUtils'
 import '../Dashboard/Dashboard.css'
 
@@ -850,22 +851,10 @@ export default function Settings() {
                         color: '#0f172a'
                       }}
                     />
-                    <button
-                      type="button"
+                    <EditIconButton
                       onClick={() => dispatch(addToast({ message: 'Email edit requested', type: 'info' }))}
-                      style={{
-                        background: '#f8fafc',
-                        border: '1px solid #e2e8f0',
-                        borderRadius: 5,
-                        padding: '3px 10px',
-                        fontSize: '0.74rem',
-                        fontWeight: 500,
-                        color: '#334155',
-                        cursor: 'pointer'
-                      }}
-                    >
-                      Edit
-                    </button>
+                      title="Edit Email"
+                    />
                   </div>
                 </div>
 

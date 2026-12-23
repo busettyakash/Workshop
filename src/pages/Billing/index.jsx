@@ -6,7 +6,7 @@ import { setActiveNav, selectSidebarOpen, addToast } from '../../redux/slices/ui
 import {
   Plus, Receipt, TrendingUp, Clock, CheckCircle,
   Trash2, Loader2, Check, Eye, Upload, Calendar,
-  FileText, Star, X, ChevronLeft, ChevronRight, Search, ArrowUpDown, Edit3
+  FileText, Star, X, ChevronLeft, ChevronRight, Search, ArrowUpDown
 } from 'lucide-react'
 import { getAvatarColor, getSingleLetter, getPillStyle } from '../../utils/tableHelpers'
 import api from '../../api/client'
@@ -16,6 +16,7 @@ import ConfirmModal from '../../components/ui/ConfirmModal'
 import PageLoader from '../../components/ui/PageLoader'
 import TablePagination from '../../components/ui/TablePagination'
 import BillPreview from './BillPreview'
+import EditIconButton from '../../components/ui/EditIconButton'
 import DOMPurify from 'dompurify'
 import { renderCustomBillTemplate, getManualTemplateFields } from '../../utils/billTemplateRenderer'
 import { useNavigate } from 'react-router'
@@ -1565,14 +1566,10 @@ export default function Billing() {
                                   <Eye size={13} />
                                 </button>
                                 {/* Fill Template Fields */}
-                                <button
-                                  className="ws-chat-history-delete-btn"
-                                  style={{ color: '#7c3aed', padding: 6, backgroundColor: '#f5f3ff' }}
+                                <EditIconButton
                                   onClick={() => handleOpenTemplateFields(bill)}
                                   title="Fill Template Fields"
-                                >
-                                  <Edit3 size={13} />
-                                </button>
+                                />
                                 {/* Mark Paid */}
                                 {canEdit && bill.status === 'unpaid' && (
                                   <button

@@ -6,6 +6,7 @@ import { useAppDispatch, useAppSelector } from '../../redux/hooks'
 import { setActiveNav, selectSidebarOpen, addToast } from '../../redux/slices/uiSlice'
 import WorkflowJourneyHeader from '../../components/ui/WorkflowJourneyHeader'
 import PriceHistoryLogTable from '../../components/ui/PriceHistoryLogTable'
+import { Edit3 } from 'lucide-react'
 import PageLoader from '../../components/ui/PageLoader'
 import ImportCalculatorButton from '../../components/ui/ImportCalculator'
 import { getSingleLetter } from '../../utils/tableHelpers'
@@ -255,6 +256,7 @@ export default function ImportStockPricing() {
             extraActions={<ImportCalculatorButton variant="journey" />}
             primaryAction={{
               label: 'Edit Product',
+              icon: <Edit3 size={13} aria-hidden="true" />,
               onClick: () => navigate(`/import-stock/edit/${item.id}`)
             }}
             onBack={() => navigate('/import-stock')}

@@ -4,7 +4,7 @@ import Sidebar from '../../components/layout/Sidebar'
 import Topbar from '../../components/layout/Topbar'
 import { useAppDispatch, useAppSelector } from '../../redux/hooks'
 import { setActiveNav, selectSidebarOpen, addToast } from '../../redux/slices/uiSlice'
-import { Plus, Download, Trash2, Edit2, Check, Search, Filter, ArrowUpDown, Eye } from 'lucide-react'
+import { Plus, Download, Trash2, Check, Search, Filter, ArrowUpDown, Eye } from 'lucide-react'
 import { getAvatarColor, getSingleLetter, getCategoryTagStyle } from '../../utils/tableHelpers'
 import { getBulkUnitDetails, formatStockDisplay } from '../../utils/unitHelpers'
 import api from '../../api/client'
@@ -15,6 +15,7 @@ import PageLoader from '../../components/ui/PageLoader'
 import PricingPreviewModal from '../../components/ui/PricingPreviewModal'
 import TablePagination from '../../components/ui/TablePagination'
 import ImportCalculatorButton from '../../components/ui/ImportCalculator'
+import EditIconButton from '../../components/ui/EditIconButton'
 import { getFirstAccessibleRoute, usePermissions } from '../../utils/permissionUtils'
 import { useColumnReorder } from '../../hooks/useColumnReorder'
 import { useDebouncedValue, isRequestCanceled } from '../../hooks/useDebouncedValue'
@@ -700,14 +701,10 @@ export default function ImportStock() {
                                   )
                                 })()}
                                 {canEdit && (
-                                  <button
-                                    className="ws-chat-history-delete-btn"
-                                    style={{ color: '#4b5563', padding: 6 }}
+                                  <EditIconButton
                                     onClick={() => navigate(`/import-stock/edit/${row.id}`)}
                                     title="Edit Product"
-                                  >
-                                    <Edit2 size={13} />
-                                  </button>
+                                  />
                                 )}
                                 {canDelete && (
                                   <button

@@ -4,7 +4,7 @@ import Sidebar from '../../components/layout/Sidebar'
 import Topbar from '../../components/layout/Topbar'
 import { useAppDispatch, useAppSelector } from '../../redux/hooks'
 import { setActiveNav, selectSidebarOpen, addToast, setSidebarOpen, isPhoneScreen } from '../../redux/slices/uiSlice'
-import { Plus, Filter, X, Trash2, Loader2, Search, Eye, Edit2, CheckCircle2, AlertCircle, Send, ArrowRight, ArrowLeftRight } from 'lucide-react'
+import { Plus, Filter, X, Trash2, Loader2, Search, Eye, CheckCircle2, AlertCircle, Send, ArrowRight, ArrowLeftRight } from 'lucide-react'
 import WorkflowJourneyHeader from '../../components/ui/WorkflowJourneyHeader'
 import { getAvatarColor, getSingleLetter } from '../../utils/tableHelpers'
 import { formatStockDisplay, getPackageQuantity, resolveProductUnitDisplay, isContainerUomName } from '../../utils/unitHelpers'
@@ -13,6 +13,7 @@ import '../Dashboard/Dashboard.css'
 import '../Products/Products.css'
 import TablePagination from '../../components/ui/TablePagination'
 import ConfirmModal from '../../components/ui/ConfirmModal'
+import EditIconButton from '../../components/ui/EditIconButton'
 import PageLoader from '../../components/ui/PageLoader'
 import QuotePreviewModal from './QuotePreviewModal'
 import { usePermissions, getFirstAccessibleRoute } from '../../utils/permissionUtils'
@@ -2129,14 +2130,10 @@ export default function Quotes() {
                                         <Eye size={12} /> View
                                       </button>
                                       {canEdit && row.status !== 'Accepted' && (
-                                        <button
-                                          className="ws-table-btn ws-table-btn--secondary"
-                                          style={{ padding: '3px 8px', gap: 4, display: 'inline-flex', alignItems: 'center' }}
+                                        <EditIconButton
                                           onClick={() => setEditingQuote(row)}
                                           title="Edit & Resend Quote"
-                                        >
-                                          <Edit2 size={12} /> Edit
-                                        </button>
+                                        />
                                       )}
                                       {canDelete && (
                                         <button

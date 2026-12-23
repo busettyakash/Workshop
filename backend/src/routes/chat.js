@@ -11,6 +11,7 @@ import {
   shouldWriteChatCache
 } from '../lib/chatQuoteHelpers.js'
 import { executeWorkshopTool } from '../services/workshopTools.js'
+import { WORKSHOP_CHAT_TOOLS } from '../lib/workshopToolCatalog.js'
 
 const router = Router()
 router.use(apiLimiter)
@@ -21,201 +22,7 @@ function getOpenRouterApiKey() {
 }
 
 /* POST /api/chat — send a message and get AI response */
-const tools = [
-  {
-    type: 'function',
-    function: {
-      name: 'add_to_import_stock',
-      description: 'Adds a product/item to the staged import stock (import_stock table). If a product with the same name or SKU already exists, it will automatically update the existing product instead of creating a duplicate.',
-      parameters: {
-        type: 'object',
-        properties: {
-          name: { type: 'string', description: 'Name of the product/item' },
-          sku: { type: 'string', description: 'Unique SKU code for the product' },
-          category: { type: 'string', description: 'Category of the product (e.g. Grain, Flour, Oil)' },
-          selling_price: { type: 'number', description: 'Selling price per unit/bag' },
-          price: { type: 'number', description: 'Selling price per unit/bag (alias for selling_price)' },
-          buying_price: { type: 'number', description: 'Buying price paid to supplier / buyer price (cost from supplier)' },
-          buyer_name: { type: 'string', description: 'Supplier or buyer company name (e.g. "Mani Traders")' },
-          buyer_phone: { type: 'string', description: 'Supplier or buyer phone number' },
-          stock: { type: 'number', description: 'Quantity of stock to import. Defaults to 0.' },
-          unit: { type: 'string', description: 'Unit of measurement, e.g. "mtr", "pcs", "kgs", "box", "set". Defaults to "pcs".' },
-          package_quantity: { type: 'number', description: 'Package quantity per pack/roll/bag (e.g. 50 for a 50 mtr pipe roll, 25 for a 25 kg bag, 1 for single pcs/box/set). Defaults to 1.' },
-          bag_weight: { type: 'number', description: 'Legacy alias for package_quantity.' },
-          description: { type: 'string', description: 'Detailed description of the product' },
-          status: { type: 'string', enum: ['active', 'pending', 'added'], description: 'Staging status, defaults to "active"' }
-        },
-        required: ['name']
-      }
-    }
-  },
-  {
-    type: 'function',
-    function: {
-      name: 'update_import_stock',
-      description: 'Updates or modifies an existing product/item in the staged import stock (import_stock table). Use this whenever the user wants to modify, edit, change price, change buying/buyer price, change selling price, change category, change status (e.g. active), or adjust stock of an EXISTING product.',
-      parameters: {
-        type: 'object',
-        properties: {
-          id: { type: 'number', description: 'Optional ID of the import stock item if known' },
-          name: { type: 'string', description: 'Name of the product to find and update (case-insensitive match, e.g. "maida")' },
-          sku: { type: 'string', description: 'SKU of the product to find and update' },
-          category: { type: 'string', description: 'New/updated category (e.g. Grain)' },
-          selling_price: { type: 'number', description: 'New/updated selling price per unit/bag (e.g. 400 or 4000)' },
-          price: { type: 'number', description: 'New/updated selling price (alias)' },
-          buying_price: { type: 'number', description: 'New/updated buying price / cost from supplier / buyer price (e.g. 3500)' },
-          stock: { type: 'number', description: 'New/updated stock quantity' },
-          unit: { type: 'string', description: 'Unit of measurement (e.g. "mtr", "pcs", "kgs", "box", "set")' },
-          package_quantity: { type: 'number', description: 'Package quantity per pack/roll/bag (length, weight, or item count)' },
-          bag_weight: { type: 'number', description: 'Legacy alias for package_quantity' },
-          buyer_name: { type: 'string', description: 'Supplier / buyer name (e.g. Mani Traders)' },
-          buyer_phone: { type: 'string', description: 'Supplier phone number' },
-          status: { type: 'string', enum: ['active', 'pending', 'added'], description: 'New status (e.g. "active", "pending", "added")' },
-          description: { type: 'string', description: 'Updated description' }
-        }
-      }
-    }
-  },
-  {
-    type: 'function',
-    function: {
-      name: 'query_business_data',
-      description: 'Queries business data such as products, bills, quotes, people/contacts, import stock, notes, deals, or analytics summaries. Use this to retrieve information about inventory, invoices, quotations, contacts, or sales performance.',
-      parameters: {
-        type: 'object',
-        properties: {
-          dataset: {
-            type: 'string',
-            enum: ['products', 'bills', 'orders', 'quotes', 'people', 'import_stock', 'notes', 'deals', 'top_products', 'revenue_summary', 'quotes_summary'],
-            description: 'The dataset to query. Use "import_stock" when asked about purchased stock, supplier payments, money owed to suppliers/buyers for stock batches, or remaining balance on imported products. Use "bills" for customer sales invoices.'
-          },
-          search: { type: 'string', description: 'Optional keyword to search across names, SKUs, or titles' },
-          status: { type: 'string', description: 'Optional status filter (e.g. active, paid, unpaid, pending, accepted)' },
-          limit: { type: 'number', description: 'Maximum number of items to retrieve (default 20, max 50)' }
-        },
-        required: ['dataset']
-      }
-    }
-  },
-  {
-    type: 'function',
-    function: {
-      name: 'send_email',
-      description: 'Sends an email to a recipient via SMTP and records it in the database emails table. Use this whenever the user asks you to send, dispatch, or write an email.',
-      parameters: {
-        type: 'object',
-        properties: {
-          to: { type: 'string', description: 'The recipient email address' },
-          subject: { type: 'string', description: 'The email subject line' },
-          body: { type: 'string', description: 'The body content of the email' }
-        },
-        required: ['to', 'subject', 'body']
-      }
-    }
-  },
-  {
-    type: 'function',
-    function: {
-      name: 'add_note',
-      description: 'Creates a new note in the database notes table. Use this when the user asks you to take, save, create, or add a note.',
-      parameters: {
-        type: 'object',
-        properties: {
-          title: { type: 'string', description: 'Title of the note' },
-          body: { type: 'string', description: 'Content/body of the note' }
-        },
-        required: ['title']
-      }
-    }
-  },
-  {
-    type: 'function',
-    function: {
-      name: 'create_person',
-      description: 'Creates a new person/contact (Lead, Prospect, Customer, Partner, Vendor, or Other) in the database people table. Use this when the user asks to add or create a new contact, customer, lead, vendor, supplier, or partner.',
-      parameters: {
-        type: 'object',
-        properties: {
-          name: { type: 'string', description: 'Name of the contact' },
-          email: { type: 'string', description: 'Email address of the contact' },
-          phone: { type: 'string', description: 'Phone number of the contact' },
-          company: { type: 'string', description: 'Company or business name associated with this contact' },
-          persona: { type: 'string', enum: ['Lead', 'Prospect', 'Customer', 'Partner', 'Vendor', 'Other'], description: 'Role or persona of the contact (Lead, Prospect, Customer, Partner, Vendor, Other). When the user asks to add a vendor or supplier, persona MUST be "Vendor". Defaults to "Lead"' },
-          notes: { type: 'string', description: 'Any extra notes about this contact' }
-        },
-        required: ['name']
-      }
-    }
-  },
-  {
-    type: 'function',
-    function: {
-      name: 'delete_import_stock',
-      description: 'Deletes a product/item or duplicate items from staged import stock (import_stock table). Use this when user asks to delete or remove an item or duplicate from stock.',
-      parameters: {
-        type: 'object',
-        properties: {
-          id: { type: 'number', description: 'ID of the import stock item' },
-          name: { type: 'string', description: 'Name of the item to delete (case-insensitive)' },
-          sku: { type: 'string', description: 'SKU of the item to delete' }
-        }
-      }
-    }
-  },
-  {
-    type: 'function',
-    function: {
-      name: 'create_quote',
-      description: 'Creates and saves a real quotation in the database with an auto-generated QT-XXXXXX quote number. ALWAYS call this tool whenever the user asks to create, generate, make, or draft a quote or quotation, or asks for a quote number. Never claim a quote was created or say you cannot generate a quote number without calling this tool.',
-      parameters: {
-        type: 'object',
-        properties: {
-          customer_name: { type: 'string', description: 'Customer full name or contact name' },
-          customer_email: { type: 'string', description: 'Customer email address (optional; looked up from People if omitted)' },
-          customer_phone: { type: 'string', description: 'Customer phone number (optional; looked up from People if omitted)' },
-          customer_company: { type: 'string', description: 'Customer company name (optional)' },
-          shop_name: { type: 'string', description: 'Customer shop or business name (optional)' },
-          items: {
-            type: 'array',
-            description: 'List of quoted line items/products',
-            items: {
-              type: 'object',
-              properties: {
-                product_id: { type: 'number', description: 'Optional product ID' },
-                name: { type: 'string', description: 'Product or service name' },
-                quantity: { type: 'number', description: 'Quantity requested (default 1)' },
-                unit_price: { type: 'number', description: 'Selling price per unit in INR (optional if product exists in catalog)' },
-                unit: { type: 'string', description: 'Unit label such as Bags, Pieces, Boxes, Kg (optional)' },
-                discount: { type: 'number', description: 'Optional discount percentage (0-100)' }
-              },
-              required: ['name', 'quantity']
-            }
-          },
-          tax_rate: { type: 'number', description: 'Optional GST/tax percentage (default 0 unless user explicitly requests tax/GST)' },
-          notes: { type: 'string', description: 'Optional terms or notes on the quotation' },
-          valid_until: { type: 'string', description: 'Optional expiry date in YYYY-MM-DD format (defaults to 30 days from today)' },
-          send_email: { type: 'boolean', description: 'Set true only if user explicitly asks to email/send the quote right away' }
-        },
-        required: ['customer_name', 'items']
-      }
-    }
-  },
-  {
-    type: 'function',
-    function: {
-      name: 'send_quote_email',
-      description: 'Emails an existing quotation to its customer and updates the quote status to Sent. Use when the user asks to send or email a created quote.',
-      parameters: {
-        type: 'object',
-        properties: {
-          quote_number: { type: 'string', description: 'Quote number like QT-123456' },
-          quote_id: { type: 'number', description: 'Numeric database ID of the quote (if known)' },
-          customer_email: { type: 'string', description: 'Optional customer email to save and send to' }
-        }
-      }
-    }
-  }
-]
+/* Chat tool schemas come from the shared catalog so MCP and chat stay in sync. */
 
 async function handleDealP2PChat(conversationId, userId, lastMsg) {
   if (!conversationId?.startsWith('deal-')) return null
@@ -300,7 +107,7 @@ async function callOpenRouterWithFallback(apiMessages, options = {}) {
           body: JSON.stringify({
             model: modelCandidate,
             messages: apiMessages,
-            tools: tools,
+            tools: WORKSHOP_CHAT_TOOLS,
             max_tokens: 1024,
             temperature: 0.7,
             stream: Boolean(stream)
@@ -423,8 +230,6 @@ async function parseOpenRouterStream(response, onDelta) {
   return { content, toolCalls }
 }
 
-  const executeToolCall = executeWorkshopTool
-
   /* POST /api/chat — send a message and get AI response (supports SSE streaming) */
   router.post('/', async (req, res) => {
     const { messages, conversationId, title, stream } = req.body
@@ -525,7 +330,19 @@ CRITICAL QUOTATION CREATION RULES:
 - If the user also asks to email/send an existing quote (or the quote you just created), use "send_quote_email" (or pass "send_email: true" when customer email is available).
 - In your confirmation reply, always show the exact returned Quote Number (QT-XXXXXX), Status, Customer Name, Items breakdown, and Total Amount (₹).
 
-You have access to tools to query business data (products, bills, quotes, people, notes, deals, revenue_summary, import_stock), create quotes (create_quote), email quotes (send_quote_email), create contacts, add notes, stage import stock (add_to_import_stock), modify stock (update_import_stock), and remove stock (delete_import_stock).
+CRITICAL BILL / INVOICE RULES:
+- When the user asks to create, generate, or make an invoice or bill, ALWAYS call "create_bill". NEVER claim a bill was created without calling the tool.
+- Only pass tax_rate if the user explicitly asks for GST/tax; otherwise omit it (defaults to 0%).
+- Bills include optional custom template fields such as vehicleNumber, bankName, accountNo, ifscCode, branchName. To see the active template placeholders, call "get_bill_template" or "list_bill_templates".
+- When the user asks to fill, change, or update a template field on an existing bill (for example vehicle number or bank details), ALWAYS call "update_bill_template_fields" with the exact placeholder key from the template. Do not claim it was saved without calling the tool.
+- When the user asks to mark a bill paid, ALWAYS call "mark_bill_paid".
+- In your confirmation reply, show the exact Bill Number, Customer Name, Items breakdown, Tax, and Total Amount (₹).
+
+CRITICAL SUPPLIER PAYMENT RULES:
+- When the user asks to record, add, or pay an amount to a supplier for an import stock batch, ALWAYS call "add_import_stock_payment" (identify the batch by id, name, or sku).
+- Show Total Payable, Total Paid, and Balance Due after recording the payment.
+
+You can call these tools: ${WORKSHOP_CHAT_TOOLS.map((tool) => tool.function.name).join(', ')}.
 When presenting data tables, format them cleanly with proper columns and values.`
       }
 
@@ -591,7 +408,7 @@ When presenting data tables, format them cleanly with proper columns and values.
 
               let toolResult
               try {
-                toolResult = await executeToolCall(toolName, args, userId, req)
+                toolResult = await executeWorkshopTool(toolName, args, userId, req)
               } catch (err) {
                 toolResult = { error: err.message }
               }

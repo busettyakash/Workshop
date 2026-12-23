@@ -7,7 +7,10 @@ import { clearMemoryCachePrefix, deleteCached, deleteCachedPattern } from '../li
 import { clearProductsCache } from '../routes/products.js'
 import { clearProductHsnCache, getProductHsnMap } from '../lib/productCache.js'
 import { clearQuoteCache, dispatchQuoteEmail } from '../routes/quotes.js'
-import { resolvePackageQuantity, parsePackageQuantityInput, withPackageQuantity } from '../lib/packageQuantity.js'
+import { resolvePackageQuantity, withPackageQuantity, isContainerUomName, DIRECT_MEASURE_UNIT_LIST } from '../lib/packageQuantity.js'
+import { ensureUomsTable } from '../routes/uoms.js'
+import { createBillWithItems, clearBillingCache } from '../routes/billing.js'
+import { extractTemplateFields, extractCustomTemplateFields, filterCustomTemplateFields, parseTemplateFields } from '../lib/billTemplateTokens.js'
 import {
   generateQuoteNumber,
   resolveValidUntilDate,
@@ -34,6 +37,7 @@ const DATASET_HANDLERS = {
     return query(sql, params)
   },
   import_stock: async (userId, searchPattern, status, limit) => {
+    const stockFactorSql = `CASE WHEN LOWER(TRIM(COALESCE(i.unit_name, ''))) = ANY($2::text[]) THEN 1 ELSE GREATEST(COALESCE(i.package_quantity::numeric, 1), 1) END`
     let sql = `
       SELECT 
         i.id,
@@ -43,6 +47,7 @@ const DATASET_HANDLERS = {
         i.category,
         i.stock,
         i.unit,
+        i.unit_name,
         COALESCE(i.package_quantity, 1) AS package_quantity,
         i.buying_price,
         i.price AS selling_price,
@@ -53,12 +58,12 @@ const DATASET_HANDLERS = {
         i.buyer_city,
         i.buyer_state,
         ROUND(
-          (i.stock::numeric * COALESCE(NULLIF(i.package_quantity::numeric, 0), 1) * (COALESCE(i.buying_price::numeric, 0) / COALESCE(NULLIF(i.price_covers::numeric, 0), 1))),
+          (i.stock::numeric * ${stockFactorSql} * (COALESCE(i.buying_price::numeric, 0) / COALESCE(NULLIF(i.price_covers::numeric, 0), 1))),
           2
         ) AS total_supplier_cost,
         COALESCE(isp_tot.paid_amount, 0) AS total_paid_to_supplier,
         ROUND(
-          (i.stock::numeric * COALESCE(NULLIF(i.package_quantity::numeric, 0), 1) * (COALESCE(i.buying_price::numeric, 0) / COALESCE(NULLIF(i.price_covers::numeric, 0), 1))) - 
+          (i.stock::numeric * ${stockFactorSql} * (COALESCE(i.buying_price::numeric, 0) / COALESCE(NULLIF(i.price_covers::numeric, 0), 1))) - 
           COALESCE(isp_tot.paid_amount, 0),
           2
         ) AS remaining_balance_due,
@@ -72,7 +77,7 @@ const DATASET_HANDLERS = {
       ) isp_tot ON isp_tot.import_stock_id = i.id
       WHERE (i.user_id::text = $1::text OR i.user_id = 'default-user' OR $1 = 'default-user')
     `
-    const params = [userId]
+    const params = [userId, DIRECT_MEASURE_UNIT_LIST]
     if (status) {
       params.push(status)
       sql += ` AND i.status ILIKE $${params.length}`
@@ -86,8 +91,8 @@ const DATASET_HANDLERS = {
     return query(sql, params)
   },
   bills: async (userId, searchPattern, status, limit) => {
-    let sql = `SELECT b.id, b.bill_number, b.amount, b.discount, b.status, b.due_date, b.paid_at, b.notes, b.created_at, b.items,
-                      p.name AS customer_name, COALESCE(NULLIF(p.company_name, ''), p.company) AS customer_company, p.phone AS customer_phone, p.email AS customer_email
+    let sql = `SELECT b.id, b.bill_number, b.order_number, b.amount, b.discount, b.tax_rate, b.tax_amount, b.status, b.due_date, b.paid_at, b.notes, b.template_fields, b.created_at, b.items,
+                      p.name AS customer_name, COALESCE(NULLIF(p.company_name, ''), p.company) AS customer_company, p.phone AS customer_phone, p.email AS customer_email, p.address AS customer_address
                FROM bills b 
                LEFT JOIN people p ON b.customer_id = p.id 
                WHERE (b.user_id::text = $1::text OR b.user_id = 'default-user' OR $1 = 'default-user')`
@@ -98,7 +103,7 @@ const DATASET_HANDLERS = {
     }
     if (searchPattern) {
       params.push(searchPattern)
-      sql += ` AND (COALESCE(b.bill_number, '') ILIKE $${params.length} OR COALESCE(p.name, '') ILIKE $${params.length} OR COALESCE(p.company, '') ILIKE $${params.length} OR b.items::text ILIKE $${params.length})`
+      sql += ` AND (COALESCE(b.bill_number, '') ILIKE $${params.length} OR COALESCE(b.order_number, '') ILIKE $${params.length} OR COALESCE(p.name, '') ILIKE $${params.length} OR COALESCE(p.company, '') ILIKE $${params.length} OR COALESCE(b.template_fields::text, '') ILIKE $${params.length} OR b.items::text ILIKE $${params.length})`
     }
     params.push(limit)
     sql += ` ORDER BY b.id DESC LIMIT $${params.length}`
@@ -393,7 +398,107 @@ function parseOptionalString(val, fallback) {
   return val ? String(val).trim() : null
 }
 
-function buildUpdatedStockFields(args, primary) {
+function hasValue(val) {
+  return val !== undefined && val !== null && val !== ''
+}
+
+function parseExplicitPackageQuantity(args) {
+  const raw = args?.package_quantity ?? args?.bag_weight
+  if (!hasValue(raw)) return { provided: false }
+  const parsed = Number.parseFloat(raw)
+  if (!Number.isFinite(parsed) || parsed <= 0) {
+    return { error: 'package_quantity (or bag_weight) must be a positive number.' }
+  }
+  return { provided: true, value: parsed }
+}
+
+function firstUomPreset(uom) {
+  const presets = String(uom?.presets || '')
+    .split(',')
+    .map((value) => Number.parseFloat(value.trim()))
+    .filter((value) => Number.isFinite(value) && value > 0)
+  return presets[0] || null
+}
+
+const UOM_TOOL_COLUMNS = 'id, code, name, category, is_bulk, presets, status'
+
+async function findWorkspaceUom(userId, unitInput) {
+  const clean = String(unitInput || '').trim()
+  if (!clean) return null
+  await ensureUomsTable()
+  const { rows } = await query(
+    `SELECT ${UOM_TOOL_COLUMNS}
+     FROM uoms
+     WHERE user_id::text = $1
+       AND (LOWER(TRIM(code)) = LOWER(TRIM($2)) OR LOWER(TRIM(name)) = LOWER(TRIM($2)))
+     ORDER BY CASE WHEN LOWER(TRIM(code)) = LOWER(TRIM($2)) THEN 0 ELSE 1 END,
+              CASE WHEN LOWER(COALESCE(status, '')) = 'inactive' THEN 1 ELSE 0 END,
+              id ASC
+     LIMIT 1`,
+    [String(userId), clean]
+  )
+  return rows[0] || null
+}
+
+/**
+ * Resolves the UOM record and package quantity for a stock add/update.
+ * Bulk UOMs need a positive package quantity (or preset); direct units use 1 by default.
+ */
+async function resolveStockUnitAndPackage(userId, args, existing = null) {
+  const providedUnit = hasValue(args?.unit) ? String(args.unit).trim() : ''
+  const unitProvided = providedUnit !== ''
+  const baseUnit = unitProvided ? providedUnit : (existing?.unit || 'pcs')
+  const uom = await findWorkspaceUom(userId, baseUnit)
+
+  if (unitProvided && !uom) {
+    return { error: `UOM "${providedUnit}" was not found. Call list_uoms to see available units or create_uom to add it.` }
+  }
+
+  const unit = uom?.code ? String(uom.code).trim() : baseUnit
+  const unitChanged = Boolean(existing) && String(existing.unit || '').toLowerCase().trim() !== unit.toLowerCase()
+  if (uom && String(uom.status || '').toLowerCase() === 'inactive' && (!existing || unitChanged)) {
+    return { error: `UOM "${uom.name || uom.code}" is Inactive. Choose an active UOM or set it Active first.` }
+  }
+
+  let unitName
+  if (uom?.name) {
+    unitName = String(uom.name).trim()
+  } else if (existing && !unitProvided) {
+    unitName = existing.unit_name || null
+  } else {
+    unitName = baseUnit
+  }
+
+  const explicitPkg = parseExplicitPackageQuantity(args || {})
+  if (explicitPkg.error) return { error: explicitPkg.error }
+
+  let packageQuantity
+  if (explicitPkg.provided) {
+    packageQuantity = explicitPkg.value
+  } else if (existing && !unitChanged) {
+    packageQuantity = resolvePackageQuantity(existing, 1)
+  } else {
+    const preset = firstUomPreset(uom)
+    if (preset) packageQuantity = preset
+    else if (uom?.is_bulk) {
+      return { error: `package_quantity is required for bulk UOM "${uom.name || uom.code}".` }
+    } else {
+      packageQuantity = 1
+    }
+  }
+
+  return { unit, unitName, packageQuantity }
+}
+
+function calculateStockTotalAmount(stockQty, packageQuantity, unitName, buyingPrice, priceCovers) {
+  const stockFactor = isContainerUomName(unitName) ? packageQuantity : 1
+  const rawTotal = priceCovers > 0
+    ? stockQty * stockFactor * (buyingPrice / priceCovers)
+    : stockQty * buyingPrice
+  return Math.round(rawTotal * 100) / 100
+}
+
+function buildUpdatedStockFields(args, primary, stockUnit) {
   const finalName = args.name ? String(args.name).trim() : primary.name
   const finalSku = args.sku ? String(args.sku).trim() : primary.sku
   const finalHsn = parseOptionalString(args.hsn_code, primary.hsn_code)
@@ -410,8 +515,9 @@ function buildUpdatedStockFields(args, primary) {
   const finalPriceCovers = parseOptionalNumber(args.price_covers, primary.price_covers)
   const finalUpdatedPrice = parseOptionalNumber(args.updated_price, primary.updated_price)
   const finalStock = parseOptionalNumber(args.stock, Number.parseFloat(primary.stock) || 0)
-  const finalUnit = args.unit ? String(args.unit).trim() : (primary.unit || '')
-  const finalBagWeight = parsePackageQuantityInput(args, resolvePackageQuantity(primary, 1))
+  const finalUnit = stockUnit.unit
+  const finalUnitName = stockUnit.unitName
+  const finalBagWeight = stockUnit.packageQuantity
   const finalBuyerName = parseOptionalString(args.buyer_name, primary.buyer_name)
   const finalBuyerPhone = parseOptionalString(args.buyer_phone, primary.buyer_phone)
   const finalBuyerCity = parseOptionalString(args.buyer_city, primary.buyer_city)
@@ -422,16 +528,13 @@ function buildUpdatedStockFields(args, primary) {
 
   const priceCoversVal = Number.parseFloat(finalPriceCovers || 0)
   const buyingPriceVal = finalBuyingPrice !== null && finalBuyingPrice !== undefined ? Number.parseFloat(finalBuyingPrice) : 0
-  const rawTotal = priceCoversVal > 0
-    ? finalStock * finalBagWeight * (buyingPriceVal / priceCoversVal)
-    : finalStock * buyingPriceVal
-  const totalAmount = Math.round(rawTotal * 100) / 100
+  const totalAmount = calculateStockTotalAmount(finalStock, finalBagWeight, finalUnitName, buyingPriceVal, priceCoversVal)
   const paidAmount = Number.parseFloat(primary.paid_amount || primary.amount_paid || 0)
   const balanceDue = Math.max(0, Math.round((totalAmount - paidAmount) * 100) / 100)
 
   return {
     finalName, finalSku, finalHsn, finalCategory, finalSellingPrice, finalBuyingPrice,
-    finalPriceCovers, finalUpdatedPrice, finalStock, finalUnit, finalBagWeight,
+    finalPriceCovers, finalUpdatedPrice, finalStock, finalUnit, finalUnitName, finalBagWeight,
     finalBuyerName, finalBuyerPhone, finalBuyerCity, finalBuyerState,
     finalStatus, finalDesc, finalNote, totalAmount, balanceDue
   }
@@ -489,19 +592,22 @@ export async function handleUpdateImportStock(args, userId, reqUser) {
     await query('DELETE FROM import_stock WHERE id = ANY($1) AND user_id = $2', [duplicateIds, userId]).catch(() => { })
   }
 
-  const f = buildUpdatedStockFields(args || {}, primary)
+  const stockUnit = await resolveStockUnitAndPackage(userId, args || {}, primary)
+  if (stockUnit.error) return { error: stockUnit.error }
+
+  const f = buildUpdatedStockFields(args || {}, primary, stockUnit)
   const { rows } = await query(
     `UPDATE import_stock 
      SET name = $1, sku = $2, hsn_code = $3, category = $4, price = $5, buying_price = $6,
-         price_covers = $7, updated_price = $8, stock = $9, unit = $10, package_quantity = $11,
-         buyer_name = $12, buyer_phone = $13, buyer_city = $14, buyer_state = $15,
-         status = $16, description = $17, note = $18, total_amount = $19, balance_due = $20,
+         price_covers = $7, updated_price = $8, stock = $9, unit = $10, unit_name = $11, package_quantity = $12,
+         buyer_name = $13, buyer_phone = $14, buyer_city = $15, buyer_state = $16,
+         status = $17, description = $18, note = $19, total_amount = $20, balance_due = $21,
          updated_at = NOW()
-     WHERE id = $21 AND user_id = $22
+     WHERE id = $22 AND user_id = $23
      RETURNING *`,
     [
       f.finalName, f.finalSku, f.finalHsn, f.finalCategory, f.finalSellingPrice, f.finalBuyingPrice,
-      f.finalPriceCovers, f.finalUpdatedPrice, f.finalStock, f.finalUnit, f.finalBagWeight,
+      f.finalPriceCovers, f.finalUpdatedPrice, f.finalStock, f.finalUnit, f.finalUnitName, f.finalBagWeight,
       f.finalBuyerName, f.finalBuyerPhone, f.finalBuyerCity, f.finalBuyerState,
       f.finalStatus, f.finalDesc, f.finalNote, f.totalAmount, f.balanceDue,
       primary.id, userId
@@ -510,12 +616,12 @@ export async function handleUpdateImportStock(args, userId, reqUser) {
 
   await query(
     `UPDATE products 
-     SET name = $1, category = $2, price = $3, stock = $4, unit = $5, package_quantity = $6, updated_at = NOW()
-     WHERE user_id = $7 AND (
-       (sku IS NOT NULL AND sku <> '' AND sku <> 'N/A' AND sku = $8)
-       OR LOWER(TRIM(name)) = LOWER(TRIM($9))
+     SET name = $1, category = $2, price = $3, stock = $4, unit = $5, unit_name = $6, package_quantity = $7, updated_at = NOW()
+     WHERE user_id = $8 AND (
+       (sku IS NOT NULL AND sku <> '' AND sku <> 'N/A' AND sku = $9)
+       OR LOWER(TRIM(name)) = LOWER(TRIM($10))
      )`,
-    [f.finalName, f.finalCategory, f.finalSellingPrice, f.finalStock, f.finalUnit, f.finalBagWeight, userId, f.finalSku || 'N/A', f.finalName]
+    [f.finalName, f.finalCategory, f.finalSellingPrice, f.finalStock, f.finalUnit, f.finalUnitName, f.finalBagWeight, userId, f.finalSku || 'N/A', f.finalName]
   ).catch(() => { })
 
   clearProductHsnCache(userId)
@@ -525,15 +631,15 @@ export async function handleUpdateImportStock(args, userId, reqUser) {
     success: true,
     action: 'updated',
     product: withPackageQuantity(rows[0]),
-    message: `Updated product "${rows[0].name}" successfully: Buying Price=₹${f.finalBuyingPrice ?? 0}, Selling Price=₹${f.finalSellingPrice ?? 0}, Category=${f.finalCategory || 'None'}, Stock=${f.finalStock} ${f.finalUnit}, Status=${f.finalStatus}.`
+    message: `Updated product "${rows[0].name}" successfully: Buying Price=₹${f.finalBuyingPrice ?? 0}, Selling Price=₹${f.finalSellingPrice ?? 0}, Category=${f.finalCategory || 'None'}, Stock=${f.finalStock} ${f.finalUnit}, Unit=${f.finalUnitName || f.finalUnit}, Package Quantity=${f.finalBagWeight}, Status=${f.finalStatus}.`
   }
 }
 
 function buildReviewImportNote({
   buyer_name, buyer_phone, buyer_city, buyer_state,
-  name, sku, category, package_quantity, bag_weight, unit, buying_price, price_covers, updated_price, stock
+  name, sku, category, package_quantity, unit, unit_name, buying_price, price_covers, updated_price, stock
 }) {
-  const bw = Number.parseFloat(package_quantity ?? bag_weight) || 1
+  const bw = Number.parseFloat(package_quantity) || 1
   const pc = Number.parseFloat(price_covers) || 0
   const buyP = Number.parseFloat(buying_price || 0)
   let buyRateValue = buyP
@@ -544,6 +650,8 @@ function buildReviewImportNote({
   }
   const buyRate = buyRateValue.toFixed(2)
   const locationText = [buyer_city, buyer_state].filter(Boolean).join(', ') || 'Not provided'
+  const totalUnitName = unit_name || unit
+  const stockFactor = isContainerUomName(unit_name) ? bw : 1
   return `=== REVIEW IMPORT STOCK SUMMARY ===
 
 SUPPLIER / BUYER DETAILS:
@@ -562,9 +670,9 @@ Buying Price (Supplier): ₹${buyP > 0 ? buyP.toFixed(2) : '—'} (₹${buyRate}
 Updated Market Price: ${updated_price ? `₹${Number.parseFloat(updated_price).toFixed(2)}` : '—'}
 
 TOTAL INVENTORY STOCK:
-Total Quantity: ${stock} ${unit}
+Total Quantity: ${stock} ${totalUnitName}
 Package Quantity: ${bw} ${unit} / pack
-Total Volume / Quantity: ${(Number.parseFloat(stock || 0) * bw).toLocaleString('en-IN')} ${unit}`
+Total Volume / Quantity: ${(Number.parseFloat(stock || 0) * stockFactor).toLocaleString('en-IN')} ${totalUnitName}`
 }
 
 /**
@@ -573,7 +681,7 @@ Total Volume / Quantity: ${(Number.parseFloat(stock || 0) * bw).toLocaleString('
 export async function handleAddImportStock(args, userId, reqUser) {
   const {
     name, sku, hsn_code, category, price, selling_price, buying_price, price_covers,
-    updated_price, stock, status, unit,
+    updated_price, stock, status,
     buyer_name, buyer_phone, buyer_city, buyer_state, description, note
   } = args || {}
 
@@ -600,6 +708,10 @@ export async function handleAddImportStock(args, userId, reqUser) {
     return await handleUpdateImportStock({ ...args, id: existingCheck.rows[0].id }, userId, reqUser)
   }
 
+  const stockUnit = await resolveStockUnitAndPackage(userId, args || {}, null)
+  if (stockUnit.error) return { error: stockUnit.error }
+  const { unit: unitVal, unitName: unitNameVal, packageQuantity: bagWeightVal } = stockUnit
+
   let sellingPriceVal = parseOptionalNumber(selling_price, parseOptionalNumber(price, null))
   const buyingPriceVal = parseOptionalNumber(buying_price, null)
   const priceCoversVal = parseOptionalNumber(price_covers, null)
@@ -609,20 +721,14 @@ export async function handleAddImportStock(args, userId, reqUser) {
   }
 
   const stockQty = Number.parseFloat(stock) || 0
-  const bagWeightVal = parsePackageQuantityInput(args, 1)
-  const unitVal = unit ? String(unit).trim() : 'pcs'
   const statusVal = status || 'pending'
-
-  let totalAmount = 0
-  if (buyingPriceVal !== null) {
-    totalAmount = priceCoversVal > 0
-      ? Math.round(stockQty * bagWeightVal * (buyingPriceVal / priceCoversVal) * 100) / 100
-      : Math.round(stockQty * buyingPriceVal * 100) / 100
-  }
+  const totalAmount = buyingPriceVal !== null
+    ? calculateStockTotalAmount(stockQty, bagWeightVal, unitNameVal, buyingPriceVal, priceCoversVal || 0)
+    : 0
   const reviewNote = note || buildReviewImportNote({
     buyer_name, buyer_phone, buyer_city, buyer_state,
-    name: name.trim(), sku, category, bag_weight: bagWeightVal,
-    unit: unitVal, buying_price: buyingPriceVal, price_covers: priceCoversVal,
+    name: name.trim(), sku, category, package_quantity: bagWeightVal,
+    unit: unitVal, unit_name: unitNameVal, buying_price: buyingPriceVal, price_covers: priceCoversVal,
     updated_price: updatedPriceVal, stock: stockQty
   })
 
@@ -635,17 +741,17 @@ export async function handleAddImportStock(args, userId, reqUser) {
   const { rows } = await query(
     `INSERT INTO import_stock (
       name, sku, hsn_code, category, price, buying_price, price_covers, updated_price,
-      stock, status, unit, description, package_quantity,
+      stock, status, unit, unit_name, description, package_quantity,
       buyer_name, buyer_phone, buyer_city, buyer_state, note,
       total_amount, balance_due, amount_paid, paid_amount,
       created_by_name, created_by_email, created_by_role, user_id, created_at, updated_at
     )
      VALUES (
       $1, $2, $3, $4, $5, $6, $7, $8,
-      $9, $10, $11, $12, $13,
-      $14, $15, $16, $17, $18,
-      $19, $20, 0, 0,
-      $21, $22, $23, $24, NOW(), NOW()
+      $9, $10, $11, $12, $13, $14,
+      $15, $16, $17, $18, $19,
+      $20, $21, 0, 0,
+      $22, $23, $24, $25, NOW(), NOW()
     ) RETURNING *`,
     [
       name.trim(),
@@ -659,6 +765,7 @@ export async function handleAddImportStock(args, userId, reqUser) {
       stockQty,
       statusVal,
       unitVal,
+      unitNameVal,
       description || null,
       bagWeightVal,
       buyer_name ? buyer_name.trim() : null,
@@ -758,7 +865,7 @@ export async function handleCreatePerson(args, userId) {
 async function findMatchingCustomer(userId, customerName, customerEmail) {
   if (customerEmail) {
     const byEmail = await query(
-      `SELECT name, email, phone, company, company_name FROM people
+      `SELECT id, name, email, phone, company, company_name FROM people
        WHERE (user_id::text = $1::text OR user_id = 'default-user' OR $1 = 'default-user')
          AND LOWER(email) = LOWER($2)
        ORDER BY id DESC LIMIT 1`,
@@ -769,7 +876,7 @@ async function findMatchingCustomer(userId, customerName, customerEmail) {
   if (customerName) {
     const cleanName = String(customerName).trim()
     const byName = await query(
-      `SELECT name, email, phone, company, company_name FROM people
+      `SELECT id, name, email, phone, company, company_name FROM people
        WHERE (user_id::text = $1::text OR user_id = 'default-user' OR $1 = 'default-user')
          AND name ILIKE $2
        ORDER BY CASE WHEN LOWER(name) = LOWER($3) THEN 0 ELSE 1 END, id DESC LIMIT 1`,
@@ -930,17 +1037,401 @@ export async function handleSendQuoteEmail(args, userId, req) {
   }
 }
 
+function resolveCatalogProduct(catalogMap, item, name) {
+  if (!catalogMap) return null
+  const byId = catalogMap.byId || catalogMap
+  const byName = catalogMap.byName || catalogMap
+  if (item.product_id && byId[String(item.product_id)]) return byId[String(item.product_id)]
+  if (!name) return null
+  const clean = String(name).toLowerCase().trim()
+  const norm = clean.replaceAll('-', ' ').replaceAll('_', ' ')
+  return byName[clean] || byName[norm] || null
+}
+
+function buildBillItemsPayload(rawItems, catalogMap) {
+  if (!Array.isArray(rawItems) || rawItems.length === 0) {
+    return { error: 'At least one item with name and quantity is required.' }
+  }
+  const items = []
+  for (let index = 0; index < rawItems.length; index++) {
+    const raw = rawItems[index] || {}
+    const rawName = String(raw.name || raw.product_name || raw.productName || '').trim()
+    const matched = resolveCatalogProduct(catalogMap, raw, rawName)
+    const name = rawName || matched?.name || ''
+    if (!name) return { error: `Item #${index + 1} is missing a product name.` }
+
+    const qty = Number(raw.quantity ?? raw.qty ?? 1)
+    if (!Number.isFinite(qty) || qty <= 0) {
+      return { error: `Quantity for "${name}" must be greater than zero.` }
+    }
+
+    const explicitPrice = raw.unit_price ?? raw.price ?? raw.rate
+    let price = explicitPrice !== undefined && explicitPrice !== null && explicitPrice !== ''
+      ? Number(explicitPrice)
+      : Number(matched?.updated_price ?? matched?.price)
+    if (!Number.isFinite(price) || price < 0) {
+      return { error: `Unit price is required for "${name}" because it was not found in your product catalog.` }
+    }
+    price = Number(price.toFixed(2))
+
+    const gross = qty * price
+    const discountPercent = Number(raw.discount_percent ?? raw.discountPercent ?? 0)
+    let discountAmount = Number(raw.discount_amount ?? raw.discountAmount ?? raw.discount ?? 0)
+    if (Number.isFinite(discountPercent) && discountPercent > 0 && raw.discount_amount === undefined && raw.discountAmount === undefined) {
+      discountAmount = Number(((gross * Math.min(100, discountPercent)) / 100).toFixed(2))
+    }
+    discountAmount = Number.isFinite(discountAmount) ? Math.max(0, Number(discountAmount.toFixed(2))) : 0
+
+    const hsn = String(raw.hsn_code || raw.hsn || matched?.hsn || '').trim()
+    const unit = String(raw.unit || matched?.unit || 'Unit').trim() || 'Unit'
+    items.push({
+      product_id: matched?.id || raw.product_id || null,
+      name,
+      product_name: name,
+      productName: name,
+      hsn_code: hsn,
+      hsn,
+      qty,
+      quantity: qty,
+      price,
+      rate: price,
+      discount: discountAmount,
+      unit,
+      unit_name: raw.unit_name || matched?.unit_name || ''
+    })
+  }
+  return { items }
+}
+
+async function resolveBillCustomer(userId, args) {
+  if (args?.customer_id) {
+    const { rows } = await query(
+      `SELECT id, name, email, phone, COALESCE(NULLIF(company_name, ''), company) AS company
+       FROM people WHERE id = $1 AND (user_id::text = $2::text OR user_id = 'default-user' OR $2 = 'default-user') LIMIT 1`,
+      [args.customer_id, userId]
+    )
+    if (!rows.length) return { error: `Customer #${args.customer_id} was not found.` }
+    return { person: rows[0], created: false }
+  }
+  const matched = await findMatchingCustomer(userId, args?.customer_name, args?.customer_email)
+  if (matched) return { person: matched, created: false }
+  const rawName = String(args?.customer_name || '').trim()
+  if (!rawName) return { person: null, created: false }
+  const created = await handleCreatePerson({
+    name: rawName,
+    email: args?.customer_email || '',
+    phone: args?.customer_phone || '',
+    company: args?.customer_company || args?.shop_name || '',
+    persona: 'Customer'
+  }, userId)
+  if (created.error) return { error: created.error }
+  return { person: created.person, created: true }
+}
+
+/**
+ * Creates a real bill/invoice with items, stock deduction, and optional template fields.
+ */
+export async function handleCreateBill(args, userId, req) {
+  if (req && !hasWorkspacePermission(req, 'billing', 'edit')) {
+    return { error: 'Forbidden: Missing billing.edit permission' }
+  }
+  const catalogMap = await getProductHsnMap(userId).catch(() => ({}))
+  const built = buildBillItemsPayload(args?.items, catalogMap)
+  if (built.error) return { error: built.error }
+
+  const customerResult = await resolveBillCustomer(userId, args || {})
+  if (customerResult.error) return { error: customerResult.error }
+
+  const status = String(args?.status || 'unpaid').toLowerCase() === 'paid' ? 'paid' : 'unpaid'
+  const templateFields = parseTemplateFields(args?.template_fields)
+  const payload = {
+    customer_id: customerResult.person?.id || null,
+    bill_number: args?.bill_number,
+    items: built.items,
+    discount: args?.discount,
+    tax_rate: args?.tax_rate,
+    tax_amount: args?.tax_amount,
+    due_date: status === 'paid' ? null : (args?.due_date || null),
+    notes: args?.notes || '',
+    status,
+    template_fields: templateFields
+  }
+
+  const bill = await createBillWithItems({
+    userId,
+    user: req?.user || req,
+    memberRole: req?.memberRole,
+    payload
+  })
+
+  const customerName = customerResult.person?.name || args?.customer_name || 'Walk-in Customer'
+  return {
+    success: true,
+    action: 'created',
+    bill: {
+      id: bill.id,
+      bill_number: bill.bill_number,
+      customer_name: customerName,
+      customer_created: customerResult.created,
+      items: built.items,
+      discount: bill.discount,
+      tax_rate: bill.tax_rate,
+      tax_amount: bill.tax_amount,
+      amount: bill.amount,
+      status: bill.status,
+      due_date: bill.due_date,
+      notes: bill.notes,
+      template_fields: parseTemplateFields(bill.template_fields)
+    }
+  }
+}
+
+async function findBillForTool(userId, { bill_id, bill_number }) {
+  if (bill_id) {
+    const { rows } = await query(
+      `SELECT id, bill_number, amount, status, due_date, paid_at, template_fields
+       FROM bills WHERE id = $1 AND (user_id::text = $2::text OR user_id = 'default-user' OR $2 = 'default-user') LIMIT 1`,
+      [bill_id, userId]
+    )
+    if (rows[0]) return rows[0]
+  }
+  if (bill_number) {
+    const { rows } = await query(
+      `SELECT id, bill_number, amount, status, due_date, paid_at, template_fields
+       FROM bills WHERE LOWER(bill_number) = LOWER($1)
+         AND (user_id::text = $2::text OR user_id = 'default-user' OR $2 = 'default-user')
+       ORDER BY id DESC LIMIT 1`,
+      [String(bill_number).trim(), userId]
+    )
+    if (rows[0]) return rows[0]
+  }
+  return null
+}
+
+/**
+ * Saves custom template field values (vehicle number, bank details, etc.) for one bill.
+ */
+export async function handleUpdateBillTemplateFields(args, userId, req) {
+  if (req && !hasWorkspacePermission(req, 'billing', 'edit')) {
+    return { error: 'Forbidden: Missing billing.edit permission' }
+  }
+  if (!args?.bill_id && !args?.bill_number) {
+    return { error: 'bill_id or bill_number is required.' }
+  }
+
+  const bill = await findBillForTool(userId, args)
+  if (!bill) return { error: `Bill not found for ${args.bill_number || args.bill_id}.` }
+
+  const incoming = parseTemplateFields(args?.fields)
+  if (!Object.keys(incoming).length) {
+    return { error: 'At least one field value is required in fields.' }
+  }
+
+  const activeTemplate = await findBillTemplate(userId)
+  const placeholderMap = new Map()
+  if (activeTemplate?.html) {
+    for (const key of extractCustomTemplateFields(activeTemplate.html)) {
+      placeholderMap.set(key.toLowerCase(), key)
+    }
+  }
+
+  const normalizedIncoming = {}
+  for (const [key, value] of Object.entries(incoming)) {
+    normalizedIncoming[placeholderMap.get(key.toLowerCase()) || key] = value
+  }
+
+  const existing = parseTemplateFields(bill.template_fields)
+  const merged = args.replace === true ? normalizedIncoming : { ...existing, ...normalizedIncoming }
+  await query(
+    `UPDATE bills SET template_fields = $1::jsonb, updated_at = NOW()
+     WHERE id = $2 AND (user_id::text = $3::text OR user_id = 'default-user' OR $3 = 'default-user')`,
+    [JSON.stringify(merged), bill.id, userId]
+  )
+  await clearBillingCache(userId)
+
+  return {
+    success: true,
+    action: 'updated',
+    bill_id: bill.id,
+    bill_number: bill.bill_number,
+    template_name: activeTemplate?.name || null,
+    updated_fields: normalizedIncoming,
+    template_fields: merged
+  }
+}
+
+/**
+ * Marks an existing bill as paid.
+ */
+export async function handleMarkBillPaid(args, userId, req) {
+  if (req && !hasWorkspacePermission(req, 'billing', 'edit')) {
+    return { error: 'Forbidden: Missing billing.edit permission' }
+  }
+  if (!args?.bill_id && !args?.bill_number) {
+    return { error: 'bill_id or bill_number is required.' }
+  }
+  const bill = await findBillForTool(userId, args)
+  if (!bill) return { error: `Bill not found for ${args.bill_number || args.bill_id}.` }
+  const { rows } = await query(
+    `UPDATE bills SET status = 'paid', updated_at = NOW()
+     WHERE id = $1 AND (user_id::text = $2::text OR user_id = 'default-user' OR $2 = 'default-user')
+     RETURNING id, bill_number, amount, status, due_date, paid_at`,
+    [bill.id, userId]
+  )
+  await clearBillingCache(userId)
+  return { success: true, action: 'paid', bill: rows[0] }
+}
+
+const BILL_TEMPLATE_COLUMNS = 'id, name, html, is_default, created_at, updated_at'
+
+async function findBillTemplate(userId, templateId = null) {
+  const params = [userId]
+  let sql = `SELECT ${BILL_TEMPLATE_COLUMNS} FROM bill_templates WHERE user_id = $1`
+  if (templateId) {
+    params.push(templateId)
+    sql += ` AND id = $${params.length}`
+  } else {
+    sql += ' AND is_default = true'
+  }
+  sql += ' LIMIT 1'
+  const res = await query(sql, params).catch(() => ({ rows: [] }))
+  return res.rows[0] || null
+}
+
+function formatTemplateSummary(template, includeHtml = false) {
+  const fields = extractTemplateFields(template.html || '')
+  return {
+    id: template.id,
+    name: template.name,
+    is_default: Boolean(template.is_default),
+    fields,
+    custom_fields: filterCustomTemplateFields(fields),
+    created_at: template.created_at,
+    updated_at: template.updated_at,
+    ...(includeHtml ? { html: template.html } : {})
+  }
+}
+
+/**
+ * Lists bill templates with their placeholder fields.
+ */
+export async function handleListBillTemplates(args, userId, req) {
+  if (req && !hasWorkspacePermission(req, 'billing', 'read')) {
+    return { error: 'Forbidden: Missing billing.read permission' }
+  }
+  const { rows } = await query(
+    `SELECT ${BILL_TEMPLATE_COLUMNS}
+     FROM bill_templates WHERE user_id = $1 ORDER BY created_at DESC`,
+    [userId]
+  ).catch(() => ({ rows: [] }))
+  const includeHtml = args?.include_html === true
+  return {
+    success: true,
+    count: rows.length,
+    templates: rows.map((t) => formatTemplateSummary(t, includeHtml))
+  }
+}
+
+/**
+ * Returns one bill template (by ID or the active default) with its placeholder fields.
+ */
+export async function handleGetBillTemplate(args, userId, req) {
+  if (req && !hasWorkspacePermission(req, 'billing', 'read')) {
+    return { error: 'Forbidden: Missing billing.read permission' }
+  }
+  const row = await findBillTemplate(userId, args?.template_id || null)
+  if (!row) {
+    return { error: args?.template_id ? 'Bill template not found.' : 'No default bill template is set.' }
+  }
+  return {
+    success: true,
+    template: formatTemplateSummary(row, args?.include_html === true)
+  }
+}
+
+function getIndianDateString() {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date())
+}
+
+/**
+ * Records a supplier payment for an import stock batch and recalculates balances.
+ */
+export async function handleAddImportStockPayment(args, userId, req) {
+  if (req && !hasWorkspacePermission(req, 'import_stock', 'edit')) {
+    return { error: 'Forbidden: Missing import_stock.edit permission' }
+  }
+  const amount = Number.parseFloat(args?.amount)
+  if (!Number.isFinite(amount) || amount <= 0) {
+    return { error: 'A valid payment amount greater than zero is required.' }
+  }
+  if (!args?.id && !args?.name && !args?.sku) {
+    return { error: 'Import stock id, name, or sku is required.' }
+  }
+  const existingRows = await findExistingImportStock(userId, args)
+  if (!existingRows.length) {
+    return { error: `Import stock item not found for ${args.id || args.sku || args.name}.` }
+  }
+  const item = existingRows[0]
+  const paymentMode = String(args.payment_mode || 'Cash').trim() || 'Cash'
+  const paymentDate = args.payment_date || getIndianDateString()
+  const paymentNote = args.note || null
+
+  const { rows: inserted } = await query(
+    `INSERT INTO import_stock_payments (import_stock_id, user_id, amount, payment_mode, payment_date, note, notes, created_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $6, NOW()) RETURNING *`,
+    [item.id, userId, amount, paymentMode, paymentDate, paymentNote]
+  )
+
+  const paidRes = await query(
+    `SELECT COALESCE(SUM(amount), 0) AS total_paid FROM import_stock_payments
+     WHERE import_stock_id = $1 AND user_id = $2`,
+    [item.id, userId]
+  )
+  const totalPaid = Math.round((Number.parseFloat(paidRes.rows[0]?.total_paid) || 0) * 100) / 100
+
+  const stockQty = Number.parseFloat(item.stock || 0)
+  const buyingPrice = Number.parseFloat(item.buying_price || 0)
+  const priceCovers = Number.parseFloat(item.price_covers || 0)
+  const totalAmount = calculateStockTotalAmount(stockQty, resolvePackageQuantity(item, 1), item.unit_name, buyingPrice, priceCovers)
+  const balanceDue = Math.max(0, Math.round((totalAmount - totalPaid) * 100) / 100)
+
+  await query(
+    `UPDATE import_stock
+     SET total_amount = $1, amount_paid = $2, paid_amount = $2, balance_due = $3,
+         payment_mode = $4, updated_at = NOW()
+     WHERE id = $5 AND user_id = $6`,
+    [totalAmount, totalPaid, balanceDue, paymentMode, item.id, userId]
+  )
+  clearMemoryCachePrefix(`import_stock_note:${userId}`)
+  await deleteCached(redis, `import_stock_note:${userId}:${item.id}`).catch(() => { })
+  await invalidateStockAndProductCaches(userId)
+
+  return {
+    success: true,
+    action: 'payment_added',
+    import_stock_id: item.id,
+    product_name: item.name,
+    supplier_name: item.buyer_name || null,
+    payment: inserted[0],
+    total_amount: totalAmount,
+    total_paid: totalPaid,
+    balance_due: balanceDue,
+    payment_mode: paymentMode
+  }
+}
+
 /**
  * Lists Units of Measure (UOMs) configured for the workspace.
  */
 export async function handleListUoms(userId) {
+  await ensureUomsTable()
   const { rows } = await query(
-    `SELECT id, code, name, category, is_bulk, presets, status
+    `SELECT ${UOM_TOOL_COLUMNS}
      FROM uoms
      WHERE user_id::text = $1
      ORDER BY id ASC`,
     [String(userId)]
-  ).catch(() => ({ rows: [] }))
+  )
 
   return { success: true, count: rows.length, uoms: rows }
 }
@@ -962,13 +1453,14 @@ export async function handleCreateUom(args, userId, req) {
     return { error: 'Both UOM code (e.g. "bag", "kg", "crate") and name (e.g. "Bags", "Kilograms") are required.' }
   }
 
+  await ensureUomsTable()
   const existing = await query(
-    `SELECT id, code, name, category, is_bulk, presets, status
+    `SELECT ${UOM_TOOL_COLUMNS}
      FROM uoms
      WHERE user_id::text = $1 AND LOWER(code) = LOWER($2)
      LIMIT 1`,
     [String(userId), code]
-  ).catch(() => ({ rows: [] }))
+  )
 
   if (existing.rows[0]) {
     return { success: true, action: 'existing', uom: existing.rows[0] }
@@ -977,15 +1469,15 @@ export async function handleCreateUom(args, userId, req) {
   const { rows } = await query(
     `INSERT INTO uoms (user_id, code, name, category, is_bulk, presets, status, created_at, updated_at)
      VALUES ($1, $2, $3, $4, $5, $6, $7, NOW(), NOW())
-     RETURNING id, code, name, category, is_bulk, presets, status`,
+     RETURNING ${UOM_TOOL_COLUMNS}`,
     [
       String(userId),
       code,
       name,
-      String(args?.category || '').trim(),
+      String(args?.category || 'Count').trim() || 'Count',
       Boolean(args?.is_bulk),
-      String(args?.presets || '').trim(),
-      String(args?.status || '').trim()
+      String(args?.presets || '1').trim() || '1',
+      String(args?.status || 'Active').trim() || 'Active'
     ]
   )
 
@@ -1006,6 +1498,12 @@ const TOOL_HANDLERS = {
   create_person: (args, userId) => handleCreatePerson(args, userId),
   create_quote: (args, userId, req) => handleCreateQuote(args, userId, req),
   send_quote_email: (args, userId, req) => handleSendQuoteEmail(args, userId, req),
+  create_bill: (args, userId, req) => handleCreateBill(args, userId, req),
+  update_bill_template_fields: (args, userId, req) => handleUpdateBillTemplateFields(args, userId, req),
+  mark_bill_paid: (args, userId, req) => handleMarkBillPaid(args, userId, req),
+  list_bill_templates: (args, userId, req) => handleListBillTemplates(args, userId, req),
+  get_bill_template: (args, userId, req) => handleGetBillTemplate(args, userId, req),
+  add_import_stock_payment: (args, userId, req) => handleAddImportStockPayment(args, userId, req),
 }
 
 /**

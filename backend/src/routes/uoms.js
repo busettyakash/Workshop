@@ -14,7 +14,7 @@ router.use(requireAuth)
 
 let ensureUomsTablePromise
 
-async function ensureUomsTable() {
+export async function ensureUomsTable() {
   if (!ensureUomsTablePromise) {
     ensureUomsTablePromise = (async () => {
       const checkRes = await query(`

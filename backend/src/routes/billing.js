@@ -863,10 +863,12 @@ async function insertBillItems(billId, items, dbQuery = query) {
   await insertBillItemsBatch({ billId, items, dbQuery, returnRows: false })
 }
 
-/* POST /api/billing */
-router.post('/', async (req, res) => {
-  const userId = req.workspaceId
-  const { customer_id, bill_number: customBillNum, items, amount, due_date, notes, discount, status, tax_rate, tax_amount, template_fields } = req.body
+/**
+ * Creates a bill with its line items and stock deduction inside one transaction.
+ * Shared by POST /api/billing and the AI/MCP create_bill tool.
+ */
+export async function createBillWithItems({ userId, user = null, memberRole = null, payload = {} }) {
+  const { customer_id, bill_number: customBillNum, items, amount, due_date, notes, discount, status, tax_rate, tax_amount, template_fields } = payload
   const cleanTemplateFields = (template_fields && typeof template_fields === 'object' && !Array.isArray(template_fields)) ? template_fields : {}
 
   const finalAmount = calculateBillAmount(items, amount, discount, tax_rate)
@@ -877,11 +879,11 @@ router.post('/', async (req, res) => {
   const enrichedItems = enrichItemsWithCache(items || [], catalogMap)
   const finalItemsJson = JSON.stringify(enrichedItems)
 
-  const creatorName = (req.user?.firstName || req.user?.first_name)
-    ? `${req.user.firstName || req.user.first_name} ${req.user?.lastName || req.user?.last_name || ''}`.trim()
-    : (req.user?.shopName || req.user?.email?.split('@')[0] || 'Admin')
-  const creatorEmail = req.user?.email || ''
-  const creatorRole = req.memberRole?.toLowerCase() === 'member' ? 'Member' : 'Admin'
+  const creatorName = (user?.firstName || user?.first_name)
+    ? `${user.firstName || user.first_name} ${user?.lastName || user?.last_name || ''}`.trim()
+    : (user?.shopName || user?.email?.split('@')[0] || 'Admin')
+  const creatorEmail = user?.email || ''
+  const creatorRole = String(memberRole || '').toLowerCase() === 'member' ? 'Member' : 'Admin'
 
   const lineDiscountsSum = (items || []).reduce((acc, it) => acc + (Number.parseFloat(it.discount) || 0), 0)
   const orderDiscount = Number.parseFloat(discount || 0)
@@ -941,16 +943,32 @@ router.post('/', async (req, res) => {
     }
     await clearBillingCache(userId)
 
-    return res.status(201).json(billRecord)
+    return billRecord
   } catch (err) {
     hasTxError = true
     if (client) {
       await client.query('ROLLBACK').catch(() => { })
     }
     console.error('[Create Bill Error]', err)
-    return res.status(500).json({ error: 'Failed to create bill: ' + err.message })
+    throw err
   } finally {
     client?.release(hasTxError)
+  }
+}
+
+/* POST /api/billing */
+router.post('/', async (req, res) => {
+  try {
+    const billRecord = await createBillWithItems({
+      userId: req.workspaceId,
+      user: req.user,
+      memberRole: req.memberRole,
+      payload: req.body
+    })
+    return res.status(201).json(billRecord)
+  } catch (err) {
+    console.error('[Create Bill Error]', err)
+    return res.status(500).json({ error: 'Failed to create bill: ' + err.message })
   }
 })
 

@@ -29,7 +29,10 @@ function resolvePackDisplay(rawUnit, qty, packageQuantity, dbUnit, isQuoteFlow =
   const unitName = cleanUnitName || uRaw || unitCode
   const displayUnit = isQuoteFlow ? unitName : (unitCode || unitName)
   const innerUnit = dbUnitStr && dbUnitStr.toLowerCase() !== unitName.toLowerCase() ? dbUnitStr : ''
-  const sub = bw > 1 && innerUnit ? `${unitName} (${bw} ${innerUnit})` : (bw > 1 ? unitName : '')
+  let sub = ''
+  if (bw > 1) {
+    sub = innerUnit ? `${unitName} (${bw} ${innerUnit})` : unitName
+  }
   return { displayQty: qty, displayUnit, subtext: sub }
 }
 

@@ -1045,9 +1045,12 @@ export default function Billing() {
       }
       setTemplateFieldsTemplate(tpl?.html || null)
       const raw = bill.template_fields
-      const existing = typeof raw === 'string'
-        ? (() => { try { return JSON.parse(raw) || {} } catch { return {} } })()
-        : (raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {})
+      let existing = {}
+      if (typeof raw === 'string') {
+        try { existing = JSON.parse(raw) || {} } catch { existing = {} }
+      } else if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+        existing = raw
+      }
       const values = {}
       for (const f of fields) values[f] = existing[f] ?? ''
       setTemplateFieldsBill(bill)

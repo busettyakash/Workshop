@@ -16,7 +16,7 @@ import {
 import '../Dashboard/Dashboard.css'
 import '../Products/Products.css'
 import './Reports.css'
-import PageLoader from '../../components/ui/PageLoader'
+import ReportPageLoader from '../../components/ui/ReportPageLoader'
 import TablePagination from '../../components/ui/TablePagination'
 import { useColumnReorder } from '../../hooks/useColumnReorder'
 import { getAvatarColor, getSingleLetter, getCategoryTagStyle } from '../../utils/tableHelpers'
@@ -387,7 +387,7 @@ export default function ReportsDashboardView({
       )}
 
       {!summary && loading && !isLandingPreview && (
-        <PageLoader label="Loading report analytics..." rows={6} />
+        <ReportPageLoader label="Loading report analytics..." />
       )}
 
       {/* ── 4 KPI Summary Cards ── */}

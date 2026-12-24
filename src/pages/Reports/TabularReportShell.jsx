@@ -9,7 +9,7 @@ import {
 } from 'lucide-react'
 import Topbar from '../../components/layout/Topbar'
 import Sidebar from '../../components/layout/Sidebar'
-import PageLoader from '../../components/ui/PageLoader'
+import ReportPageLoader from '../../components/ui/ReportPageLoader'
 import TablePagination from '../../components/ui/TablePagination'
 import { useAppDispatch, useAppSelector } from '../../redux/hooks'
 import { setActiveNav, selectSidebarOpen } from '../../redux/slices/uiSlice'
@@ -365,7 +365,7 @@ export default function TabularReportShell({
             )}
 
             {!reportData && loading && (
-              <PageLoader label={`Loading ${title.toLowerCase()}...`} rows={6} />
+              <ReportPageLoader label={`Loading ${title.toLowerCase()}...`} />
             )}
 
             {/* ── 4 Data KPI Cards (No graphs) ── */}

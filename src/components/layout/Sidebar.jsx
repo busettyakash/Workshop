@@ -879,8 +879,15 @@ export default function Sidebar() {
   const showAutomations = canAccessNav('Workflows')
   const showReports = canAccessNav('Reports')
 
-  const isHoverPeek = !sidebarOpen && (sidebarTriggerHovered || sidebarContentHovered)
-  const isVisible = sidebarOpen || isHoverPeek
+  const [sidebarWidth, setSidebarWidth] = useState(() => {
+    const saved = localStorage.getItem('ws_sidebar_width')
+    const parsed = saved ? Number.parseInt(saved, 10) : 240
+    return Math.min(420, Math.max(200, Number.isNaN(parsed) ? 240 : parsed))
+  })
+  const [isResizing, setIsResizing] = useState(false)
+
+  const isHoverPeek = !sidebarOpen && (sidebarTriggerHovered || sidebarContentHovered || isResizing)
+  const isVisible = sidebarOpen || isHoverPeek || isResizing
 
   const handleMouseEnter = () => {
     if (!sidebarOpen) {
@@ -889,7 +896,7 @@ export default function Sidebar() {
   }
 
   const handleMouseLeave = () => {
-    if (!sidebarOpen) {
+    if (!sidebarOpen && !isResizing) {
       dispatch(setSidebarContentHovered(false))
     }
   }
@@ -1436,16 +1443,49 @@ export default function Sidebar() {
     navigate(ROUTES.LOGIN)
   }
 
-  const [sidebarWidth] = useState(() => {
-    const saved = localStorage.getItem('ws_sidebar_width')
-    const parsed = saved ? Number.parseInt(saved, 10) : 240
-    return Math.max(240, Number.isNaN(parsed) ? 240 : parsed)
-  })
-
   useEffect(() => {
     document.documentElement.style.setProperty('--sidebar-width', `${sidebarWidth}px`)
     localStorage.setItem('ws_sidebar_width', sidebarWidth)
   }, [sidebarWidth])
+
+  const handleResizeStart = (e) => {
+    e.preventDefault()
+    setIsResizing(true)
+    let latestWidth = sidebarWidth
+    const onMouseMove = (moveEvt) => {
+      const nextWidth = Math.min(420, Math.max(200, moveEvt.clientX))
+      latestWidth = nextWidth
+      setSidebarWidth(nextWidth)
+    }
+    const onMouseUp = (upEvt) => {
+      setIsResizing(false)
+      const isInsideSidebar =
+        upEvt.clientX >= 0 &&
+        upEvt.clientX < latestWidth &&
+        upEvt.clientY >= 0 &&
+        upEvt.clientY < window.innerHeight
+      if (!sidebarOpen && !isInsideSidebar) {
+        dispatch(setSidebarContentHovered(false))
+      }
+      window.removeEventListener('mousemove', onMouseMove)
+      window.removeEventListener('mouseup', onMouseUp)
+    }
+    window.addEventListener('mousemove', onMouseMove)
+    window.addEventListener('mouseup', onMouseUp)
+  }
+
+  const handleResizeKeyDown = (e) => {
+    if (e.key === 'ArrowLeft') {
+      e.preventDefault()
+      setSidebarWidth((prev) => Math.max(200, prev - 12))
+    } else if (e.key === 'ArrowRight') {
+      e.preventDefault()
+      setSidebarWidth((prev) => Math.min(420, prev + 12))
+    } else if (e.key === 'Home' || e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault()
+      setSidebarWidth(240)
+    }
+  }
 
 
   const displayWorkspaceName = (activeWorkspaceName && activeWorkspaceName !== 'null' && activeWorkspaceName !== 'undefined')
@@ -1891,6 +1931,19 @@ export default function Sidebar() {
           )}
 
         </nav>
+        <div
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="Resize sidebar"
+          aria-valuemin={200}
+          aria-valuemax={420}
+          aria-valuenow={sidebarWidth}
+          tabIndex={0}
+          className={`ws-sb-resizer${isResizing ? ' ws-sb-resizer--active' : ''}`}
+          onMouseDown={handleResizeStart}
+          onDoubleClick={() => setSidebarWidth(240)}
+          onKeyDown={handleResizeKeyDown}
+        />
       </aside>
 
       {/* All Chats Side Drawer*/}

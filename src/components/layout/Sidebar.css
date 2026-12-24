@@ -5,6 +5,8 @@
   height: 100vh;
   background: var(--sidebar-bg);
   border-right: 1px solid var(--color-border);
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  -webkit-font-smoothing: antialiased;
   display: flex;
   flex-direction: column;
   position: fixed;
@@ -31,6 +33,38 @@
   transform: translateX(0) !important;
   box-shadow: 4px 0 24px rgba(0, 0, 0, 0.16) !important;
   z-index: 1200 !important;
+}
+
+/* Right-edge blue resize handle */
+.ws-sb-resizer {
+  position: absolute;
+  top: 0;
+  right: -3px;
+  width: 6px;
+  height: 100%;
+  cursor: col-resize;
+  z-index: 30;
+}
+
+.ws-sb-resizer::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 2px;
+  width: 2px;
+  background: transparent;
+  transition: background-color 0.15s ease;
+}
+
+.ws-sb-resizer:hover::after,
+.ws-sb-resizer:focus-visible::after,
+.ws-sb-resizer--active::after {
+  background: #2563eb;
+}
+
+.ws-sb-resizer:focus-visible {
+  outline: none;
 }
 
 @media (max-width: 768px) {
@@ -314,13 +348,15 @@
 .ws-sb-nav-item {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
   width: 100%;
   padding: 5px 8px;
   border-radius: var(--radius-md);
-  font-size: 0.836rem;
-  color: var(--color-gray-800);
-  font-weight: 400;
+  font-size: 13.5px;
+  line-height: 20px;
+  letter-spacing: -0.011em;
+  color: #1c1d21;
+  font-weight: 500;
   transition: all var(--transition-base);
   text-align: left;
   white-space: nowrap;
@@ -508,16 +544,18 @@
 .ws-sb-subitem {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
   width: 100%;
   box-sizing: border-box;
-  padding: 3px 6px;
-  height: 26px;
-  min-height: 26px;
+  padding: 4px 6px;
+  height: 28px;
+  min-height: 28px;
   border-radius: var(--radius-md);
-  font-size: 0.829rem;
-  color: var(--color-gray-800);
-  font-weight: 400;
+  font-size: 13.5px;
+  line-height: 20px;
+  letter-spacing: -0.011em;
+  color: #1c1d21;
+  font-weight: 500;
   transition: all var(--transition-base);
   text-decoration: none;
   text-align: left;
@@ -588,11 +626,10 @@
   padding: 6px 9px;
   background: transparent;
   border: none;
-  font-size: 0.714rem;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  color: var(--color-gray-400);
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0;
+  color: #6b7280;
   cursor: pointer;
   text-align: left;
   transition: color 0.12s;
@@ -749,9 +786,12 @@
   padding: 4px 8px;
   background: transparent;
   border: none;
-  font-size: 0.857rem;
-  color: var(--color-gray-800);
-  font-weight: 400;
+  font-family: inherit;
+  font-size: 13.5px;
+  line-height: 20px;
+  letter-spacing: -0.011em;
+  color: #1c1d21;
+  font-weight: 500;
   text-align: left;
   cursor: pointer;
   border-radius: var(--radius-md) 0 0 var(--radius-md);

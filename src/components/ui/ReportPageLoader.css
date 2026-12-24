@@ -1,0 +1,57 @@
+.ws-report-loader {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 420px;
+  width: 100%;
+  background: #ffffff;
+  border-radius: 12px;
+  padding: 40px 24px;
+  box-sizing: border-box;
+}
+
+.ws-report-loader-svg {
+  width: 168px;
+  height: auto;
+  display: block;
+}
+
+.ws-report-loader-bar {
+  animation: wsReportBarPulse 1.8s ease-in-out infinite;
+  transform-origin: center;
+}
+
+.ws-report-loader-bar--1 {
+  animation-delay: 0s;
+}
+
+.ws-report-loader-bar--2 {
+  animation-delay: 0.18s;
+}
+
+.ws-report-loader-bar--3 {
+  animation-delay: 0.36s;
+}
+
+.ws-report-loader-bar--4 {
+  animation-delay: 0.54s;
+}
+
+@keyframes wsReportBarPulse {
+  0%, 100% {
+    opacity: 0.55;
+    transform: translateY(0);
+  }
+  50% {
+    opacity: 1;
+    transform: translateY(-3px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ws-report-loader-bar {
+    animation: none;
+    opacity: 0.9;
+  }
+}

@@ -510,7 +510,7 @@ router.get('/summary', async (req, res) => {
   const { search, date, month, year, startDate, endDate, gstType, gst, _t } = req.query
   const resolvedGstType = normalizeGstType(gstType ?? gst) || 'all'
   const cacheKey = (!search && !_t)
-    ? `billing:summary:${userId}:${resolvedGstType}:${date || ''}:${month || ''}:${year || ''}:${startDate || ''}:${endDate || ''}`
+    ? `billing:summary:${userId}:v2:${resolvedGstType}:${date || ''}:${month || ''}:${year || ''}:${startDate || ''}:${endDate || ''}`
     : null
   try {
     if (cacheKey) {
@@ -518,108 +518,83 @@ router.get('/summary', async (req, res) => {
       if (cached) return res.json(cached)
     }
     const [, searchPattern, exactDate, yearInt, monthInt, startDateVal, endDateVal, gstFilter] = buildBillingFilterValues(req.query, false)
-    let rows = []
+    let rangeStartDate = null
+    let rangeEndExclusiveDate = null
+    let monthOnly = null
 
-    if (!gstFilter) {
-      let rangeStartDate = null
-      let rangeEndExclusiveDate = null
-      let monthOnly = null
-
-      if (exactDate) {
-        rangeStartDate = exactDate
-        const d = new Date(`${exactDate}T00:00:00Z`)
+    if (exactDate) {
+      rangeStartDate = exactDate
+      const d = new Date(`${exactDate}T00:00:00Z`)
+      d.setUTCDate(d.getUTCDate() + 1)
+      rangeEndExclusiveDate = d.toISOString().slice(0, 10)
+    } else if (startDateVal || endDateVal) {
+      rangeStartDate = startDateVal || null
+      if (endDateVal) {
+        const d = new Date(`${endDateVal}T00:00:00Z`)
         d.setUTCDate(d.getUTCDate() + 1)
         rangeEndExclusiveDate = d.toISOString().slice(0, 10)
-      } else if (startDateVal || endDateVal) {
-        rangeStartDate = startDateVal || null
-        if (endDateVal) {
-          const d = new Date(`${endDateVal}T00:00:00Z`)
-          d.setUTCDate(d.getUTCDate() + 1)
-          rangeEndExclusiveDate = d.toISOString().slice(0, 10)
-        }
-      } else if (yearInt !== null && monthInt !== null) {
-        rangeStartDate = `${yearInt}-${String(monthInt).padStart(2, '0')}-01`
-        const d = new Date(Date.UTC(yearInt, monthInt, 1))
-        rangeEndExclusiveDate = d.toISOString().slice(0, 10)
-      } else if (yearInt !== null) {
-        rangeStartDate = `${yearInt}-01-01`
-        rangeEndExclusiveDate = `${yearInt + 1}-01-01`
-      } else if (monthInt !== null) {
-        monthOnly = monthInt
       }
-
-      const summaryRes = searchPattern
-        ? await query(
-          `SELECT b.status, COUNT(*) AS count, COALESCE(SUM(b.amount), 0) AS total
-           FROM bills b
-           LEFT JOIN people p ON b.customer_id = p.id
-           WHERE (b.user_id::text = $1::text OR b.user_id = 'default-user' OR $1 = 'default-user')
-             AND (COALESCE(p.name, '') ILIKE $2 OR COALESCE(b.bill_number, '') ILIKE $2 OR COALESCE(b.order_number, '') ILIKE $2 OR CAST(b.id AS TEXT) ILIKE $2)
-             AND ($3::date IS NULL OR b.created_at >= ($3::date AT TIME ZONE 'Asia/Kolkata'))
-             AND ($4::date IS NULL OR b.created_at < ($4::date AT TIME ZONE 'Asia/Kolkata'))
-             AND ($5::integer IS NULL OR EXTRACT(MONTH FROM (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')) = $5)
-           GROUP BY b.status`,
-          [userId, searchPattern, rangeStartDate, rangeEndExclusiveDate, monthOnly]
-        )
-        : await query(
-          `SELECT b.status, COUNT(*) AS count, COALESCE(SUM(b.amount), 0) AS total
-           FROM bills b
-           WHERE (b.user_id::text = $1::text OR b.user_id = 'default-user' OR $1 = 'default-user')
-             AND ($2::date IS NULL OR b.created_at >= ($2::date AT TIME ZONE 'Asia/Kolkata'))
-             AND ($3::date IS NULL OR b.created_at < ($3::date AT TIME ZONE 'Asia/Kolkata'))
-             AND ($4::integer IS NULL OR EXTRACT(MONTH FROM (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')) = $4)
-           GROUP BY b.status`,
-          [userId, rangeStartDate, rangeEndExclusiveDate, monthOnly]
-        )
-      rows = summaryRes.rows
-    } else {
-      const summaryRes = await query(
-        `WITH base_bills AS (
-           SELECT b.id, b.status, b.amount, b.discount, b.tax_amount, b.tax_rate, b.order_number
-           FROM bills b
-           LEFT JOIN people p ON b.customer_id = p.id
-           WHERE (b.user_id::text = $1::text OR b.user_id = 'default-user' OR $1 = 'default-user')
-             AND ($2::text IS NULL OR COALESCE(p.name, '') ILIKE $2 OR COALESCE(b.bill_number, '') ILIKE $2 OR COALESCE(b.order_number, '') ILIKE $2 OR CAST(b.id AS TEXT) ILIKE $2)
-             AND ($3::date IS NULL OR (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date = $3)
-             AND ($4::integer IS NULL OR EXTRACT(YEAR FROM (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')) = $4)
-             AND ($5::integer IS NULL OR EXTRACT(MONTH FROM (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')) = $5)
-             AND ($6::date IS NULL OR (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date >= $6)
-             AND ($7::date IS NULL OR (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date <= $7)
-         ),
-         classified AS (
-           SELECT b.status, b.amount,
-             (
-               COALESCE(b.tax_amount, 0) > 0
-               OR COALESCE(b.tax_rate, 0) > 0
-               OR COALESCE(qt_gst.quote_tax_amount, 0) > 0
-               OR COALESCE(qt_gst.quote_tax_rate, 0) > 0
-               OR (
-                 COALESCE(bi_tot.items_subtotal, 0) > 0
-                 AND COALESCE(b.amount, 0) > GREATEST(0, COALESCE(bi_tot.items_subtotal, 0) - COALESCE(b.discount, 0)) + 0.01
-               )
-             ) AS is_gst_bill
-           FROM base_bills b
-           LEFT JOIN LATERAL (
-             SELECT COALESCE(SUM(bi.quantity * bi.price), 0) AS items_subtotal
-             FROM bill_items bi
-             WHERE COALESCE(b.tax_amount, 0) = 0 AND COALESCE(b.tax_rate, 0) = 0 AND bi.bill_id = b.id
-           ) bi_tot ON true
-           LEFT JOIN LATERAL (
-             SELECT COALESCE(q.tax_amount, 0) AS quote_tax_amount, COALESCE(q.tax_rate, 0) AS quote_tax_rate
-             FROM quotes q
-             WHERE COALESCE(b.tax_amount, 0) = 0 AND COALESCE(b.tax_rate, 0) = 0
-               AND b.order_number IS NOT NULL AND b.order_number <> '' AND q.order_number = b.order_number
-             LIMIT 1
-           ) qt_gst ON true
-         )
-         SELECT c.status, COUNT(*) AS count, COALESCE(SUM(c.amount), 0) AS total
-         FROM classified c
-         WHERE ($8 = 'gst' AND c.is_gst_bill) OR ($8 = 'non_gst' AND NOT c.is_gst_bill)
-         GROUP BY c.status`,
-        [userId, searchPattern, exactDate, yearInt, monthInt, startDateVal, endDateVal, gstFilter]
-      )
-      rows = summaryRes.rows
+    } else if (yearInt !== null && monthInt !== null) {
+      rangeStartDate = `${yearInt}-${String(monthInt).padStart(2, '0')}-01`
+      const d = new Date(Date.UTC(yearInt, monthInt, 1))
+      rangeEndExclusiveDate = d.toISOString().slice(0, 10)
+    } else if (yearInt !== null) {
+      rangeStartDate = `${yearInt}-01-01`
+      rangeEndExclusiveDate = `${yearInt + 1}-01-01`
+    } else if (monthInt !== null) {
+      monthOnly = monthInt
     }
+
+    const summaryRes = await query(
+      `WITH base_bills AS (
+         SELECT b.id, LOWER(COALESCE(b.status, 'unpaid')) AS status, b.amount, b.discount, b.tax_amount, b.tax_rate, b.order_number
+         FROM bills b
+         LEFT JOIN people p ON b.customer_id = p.id
+         WHERE (b.user_id::text = $1::text OR b.user_id = 'default-user' OR $1 = 'default-user')
+           AND ($2::text IS NULL OR COALESCE(p.name, '') ILIKE $2 OR COALESCE(b.bill_number, '') ILIKE $2 OR COALESCE(b.order_number, '') ILIKE $2 OR CAST(b.id AS TEXT) ILIKE $2)
+           AND ($3::date IS NULL OR (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date >= $3::date)
+           AND ($4::date IS NULL OR (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date < $4::date)
+           AND ($5::integer IS NULL OR EXTRACT(MONTH FROM (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')) = $5)
+       ),
+       classified AS (
+         SELECT b.status, b.amount,
+           (
+             COALESCE(b.tax_amount, 0) > 0
+             OR COALESCE(b.tax_rate, 0) > 0
+             OR COALESCE(qt_gst.quote_tax_amount, 0) > 0
+             OR COALESCE(qt_gst.quote_tax_rate, 0) > 0
+             OR (
+               COALESCE(bi_tot.items_subtotal, 0) > 0
+               AND COALESCE(b.amount, 0) > GREATEST(0, COALESCE(bi_tot.items_subtotal, 0) - COALESCE(b.discount, 0)) + 0.01
+             )
+           ) AS is_gst_bill
+         FROM base_bills b
+         LEFT JOIN LATERAL (
+           SELECT COALESCE(SUM(bi.quantity * bi.price), 0) AS items_subtotal
+           FROM bill_items bi
+           WHERE COALESCE(b.tax_amount, 0) = 0 AND COALESCE(b.tax_rate, 0) = 0 AND bi.bill_id = b.id
+         ) bi_tot ON true
+         LEFT JOIN LATERAL (
+           SELECT COALESCE(q.tax_amount, 0) AS quote_tax_amount, COALESCE(q.tax_rate, 0) AS quote_tax_rate
+           FROM quotes q
+           WHERE COALESCE(b.tax_amount, 0) = 0 AND COALESCE(b.tax_rate, 0) = 0
+             AND b.order_number IS NOT NULL AND b.order_number <> '' AND q.order_number = b.order_number
+           LIMIT 1
+         ) qt_gst ON true
+       )
+       SELECT c.status,
+              COUNT(*) AS count,
+              COALESCE(SUM(c.amount), 0) AS total,
+              COUNT(*) FILTER (WHERE c.is_gst_bill) AS gst_count,
+              COALESCE(SUM(c.amount) FILTER (WHERE c.is_gst_bill), 0) AS gst_total,
+              COUNT(*) FILTER (WHERE NOT c.is_gst_bill) AS non_gst_count,
+              COALESCE(SUM(c.amount) FILTER (WHERE NOT c.is_gst_bill), 0) AS non_gst_total
+       FROM classified c
+       WHERE ($6::text IS NULL OR ($6 = 'gst' AND c.is_gst_bill) OR ($6 = 'non_gst' AND NOT c.is_gst_bill))
+       GROUP BY c.status`,
+      [userId, searchPattern, rangeStartDate, rangeEndExclusiveDate, monthOnly, gstFilter]
+    )
+    const rows = summaryRes.rows
 
     if (cacheKey) {
       if (process.env.VERCEL) {
@@ -902,9 +877,10 @@ export async function createBillWithItems({ userId, user = null, memberRole = nu
 
   const finalAmount = calculateBillAmount(items, amount, discount, tax_rate)
   const parsedCustomerId = Number.isInteger(Number(customer_id)) && Number(customer_id) > 0 ? Number.parseInt(customer_id, 10) : null
-  const billNumber = await generateUniqueBillNumber(customBillNum)
-
-  const catalogMap = await getProductHsnMap(userId)
+  const [billNumber, catalogMap] = await Promise.all([
+    generateUniqueBillNumber(customBillNum),
+    getProductHsnMap(userId),
+  ])
   const enrichedItems = enrichItemsWithCache(items || [], catalogMap)
   const finalItemsJson = JSON.stringify(enrichedItems)
 
@@ -954,23 +930,34 @@ export async function createBillWithItems({ userId, user = null, memberRole = nu
     })
 
     const billRecord = insertedRows[0]
-    if (billRecord?.id) {
-      await insertBillItems(billRecord.id, enrichedItems, txQuery)
-    }
-    await deductStockForBillItems(enrichedItems, userId, billRecord?.id, txQuery)
+    await Promise.all([
+      billRecord?.id ? insertBillItems(billRecord.id, enrichedItems, txQuery) : Promise.resolve(),
+      deductStockForBillItems(enrichedItems, userId, billRecord?.id, txQuery),
+    ])
 
     await client.query('COMMIT')
 
+    // Clear in-memory caches synchronously and bound Redis invalidation to 250ms
+    // so bill creation never stalls waiting on Upstash KEYS scans.
+    clearMemoryCachePrefix('billing:')
+    clearMemoryCachePrefix('reports:')
     if (userId) {
       clearMemoryCachePrefix(`import_stock:${userId}`)
       clearMemoryCachePrefix(`import_stock_note:${userId}`)
-      clearProductsCache(userId).catch(() => { })
-      await flushCacheTasks([
+    }
+    const cacheInvalidations = [clearBillingCache(userId)]
+    if (userId) {
+      cacheInvalidations.push(
+        clearProductsCache(userId).catch(() => { }),
         deleteCachedPattern(redis, `import_stock:${userId}*`),
         deleteCachedPattern(redis, `import_stock_note:${userId}*`),
-      ])
+      )
     }
-    await clearBillingCache(userId)
+    if (process.env.VERCEL) {
+      await withTimeout(Promise.allSettled(cacheInvalidations), 250)
+    } else {
+      void Promise.allSettled(cacheInvalidations)
+    }
 
     return billRecord
   } catch (err) {

@@ -3,7 +3,8 @@ import { query } from '../lib/db.js'
 import { requireAuth } from '../middleware/auth.js'
 import redis from '../lib/redis.js'
 import { apiLimiter } from '../middleware/rateLimit.js'
-import { getCached, setCached, getMemoryCache, setMemoryCache, deleteCachedPattern } from '../lib/fastCache.js'
+import { getCached, setCached, deleteCachedPattern } from '../lib/fastCache.js'
+import { ensureSchemaOnce } from '../lib/schemaReady.js'
 
 const router = Router()
 router.use(apiLimiter)
@@ -13,57 +14,37 @@ const clearNotesCache = async (userId) => {
   await deleteCachedPattern(redis, `notes:${userId}:*`).catch(() => {})
 }
 
-/* Ensure table exists (cached in memory + Redis to skip information_schema reads on cold starts) */
-const ensureTable = async () => {
-  const schemaKey = 'notes:schema_ready:v1'
-  const cachedReady = getMemoryCache(schemaKey) || await getCached(redis, schemaKey, 150)
-  if (cachedReady === '1' || cachedReady === true) {
-    setMemoryCache(schemaKey, '1', 3600)
-    return
-  }
+const ensureTable = () =>
+  ensureSchemaOnce('notes:schema_ready:v1', async () => {
+    const checkRes = await query(`
+      SELECT COUNT(*) AS cols
+      FROM information_schema.columns
+      WHERE table_schema = 'public'
+        AND table_name = 'notes'
+        AND column_name IN ('attachment_name', 'attachment_data')
+    `).catch(() => ({ rows: [] }))
 
-  const checkRes = await query(`
-    SELECT COUNT(*) AS cols
-    FROM information_schema.columns
-    WHERE table_schema = 'public'
-      AND table_name = 'notes'
-      AND column_name IN ('attachment_name', 'attachment_data')
-  `).catch(() => ({ rows: [] }))
+    if (Number(checkRes.rows[0]?.cols) === 2) return
 
-  if (Number(checkRes.rows[0]?.cols) === 2) {
-    setMemoryCache(schemaKey, '1', 3600)
-    void setCached(redis, schemaKey, '1', 86400)
-    return
-  }
+    await query(`
+      CREATE TABLE IF NOT EXISTS notes (
+        id               SERIAL PRIMARY KEY,
+        title            TEXT NOT NULL,
+        body             TEXT DEFAULT '',
+        attachment_name  TEXT,
+        attachment_data  TEXT,
+        user_id          TEXT NOT NULL,
+        created_at       TIMESTAMPTZ DEFAULT NOW(),
+        updated_at       TIMESTAMPTZ DEFAULT NOW()
+      );
+      CREATE INDEX IF NOT EXISTS notes_user_id_idx ON notes (user_id);
+      ALTER TABLE notes ADD COLUMN IF NOT EXISTS attachment_name TEXT;
+      ALTER TABLE notes ADD COLUMN IF NOT EXISTS attachment_data TEXT;
+    `)
+  }, 'Notes Table Init')
 
-  await query(`
-    CREATE TABLE IF NOT EXISTS notes (
-      id               SERIAL PRIMARY KEY,
-      title            TEXT NOT NULL,
-      body             TEXT DEFAULT '',
-      attachment_name  TEXT,
-      attachment_data  TEXT,
-      user_id          TEXT NOT NULL,
-      created_at       TIMESTAMPTZ DEFAULT NOW(),
-      updated_at       TIMESTAMPTZ DEFAULT NOW()
-    );
-    CREATE INDEX IF NOT EXISTS notes_user_id_idx ON notes (user_id);
-    ALTER TABLE notes ADD COLUMN IF NOT EXISTS attachment_name TEXT;
-    ALTER TABLE notes ADD COLUMN IF NOT EXISTS attachment_data TEXT;
-  `).catch(err => console.warn('[Notes Table Init Warning]', err.message))
-
-  setMemoryCache(schemaKey, '1', 3600)
-  void setCached(redis, schemaKey, '1', 86400)
-}
-
-let ensureTablePromise
 router.use((_req, _res, next) => {
-  if (!ensureTablePromise) {
-    ensureTablePromise = ensureTable().catch((err) => {
-      ensureTablePromise = null
-      console.warn('[Notes Table Init Warning]', err.message)
-    })
-  }
+  void ensureTable()
   next()
 })
 

@@ -107,7 +107,7 @@ export default function GoogleCallback() {
   return (
     <AuthLayout>
       <div className="ws-auth-form-wrap" style={{ alignItems: 'center', textAlign: 'center', padding: '48px 16px' }}>
-        <Loader2 size={28} color="#2563eb" className="ws-chat-loader-spin" style={{ marginBottom: 14 }} />
+        <Loader2 size={28} color="#2563eb" className="ws-auth-spin" style={{ marginBottom: 14 }} />
         <h1 className="ws-auth-step-title" style={{ textAlign: 'center', marginBottom: 6 }}>
           Completing Google Sign-In
         </h1>

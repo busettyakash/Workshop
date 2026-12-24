@@ -747,7 +747,17 @@ export default function Billing() {
 
   const cachedView = cachedBillingView?.date === getTodayYmd() ? cachedBillingView : null
   const [bills, setBills] = useState(() => cachedView?.bills || [])
-  const [summary, setSummary] = useState(() => cachedView?.summary || { revenue: 0, count: 0, pending: 0, paid: 0 })
+  const [summary, setSummary] = useState(() => cachedView?.summary || {
+    revenue: 0,
+    unpaidAmount: 0,
+    gstAmount: 0,
+    nonGstAmount: 0,
+    count: 0,
+    pending: 0,
+    paid: 0,
+    gstCount: 0,
+    nonGstCount: 0
+  })
   const [loading, setLoading] = useState(() => !cachedView)
   const [confirmDelete, setConfirmDelete] = useState({ isOpen: false, id: null, displayId: '' })
   const [previewBill, setPreviewBill] = useState(null)
@@ -965,15 +975,30 @@ export default function Billing() {
       const nextTotal = billsRes.data?.total || 0
       setBills(nextBills)
       setTotal(nextTotal)
-      let rev = 0, totalCount = 0, pendingCount = 0, paidCount = 0
+      let rev = 0, unpaidAmt = 0, gstAmt = 0, nonGstAmt = 0
+      let totalCount = 0, pendingCount = 0, paidCount = 0, gstCnt = 0, nonGstCnt = 0
       summaryRes.data?.forEach(s => {
         const val = Number.parseFloat(s.total) || 0
-        const cnt = Number.parseInt(s.count) || 0
+        const cnt = Number.parseInt(s.count, 10) || 0
+        gstAmt += Number.parseFloat(s.gst_total) || 0
+        nonGstAmt += Number.parseFloat(s.non_gst_total) || 0
+        gstCnt += Number.parseInt(s.gst_count, 10) || 0
+        nonGstCnt += Number.parseInt(s.non_gst_count, 10) || 0
         totalCount += cnt
-        if (s.status === 'paid') { rev = val; paidCount = cnt }
-        else if (s.status === 'unpaid') { pendingCount = cnt }
+        if (s.status === 'paid') { rev += val; paidCount += cnt }
+        else if (s.status === 'unpaid') { unpaidAmt += val; pendingCount += cnt }
       })
-      const nextSummary = { revenue: rev, count: totalCount, pending: pendingCount, paid: paidCount }
+      const nextSummary = {
+        revenue: rev,
+        unpaidAmount: unpaidAmt,
+        gstAmount: gstAmt,
+        nonGstAmount: nonGstAmt,
+        count: totalCount,
+        pending: pendingCount,
+        paid: paidCount,
+        gstCount: gstCnt,
+        nonGstCount: nonGstCnt
+      }
       setSummary(nextSummary)
 
       const isDefaultView = currentPage === 1 && !debouncedSearch.trim() && !sort &&
@@ -1003,10 +1028,10 @@ export default function Billing() {
       const amt = Number.parseFloat(targetBill.amount || 0)
       setSummary(prev => ({
         ...prev,
-        paidCount: (prev.paidCount || 0) + 1,
-        paidTotal: (prev.paidTotal || 0) + amt,
-        unpaidCount: Math.max(0, (prev.unpaidCount || 0) - 1),
-        unpaidTotal: Math.max(0, (prev.unpaidTotal || 0) - amt)
+        revenue: (prev.revenue || 0) + amt,
+        unpaidAmount: Math.max(0, (prev.unpaidAmount || 0) - amt),
+        paid: (prev.paid || 0) + 1,
+        pending: Math.max(0, (prev.pending || 0) - 1),
       }))
     }
     try {
@@ -1277,10 +1302,10 @@ export default function Billing() {
             {/* Stats */}
             <div className="ws-stats-grid ws-bill-stats" style={{ marginBottom: 20 }}>
               {[
-                { label: 'Total Revenue', value: formatCurrency(summary.revenue), icon: <TrendingUp size={16} color="#059669" />, change: 'Paid' },
-                { label: 'Bills Generated', value: String(summary.count), icon: <Receipt size={16} color="#3d68f5" />, change: 'Invoices' },
-                { label: 'Pending Bills', value: String(summary.pending), icon: <Clock size={16} color="#d97706" />, change: 'Action needed' },
-                { label: 'Paid Bills', value: String(summary.paid), icon: <CheckCircle size={16} color="#059669" />, change: 'Completed' },
+                { label: 'Paid Amount', value: formatCurrency(summary.revenue), icon: <CheckCircle size={16} color="#059669" />, change: `${summary.paid} paid ${summary.paid === 1 ? 'bill' : 'bills'}` },
+                { label: 'Unpaid Amount', value: formatCurrency(summary.unpaidAmount), icon: <Clock size={16} color="#d97706" />, change: `${summary.pending} unpaid ${summary.pending === 1 ? 'bill' : 'bills'}` },
+                { label: 'GST Amount', value: formatCurrency(summary.gstAmount), icon: <TrendingUp size={16} color="#2563eb" />, change: `${summary.gstCount} GST ${summary.gstCount === 1 ? 'bill' : 'bills'}` },
+                { label: 'Non-GST Amount', value: formatCurrency(summary.nonGstAmount), icon: <Receipt size={16} color="#64748b" />, change: `${summary.nonGstCount} Non-GST ${summary.nonGstCount === 1 ? 'bill' : 'bills'}` },
               ].map(s => (
                 <div className="ws-stat-card" key={s.label}>
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>

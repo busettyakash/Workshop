@@ -16,6 +16,249 @@ function formatToolResponse(toolName, result, args = {}) {
   }
 }
 
+function registerQuoteTools(server, invokeTool) {
+  server.registerTool(
+    'create_quote',
+    {
+      title: 'Create Quotation',
+      description: 'Create and save a real quotation in Postgres with an auto-generated QT-XXXXXX quote number, automatic customer lookup, and optional immediate email sending.',
+      inputSchema: {
+        customer_name: z.string().min(1).describe('Customer full name or contact name'),
+        customer_email: z.string().optional().describe('Customer email address (optional; looked up from People if omitted)'),
+        customer_phone: z.string().optional().describe('Customer phone number (optional)'),
+        customer_company: z.string().optional().describe('Customer company name (optional)'),
+        shop_name: z.string().optional().describe('Customer shop or business name (optional)'),
+        items: z.array(z.object({
+          product_id: z.number().optional().describe('Optional catalog product ID'),
+          name: z.string().min(1).describe('Product or service name'),
+          quantity: z.number().positive().describe('Quantity requested'),
+          unit_price: z.number().nonnegative().optional().describe('Selling price per unit in INR'),
+          unit: z.string().optional().describe('Unit label such as Bags, Pieces, Boxes, Kg'),
+          discount: z.number().min(0).max(100).optional().describe('Optional percentage discount (0-100)')
+        })).min(1).describe('Line items included in the quotation'),
+        tax_rate: z.number().min(0).max(100).optional().describe('Optional GST/tax percentage (defaults to 0)'),
+        notes: z.string().optional().describe('Optional quotation notes or terms'),
+        valid_until: z.string().optional().describe('Optional expiry date in YYYY-MM-DD format'),
+        send_email: z.boolean().optional().describe('Set true to immediately email the quote if customer email is present')
+      }
+    },
+    (args) => invokeTool('create_quote', args)
+  )
+
+  server.registerTool(
+    'send_quote_email',
+    {
+      title: 'Send Quotation Email',
+      description: 'Send an existing quotation by email to its customer with Accept/Decline response links and update status to Sent.',
+      inputSchema: {
+        quote_number: z.string().optional().describe('Quote number like QT-123456'),
+        quote_id: z.number().optional().describe('Numeric quote ID'),
+        customer_email: z.string().optional().describe('Optional customer email override to save and send to')
+      }
+    },
+    (args) => invokeTool('send_quote_email', args)
+  )
+}
+
+function registerDataAndStockTools(server, invokeTool) {
+  server.registerTool(
+    'query_business_data',
+    {
+      title: 'Query Workshop Business Data',
+      description: 'Read live Workshop datasets across all modules: products, import_stock, bills, orders, quotes, people, notes, deals, revenue_summary, top_products, and quotes_summary. Present all returned details clearly in plain text or a table and include the bottom follow-up message returned by the tool.',
+      inputSchema: {
+        dataset: z.enum([
+          'products',
+          'import_stock',
+          'bills',
+          'orders',
+          'quotes',
+          'people',
+          'notes',
+          'deals',
+          'revenue_summary',
+          'top_products',
+          'quotes_summary'
+        ]).describe('Dataset to query'),
+        search: z.string().optional().describe('Optional search filter'),
+        status: z.string().optional().describe('Optional status filter'),
+        limit: z.number().int().min(1).max(50).optional().describe('Max rows to return (1-50, default 20)')
+      },
+      annotations: { readOnlyHint: true }
+    },
+    (args) => invokeTool('query_business_data', args)
+  )
+
+  server.registerTool(
+    'list_uoms',
+    {
+      title: 'List Workspace UOMs',
+      description: 'List all Units of Measure (UOMs) configured in the workspace (code, name, category, is_bulk, presets). Always call this during Step 2 of Add New Stock before asking for unit/pack weight.',
+      annotations: { readOnlyHint: true }
+    },
+    () => invokeTool('list_uoms', {})
+  )
+
+  server.registerTool(
+    'create_uom',
+    {
+      title: 'Create Unit of Measure (UOM)',
+      description: 'Create a new Unit of Measure (UOM) in the workspace if the user needs a unit that is not in list_uoms.',
+      inputSchema: {
+        code: z.string().min(1).describe('Short lowercase UOM code, e.g. bag, kg, crate, box, ltr'),
+        name: z.string().min(1).describe('Display name, e.g. Bags, Kilograms, Crates'),
+        category: z.enum(['Count', 'Weight', 'Volume', 'Length', 'Bulk']).optional().describe('UOM category (default Count)'),
+        is_bulk: z.boolean().optional().describe('Set true if each unit holds a bulk weight/pack size (like 25kg/50kg bags)'),
+        presets: z.string().optional().describe('Comma-separated default pack sizes/presets, e.g. "1" or "25,50"')
+      }
+    },
+    (args) => invokeTool('create_uom', args)
+  )
+
+  const IMPORT_STOCK_COMMON_FIELDS = {
+    hsn_code: z.string().optional().describe('HSN / SAC tax code'),
+    category: z.string().optional().describe('Product category'),
+    buying_price: z.number().nonnegative().optional().describe('Buying/supplier cost price in INR'),
+    selling_price: z.number().positive().optional().describe('Selling/retail price per pack/unit in INR'),
+    price: z.number().positive().optional().describe('Fallback selling price'),
+    price_covers: z.number().positive().optional().describe('Quantity that the buying/selling price covers (e.g. 1 per unit, or 100 for per-100kg)'),
+    updated_price: z.number().nonnegative().optional().describe('Updated market/selling price'),
+    stock: z.number().nonnegative().optional().describe('Stock quantity'),
+    unit: z.string().optional().describe('UOM code (from list_uoms or newly created via create_uom)'),
+    package_quantity: z.number().positive().optional().describe('Package quantity per unit/roll/bag/box (e.g. 50 for a 50 mtr pipe roll, 25 for a 25kg bag, 1 for pcs/box/set)'),
+    bag_weight: z.number().positive().optional().describe('Legacy alias for package_quantity'),
+    buyer_name: z.string().optional().describe('Supplier / buyer name'),
+    buyer_phone: z.string().optional().describe('Supplier / buyer phone (7-15 digits)'),
+    buyer_city: z.string().optional().describe('Supplier city'),
+    buyer_state: z.string().optional().describe('Supplier state'),
+    status: z.enum(['pending', 'active', 'added']).optional().describe('Stock status (default pending)'),
+    description: z.string().optional().describe('Optional product description'),
+    note: z.string().optional().describe('Optional review summary note')
+  }
+
+  server.registerTool(
+    'add_to_import_stock',
+    {
+      title: 'Add Import Stock',
+      description: 'Save a new product batch in import_stock (or update a matching entry). Unless the user already provided all details upfront, guide them step by step matching Workshop UI: Step 1 Supplier Details (buyer_name, buyer_phone, buyer_city, buyer_state) -> Step 2 Product, UOM & Pricing (first call list_uoms; collect required name & selling_price, buying_price, price_covers, stock, package_quantity, sku, hsn_code, category; if a new UOM is needed call create_uom first) -> Step 3 show a Review Summary and save only after user confirms.',
+      inputSchema: {
+        name: z.string().min(1).describe('Product name (required)'),
+        sku: z.string().optional().describe('SKU or barcode'),
+        ...IMPORT_STOCK_COMMON_FIELDS
+      }
+    },
+    (args) => invokeTool('add_to_import_stock', args)
+  )
+
+  server.registerTool(
+    'update_import_stock',
+    {
+      title: 'Update Import Stock',
+      description: 'Update an existing import stock product by ID, SKU, or name and sync linked catalog products.',
+      inputSchema: {
+        id: z.number().optional().describe('Import stock item ID'),
+        name: z.string().optional().describe('Product name'),
+        sku: z.string().optional().describe('SKU or barcode'),
+        ...IMPORT_STOCK_COMMON_FIELDS
+      }
+    },
+    (args) => invokeTool('update_import_stock', args)
+  )
+
+  server.registerTool(
+    'delete_import_stock',
+    {
+      title: 'Delete Import Stock',
+      description: 'Delete an import stock entry by id, sku, or name.',
+      inputSchema: {
+        id: z.number().optional().describe('Import stock item ID'),
+        name: z.string().optional().describe('Exact item name'),
+        sku: z.string().optional().describe('Item SKU')
+      },
+      annotations: { destructiveHint: true }
+    },
+    (args) => invokeTool('delete_import_stock', args)
+  )
+}
+
+function registerCrmAndEmailTools(server, invokeTool, context) {
+  server.registerTool(
+    'create_person',
+    {
+      title: 'Create Contact',
+      description: 'Create a customer, lead, prospect, partner, or vendor in Workshop People.',
+      inputSchema: {
+        name: z.string().min(1).describe('Full contact name'),
+        email: z.string().optional().describe('Email address'),
+        phone: z.string().optional().describe('Phone number'),
+        company: z.string().optional().describe('Company or shop name'),
+        persona: z.enum(['Lead', 'Prospect', 'Customer', 'Partner', 'Vendor', 'Other']).optional().describe('Contact persona'),
+        notes: z.string().optional().describe('Optional notes')
+      }
+    },
+    (args) => invokeTool('create_person', args)
+  )
+
+  server.registerTool(
+    'add_note',
+    {
+      title: 'Add Workspace Note',
+      description: 'Save a note in Workshop Notes.',
+      inputSchema: {
+        title: z.string().min(1).describe('Note title'),
+        body: z.string().optional().describe('Note body')
+      }
+    },
+    (args) => invokeTool('add_note', args)
+  )
+
+  server.registerTool(
+    'send_email',
+    {
+      title: 'Send Email',
+      description: 'Send an email via Workshop SMTP and record it in the emails table.',
+      inputSchema: {
+        to: z.string().min(3).describe('Recipient email address'),
+        subject: z.string().min(1).describe('Email subject'),
+        body: z.string().min(1).describe('Email plain text body')
+      }
+    },
+    (args) => invokeTool('send_email', args)
+  )
+
+  server.registerTool(
+    'read_emails',
+    {
+      title: 'Read Workspace Emails',
+      description: 'List recent inbox or sent emails for the workspace, optionally syncing new emails from Gmail IMAP first. Include the bottom follow-up message returned by the tool.',
+      inputSchema: {
+        direction: z.enum(['inbox', 'sent']).optional().describe('Mailbox folder (default inbox)'),
+        search: z.string().optional().describe('Filter by sender, recipient, subject, or body'),
+        limit: z.number().int().min(1).max(50).optional().describe('Max emails to return (1-50, default 20)'),
+        sync: z.boolean().optional().describe('Sync unseen emails via IMAP before reading')
+      },
+      annotations: { readOnlyHint: true }
+    },
+    (args) => invokeTool('read_emails', args)
+  )
+
+  server.registerTool(
+    'get_workspace_info',
+    {
+      title: 'Get MCP Workspace Info',
+      description: 'Return active Workshop MCP connection status, workspace ID, and authenticated user identity.',
+      annotations: { readOnlyHint: true }
+    },
+    async () => formatToolResponse('get_workspace_info', {
+      status: 'ok',
+      server: 'workshop-mcp',
+      version: '1.0.0',
+      workspaceId: context.userId,
+      userEmail: context.user?.email || null
+    })
+  )
+}
+
 /**
  * Creates a configured Workshop MCP server instance scoped to an authenticated workspace.
  */

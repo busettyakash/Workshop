@@ -1,5 +1,6 @@
 {
   "version": 2,
+  "regions": ["sin1"],
   "env": {
     "NODE_OPTIONS": "--max-old-space-size=512"
   },
@@ -52,7 +53,7 @@
       "headers": {
         "Cache-Control": "public, max-age=86400"
       },
-      "continue": true
+      "dest": "/$1"
     },
     {
       "src": "/mcp",

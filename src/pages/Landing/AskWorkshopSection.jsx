@@ -57,7 +57,7 @@ export default function AskWorkshopSection() {
     {
       icon: <CheckCircle2 size={11} />,
       label: "Ledger",
-      value: <span style={{ color: "#16a34a", fontWeight: 600 }}>₹0 Balance (Paid)</span>,
+      value: <span style={{ color: "#15803d", fontWeight: 600 }}>₹0 Balance (Paid)</span>,
     },
   ]
 

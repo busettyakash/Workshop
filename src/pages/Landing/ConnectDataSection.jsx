@@ -15,7 +15,7 @@ import WorkshopLogo from '../../components/WorkshopLogo'
 const INTEGRATIONS = [
   {
     logo: (
-      <div style={{ width: 36, height: 36, borderRadius: 8, background: '#16a34a', color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 800, fontSize: '0.85rem' }}>
+      <div style={{ width: 36, height: 36, borderRadius: 8, background: '#15803d', color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 800, fontSize: '0.85rem' }}>
         GST
       </div>
     ),
@@ -47,7 +47,7 @@ const INTEGRATIONS = [
   },
   {
     logo: (
-      <div style={{ width: 36, height: 36, borderRadius: 8, background: '#25d366', color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 800, fontSize: '0.85rem' }}>
+      <div style={{ width: 36, height: 36, borderRadius: 8, background: '#15803d', color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 800, fontSize: '0.85rem' }}>
         WA
       </div>
     ),
@@ -71,7 +71,7 @@ const INTEGRATIONS = [
   },
   {
     logo: (
-      <div style={{ width: 36, height: 36, borderRadius: 8, background: '#0284c7', color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 800, fontSize: '0.85rem' }}>
+      <div style={{ width: 36, height: 36, borderRadius: 8, background: '#0369a1', color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 800, fontSize: '0.85rem' }}>
         SMS
       </div>
     ),
@@ -180,7 +180,7 @@ export default function ConnectDataSection() {
                 </div>
                 <span style={{ fontSize: '0.88rem', fontWeight: 700, color: '#0f172a' }}>GST Invoices</span>
                 <span style={{
-                  marginLeft: 'auto', fontSize: '0.65rem', color: '#16a34a',
+                  marginLeft: 'auto', fontSize: '0.65rem', color: '#15803d',
                   background: '#f0fdf4', border: '1px solid #bbf7d0',
                   padding: '2px 6px', borderRadius: '5px', fontWeight: 700,
                 }}>Live</span>

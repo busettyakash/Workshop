@@ -173,7 +173,7 @@ export default function AutomateSection() {
               padding: '2px 9px',
               fontSize: '0.68rem',
               fontWeight: 700,
-              color: '#059669',
+              color: '#047857',
               boxShadow: '0 1px 4px rgba(0,0,0,0.06)',
               whiteSpace: 'nowrap'
             }}
@@ -243,7 +243,7 @@ export default function AutomateSection() {
                     <span style={{ fontWeight: 700, fontSize: '0.82rem', color: '#0f172a' }}>
                       When Quote updated
                     </span>
-                    <span style={{ fontSize: '0.62rem', fontWeight: 600, background: '#f1f5f9', color: '#64748b', padding: '1px 5px', borderRadius: 4 }}>
+                    <span style={{ fontSize: '0.62rem', fontWeight: 600, background: '#f1f5f9', color: '#475569', padding: '1px 5px', borderRadius: 4 }}>
                       Quotes
                     </span>
                   </div>
@@ -282,7 +282,7 @@ export default function AutomateSection() {
                     <span style={{ fontWeight: 700, fontSize: '0.82rem', color: '#0f172a' }}>
                       Switch
                     </span>
-                    <span style={{ fontSize: '0.62rem', fontWeight: 600, background: '#f1f5f9', color: '#64748b', padding: '1px 5px', borderRadius: 4 }}>
+                    <span style={{ fontSize: '0.62rem', fontWeight: 600, background: '#f1f5f9', color: '#475569', padding: '1px 5px', borderRadius: 4 }}>
                       Condition
                     </span>
                   </div>
@@ -326,7 +326,7 @@ export default function AutomateSection() {
                       <span style={{ fontWeight: 700, fontSize: '0.79rem', color: '#0f172a' }}>
                         1. Inventory Deduction
                       </span>
-                      <span style={{ fontSize: '0.58rem', fontWeight: 600, background: '#f0fdf4', color: '#16a34a', padding: '1px 4px', borderRadius: 4 }}>
+                      <span style={{ fontSize: '0.58rem', fontWeight: 600, background: '#f0fdf4', color: '#15803d', padding: '1px 4px', borderRadius: 4 }}>
                         Inventory
                       </span>
                     </div>
@@ -424,7 +424,7 @@ export default function AutomateSection() {
                       <span style={{ fontWeight: 700, fontSize: '0.79rem', color: '#0f172a' }}>
                         3. Send Invoice Email
                       </span>
-                      <span style={{ fontSize: '0.58rem', fontWeight: 600, background: '#fdf4ff', color: '#c026d3', padding: '1px 4px', borderRadius: 4 }}>
+                      <span style={{ fontSize: '0.58rem', fontWeight: 600, background: '#fdf4ff', color: '#a21caf', padding: '1px 4px', borderRadius: 4 }}>
                         Email
                       </span>
                     </div>
@@ -482,7 +482,7 @@ export default function AutomateSection() {
                       <span style={{ fontWeight: 700, fontSize: '0.79rem', color: '#1e293b' }}>
                         Log Quote Record
                       </span>
-                      <span style={{ fontSize: '0.58rem', fontWeight: 600, background: '#f1f5f9', color: '#64748b', padding: '1px 4px', borderRadius: 4 }}>
+                      <span style={{ fontSize: '0.58rem', fontWeight: 600, background: '#f1f5f9', color: '#475569', padding: '1px 4px', borderRadius: 4 }}>
                         Records
                       </span>
                     </div>

@@ -73,13 +73,13 @@ export default function BuildFastSection() {
               </div>
               <div className="ws-build-detail-row">
                 <span>Account Status</span>
-                <span style={{ display: 'flex', alignItems: 'center', gap: 5, fontWeight: 600, color: '#059669' }}>
+                <span style={{ display: 'flex', alignItems: 'center', gap: 5, fontWeight: 600, color: '#047857' }}>
                   <CheckCircle2 size={13} /> Verified GSTIN
                 </span>
               </div>
               <div className="ws-build-detail-row">
                 <span>Ledger Balance</span>
-                <span style={{ fontWeight: 600, color: '#059669' }}>₹0 (All Invoices Paid)</span>
+                <span style={{ fontWeight: 600, color: '#047857' }}>₹0 (All Invoices Paid)</span>
               </div>
             </div>
           </div>
@@ -104,7 +104,7 @@ export default function BuildFastSection() {
                 <div className="ws-build-highlight-card-label">Latest GST Invoice</div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 700, fontSize: '0.88rem', color: '#0f172a' }}>
                   <span>INV-10482</span>
-                  <span style={{ fontSize: '0.72rem', background: '#dcfce7', color: '#16a34a', padding: '2px 6px', borderRadius: 4, fontWeight: 700 }}>PAID</span>
+                  <span style={{ fontSize: '0.72rem', background: '#dcfce7', color: '#166534', padding: '2px 6px', borderRadius: 4, fontWeight: 700 }}>PAID</span>
                 </div>
                 <div style={{ fontSize: '0.75rem', color: 'var(--color-text-secondary)', marginTop: 2, fontWeight: 500 }}>
                   ₹54,200 · CGST (9%) + SGST (9%)
@@ -119,7 +119,7 @@ export default function BuildFastSection() {
                 <div className="ws-build-progress-bar" style={{ marginTop: 6 }}>
                   <div className="ws-build-progress-fill" style={{ width: '100%', background: '#059669' }} />
                 </div>
-                <div style={{ fontSize: '0.72rem', color: '#059669', marginTop: 3, fontWeight: 600 }}>
+                <div style={{ fontSize: '0.72rem', color: '#047857', marginTop: 3, fontWeight: 600 }}>
                   100 Bags Auto-Deducted from Stock
                 </div>
               </div>

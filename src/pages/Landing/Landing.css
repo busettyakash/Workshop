@@ -334,7 +334,7 @@
   border: 1px solid var(--color-border);
   border-radius: var(--radius-md);
   background: var(--color-white);
-  color: var(--color-gray-400);
+  color: #4b5563;
   font-size: 0.78rem;
   margin: 2px 0 6px;
 }
@@ -350,6 +350,7 @@
   padding: 1px 5px;
   font-size: 0.65rem;
   font-family: var(--font-body);
+  color: #4b5563;
 }
 
 .ws-sg-nav {
@@ -2120,7 +2121,7 @@
 .ws-build-detail-label {
   font-size: 0.75rem;
   font-weight: 600;
-  color: var(--color-text-tertiary);
+  color: #4b5563;
   margin-bottom: 4px;
 }
 
@@ -2134,7 +2135,7 @@
 }
 
 .ws-build-detail-row span:first-child {
-  color: var(--color-text-tertiary);
+  color: #4b5563;
   white-space: nowrap;
 }
 
@@ -2170,7 +2171,7 @@
 
 .ws-build-highlight-card-label {
   font-size: 0.72rem;
-  color: var(--color-text-tertiary);
+  color: #4b5563;
   margin-bottom: 4px;
   font-weight: 500;
 }
@@ -2468,7 +2469,7 @@
 .ws-footer-tagline {
   font-size: 0.875rem;
   line-height: 1.6;
-  color: var(--color-gray-500);
+  color: #9ca3af;
   max-width: 240px;
 }
 
@@ -2510,7 +2511,7 @@
   padding-top: 28px;
   border-top: 1px solid #1f2937;
   font-size: 0.8125rem;
-  color: var(--color-gray-600);
+  color: #9ca3af;
 }
 
 .ws-footer-bottom-links {
@@ -2519,13 +2520,13 @@
 }
 
 .ws-footer-bottom-links a {
-  color: var(--color-gray-600);
+  color: #9ca3af;
   text-decoration: none;
   transition: color var(--transition-base);
 }
 
 .ws-footer-bottom-links a:hover {
-  color: var(--color-gray-400);
+  color: #d1d5db;
 }
 
 /* ── Animations ── */
@@ -2752,7 +2753,7 @@
 
 .cds-sub {
   font-size: 0.845rem;
-  color: #909090;
+  color: #525252;
   line-height: 1.75;
   margin: 0;
 }

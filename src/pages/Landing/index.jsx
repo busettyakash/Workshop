@@ -62,8 +62,9 @@ export default function Landing() {
         </div>
       </nav>
 
-      {/* ── 1. Hero ── */}
-      <HeroSection />
+      <main>
+        {/* ── 1. Hero ── */}
+        <HeroSection />
 
       {/* ── UNIFIED PLATFORM SHOWCASE ── */}
       <section className="cds-section">
@@ -100,8 +101,9 @@ export default function Landing() {
       {/* ── 7. Build fast ── */}
       <BuildFastSection />
 
-      {/* ── 8. Final CTA ── */}
-      <FinalCTASection />
+        {/* ── 8. Final CTA ── */}
+        <FinalCTASection />
+      </main>
 
       {/* ── 9. Footer ── */}
       <LandingFooter />

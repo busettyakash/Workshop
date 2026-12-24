@@ -14,10 +14,10 @@ export default function FinalCTASection() {
         {/* Avatar bubbles */}
         <div className="ws-cta-avatars">
           {[
-            { initials: 'RS', bg: '#6366f1' },
-            { initials: 'PM', bg: '#059669' },
+            { initials: 'RS', bg: '#4f46e5' },
+            { initials: 'PM', bg: '#047857' },
             { initials: 'AK', bg: '#3d68f5' },
-            { initials: 'SP', bg: '#d97706' },
+            { initials: 'SP', bg: '#b45309' },
             { initials: 'VS', bg: '#7c3aed' },
           ].map((a, i) => (
             <div

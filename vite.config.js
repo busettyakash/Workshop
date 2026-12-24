@@ -18,7 +18,7 @@ function inlineEntryCss() {
           if (!cssAsset || cssAsset.type !== 'asset') return match
           const cssSource = typeof cssAsset.source === 'string'
             ? cssAsset.source
-            : Buffer.from(cssAsset.source).toString('utf8')
+            : new TextDecoder().decode(cssAsset.source)
           delete bundle[assetKey]
           return `<style>${cssSource}</style>\n  `
         },

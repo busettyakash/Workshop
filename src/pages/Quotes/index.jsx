@@ -311,7 +311,7 @@ const calcMaxStock = (prod, itemUnit) => {
   }
 }
 
-function FullPageQuoteStepper({ quote, onBack, onSaved }) {
+function FullPageQuoteStepper({ quote, onSaved }) {
   const [currentQuoteId, setCurrentQuoteId] = useState(quote?.id || null)
   const isEdit = Boolean(quote?.id || currentQuoteId)
   const dispatch = useAppDispatch()

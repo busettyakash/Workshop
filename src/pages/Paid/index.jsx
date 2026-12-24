@@ -3,7 +3,7 @@ import Sidebar from '../../components/layout/Sidebar'
 import Topbar from '../../components/layout/Topbar'
 import { useAppDispatch, useAppSelector } from '../../redux/hooks'
 import { setActiveNav, selectSidebarOpen, addToast } from '../../redux/slices/uiSlice'
-import { Trash2, Search, Filter, ArrowUpDown, Eye } from 'lucide-react'
+import { Trash2, Eye } from 'lucide-react'
 import { getAvatarColor, getSingleLetter, getPillStyle } from '../../utils/tableHelpers'
 import api from '../../api/client'
 import '../Dashboard/Dashboard.css'
@@ -164,9 +164,10 @@ export default function PaidBills() {
 
                   <ViewSettingsButton active={Boolean(sort || showFilterBar)}>
                     <ViewSettingsControls
-                      sortLabel={sort === 'id_asc' ? 'ID Asc' : sort === 'id_desc' ? 'ID Desc' : sort === 'amount_asc' ? 'Min Amt' : sort === 'amount_desc' ? 'Max Amt' : 'Default'}
+                      sortLabel={({ id_asc: 'ID Asc', id_desc: 'ID Desc', amount_asc: 'Min Amt', amount_desc: 'Max Amt' })[sort] || 'Default'}
                       onCycleSort={() => {
-                        setSort(prev => prev === 'id_asc' ? 'id_desc' : prev === 'id_desc' ? 'amount_asc' : prev === 'amount_asc' ? 'amount_desc' : prev === 'amount_desc' ? '' : 'id_asc')
+                        const nextSortMap = { id_asc: 'id_desc', id_desc: 'amount_asc', amount_asc: 'amount_desc', amount_desc: '' }
+                        setSort(prev => nextSortMap[prev] ?? 'id_asc')
                         setPage(1)
                       }}
                       showFilterBar={showFilterBar}

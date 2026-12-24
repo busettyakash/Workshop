@@ -5,8 +5,8 @@ import Topbar from '../../components/layout/Topbar'
 import { useAppDispatch, useAppSelector } from '../../redux/hooks'
 import { setActiveNav, selectSidebarOpen, addToast } from '../../redux/slices/uiSlice'
 import { 
-  Filter, ArrowUpDown, Download, 
-  Search, TrendingUp, TrendingDown 
+  Download, 
+  TrendingUp, TrendingDown 
 } from 'lucide-react'
 import { getAvatarColor, getSingleLetter, getCategoryTagStyle } from '../../utils/tableHelpers'
 import ExpandableSearch from '../../components/ui/ExpandableSearch'

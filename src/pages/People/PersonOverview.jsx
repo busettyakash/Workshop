@@ -145,12 +145,17 @@ export default function PersonOverview() {
 
     let quotePart = ''
     if (quotesOk && latestQuote) {
-      quotePart = ` Latest quotation ${latestQuote.quote_number || `QT-${latestQuote.id}`} is ${String(latestQuote.status || 'draft').toLowerCase()}`
+      const qRef = latestQuote.quote_number || `QT-${latestQuote.id}`
+      const qStatus = String(latestQuote.status || 'draft').toLowerCase()
+      quotePart = ` Latest quotation ${qRef} is ${qStatus}`
     }
 
     let billPart = ''
     if (recentBillsOk && latestInvoice) {
-      billPart = `${quotePart ? ' and latest invoice' : ' Latest invoice'} ${latestInvoice.bill_number || `INV-${latestInvoice.id}`} is ${String(latestInvoice.status || 'unpaid').toLowerCase()}.`
+      const bLead = quotePart ? ' and latest invoice' : ' Latest invoice'
+      const bRef = latestInvoice.bill_number || `INV-${latestInvoice.id}`
+      const bStatus = String(latestInvoice.status || 'unpaid').toLowerCase()
+      billPart = `${bLead} ${bRef} is ${bStatus}.`
     } else if (quotePart) {
       billPart = '.'
     }
@@ -199,6 +204,61 @@ export default function PersonOverview() {
     }
   }
 
+  let latestInvoiceContent
+  if (!perms.canReadBilling) {
+    latestInvoiceContent = <div className="ws-po-highlight-sub">Restricted (no billing access)</div>
+  } else if (unavailable.recentBills) {
+    latestInvoiceContent = <div className="ws-po-highlight-sub">Invoice details unavailable</div>
+  } else if (latestInvoice) {
+    latestInvoiceContent = (
+      <>
+        <div className="ws-po-highlight-row">
+          <span className="ws-po-highlight-main ws-po-invoice-link">
+            {latestInvoice.bill_number || `INV-${latestInvoice.id}`}
+          </span>
+          <span className={`ws-po-status-pill ${invoiceIsPaid ? 'is-paid' : 'is-unpaid'}`}>
+            {String(latestInvoice.status || 'UNPAID').toUpperCase()}
+          </span>
+        </div>
+        <div className="ws-po-highlight-sub">
+          {formatINR(latestInvoice.amount)}
+          {Number(latestInvoice.tax_rate || 0) > 0
+            ? ` · GST (${Number(latestInvoice.tax_rate)}%)`
+            : ' · Non-GST'}
+        </div>
+      </>
+    )
+  } else {
+    latestInvoiceContent = <div className="ws-po-highlight-sub">No invoices created yet</div>
+  }
+
+  let progressCaption = 'No invoices recorded yet'
+  if (billingSummaryOk && totalInvoices > 0) {
+    progressCaption = `${paidCount} of ${totalInvoices} Paid · ${unpaidCount} Unpaid (${paidPercent}%)`
+  } else if (quotesOk && stats.totalQuotes !== null) {
+    progressCaption = `${stats.totalQuotes} Quotation${stats.totalQuotes === 1 ? '' : 's'} Recorded`
+  } else if (!perms.canReadBilling) {
+    progressCaption = 'Billing access required'
+  } else if (unavailable.billsSummary) {
+    progressCaption = 'Summary unavailable'
+  }
+
+  let bodyContent
+  if (loading) {
+    bodyContent = (
+      <div className="ws-po-loader-box">
+        <PageLoader label="Loading person overview..." />
+      </div>
+    )
+  } else if (error || !person) {
+    bodyContent = (
+      <div className="ws-po-error">
+        <AlertCircle size={18} />
+        <span>{error || 'Person not found.'}</span>
+      </div>
+    )
+  }
+
   return (
     <div className="ws-dash-layout">
       <Sidebar />
@@ -223,16 +283,7 @@ export default function PersonOverview() {
               </div>
             )}
 
-            {loading ? (
-              <div className="ws-po-loader-box">
-                <PageLoader label="Loading person overview..." />
-              </div>
-            ) : error || !person ? (
-              <div className="ws-po-error">
-                <AlertCircle size={18} />
-                <span>{error || 'Person not found.'}</span>
-              </div>
-            ) : (
+            {bodyContent || (
               <div className="ws-po-layout">
                 {/* Left Column — Simple Profile Details */}
                 <aside className="ws-po-left">
@@ -347,30 +398,7 @@ export default function PersonOverview() {
                       onClick={() => latestInvoice && handleOpenInvoice(latestInvoice)}
                     >
                       <div className="ws-po-label">Latest GST Invoice</div>
-                      {!perms.canReadBilling ? (
-                        <div className="ws-po-highlight-sub">Restricted (no billing access)</div>
-                      ) : unavailable.recentBills ? (
-                        <div className="ws-po-highlight-sub">Invoice details unavailable</div>
-                      ) : latestInvoice ? (
-                        <>
-                          <div className="ws-po-highlight-row">
-                            <span className="ws-po-highlight-main ws-po-invoice-link">
-                              {latestInvoice.bill_number || `INV-${latestInvoice.id}`}
-                            </span>
-                            <span className={`ws-po-status-pill ${invoiceIsPaid ? 'is-paid' : 'is-unpaid'}`}>
-                              {String(latestInvoice.status || 'UNPAID').toUpperCase()}
-                            </span>
-                          </div>
-                          <div className="ws-po-highlight-sub">
-                            {formatINR(latestInvoice.amount)}
-                            {Number(latestInvoice.tax_rate || 0) > 0
-                              ? ` · GST (${Number(latestInvoice.tax_rate)}%)`
-                              : ' · Non-GST'}
-                          </div>
-                        </>
-                      ) : (
-                        <div className="ws-po-highlight-sub">No invoices created yet</div>
-                      )}
+                      {latestInvoiceContent}
                     </button>
 
                     <div className="ws-po-metric-col">
@@ -385,15 +413,7 @@ export default function PersonOverview() {
                         />
                       </div>
                       <div className="ws-po-progress-caption">
-                        {billingSummaryOk && totalInvoices > 0
-                          ? `${paidCount} of ${totalInvoices} Paid · ${unpaidCount} Unpaid (${paidPercent}%)`
-                          : quotesOk && stats.totalQuotes !== null
-                            ? `${stats.totalQuotes} Quotation${stats.totalQuotes === 1 ? '' : 's'} Recorded`
-                            : !perms.canReadBilling
-                              ? 'Billing access required'
-                              : unavailable.billsSummary
-                                ? 'Summary unavailable'
-                                : 'No invoices recorded yet'}
+                        {progressCaption}
                       </div>
                     </div>
                   </div>

@@ -383,18 +383,7 @@ function aggregateBarRowsByTime({ rows, buckets, groupBy, series, resolveSeriesK
   return buckets.map(b => barDataMap[b.key])
 }
 
-async function queryBarData({ timeConfig, series, params }) {
-  const { buckets, groupBy } = timeConfig
-
-  const barRes = await query(
-    `SELECT
-         (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date::text AS date_str,
-         EXTRACT(MONTH FROM (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')) AS month_num,
-         EXTRACT(YEAR FROM (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')) AS year_num,
-         COALESCE(NULLIF(TRIM(p.category), ''), 'Others') AS category,
-         COALESCE(SUM(bi.quantity * bi.price), 0) AS category_revenue,
-         COALESCE(SUM(CASE WHEN bt.subtotal > 0 THEN (bi.quantity * bi.price) * (b.amount / bt.subtotal) ELSE (bi.quantity * bi.price) END), 0) AS category_revenue_with_gst
-       FROM bills b
+const BM_BILL_FILTER_FROM_WHERE = `FROM bills b
        JOIN bill_items bi ON bi.bill_id = b.id
        LEFT JOIN products p ON bi.product_id = p.id
        LEFT JOIN people c ON b.customer_id = c.id
@@ -420,7 +409,49 @@ async function queryBarData({ timeConfig, series, params }) {
          AND ($6::boolean = false OR b.customer_id IS NULL OR c.name ILIKE '%walk%' OR c.name IS NULL)
          AND ($7::text IS NULL OR c.name = $7 OR c.name ILIKE $7)
          AND ($8::text IS NULL OR p.name = $8 OR p.name ILIKE $8)
-         AND ($9::text IS NULL OR b.status = $9)
+         AND ($9::text IS NULL OR b.status = $9)`
+
+const CAT_BILL_FILTER_FROM_WHERE = `FROM bills b
+       JOIN bill_items bi ON bi.bill_id = b.id
+       JOIN products p ON bi.product_id = p.id
+       LEFT JOIN people c ON b.customer_id = c.id
+       LEFT JOIN (
+         SELECT bi2.bill_id, NULLIF(SUM(bi2.quantity * bi2.price), 0) AS subtotal
+         FROM bill_items bi2
+         JOIN bills b2 ON b2.id = bi2.bill_id
+         WHERE (b2.user_id::text = $1::text OR b2.user_id = 'default-user' OR $1 = 'default-user')
+         GROUP BY bi2.bill_id
+       ) bt ON bt.bill_id = b.id
+       WHERE (b.user_id::text = $1::text OR b.user_id = 'default-user' OR $1 = 'default-user')
+         AND COALESCE(NULLIF(TRIM(p.category), ''), 'Others') ILIKE $2
+         AND (
+           CASE
+             WHEN $3::date IS NOT NULL AND $4::date IS NOT NULL
+               THEN (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date BETWEEN $3::date AND $4::date
+             WHEN $5::integer IS NOT NULL
+               THEN (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata') >= ((NOW() AT TIME ZONE 'Asia/Kolkata')::date - make_interval(days => COALESCE($5::integer, 0)))
+             WHEN $6::integer IS NOT NULL
+               THEN (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata') >= DATE_TRUNC('month', (NOW() AT TIME ZONE 'Asia/Kolkata') - make_interval(months => COALESCE($6::integer, 0)))
+             ELSE TRUE
+           END
+         )
+         AND ($7::boolean = false OR b.customer_id IS NULL OR c.name ILIKE '%walk%' OR c.name IS NULL)
+         AND ($8::text IS NULL OR c.name = $8 OR c.name ILIKE $8)
+         AND ($9::text IS NULL OR p.name = $9 OR p.name ILIKE $9)
+         AND ($10::text IS NULL OR b.status = $10)`
+
+async function queryBarData({ timeConfig, series, params }) {
+  const { buckets, groupBy } = timeConfig
+
+  const barRes = await query(
+    `SELECT
+         (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date::text AS date_str,
+         EXTRACT(MONTH FROM (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')) AS month_num,
+         EXTRACT(YEAR FROM (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')) AS year_num,
+         COALESCE(NULLIF(TRIM(p.category), ''), 'Others') AS category,
+         COALESCE(SUM(bi.quantity * bi.price), 0) AS category_revenue,
+         COALESCE(SUM(CASE WHEN bt.subtotal > 0 THEN (bi.quantity * bi.price) * (b.amount / bt.subtotal) ELSE (bi.quantity * bi.price) END), 0) AS category_revenue_with_gst
+       ${BM_BILL_FILTER_FROM_WHERE}
        GROUP BY (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date, EXTRACT(MONTH FROM (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')), EXTRACT(YEAR FROM (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')), COALESCE(NULLIF(TRIM(p.category), ''), 'Others')`,
     params
   )
@@ -447,33 +478,7 @@ async function queryDonutData({ params, categoryColors }) {
        COUNT(DISTINCT b.id) AS count,
        COALESCE(SUM(bi.quantity * bi.price), 0) AS total_revenue,
        COALESCE(SUM(CASE WHEN bt.subtotal > 0 THEN (bi.quantity * bi.price) * (b.amount / bt.subtotal) ELSE (bi.quantity * bi.price) END), 0) AS total_revenue_with_gst
-     FROM bills b
-     JOIN bill_items bi ON bi.bill_id = b.id
-     LEFT JOIN products p ON bi.product_id = p.id
-     LEFT JOIN people c ON b.customer_id = c.id
-     LEFT JOIN (
-       SELECT bi2.bill_id, NULLIF(SUM(bi2.quantity * bi2.price), 0) AS subtotal
-       FROM bill_items bi2
-       JOIN bills b2 ON b2.id = bi2.bill_id
-       WHERE (b2.user_id::text = $1::text OR b2.user_id = 'default-user' OR $1 = 'default-user')
-       GROUP BY bi2.bill_id
-     ) bt ON bt.bill_id = b.id
-     WHERE (b.user_id::text = $1::text OR b.user_id = 'default-user' OR $1 = 'default-user')
-       AND (
-         CASE
-           WHEN $2::date IS NOT NULL AND $3::date IS NOT NULL
-             THEN (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date BETWEEN $2::date AND $3::date
-           WHEN $4::integer IS NOT NULL
-             THEN (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata') >= ((NOW() AT TIME ZONE 'Asia/Kolkata')::date - make_interval(days => COALESCE($4::integer, 0)))
-           WHEN $5::integer IS NOT NULL
-             THEN (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata') >= DATE_TRUNC('month', (NOW() AT TIME ZONE 'Asia/Kolkata') - make_interval(months => COALESCE($5::integer, 0)))
-           ELSE TRUE
-         END
-       )
-       AND ($6::boolean = false OR b.customer_id IS NULL OR c.name ILIKE '%walk%' OR c.name IS NULL)
-       AND ($7::text IS NULL OR c.name = $7 OR c.name ILIKE $7)
-       AND ($8::text IS NULL OR p.name = $8 OR p.name ILIKE $8)
-       AND ($9::text IS NULL OR b.status = $9)
+     ${BM_BILL_FILTER_FROM_WHERE}
      GROUP BY COALESCE(NULLIF(TRIM(p.category), ''), 'Others')
      ORDER BY count DESC`,
     params
@@ -628,34 +633,7 @@ async function queryCategoryBarData({ timeConfig, series, params }) {
          COALESCE(SUM(bi.quantity), 0) AS units_sold,
          COALESCE(SUM(bi.quantity * bi.price), 0) AS product_revenue,
          COALESCE(SUM(CASE WHEN bt.subtotal > 0 THEN (bi.quantity * bi.price) * (b.amount / bt.subtotal) ELSE (bi.quantity * bi.price) END), 0) AS product_revenue_with_gst
-       FROM bills b
-       JOIN bill_items bi ON bi.bill_id = b.id
-       JOIN products p ON bi.product_id = p.id
-       LEFT JOIN people c ON b.customer_id = c.id
-       LEFT JOIN (
-         SELECT bi2.bill_id, NULLIF(SUM(bi2.quantity * bi2.price), 0) AS subtotal
-         FROM bill_items bi2
-         JOIN bills b2 ON b2.id = bi2.bill_id
-         WHERE (b2.user_id::text = $1::text OR b2.user_id = 'default-user' OR $1 = 'default-user')
-         GROUP BY bi2.bill_id
-       ) bt ON bt.bill_id = b.id
-       WHERE (b.user_id::text = $1::text OR b.user_id = 'default-user' OR $1 = 'default-user')
-         AND COALESCE(NULLIF(TRIM(p.category), ''), 'Others') ILIKE $2
-         AND (
-           CASE
-             WHEN $3::date IS NOT NULL AND $4::date IS NOT NULL
-               THEN (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date BETWEEN $3::date AND $4::date
-             WHEN $5::integer IS NOT NULL
-               THEN (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata') >= ((NOW() AT TIME ZONE 'Asia/Kolkata')::date - make_interval(days => COALESCE($5::integer, 0)))
-             WHEN $6::integer IS NOT NULL
-               THEN (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata') >= DATE_TRUNC('month', (NOW() AT TIME ZONE 'Asia/Kolkata') - make_interval(months => COALESCE($6::integer, 0)))
-             ELSE TRUE
-           END
-         )
-         AND ($7::boolean = false OR b.customer_id IS NULL OR c.name ILIKE '%walk%' OR c.name IS NULL)
-         AND ($8::text IS NULL OR c.name = $8 OR c.name ILIKE $8)
-         AND ($9::text IS NULL OR p.name = $9 OR p.name ILIKE $9)
-         AND ($10::text IS NULL OR b.status = $10)
+       ${CAT_BILL_FILTER_FROM_WHERE}
        GROUP BY (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date, EXTRACT(MONTH FROM (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')), EXTRACT(YEAR FROM (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')), p.id, p.name`,
     params
   )
@@ -690,34 +668,7 @@ async function queryCategoryDonutData({ params, isProductFiltered, filteredProds
        END), 0) AS total_weight_kg,
        COALESCE(SUM(bi.quantity * bi.price), 0) AS total_revenue,
        COALESCE(SUM(CASE WHEN bt.subtotal > 0 THEN (bi.quantity * bi.price) * (b.amount / bt.subtotal) ELSE (bi.quantity * bi.price) END), 0) AS total_revenue_with_gst
-     FROM bills b
-     JOIN bill_items bi ON bi.bill_id = b.id
-     JOIN products p ON bi.product_id = p.id
-     LEFT JOIN people c ON b.customer_id = c.id
-     LEFT JOIN (
-       SELECT bi2.bill_id, NULLIF(SUM(bi2.quantity * bi2.price), 0) AS subtotal
-       FROM bill_items bi2
-       JOIN bills b2 ON b2.id = bi2.bill_id
-       WHERE (b2.user_id::text = $1::text OR b2.user_id = 'default-user' OR $1 = 'default-user')
-       GROUP BY bi2.bill_id
-     ) bt ON bt.bill_id = b.id
-     WHERE (b.user_id::text = $1::text OR b.user_id = 'default-user' OR $1 = 'default-user')
-       AND COALESCE(NULLIF(TRIM(p.category), ''), 'Others') ILIKE $2
-       AND (
-         CASE
-           WHEN $3::date IS NOT NULL AND $4::date IS NOT NULL
-             THEN (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date BETWEEN $3::date AND $4::date
-           WHEN $5::integer IS NOT NULL
-             THEN (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata') >= ((NOW() AT TIME ZONE 'Asia/Kolkata')::date - make_interval(days => COALESCE($5::integer, 0)))
-           WHEN $6::integer IS NOT NULL
-             THEN (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata') >= DATE_TRUNC('month', (NOW() AT TIME ZONE 'Asia/Kolkata') - make_interval(months => COALESCE($6::integer, 0)))
-           ELSE TRUE
-         END
-       )
-       AND ($7::boolean = false OR b.customer_id IS NULL OR c.name ILIKE '%walk%' OR c.name IS NULL)
-       AND ($8::text IS NULL OR c.name = $8 OR c.name ILIKE $8)
-       AND ($9::text IS NULL OR p.name = $9 OR p.name ILIKE $9)
-       AND ($10::text IS NULL OR b.status = $10)
+     ${CAT_BILL_FILTER_FROM_WHERE}
      GROUP BY p.id, p.name, p.unit, COALESCE(p.package_quantity, 1), p.price
      ORDER BY total_revenue DESC`,
     params
@@ -2409,6 +2360,29 @@ async function buildPurchaseReportPayload(userId, dateBounds) {
   }
 }
 
+async function sendCachedReport({ res, cacheKey, ttl = 180, logLabel, buildResult }) {
+  try {
+    if (cacheKey) {
+      const cached = await getCached(redis, cacheKey, 150)
+      if (cached) return res.json(cached)
+    }
+
+    const result = await buildResult()
+
+    if (cacheKey) {
+      if (process.env.VERCEL) {
+        await withTimeout(setCached(redis, cacheKey, result, ttl), 300)
+      } else {
+        void setCached(redis, cacheKey, result, ttl)
+      }
+    }
+    return res.json(result)
+  } catch (err) {
+    console.error(`[${logLabel}]`, err)
+    return res.status(500).json({ error: err.message })
+  }
+}
+
 /* GET /api/reports/sales-report — Tabular product-wise & invoice sales report */
 router.get('/sales-report', requirePermission('sales_report', 'read'), async (req, res) => {
   const userId = req.workspaceId
@@ -2423,32 +2397,20 @@ router.get('/sales-report', requirePermission('sales_report', 'read'), async (re
     ? `reports:sales-report:v5:${userId}:${dayFilter}:${startDate}:${endDate}`
     : null
 
-  try {
-    if (cacheKey) {
-      const cached = await getCached(redis, cacheKey, 150)
-      if (cached) return res.json(cached)
-    }
-
-    const dateBounds = resolveReportDateBounds(dayFilter, startDate, endDate)
-    const payload = await buildSalesReportPayload(userId, dateBounds)
-    const result = {
-      dayFilter,
-      periodLabels: { start: dateBounds.startLabel, end: dateBounds.endLabel },
-      ...payload
-    }
-
-    if (cacheKey) {
-      if (process.env.VERCEL) {
-        await withTimeout(setCached(redis, cacheKey, result, 180), 300)
-      } else {
-        void setCached(redis, cacheKey, result, 180)
+  return sendCachedReport({
+    res,
+    cacheKey,
+    logLabel: 'SALES REPORT ERROR',
+    buildResult: async () => {
+      const dateBounds = resolveReportDateBounds(dayFilter, startDate, endDate)
+      const payload = await buildSalesReportPayload(userId, dateBounds)
+      return {
+        dayFilter,
+        periodLabels: { start: dateBounds.startLabel, end: dateBounds.endLabel },
+        ...payload
       }
     }
-    res.json(result)
-  } catch (err) {
-    console.error('[SALES REPORT ERROR]', err)
-    res.status(500).json({ error: err.message })
-  }
+  })
 })
 
 /* GET /api/reports/purchase-report — Tabular item-wise & supplier purchase report */
@@ -2465,32 +2427,20 @@ router.get('/purchase-report', requirePermission('purchase_report', 'read'), asy
     ? `reports:purchase-report:v3:${userId}:${dayFilter}:${startDate}:${endDate}`
     : null
 
-  try {
-    if (cacheKey) {
-      const cached = await getCached(redis, cacheKey, 150)
-      if (cached) return res.json(cached)
-    }
-
-    const dateBounds = resolveReportDateBounds(dayFilter, startDate, endDate)
-    const payload = await buildPurchaseReportPayload(userId, dateBounds)
-    const result = {
-      dayFilter,
-      periodLabels: { start: dateBounds.startLabel, end: dateBounds.endLabel },
-      ...payload
-    }
-
-    if (cacheKey) {
-      if (process.env.VERCEL) {
-        await withTimeout(setCached(redis, cacheKey, result, 180), 300)
-      } else {
-        void setCached(redis, cacheKey, result, 180)
+  return sendCachedReport({
+    res,
+    cacheKey,
+    logLabel: 'PURCHASE REPORT ERROR',
+    buildResult: async () => {
+      const dateBounds = resolveReportDateBounds(dayFilter, startDate, endDate)
+      const payload = await buildPurchaseReportPayload(userId, dateBounds)
+      return {
+        dayFilter,
+        periodLabels: { start: dateBounds.startLabel, end: dateBounds.endLabel },
+        ...payload
       }
     }
-    res.json(result)
-  } catch (err) {
-    console.error('[PURCHASE REPORT ERROR]', err)
-    res.status(500).json({ error: err.message })
-  }
+  })
 })
 
 /* GET /api/reports/overview — Unified CPQ-style executive reports payload */
@@ -2509,44 +2459,31 @@ router.get('/overview', requirePermission('reports', 'read'), async (req, res) =
     ? `reports:overview:v5:${userId}:${safeTab}:${dayFilter}:${startDate}:${endDate}`
     : null
 
-  try {
-    if (cacheKey) {
-      const cached = await getCached(redis, cacheKey, 150)
-      if (cached) return res.json(cached)
-    }
-
-    const timeConfig = buildTimeBuckets(dayFilter, new Date(), startDate, endDate)
-    let payload
-    if (safeTab === 'inventory') {
-      payload = await buildInventoryOverview(userId)
-    } else if (safeTab === 'quotes') {
-      payload = await buildQuotesOverview(userId, timeConfig)
-    } else {
-      payload = await buildBillingOverview(userId, timeConfig)
-    }
-
-    const result = {
-      tab: safeTab,
-      dayFilter,
-      periodLabels: {
-        start: timeConfig.buckets[0]?.label || '',
-        end: timeConfig.buckets.at(-1)?.label || ''
-      },
-      ...payload
-    }
-
-    if (cacheKey) {
-      if (process.env.VERCEL) {
-        await withTimeout(setCached(redis, cacheKey, result, 180), 300)
+  return sendCachedReport({
+    res,
+    cacheKey,
+    logLabel: 'REPORTS OVERVIEW ERROR',
+    buildResult: async () => {
+      const timeConfig = buildTimeBuckets(dayFilter, new Date(), startDate, endDate)
+      let payload
+      if (safeTab === 'inventory') {
+        payload = await buildInventoryOverview(userId)
+      } else if (safeTab === 'quotes') {
+        payload = await buildQuotesOverview(userId, timeConfig)
       } else {
-        void setCached(redis, cacheKey, result, 180)
+        payload = await buildBillingOverview(userId, timeConfig)
+      }
+      return {
+        tab: safeTab,
+        dayFilter,
+        periodLabels: {
+          start: timeConfig.buckets[0]?.label || '',
+          end: timeConfig.buckets.at(-1)?.label || ''
+        },
+        ...payload
       }
     }
-    res.json(result)
-  } catch (err) {
-    console.error('[REPORTS OVERVIEW ERROR]', err)
-    res.status(500).json({ error: err.message })
-  }
+  })
 })
 
 export default router

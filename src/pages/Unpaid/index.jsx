@@ -3,7 +3,7 @@ import Sidebar from '../../components/layout/Sidebar'
 import Topbar from '../../components/layout/Topbar'
 import { useAppDispatch, useAppSelector } from '../../redux/hooks'
 import { setActiveNav, selectSidebarOpen, addToast } from '../../redux/slices/uiSlice'
-import { Trash2, Check, Search, Filter, ArrowUpDown, Eye } from 'lucide-react'
+import { Trash2, Check, Eye } from 'lucide-react'
 import { getAvatarColor, getSingleLetter, getPillStyle } from '../../utils/tableHelpers'
 import api from '../../api/client'
 import '../Dashboard/Dashboard.css'
@@ -178,9 +178,10 @@ export default function UnpaidBills() {
 
                 <ViewSettingsButton active={Boolean(sort || showFilterBar)}>
                   <ViewSettingsControls
-                    sortLabel={sort === 'id_asc' ? 'ID Asc' : sort === 'id_desc' ? 'ID Desc' : sort === 'amount_asc' ? 'Min Amt' : sort === 'amount_desc' ? 'Max Amt' : 'Default'}
+                    sortLabel={({ id_asc: 'ID Asc', id_desc: 'ID Desc', amount_asc: 'Min Amt', amount_desc: 'Max Amt' })[sort] || 'Default'}
                     onCycleSort={() => {
-                      setSort(prev => prev === 'id_asc' ? 'id_desc' : prev === 'id_desc' ? 'amount_asc' : prev === 'amount_asc' ? 'amount_desc' : prev === 'amount_desc' ? '' : 'id_asc')
+                      const nextSortMap = { id_asc: 'id_desc', id_desc: 'amount_asc', amount_asc: 'amount_desc', amount_desc: '' }
+                      setSort(prev => nextSortMap[prev] ?? 'id_asc')
                       setPage(1)
                     }}
                     showFilterBar={showFilterBar}
@@ -188,229 +189,229 @@ export default function UnpaidBills() {
                   />
                 </ViewSettingsButton>
               </div>
-          </div>
-
-          {/* Expandable Filter Box */}
-          {showFilterBar && (
-            <div className="attio-filter-box">
-              <div style={{ fontSize: '0.8125rem', color: '#475467' }}>
-                Filtering for <span style={{ fontWeight: 600, color: '#0f172a' }}>Unpaid</span> invoices only.
-              </div>
             </div>
-          )}
 
-          {/* Table Card Shell */}
-          <div className="attio-table-card">
-
-            <div className="attio-table-wrap" style={{ flex: 1 }}>
-              {loading && (
-                <PageLoader label="Loading unpaid invoices..." />
-              )}
-              {!loading && bills.length === 0 && (
-                <div style={{ padding: 40, textAlign: 'center', color: '#9ca3af' }}>
-                  No pending/unpaid invoices found.
+            {/* Expandable Filter Box */}
+            {showFilterBar && (
+              <div className="attio-filter-box">
+                <div style={{ fontSize: '0.8125rem', color: '#475467' }}>
+                  Filtering for <span style={{ fontWeight: 600, color: '#0f172a' }}>Unpaid</span> invoices only.
                 </div>
-              )}
-              {!loading && bills.length > 0 && (
-                <table className="attio-table">
-                  <thead>
-                    <tr>
-                      <th style={{ width: 28, textAlign: 'left', paddingLeft: 4 }}>
-                        <input
-                          type="checkbox"
-                          className="attio-chk"
-                          checked={isAllSelected}
-                          onChange={handleSelectAll}
-                        />
-                      </th>
-                      {orderedUnpaidCols.map(col => (
-                        <th key={col.key} {...getHeaderDragProps(col)}>{col.label}</th>
-                      ))}
-                      <th style={{ textAlign: 'right' }}>ACTIONS</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {bills.map(bill => {
-                      const name = bill.customer_name || 'General Customer'
-                      const colors = getPillStyle('Pending')
-                      const isRowSelected = selectedIds.includes(bill.id)
-                      const invNum = bill.bill_number || (bill.id ? `INV-${String(bill.id).padStart(5, '0')}` : '—')
-                      const orderMatch = bill.order_number || bill.notes?.match(/ORD-\w+/i)?.[0]
-                      const quoteMatch = bill.notes?.match(/QT-\w+/i)?.[0]
+              </div>
+            )}
 
-                      const renderUnpaidCell = (colKey) => {
-                        switch (colKey) {
-                          case 'invoice_id':
-                            return <td key={colKey} style={{ fontWeight: 600, color: '#0f172a', fontVariantNumeric: 'tabular-nums' }}>{invNum}</td>
-                          case 'source':
-                            return (
-                              <td key={colKey}>
-                                {(() => {
-                                  if (orderMatch) {
+            {/* Table Card Shell */}
+            <div className="attio-table-card">
+
+              <div className="attio-table-wrap" style={{ flex: 1 }}>
+                {loading && (
+                  <PageLoader label="Loading unpaid invoices..." />
+                )}
+                {!loading && bills.length === 0 && (
+                  <div style={{ padding: 40, textAlign: 'center', color: '#9ca3af' }}>
+                    No pending/unpaid invoices found.
+                  </div>
+                )}
+                {!loading && bills.length > 0 && (
+                  <table className="attio-table">
+                    <thead>
+                      <tr>
+                        <th style={{ width: 28, textAlign: 'left', paddingLeft: 4 }}>
+                          <input
+                            type="checkbox"
+                            className="attio-chk"
+                            checked={isAllSelected}
+                            onChange={handleSelectAll}
+                          />
+                        </th>
+                        {orderedUnpaidCols.map(col => (
+                          <th key={col.key} {...getHeaderDragProps(col)}>{col.label}</th>
+                        ))}
+                        <th style={{ textAlign: 'right' }}>ACTIONS</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {bills.map(bill => {
+                        const name = bill.customer_name || 'General Customer'
+                        const colors = getPillStyle('Pending')
+                        const isRowSelected = selectedIds.includes(bill.id)
+                        const invNum = bill.bill_number || (bill.id ? `INV-${String(bill.id).padStart(5, '0')}` : '—')
+                        const orderMatch = bill.order_number || bill.notes?.match(/ORD-\w+/i)?.[0]
+                        const quoteMatch = bill.notes?.match(/QT-\w+/i)?.[0]
+
+                        const renderUnpaidCell = (colKey) => {
+                          switch (colKey) {
+                            case 'invoice_id':
+                              return <td key={colKey} style={{ fontWeight: 600, color: '#0f172a', fontVariantNumeric: 'tabular-nums' }}>{invNum}</td>
+                            case 'source':
+                              return (
+                                <td key={colKey}>
+                                  {(() => {
+                                    if (orderMatch) {
+                                      return (
+                                        <span style={{ color: '#2563eb', fontWeight: 700, fontSize: '0.78rem', fontFamily: 'monospace' }}>
+                                          {orderMatch}
+                                        </span>
+                                      )
+                                    }
+                                    if (quoteMatch) {
+                                      return (
+                                        <span style={{ color: '#475569', fontWeight: 600, fontSize: '0.78rem', fontFamily: 'monospace' }}>
+                                          {quoteMatch}
+                                        </span>
+                                      )
+                                    }
                                     return (
-                                      <span style={{ color: '#2563eb', fontWeight: 700, fontSize: '0.78rem', fontFamily: 'monospace' }}>
-                                        {orderMatch}
+                                      <span style={{ color: '#94a3b8', fontSize: '0.78rem', fontWeight: 500 }}>
+                                        Direct Bill
                                       </span>
                                     )
-                                  }
-                                  if (quoteMatch) {
-                                    return (
-                                      <span style={{ color: '#475569', fontWeight: 600, fontSize: '0.78rem', fontFamily: 'monospace' }}>
-                                        {quoteMatch}
-                                      </span>
-                                    )
-                                  }
-                                  return (
-                                    <span style={{ color: '#94a3b8', fontSize: '0.78rem', fontWeight: 500 }}>
-                                      Direct Bill
+                                  })()}
+                                </td>
+                              )
+                            case 'customer':
+                              return (
+                                <td key={colKey}>
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                                    <div className="attio-avatar" style={{ background: getAvatarColor(name) }}>
+                                      {getSingleLetter(name)}
+                                    </div>
+                                    <span className="ws-table-name-text">
+                                      {name}
                                     </span>
-                                  )
-                                })()}
-                              </td>
-                            )
-                          case 'customer':
-                            return (
-                              <td key={colKey}>
-                                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                                  <div className="attio-avatar" style={{ background: getAvatarColor(name) }}>
-                                    {getSingleLetter(name)}
                                   </div>
-                                  <span className="ws-table-name-text">
-                                    {name}
-                                  </span>
-                                </div>
-                              </td>
-                            )
-                          case 'created_by':
-                            return (
-                              <td key={colKey}>
-                                <div style={{ display: 'flex', alignItems: 'center', gap: 6, whiteSpace: 'nowrap' }}>
-                                  <span style={{ fontWeight: 600, fontSize: '0.80rem', color: '#1e293b' }}>
-                                    {bill.created_by_name || 'Admin'}
-                                  </span>
-                                  {(bill.created_by_name || 'Admin').toLowerCase().trim() !== (bill.created_by_role || 'Admin').toLowerCase().trim() && (
-                                    <span style={{
-                                      fontSize: '0.70rem',
-                                      fontWeight: 500,
-                                      color: (bill.created_by_role || '').toLowerCase() === 'member' ? '#2563eb' : '#64748b'
-                                    }}>
-                                      ({(bill.created_by_role || '').toLowerCase() === 'member' ? 'Member' : 'Admin'})
+                                </td>
+                              )
+                            case 'created_by':
+                              return (
+                                <td key={colKey}>
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, whiteSpace: 'nowrap' }}>
+                                    <span style={{ fontWeight: 600, fontSize: '0.80rem', color: '#1e293b' }}>
+                                      {bill.created_by_name || 'Admin'}
                                     </span>
-                                  )}
-                                </div>
-                              </td>
-                            )
-                          case 'total_amount':
-                            return <td key={colKey} className="ws-td-price">{formatCurrency(bill.amount)}</td>
-                          case 'invoice_date':
-                            return <td key={colKey} style={{ color: 'var(--color-text-secondary)', fontSize: '0.8rem' }}>{formatDate(bill.created_at || bill.date || bill.issue_date)}</td>
-                          case 'due_date':
-                            return <td key={colKey} style={{ color: 'var(--color-text-secondary)', fontSize: '0.8rem' }}>{formatDate(bill.due_date)}</td>
-                          case 'status':
-                            return (
-                              <td key={colKey}>
-                                <span className="ws-pill-topic" style={{ background: colors.bg, color: colors.text, borderColor: colors.border }}>
-                                  Pending
-                                </span>
-                              </td>
-                            )
-                          default:
-                            return null
+                                    {(bill.created_by_name || 'Admin').toLowerCase().trim() !== (bill.created_by_role || 'Admin').toLowerCase().trim() && (
+                                      <span style={{
+                                        fontSize: '0.70rem',
+                                        fontWeight: 500,
+                                        color: (bill.created_by_role || '').toLowerCase() === 'member' ? '#2563eb' : '#64748b'
+                                      }}>
+                                        ({(bill.created_by_role || '').toLowerCase() === 'member' ? 'Member' : 'Admin'})
+                                      </span>
+                                    )}
+                                  </div>
+                                </td>
+                              )
+                            case 'total_amount':
+                              return <td key={colKey} className="ws-td-price">{formatCurrency(bill.amount)}</td>
+                            case 'invoice_date':
+                              return <td key={colKey} style={{ color: 'var(--color-text-secondary)', fontSize: '0.8rem' }}>{formatDate(bill.created_at || bill.date || bill.issue_date)}</td>
+                            case 'due_date':
+                              return <td key={colKey} style={{ color: 'var(--color-text-secondary)', fontSize: '0.8rem' }}>{formatDate(bill.due_date)}</td>
+                            case 'status':
+                              return (
+                                <td key={colKey}>
+                                  <span className="ws-pill-topic" style={{ background: colors.bg, color: colors.text, borderColor: colors.border }}>
+                                    Pending
+                                  </span>
+                                </td>
+                              )
+                            default:
+                              return null
+                          }
                         }
-                      }
 
-                      return (
-                        <tr key={bill.id} style={{ background: isRowSelected ? '#f0f5ff' : undefined }}>
-                          <td style={{ textAlign: 'left', paddingLeft: 4 }}>
-                            <input
-                              type="checkbox"
-                              className="attio-chk"
-                              checked={isRowSelected}
-                              onChange={() => handleSelectRow(bill.id)}
-                            />
-                          </td>
-                          {orderedUnpaidCols.map(col => renderUnpaidCell(col.key))}
-                          <td>
-                            <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: 6 }}>
-                              <button
-                                onClick={() => setPreviewBill(bill)}
-                                style={{
-                                  background: '#eff6ff',
-                                  border: '1px solid #bfdbfe',
-                                  color: '#2563eb',
-                                  cursor: 'pointer',
-                                  padding: '2px 8px',
-                                  borderRadius: 4,
-                                  fontSize: '0.72rem',
-                                  fontWeight: 500,
-                                  display: 'inline-flex',
-                                  alignItems: 'center',
-                                  gap: 4,
-                                  transition: 'all 0.15s'
-                                }}
-                                title="View Unpaid Invoice Details"
-                              >
-                                <Eye size={12} /> View
-                              </button>
-                              {canEdit && (
+                        return (
+                          <tr key={bill.id} style={{ background: isRowSelected ? '#f0f5ff' : undefined }}>
+                            <td style={{ textAlign: 'left', paddingLeft: 4 }}>
+                              <input
+                                type="checkbox"
+                                className="attio-chk"
+                                checked={isRowSelected}
+                                onChange={() => handleSelectRow(bill.id)}
+                              />
+                            </td>
+                            {orderedUnpaidCols.map(col => renderUnpaidCell(col.key))}
+                            <td>
+                              <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: 6 }}>
                                 <button
-                                  className="ws-chat-history-delete-btn"
-                                  style={{ color: '#10b981', padding: 6, backgroundColor: '#ecfdf5' }}
-                                  onClick={() => handleMarkPaid(bill.id)}
-                                  title="Mark as Paid"
+                                  onClick={() => setPreviewBill(bill)}
+                                  style={{
+                                    background: '#eff6ff',
+                                    border: '1px solid #bfdbfe',
+                                    color: '#2563eb',
+                                    cursor: 'pointer',
+                                    padding: '2px 8px',
+                                    borderRadius: 4,
+                                    fontSize: '0.72rem',
+                                    fontWeight: 500,
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    gap: 4,
+                                    transition: 'all 0.15s'
+                                  }}
+                                  title="View Unpaid Invoice Details"
                                 >
-                                  <Check size={13} />
+                                  <Eye size={12} /> View
                                 </button>
-                              )}
-                              {canDelete && (
-                                <button
-                                  className="ws-chat-history-delete-btn"
-                                  style={{ padding: 6 }}
-                                  onClick={() => setConfirmDelete({ isOpen: true, id: bill.id, displayId: 'INV-' + String(bill.id).padStart(3, '0') })}
-                                  title="Delete Bill Record"
-                                >
-                                  <Trash2 size={13} />
-                                </button>
-                              )}
-                            </div>
-                          </td>
-                        </tr>
-                      )
-                    })}
-                  </tbody>
-                </table>
-              )}
+                                {canEdit && (
+                                  <button
+                                    className="ws-chat-history-delete-btn"
+                                    style={{ color: '#10b981', padding: 6, backgroundColor: '#ecfdf5' }}
+                                    onClick={() => handleMarkPaid(bill.id)}
+                                    title="Mark as Paid"
+                                  >
+                                    <Check size={13} />
+                                  </button>
+                                )}
+                                {canDelete && (
+                                  <button
+                                    className="ws-chat-history-delete-btn"
+                                    style={{ padding: 6 }}
+                                    onClick={() => setConfirmDelete({ isOpen: true, id: bill.id, displayId: 'INV-' + String(bill.id).padStart(3, '0') })}
+                                    title="Delete Bill Record"
+                                  >
+                                    <Trash2 size={13} />
+                                  </button>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                        )
+                      })}
+                    </tbody>
+                  </table>
+                )}
+              </div>
+
+              {/* Pagination component */}
+              <TablePagination
+                page={page}
+                setPage={setPage}
+                total={total}
+                limit={limit}
+                getPageNumbers={getPageNumbers}
+                totalPages={totalPages}
+              />
             </div>
-
-            {/* Pagination component */}
-            <TablePagination
-              page={page}
-              setPage={setPage}
-              total={total}
-              limit={limit}
-              getPageNumbers={getPageNumbers}
-              totalPages={totalPages}
-            />
           </div>
-      </div>
-    </main>
+        </main>
       </div >
 
-    { previewBill && (
-      <BillPreview
-        bill={previewBill}
-        onClose={() => setPreviewBill(null)}
-      />
-    )
-}
+      {previewBill && (
+        <BillPreview
+          bill={previewBill}
+          onClose={() => setPreviewBill(null)}
+        />
+      )
+      }
 
-<ConfirmModal
-  isOpen={confirmDelete.isOpen}
-  title="Delete Bill"
-  message={`Are you sure you want to delete bill ${confirmDelete.displayId}?`}
-  onConfirm={handleConfirmDelete}
-  onCancel={() => setConfirmDelete({ isOpen: false, id: null, displayId: '' })}
-/>
+      <ConfirmModal
+        isOpen={confirmDelete.isOpen}
+        title="Delete Bill"
+        message={`Are you sure you want to delete bill ${confirmDelete.displayId}?`}
+        onConfirm={handleConfirmDelete}
+        onCancel={() => setConfirmDelete({ isOpen: false, id: null, displayId: '' })}
+      />
     </div >
   )
 }

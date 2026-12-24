@@ -4,7 +4,7 @@ import Sidebar from '../../components/layout/Sidebar'
 import Topbar from '../../components/layout/Topbar'
 import { useAppDispatch, useAppSelector } from '../../redux/hooks'
 import { setActiveNav, selectSidebarOpen, addToast } from '../../redux/slices/uiSlice'
-import { Search, Filter, ArrowUpDown, Download, Eye, FileText, IndianRupee, CheckCircle2, Clock, AlertCircle, X } from 'lucide-react'
+import { Filter, ArrowUpDown, Download, Eye, FileText, IndianRupee, CheckCircle2, Clock, AlertCircle, X } from 'lucide-react'
 import { getAvatarColor, getSingleLetter, getCategoryTagStyle } from '../../utils/tableHelpers'
 function isContainerUomName(unitName) {
   const clean = String(unitName || '').trim().toLowerCase()
@@ -306,7 +306,7 @@ export default function PurchasePayments() {
                         <ArrowUpDown size={13} /> Order
                       </span>
                       <span style={{ color: '#64748b', fontSize: '0.76rem' }}>
-                        {sort === 'name_asc' ? 'A-Z' : sort === 'name_desc' ? 'Z-A' : 'Default'}
+                        {({ name_asc: 'A-Z', name_desc: 'Z-A' })[sort] || 'Default'}
                       </span>
                     </button>
                   </div>

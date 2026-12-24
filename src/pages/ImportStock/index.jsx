@@ -4,7 +4,7 @@ import Sidebar from '../../components/layout/Sidebar'
 import Topbar from '../../components/layout/Topbar'
 import { useAppDispatch, useAppSelector } from '../../redux/hooks'
 import { setActiveNav, selectSidebarOpen, addToast } from '../../redux/slices/uiSlice'
-import { Plus, Download, Trash2, Check, Search, Filter, ArrowUpDown, Eye } from 'lucide-react'
+import { Plus, Download, Trash2, Check, Eye } from 'lucide-react'
 import { getAvatarColor, getSingleLetter, getCategoryTagStyle } from '../../utils/tableHelpers'
 import api from '../../api/client'
 import ExpandableSearch from '../../components/ui/ExpandableSearch'
@@ -331,9 +331,10 @@ export default function ImportStock() {
 
                 <ViewSettingsButton active={Boolean(sort || showFilterBar || filterStatus !== 'all')}>
                   <ViewSettingsControls
-                    sortLabel={sort === 'name_asc' ? 'A-Z' : sort === 'name_desc' ? 'Z-A' : 'Default'}
+                    sortLabel={({ name_asc: 'A-Z', name_desc: 'Z-A' })[sort] || 'Default'}
                     onCycleSort={() => {
-                      setSort(prev => prev === 'name_asc' ? 'name_desc' : prev === 'name_desc' ? '' : 'name_asc')
+                      const nextSortMap = { name_asc: 'name_desc', name_desc: '' }
+                      setSort(prev => nextSortMap[prev] ?? 'name_asc')
                       setPage(1)
                     }}
                     showFilterBar={showFilterBar}

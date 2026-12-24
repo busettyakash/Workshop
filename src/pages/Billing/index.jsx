@@ -7,7 +7,7 @@ import { setActiveNav, selectSidebarOpen, addToast } from '../../redux/slices/ui
 import {
   Plus, Receipt, TrendingUp, Clock, CheckCircle,
   Trash2, Loader2, Check, Eye, Upload, Calendar,
-  FileText, Star, X, ChevronLeft, ChevronRight, Search, ArrowUpDown, ArrowLeft, Copy
+  FileText, Star, X, ChevronLeft, ChevronRight, ArrowUpDown, Copy
 } from 'lucide-react'
 import { getAvatarColor, getSingleLetter, getPillStyle } from '../../utils/tableHelpers'
 import api from '../../api/client'

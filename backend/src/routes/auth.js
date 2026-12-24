@@ -609,6 +609,25 @@ function resolvePermissions(role, permissions) {
 //  Login helpers
 // ─────────────────────────────────────────────
 
+function formatInvitedWorkspaceRow(row) {
+  if (!row) return null
+  let mPerms = row.permissions
+  if (typeof mPerms === 'string') {
+    try { mPerms = JSON.parse(mPerms) } catch { mPerms = {} }
+  }
+  const rawShop = row.shop_name
+  const activeWorkspaceName = (rawShop && String(rawShop).trim() !== 'null' && String(rawShop).trim() !== '')
+    ? rawShop
+    : `${row.owner_email || 'Owner'}'s Shop`
+
+  return {
+    activeRole: row.role || 'Member',
+    activePermissions: (mPerms && Object.keys(mPerms).length > 0) ? mPerms : DEFAULT_MEMBER_PERMISSIONS,
+    activeWorkspaceId: row.workspace_owner_id,
+    activeWorkspaceName
+  }
+}
+
 async function resolveInvitedWorkspace(email) {
   const { rows } = await query(
     `SELECT m.workspace_owner_id, m.role, m.permissions, p.shop_name, p.email AS owner_email
@@ -624,25 +643,7 @@ async function resolveInvitedWorkspace(email) {
     [email]
   ).catch(() => ({ rows: [] }))
 
-  if (!rows.length) return null
-
-  const row = rows[0]
-  let mPerms = row.permissions
-  if (typeof mPerms === 'string') {
-    try { mPerms = JSON.parse(mPerms) } catch { mPerms = {} }
-  }
-
-  const rawShop = row.shop_name
-  const activeWorkspaceName = (rawShop && String(rawShop).trim() !== 'null' && String(rawShop).trim() !== '')
-    ? rawShop
-    : `${row.owner_email || 'Owner'}'s Shop`
-
-  return {
-    activeRole: row.role || 'Member',
-    activePermissions: (mPerms && Object.keys(mPerms).length > 0) ? mPerms : DEFAULT_MEMBER_PERMISSIONS,
-    activeWorkspaceId: row.workspace_owner_id,
-    activeWorkspaceName
-  }
+  return formatInvitedWorkspaceRow(rows[0] || null)
 }
 
 async function hasOwnProductsOrBills(userId) {
@@ -1320,23 +1321,14 @@ async function fetchLoginBundle(email) {
   }
 }
 
-function formatInvitedWorkspaceRow(row) {
-  if (!row) return null
-  let mPerms = row.permissions
-  if (typeof mPerms === 'string') {
-    try { mPerms = JSON.parse(mPerms) } catch { mPerms = {} }
+function replyInsforgeLoginFailure(res, { isInvitedMember, prof }) {
+  if (isInvitedMember) {
+    return res.status(401).json({ message: 'Invalid email or password.' })
   }
-  const rawShop = row.shop_name
-  const activeWorkspaceName = (rawShop && String(rawShop).trim() !== 'null' && String(rawShop).trim() !== '')
-    ? rawShop
-    : `${row.owner_email || 'Owner'}'s Shop`
-
-  return {
-    activeRole: row.role || 'Member',
-    activePermissions: (mPerms && Object.keys(mPerms).length > 0) ? mPerms : DEFAULT_MEMBER_PERMISSIONS,
-    activeWorkspaceId: row.workspace_owner_id,
-    activeWorkspaceName
+  if (!prof) {
+    return res.status(401).json({ message: 'No account found with this email. Please sign up first.' })
   }
+  return res.status(401).json({ message: 'Invalid email or password.' })
 }
 
 /* POST /api/auth/login — Authenticate and return a session token */
@@ -1403,14 +1395,7 @@ router.post('/login', async (req, res) => {
       try {
         const { data, error } = await insforge.auth.signInWithPassword({ email, password })
         if (error) {
-          if (isInvitedMember) {
-            return res.status(401).json({ message: 'Invalid email or password.' })
-          }
-
-          if (!prof) {
-            return res.status(401).json({ message: 'No account found with this email. Please sign up first.' })
-          }
-          return res.status(401).json({ message: 'Invalid email or password.' })
+          return replyInsforgeLoginFailure(res, { isInvitedMember, prof })
         }
 
         const insforgeUserId = data?.user?.id
@@ -1452,14 +1437,7 @@ router.post('/login', async (req, res) => {
         }
       } catch (authErr) {
         console.warn('[InsForge Auth SignIn Notice]', authErr.message)
-        if (isInvitedMember) {
-          return res.status(401).json({ message: 'Invalid email or password.' })
-        }
-
-        if (!prof) {
-          return res.status(401).json({ message: 'No account found with this email. Please sign up first.' })
-        }
-        return res.status(401).json({ message: 'Invalid email or password.' })
+        return replyInsforgeLoginFailure(res, { isInvitedMember, prof })
       }
     }
 

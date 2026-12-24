@@ -3,7 +3,7 @@ import Sidebar from '../../components/layout/Sidebar'
 import Topbar from '../../components/layout/Topbar'
 import { useAppDispatch, useAppSelector } from '../../redux/hooks'
 import { setActiveNav, selectSidebarOpen, addToast } from '../../redux/slices/uiSlice'
-import { Plus, Filter, ArrowUpDown, Trash2, Search } from 'lucide-react'
+import { Plus, Filter, ArrowUpDown, Trash2 } from 'lucide-react'
 import api from '../../api/client'
 import '../Dashboard/Dashboard.css'
 import '../Products/Products.css'
@@ -158,7 +158,8 @@ export default function People() {
                         type="button"
                         className="ws-vs-action-btn"
                         onClick={() => {
-                          setSort(prev => prev === 'name_asc' ? 'name_desc' : prev === 'name_desc' ? '' : 'name_asc')
+                          const nextSortMap = { name_asc: 'name_desc', name_desc: '' }
+                          setSort(prev => nextSortMap[prev] ?? 'name_asc')
                           setPage(1)
                         }}
                       >
@@ -166,7 +167,7 @@ export default function People() {
                           <ArrowUpDown size={13} /> Order
                         </span>
                         <span style={{ color: '#64748b', fontSize: '0.76rem' }}>
-                          {sort === 'name_asc' ? 'A-Z' : sort === 'name_desc' ? 'Z-A' : 'Default'}
+                          {({ name_asc: 'A-Z', name_desc: 'Z-A' })[sort] || 'Default'}
                         </span>
                       </button>
                     </div>

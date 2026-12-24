@@ -5,7 +5,7 @@ import Topbar from '../../components/layout/Topbar'
 import { PriceHistoryIcon } from '../../components/icons/SidebarIcons'
 import { useAppDispatch, useAppSelector } from '../../redux/hooks'
 import { setActiveNav, selectSidebarOpen, addToast } from '../../redux/slices/uiSlice'
-import { Filter, ArrowUpDown, X, Search, ArrowLeft } from 'lucide-react'
+import { Filter, ArrowUpDown, X } from 'lucide-react'
 import { getAvatarColor, getSingleLetter, getCategoryTagStyle } from '../../utils/tableHelpers'
 import ExpandableSearch from '../../components/ui/ExpandableSearch'
 import ViewSettingsButton from '../../components/ui/ViewSettingsButton'
@@ -233,7 +233,7 @@ const renderPriceTrendGraph = (baseDisplayPrice, updatedDisplayPrice, rowId) => 
   )
 }
 
-function ProductPriceHistoryDetail({ product, onBack }) {
+function ProductPriceHistoryDetail({ product }) {
   const [activeTab, setActiveTab] = useState('price') // 'price' | 'stock'
   const [history, setHistory] = useState([])
   const [stockHistory, setStockHistory] = useState([])

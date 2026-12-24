@@ -10,9 +10,10 @@ import './AiChatDrawer.css'
 
 const SUGGESTIONS = [
   'Summarize unpaid bills & revenues',
-  'Check low stock products in inventory',
-  'Show recent quotations status',
-  'How many customers are registered?'
+  'Create an invoice for a customer',
+  'Show active bill template fields',
+  'Record a supplier payment',
+  'Check low stock products in inventory'
 ]
 
 export default function AiChatDrawer() {

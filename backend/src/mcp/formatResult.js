@@ -1,3 +1,5 @@
+import { parseTemplateFields } from '../lib/billTemplateTokens.js'
+
 function formatCellValue(value) {
   if (value === null || value === undefined || value === '') return '-'
   if (value instanceof Date) return value.toISOString().split('T')[0]
@@ -41,6 +43,13 @@ function parseItemsList(rawItems) {
 function formatMoney(val) {
   if (val === null || val === undefined || val === '') return '-'
   return `₹${val}`
+}
+
+function formatTemplateFields(raw) {
+  const entries = Object.entries(parseTemplateFields(raw))
+    .filter(([, v]) => v !== undefined && v !== null && String(v).trim() !== '')
+  if (!entries.length) return '-'
+  return entries.map(([k, v]) => `${k}: ${v}`).join('; ')
 }
 
 function formatQuoteRow(q) {
@@ -102,10 +111,12 @@ const DATASET_ROW_FORMATTERS = {
     phone: b.customer_phone || '-',
     items: parseItemsList(b.items),
     discount: b.discount ? formatMoney(b.discount) : '-',
+    tax: `${b.tax_rate || 0}% (${formatMoney(b.tax_amount ?? 0)})`,
     amount: formatMoney(b.amount),
     status: b.status || '-',
     due_date: formatCellValue(b.due_date),
     paid_at: formatCellValue(b.paid_at),
+    template_fields: formatTemplateFields(b.template_fields),
     notes: b.notes || '-'
   }),
   people: (p) => ({
@@ -151,7 +162,7 @@ const DATASET_CTAS = {
   orders: 'Need to create a new quote or review customer bills? Share what you want to do next.',
   products: 'Need to add a new product batch? Say "add new stock" to follow the 3-step stock wizard.',
   import_stock: 'Need to add new stock or update an existing batch? Say "add new stock" (3-step wizard) or tell me what to update.',
-  bills: 'Need to check unpaid invoices, revenue summary, or email a customer?',
+  bills: 'Need to create an invoice, fill template fields (vehicle number, bank details), mark a bill paid, or check unpaid invoices?',
   people: 'Need to add a new contact? Share Name (and Email, Phone, Company, Persona), or ask to create a quote for one of these customers.',
   notes: 'Need to add a new note? Share a title and message.',
   deals: 'Need to create a quote or add a contact for one of these deals?',
@@ -235,20 +246,76 @@ function formatUomsResult(result) {
   const rows = result.uoms.map((u) => ({
     code: u.code,
     name: u.name,
-    category: u.category || '',
+    category: u.category || 'Count',
     bulk: u.is_bulk ? 'Yes' : 'No',
-    presets: u.presets || '',
-    status: u.status || ''
+    presets: u.presets || '1',
+    status: u.status || 'Active'
   }))
   return `Available UOMs (${result.count}):\n\n${formatMarkdownTable(rows)}\n\n${uomCta}`
 }
 
+function formatCreateBillResult(result) {
+  const b = result?.bill
+  if (!b) return 'Bill created.'
+  const itemsText = parseItemsList(b.items)
+  const lines = [
+    `Bill Created: ${b.bill_number} (${b.status})`,
+    `Customer: ${b.customer_name || 'Walk-in Customer'}${b.customer_created ? ' (new contact created)' : ''}`,
+    `Items: ${itemsText}`,
+    `Discount: ₹${b.discount ?? 0} | Tax: ${b.tax_rate ?? 0}% (₹${b.tax_amount ?? 0})`,
+    `Total: ₹${b.amount}`,
+    `Due Date: ${formatCellValue(b.due_date)}`
+  ]
+  if (b.template_fields && Object.keys(b.template_fields).length) {
+    lines.push(`Template Fields: ${formatTemplateFields(b.template_fields)}`)
+  }
+  return lines.join('\n')
+}
+
+function formatBillTemplatesResult(result) {
+  if (!result?.templates?.length) {
+    return 'No bill templates found. Upload an HTML template in Billing -> Template Manager first.'
+  }
+  const rows = result.templates.map((t) => ({
+    id: t.id,
+    name: t.name,
+    default: t.is_default ? 'Yes' : 'No',
+    fields: (t.fields || []).join(', ') || '-',
+    custom_fields: (t.custom_fields || []).join(', ') || '-'
+  }))
+  return `Found ${result.count ?? rows.length} bill template(s):\n\n${formatMarkdownTable(rows)}`
+}
+
+function formatBillTemplateResult(result) {
+  const t = result?.template
+  if (!t) return 'Bill template not found.'
+  const lines = [
+    `Template: ${t.name} (ID ${t.id}${t.is_default ? ', default' : ''})`,
+    `Placeholders: ${(t.fields || []).join(', ') || '-'}`,
+    `Custom Fields: ${(t.custom_fields || []).join(', ') || '-'}`
+  ]
+  return lines.join('\n')
+}
+
 const TOOL_TEXT_FORMATTERS = {
+  create_bill: formatCreateBillResult,
+  update_bill_template_fields: (result) => {
+    const updatedKeys = Object.keys(result.updated_fields || {})
+    const billLabel = result.bill_number || `#${result.bill_id}`
+    return `Bill ${billLabel}: saved template fields (${updatedKeys.join(', ') || 'none'}). Current values: ${formatTemplateFields(result.template_fields)}`
+  },
+  mark_bill_paid: (result) => {
+    const billLabel = result.bill?.bill_number || `#${result.bill?.id}`
+    return `Bill ${billLabel}: marked paid (Total ₹${result.bill?.amount ?? 0}).`
+  },
+  list_bill_templates: formatBillTemplatesResult,
+  get_bill_template: formatBillTemplateResult,
+  add_import_stock_payment: (result) => `Recorded supplier payment of ₹${result.payment?.amount ?? 0} (${result.payment_mode || 'Cash'}) for "${result.product_name}". Total Payable: ₹${result.total_amount ?? 0}, Total Paid: ₹${result.total_paid ?? 0}, Balance Due: ₹${result.balance_due ?? 0}.`,
   list_uoms: (result) => formatUomsResult(result),
   create_uom: (result) => {
     const u = result.uom || {}
     const verb = result.action === 'existing' ? 'Already exists' : 'Created UOM'
-    return `${verb}: ${u.name} (${u.code}) — Category: ${u.category || ''}, Bulk: ${u.is_bulk ? 'Yes' : 'No'}, Presets: ${u.presets || ''}`
+    return `${verb}: ${u.name} (${u.code}) — Category: ${u.category || 'Count'}, Bulk: ${u.is_bulk ? 'Yes' : 'No'}, Presets: ${u.presets || '1'}`
   },
   query_business_data: formatQueryResult,
   create_quote: (result) => formatCreateQuoteResult(result),
@@ -256,7 +323,7 @@ const TOOL_TEXT_FORMATTERS = {
   add_to_import_stock: (result) => {
     if (result.message) return result.message
     const p = result.product || {}
-    return `Added stock "${p.name}" (${p.stock ?? 0} ${p.unit || ''}, Package Quantity: ${p.package_quantity ?? p.bag_weight ?? 1}, Buying: ₹${p.buying_price ?? 0}, Selling: ₹${p.price ?? 0}, Total Payable: ₹${p.total_amount ?? 0}, Status: ${p.status || 'pending'}).`
+    return `Added stock "${p.name}" (${p.stock ?? 0} ${p.unit || 'pcs'}, Package Quantity: ${p.package_quantity ?? p.bag_weight ?? 1}, Buying: ₹${p.buying_price ?? 0}, Selling: ₹${p.price ?? 0}, Total Payable: ₹${p.total_amount ?? 0}, Status: ${p.status || 'pending'}).`
   },
   update_import_stock: (result) => result.message || 'Import stock updated.',
   delete_import_stock: (result) => {

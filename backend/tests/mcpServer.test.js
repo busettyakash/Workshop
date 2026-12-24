@@ -136,7 +136,7 @@ test('MCP HTTP router handles Streamable HTTP JSON-RPC initialize over Express',
   assert.match(initRes.body, /workshop-mcp/)
 })
 
-test('Workshop MCP server lists all 11 tools, resources, and invokes get_workspace_info', async () => {
+test('Workshop MCP server lists all tools, resources, and invokes get_workspace_info', async () => {
   const server = createWorkshopMcpServer({
     userId: 'ws-test-123',
     user: { id: 'ws-test-123', email: 'test@workshop.local' }
@@ -153,18 +153,24 @@ test('Workshop MCP server lists all 11 tools, resources, and invokes get_workspa
     const toolsRes = await client.listTools()
     const toolNames = toolsRes.tools.map((t) => t.name).sort((a, b) => a.localeCompare(b))
     assert.deepEqual(toolNames, [
+      'add_import_stock_payment',
       'add_note',
       'add_to_import_stock',
+      'create_bill',
       'create_person',
       'create_quote',
       'create_uom',
       'delete_import_stock',
+      'get_bill_template',
       'get_workspace_info',
+      'list_bill_templates',
       'list_uoms',
+      'mark_bill_paid',
       'query_business_data',
       'read_emails',
       'send_email',
       'send_quote_email',
+      'update_bill_template_fields',
       'update_import_stock'
     ])
 
@@ -296,13 +302,17 @@ test('formatMcpToolText formats business datasets, quotes, and errors as clean r
         customer_phone: '9876543210',
         items: [{ name: 'Rice Bag', qty: 2, rate: 1500 }],
         amount: '3000.00',
+        tax_rate: 0,
+        tax_amount: 0,
         status: 'paid',
-        due_date: '2026-12-20'
+        due_date: '2026-12-20',
+        template_fields: { vehicleNumber: 'TN 01 AB 1234' }
       }]
     },
     { dataset: 'bills' }
   )
   assert.match(billsText, /INV-1001/)
   assert.match(billsText, /Rice Bag x2 @ ₹1500/)
-  assert.match(billsText, /Need to check unpaid invoices/)
+  assert.match(billsText, /TN 01 AB 1234/)
+  assert.match(billsText, /check unpaid invoices/)
 })

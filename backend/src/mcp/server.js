@@ -1,6 +1,6 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
-import { z } from 'zod'
 import { executeWorkshopTool, queryBusinessData } from '../services/workshopTools.js'
+import { WORKSHOP_TOOLS } from '../lib/workshopToolCatalog.js'
 import { formatMcpToolText } from './formatResult.js'
 
 function formatToolResponse(toolName, result, args = {}) {
@@ -280,12 +280,31 @@ export function createWorkshopMcpServer({ userId, req = null, user = null } = {}
     }
   }
 
-  registerQuoteTools(server, invokeTool)
-  registerDataAndStockTools(server, invokeTool)
-  registerCrmAndEmailTools(server, invokeTool, {
-    userId: effectiveUserId,
-    user: effectiveReq.user
-  })
+  for (const tool of WORKSHOP_TOOLS) {
+    const config = {
+      title: tool.title,
+      description: tool.description,
+      ...(tool.schema ? { inputSchema: tool.schema } : {}),
+      ...(tool.annotations ? { annotations: tool.annotations } : {})
+    }
+    server.registerTool(tool.name, config, (args = {}) => invokeTool(tool.name, args))
+  }
+
+  server.registerTool(
+    'get_workspace_info',
+    {
+      title: 'Get MCP Workspace Info',
+      description: 'Return active Workshop MCP connection status, workspace ID, and authenticated user identity.',
+      annotations: { readOnlyHint: true }
+    },
+    async () => formatToolResponse('get_workspace_info', {
+      status: 'ok',
+      server: 'workshop-mcp',
+      version: '1.0.0',
+      workspaceId: effectiveUserId,
+      userEmail: effectiveReq.user?.email || null
+    })
+  )
 
   server.registerPrompt(
     'add-new-stock',

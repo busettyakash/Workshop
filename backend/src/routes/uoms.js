@@ -13,7 +13,7 @@ const router = Router()
 router.use(apiLimiter)
 router.use(requireAuth)
 
-async function ensureUomsTable() {
+export async function ensureUomsTable() {
   return ensureSchemaOnce('uoms', async () => {
       const checkRes = await query(`
         SELECT COUNT(*) AS tbl

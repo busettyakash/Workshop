@@ -283,7 +283,7 @@ async function getShopProfileForWorkflow(targetUserId, sharedContext) {
 async function resolveWorkflowInvoicePdfAttachment({ quote, bill, billItems, shop, invNum, sharedContext, logLabel }) {
   const cacheKey = `${bill?.id ?? ''}:${invNum ?? ''}`
   const pdfCache = sharedContext?.invoicePdfCache
-  let pdfBuffer = (pdfCache && pdfCache[cacheKey]) || null
+  let pdfBuffer = pdfCache?.[cacheKey] || null
   if (!pdfBuffer && quote?.id) {
     // quote_pdf_cache stores the rendered default bill template PDF keyed by quote_id
     // with filename "Quotation_<quote_number>.pdf", so do not filter it by bill.id/invNum
@@ -297,7 +297,7 @@ async function resolveWorkflowInvoicePdfAttachment({ quote, bill, billItems, sho
       if (decoded.length > 0) {
         pdfBuffer = decoded
         if (sharedContext) {
-          sharedContext.invoicePdfCache = { ...(sharedContext.invoicePdfCache || {}), [cacheKey]: pdfBuffer }
+          sharedContext.invoicePdfCache = { ...sharedContext.invoicePdfCache, [cacheKey]: pdfBuffer }
         }
       }
     }
@@ -314,7 +314,7 @@ async function resolveWorkflowInvoicePdfAttachment({ quote, bill, billItems, sho
       return null
     })
     if (sharedContext && pdfBuffer) {
-      sharedContext.invoicePdfCache = { ...(sharedContext.invoicePdfCache || {}), [cacheKey]: pdfBuffer }
+      sharedContext.invoicePdfCache = { ...sharedContext.invoicePdfCache, [cacheKey]: pdfBuffer }
     }
   }
   return pdfBuffer ? [

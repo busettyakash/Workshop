@@ -250,7 +250,7 @@ export default function Settings() {
 
   const [billingForm, setBillingForm] = useState(() => ({
     ...DEFAULT_BILLING_PREFERENCES,
-    ...(readLocalBillingPrefs(scopedBillingPrefsKey, isLegacyOwnWorkspace) || {}),
+    ...readLocalBillingPrefs(scopedBillingPrefsKey, isLegacyOwnWorkspace),
   }))
 
   useEffect(() => {
@@ -261,7 +261,7 @@ export default function Settings() {
     setUnownedLegacyPrefs(getUnownedLegacyPrefs())
     setBillingForm({
       ...DEFAULT_BILLING_PREFERENCES,
-      ...(readLocalBillingPrefs(scopedBillingPrefsKey, isLegacyOwnWorkspace) || {}),
+      ...readLocalBillingPrefs(scopedBillingPrefsKey, isLegacyOwnWorkspace),
     })
   }, [scopedBillingPrefsKey, isLegacyOwnWorkspace])
 
@@ -288,7 +288,7 @@ export default function Settings() {
       safeSetStorage(scopedBillingPrefsKey, JSON.stringify(nextPrefs))
       setUnownedLegacyPrefs(null)
       const savePromise = api.put('/auth/workspace', { billingPreferences: nextPrefs })
-      trackBillingPreferencesSave(scopedBillingPrefsKey, savePromise)
+      void trackBillingPreferencesSave(scopedBillingPrefsKey, savePromise)
       await savePromise
       if (wasImportedDraft && ownUserId) {
         safeSetStorage(BILLING_PREFERENCES_OWNER_KEY, ownUserId)
@@ -356,7 +356,7 @@ export default function Settings() {
             const localFallback = !hasServerKeys ? readLocalBillingPrefs(scopedBillingPrefsKey, isLegacyOwnWorkspace) : null
             const baseBillingPrefs = {
               ...DEFAULT_BILLING_PREFERENCES,
-              ...(localFallback || {}),
+              ...localFallback,
               ...serverBilling,
             }
             // Cache server-authoritative or migrated prefs without hiding unowned legacy prefs under defaults.
@@ -1241,7 +1241,7 @@ export default function Settings() {
                         type="button"
                         onClick={() => {
                           const slug = (workspaceForm.shopName || 'workspace').toLowerCase().replace(/\s+/g, '-').replace(/[^a-z0-9-]/g, '')
-                          navigator.clipboard.writeText(slug).catch(() => {})
+                          navigator.clipboard.writeText(slug).catch(() => { })
                           dispatch(addToast({ message: 'Slug copied to clipboard!', type: 'success' }))
                         }}
                         style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#94a3b8', padding: 2 }}

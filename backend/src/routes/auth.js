@@ -2520,7 +2520,7 @@ function bumpProfileCacheGen(ids = []) {
 
 async function resolveWorkspaceOwnerId(rawWorkspaceId) {
   const id = String(rawWorkspaceId || '').trim()
-  if (!id || !id.includes('@')) return id
+  if (!id?.includes('@')) return id
   const r = await query(
     `SELECT user_id FROM shop_profiles WHERE user_id::text = $1::text OR LOWER(email) = LOWER($1) LIMIT 1`,
     [id]

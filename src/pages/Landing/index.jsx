@@ -1,6 +1,6 @@
-import React, { Suspense, lazy, useEffect } from 'react'
+import React, { Suspense, lazy } from 'react'
 import { Link } from 'react-router'
-import { preloadRoute, preloadRoutes } from '../../routes/routeLoaders'
+import { preloadRoute } from '../../routes/routeLoaders'
 import WorkshopLogo from '../../components/WorkshopLogo'
 import ErrorBoundary from '../../components/ui/ErrorBoundary'
 import HeroSection from './HeroSection'
@@ -16,16 +16,6 @@ const FinalCTASection = lazy(() => import('./FinalCTASection'))
 const LandingFooter = lazy(() => import('./LandingFooter'))
 
 export default function Landing() {
-  useEffect(() => {
-    const prefetchAuthRoutes = () => preloadRoutes(['/signup', '/login', '/forgot-password'])
-    if (typeof window !== 'undefined' && typeof window.requestIdleCallback === 'function') {
-      const idleId = window.requestIdleCallback(prefetchAuthRoutes, { timeout: 1200 })
-      return () => window.cancelIdleCallback(idleId)
-    }
-    const timerId = setTimeout(prefetchAuthRoutes, 300)
-    return () => clearTimeout(timerId)
-  }, [])
-
   return (
     <div className="ws-landing">
       {/* ── Navbar ── */}

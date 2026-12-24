@@ -19,7 +19,8 @@ function inlineEntryCss() {
           const cssSource = typeof cssAsset.source === 'string'
             ? cssAsset.source
             : new TextDecoder().decode(cssAsset.source)
-          delete bundle[assetKey]
+          // Keep the emitted CSS asset in the bundle so Vite's __vite__mapDeps
+          // preload references for lazy routes never 404 with text/plain.
           return `<style>${cssSource}</style>\n  `
         },
       )

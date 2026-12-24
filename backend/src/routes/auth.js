@@ -1463,54 +1463,39 @@ router.post('/login', async (req, res) => {
       }
     }
 
-    // Ensure we always have a token
-    if (!token) {
-      userId = userId || getLocalUserId(email)
-      token = signLocalJwt({ sub: userId, email, shopName, firstName, lastName })
-    }
-
-    // ── Warm auth caches so immediate post-login dashboard calls skip DB auth checks ──
-    const emailLower = email.toLowerCase()
-    const finalUserIdPreview = userId || getLocalUserId(email)
-    setMemoryCache(`revoked_user:${emailLower}`, false, 600)
-    setMemoryCache(`user_exists:${emailLower}`, 'true', 600)
-    setMemoryCache(`user_id_map:${emailLower}`, finalUserIdPreview, 300)
-    void redis.del(`revoked_user:${emailLower}`).catch(() => { })
-    void setCached(redis, `user_exists:${emailLower}`, 'true', 600)
-    void setCached(redis, `user_id_map:${emailLower}`, finalUserIdPreview, 3600)
-
-    // ── Resolve workspace role/permissions without extra DB queries on standard login ──
-    let workspaceInfo
-    if (!usedInsforge || prof) {
-      const safeShopName = (shopName && String(shopName).trim() !== 'null' && String(shopName).trim() !== '')
-        ? shopName
-        : `${email.split('@')[0]}'s Workshop`
-      const invitedWorkspace = formatInvitedWorkspaceRow(invitedRow)
-      workspaceInfo = (hasOwnData || !invitedWorkspace)
-        ? {
-          activeRole: 'Owner',
-          activePermissions: null,
-          activeWorkspaceId: prof?.user_id || userId,
-          activeWorkspaceName: prof?.shop_name || safeShopName,
-        }
-        : invitedWorkspace
-    } else {
-      workspaceInfo = await resolveLoginWorkspace(email, userId, shopName, prof)
-    }
-
-    const { activeRole, activePermissions, activeWorkspaceId, activeWorkspaceName } = workspaceInfo
-
     // Ensure we always have a valid userId and token
     const finalUserId = userId || getLocalUserId(email)
     const finalToken = token || signLocalJwt({ sub: finalUserId, email, shopName, firstName, lastName })
 
-    if (!invitedRow && activeRole === 'Owner') {
-      const ownWsList = [formatOwnWorkspace(prof, activeWorkspaceId || finalUserId, activeWorkspaceName, email)]
-      setMemoryCache(`workspaces:${emailLower}`, ownWsList, 300)
-      await setCached(redis, `workspaces:${emailLower}`, ownWsList, 300)
-    }
-    setMemoryCache(`revoked_user:${emailLower}`, false, 600)
-    setMemoryCache(`user_exists:${emailLower}`, 'true', 600)
+    const safeShopName = (shopName && String(shopName).trim() !== 'null' && String(shopName).trim() !== '')
+      ? shopName
+      : `${email.split('@')[0]}'s Workshop`
+    const workspaceInfo = (!usedInsforge || prof)
+      ? await warmSessionCachesAndResolveWorkspace({
+        email,
+        userId: finalUserId,
+        prof: prof || {},
+        invitedRow,
+        hasOwnData,
+        fallbackWorkspaceName: prof?.shop_name || safeShopName,
+        awaitCacheWarm: true,
+      })
+      : await (async () => {
+        const ws = await resolveLoginWorkspace(email, finalUserId, shopName, prof)
+        await warmSessionCachesAndResolveWorkspace({
+          email,
+          userId: finalUserId,
+          prof: prof || {},
+          invitedRow,
+          hasOwnData: ws.activeRole === 'Owner',
+          fallbackWorkspaceName: ws.activeWorkspaceName,
+          overrideWorkspaceInfo: ws,
+          awaitCacheWarm: true,
+        })
+        return ws
+      })()
+
+    const { activeRole, activePermissions, activeWorkspaceId, activeWorkspaceName } = workspaceInfo
 
     return res.json({
       token: finalToken,
@@ -1639,6 +1624,56 @@ router.post('/google', authLimiter, async (req, res) => {
   }
 })
 
+async function warmSessionCachesAndResolveWorkspace({
+  email,
+  userId,
+  prof = {},
+  invitedRow = null,
+  hasOwnData = false,
+  fallbackWorkspaceName = '',
+  overrideWorkspaceInfo = null,
+  awaitCacheWarm = false,
+}) {
+  const emailLower = email.toLowerCase()
+  setMemoryCache(`user_id_map:${emailLower}`, userId, 300)
+  setMemoryCache(`revoked_user:${emailLower}`, false, 600)
+  setMemoryCache(`user_exists:${emailLower}`, 'true', 600)
+
+  const cacheWarmTasks = [
+    redis.del(`revoked_user:${emailLower}`).catch(() => { }),
+    setCached(redis, `user_exists:${emailLower}`, 'true', 600),
+    setCached(redis, `user_id_map:${emailLower}`, userId, 3600),
+  ]
+
+  let workspaceInfo = overrideWorkspaceInfo
+  if (!workspaceInfo) {
+    const invitedWorkspace = formatInvitedWorkspaceRow(invitedRow)
+    workspaceInfo = (hasOwnData || !invitedWorkspace)
+      ? {
+        activeRole: 'Owner',
+        activePermissions: null,
+        activeWorkspaceId: prof.user_id || userId,
+        activeWorkspaceName: fallbackWorkspaceName,
+      }
+      : invitedWorkspace
+  }
+
+  if (!invitedRow && workspaceInfo.activeRole === 'Owner') {
+    const ownWsList = [
+      formatOwnWorkspace(prof, workspaceInfo.activeWorkspaceId || userId, workspaceInfo.activeWorkspaceName, email),
+    ]
+    setMemoryCache(`workspaces:${emailLower}`, ownWsList, 300)
+    cacheWarmTasks.push(setCached(redis, `workspaces:${emailLower}`, ownWsList, 300))
+  }
+
+  if (awaitCacheWarm) {
+    await Promise.allSettled(cacheWarmTasks)
+  } else {
+    void Promise.allSettled(cacheWarmTasks)
+  }
+  return workspaceInfo
+}
+
 async function buildAuthSessionResponse({
   email,
   userId,
@@ -1657,25 +1692,15 @@ async function buildAuthSessionResponse({
   const fallbackWorkspaceName = `${firstName || email.split('@')[0]}'s Workshop`
   const shopName = (rawShopName && rawShopName !== 'null') ? rawShopName : ''
 
-  const emailLower = email.toLowerCase()
-  setMemoryCache(`user_id_map:${emailLower}`, userId, 300)
-  setMemoryCache(`revoked_user:${emailLower}`, false, 600)
-  setMemoryCache(`user_exists:${emailLower}`, 'true', 600)
-  const cacheWarmTasks = [
-    redis.del(`revoked_user:${emailLower}`).catch(() => { }),
-    setCached(redis, `user_exists:${emailLower}`, 'true', 600),
-    setCached(redis, `user_id_map:${emailLower}`, userId, 3600),
-  ]
-
-  const invitedWorkspace = formatInvitedWorkspaceRow(invitedRow)
-  const workspaceInfo = (hasOwnData || !invitedWorkspace)
-    ? {
-      activeRole: 'Owner',
-      activePermissions: null,
-      activeWorkspaceId: prof.user_id || userId,
-      activeWorkspaceName: shopName || fallbackWorkspaceName,
-    }
-    : invitedWorkspace
+  const workspaceInfo = await warmSessionCachesAndResolveWorkspace({
+    email,
+    userId,
+    prof,
+    invitedRow,
+    hasOwnData,
+    fallbackWorkspaceName: shopName || fallbackWorkspaceName,
+    awaitCacheWarm: true,
+  })
 
   const { activeRole, activePermissions, activeWorkspaceId, activeWorkspaceName } = workspaceInfo
   const isOwnerSession = activeRole === 'Owner'
@@ -1690,14 +1715,6 @@ async function buildAuthSessionResponse({
     firstName,
     lastName,
   })
-
-  if (!invitedRow && isOwnerSession) {
-    const ownWsList = [formatOwnWorkspace(prof, activeWorkspaceId || userId, activeWorkspaceName, email)]
-    setMemoryCache(`workspaces:${emailLower}`, ownWsList, 300)
-    cacheWarmTasks.push(setCached(redis, `workspaces:${emailLower}`, ownWsList, 300))
-  }
-
-  await Promise.allSettled(cacheWarmTasks)
 
   return {
     token: finalToken,

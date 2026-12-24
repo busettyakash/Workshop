@@ -25,4 +25,4 @@ Disallow: /profit-margin
 Disallow: /price-history
 Disallow: /api/
 
-Sitemap: /sitemap.xml
+Sitemap: https://workshop-workspace.vercel.app/sitemap.xml

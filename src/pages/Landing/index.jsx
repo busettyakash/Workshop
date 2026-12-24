@@ -2,6 +2,7 @@ import React, { Suspense, lazy, useEffect } from 'react'
 import { Link } from 'react-router'
 import { preloadRoute, preloadRoutes } from '../../routes/routeLoaders'
 import WorkshopLogo from '../../components/WorkshopLogo'
+import ErrorBoundary from '../../components/ui/ErrorBoundary'
 import HeroSection from './HeroSection'
 import './Landing.css'
 import './LandingFixes.css'
@@ -82,38 +83,44 @@ export default function Landing() {
             </h2>
           </div>
 
-          <Suspense fallback={<div style={{ minHeight: '1600px' }} aria-hidden="true" />}>
-            <div className="cds-unified-wrapper">
-              {/* ── 2. "Retail at full throttle" + Automate workflow ── */}
-              <AutomateSection />
+          <ErrorBoundary fallback={() => null}>
+            <Suspense fallback={<div style={{ minHeight: '1600px' }} aria-hidden="true" />}>
+              <div className="cds-unified-wrapper">
+                {/* ── 2. "Retail at full throttle" + Automate workflow ── */}
+                <AutomateSection />
 
-              {/* ── 3. Deploy AI / Ask Workshop ── */}
-              <AskWorkshopSection />
+                {/* ── 3. Deploy AI / Ask Workshop ── */}
+                <AskWorkshopSection />
 
-              {/* ── 4. Connect any type of data ── */}
-              <ConnectDataSection />
-            </div>
-          </Suspense>
+                {/* ── 4. Connect any type of data ── */}
+                <ConnectDataSection />
+              </div>
+            </Suspense>
+          </ErrorBoundary>
 
         </div>
       </section>
 
-      <Suspense fallback={null}>
-        {/* ── 6. Business Metrics Reporting ── */}
-        <ReportingSection />
+      <ErrorBoundary fallback={() => null}>
+        <Suspense fallback={null}>
+          {/* ── 6. Business Metrics Reporting ── */}
+          <ReportingSection />
 
-        {/* ── 7. Build fast ── */}
-        <BuildFastSection />
+          {/* ── 7. Build fast ── */}
+          <BuildFastSection />
 
-        {/* ── 8. Final CTA ── */}
-        <FinalCTASection />
-      </Suspense>
+          {/* ── 8. Final CTA ── */}
+          <FinalCTASection />
+        </Suspense>
+      </ErrorBoundary>
       </main>
 
       {/* ── 9. Footer ── */}
-      <Suspense fallback={null}>
-        <LandingFooter />
-      </Suspense>
+      <ErrorBoundary fallback={() => null}>
+        <Suspense fallback={null}>
+          <LandingFooter />
+        </Suspense>
+      </ErrorBoundary>
     </div>
   )
 }

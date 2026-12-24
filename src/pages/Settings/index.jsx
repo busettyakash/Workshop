@@ -21,6 +21,8 @@ import {
   getActiveWorkspaceId,
   getScopedBillingPreferencesKey,
   bumpBillingPreferencesRevision,
+  getBillingPreferencesRevision,
+  waitForPendingBillingSave,
   trackBillingPreferencesSave,
 } from '../../utils/billingPreferences'
 import '../Dashboard/Dashboard.css'
@@ -282,7 +284,7 @@ export default function Settings() {
     const wasImportedDraft = importedDraftRef.current
     billingSavedRef.current = true
     importedDraftRef.current = false
-    bumpBillingPreferencesRevision()
+    bumpBillingPreferencesRevision(scopedBillingPrefsKey)
     const nextPrefs = { ...billingForm }
     try {
       safeSetStorage(scopedBillingPrefsKey, JSON.stringify(nextPrefs))
@@ -293,7 +295,7 @@ export default function Settings() {
       if (wasImportedDraft && ownUserId) {
         safeSetStorage(BILLING_PREFERENCES_OWNER_KEY, ownUserId)
       }
-      bumpBillingPreferencesRevision()
+      bumpBillingPreferencesRevision(scopedBillingPrefsKey)
       dispatch(addToast({ message: 'Billing preferences saved successfully!', type: 'success' }))
     } catch (err) {
       dispatch(addToast({ message: err.response?.data?.error || 'Saved locally, failed to sync billing preferences to server.', type: 'error' }))
@@ -332,9 +334,14 @@ export default function Settings() {
 
   useEffect(() => {
     let active = true
-    api.get('/auth/profile')
+    let billingRevisionBefore = 0
+    void waitForPendingBillingSave(scopedBillingPrefsKey).then(() => {
+      if (!active) return null
+      billingRevisionBefore = getBillingPreferencesRevision(scopedBillingPrefsKey)
+      return api.get('/auth/profile')
+    })
       .then(async res => {
-        if (!active) return
+        if (!active || !res) return
         if (res.data) {
           const fName = res.data.firstName || res.data.first_name || ''
           const lName = res.data.lastName || res.data.last_name || ''
@@ -351,7 +358,10 @@ export default function Settings() {
             safeSetStorage('ws_workspace_logo', res.data.logoUrl)
           }
           const serverBilling = res.data.billingPreferences
-          if (!billingSavedRef.current && serverBilling && typeof serverBilling === 'object' && !Array.isArray(serverBilling)) {
+          const isStaleBilling =
+            billingSavedRef.current ||
+            getBillingPreferencesRevision(scopedBillingPrefsKey) !== billingRevisionBefore
+          if (!isStaleBilling && serverBilling && typeof serverBilling === 'object' && !Array.isArray(serverBilling)) {
             const hasServerKeys = Object.keys(serverBilling).length > 0
             const localFallback = !hasServerKeys ? readLocalBillingPrefs(scopedBillingPrefsKey, isLegacyOwnWorkspace) : null
             const baseBillingPrefs = {

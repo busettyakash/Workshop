@@ -1467,16 +1467,7 @@ router.post('/', async (req, res) => {
 
 async function handleQuoteUpdateAccepted(updatedQuote, userId, precomputedBillNum = null) {
   const orderNum = updatedQuote.order_number || `ORD-${crypto.randomInt(10000, 100000)}`
-  const existingBillRes = await query(
-    'SELECT id FROM bills WHERE (notes ILIKE $1 OR order_number = $2) AND (user_id::text = $3::text OR user_id = \'default-user\') LIMIT 1',
-    [`%Quotation #${updatedQuote.quote_number}%`, orderNum, userId]
-  ).catch(() => ({ rows: [] }))
-
-  const needsNewBill = existingBillRes.rows.length === 0
-  let autoBillNum = precomputedBillNum
-  if (needsNewBill && !autoBillNum) {
-    autoBillNum = await generateWorkspaceBillNumber(userId, 6)
-  }
+  const autoBillNum = precomputedBillNum || await generateWorkspaceBillNumber(userId, 6)
 
   await query(
     "UPDATE quotes SET order_number = $1, updated_at = NOW() WHERE id = $2",
@@ -1496,13 +1487,12 @@ async function handleQuoteUpdateAccepted(updatedQuote, userId, precomputedBillNu
   ).catch(() => ({ rows: [] }))
 
   if (recheckBillRes.rows.length === 0) {
-    const billNumToInsert = autoBillNum || await generateWorkspaceBillNumber(userId, 6)
     const quoteTotal = Number.parseFloat(updatedQuote.total_amount || 0)
     await query(
       `INSERT INTO bills (bill_number, order_number, items, amount, tax_rate, tax_amount, status, due_date, notes, user_id, created_at)
        VALUES ($1, $2, $3, $4, $5, $6, 'unpaid', NOW() + INTERVAL '15 days', $7, $8, NOW())`,
       [
-        billNumToInsert,
+        autoBillNum,
         orderNum,
         JSON.stringify(itemsToDeduct),
         quoteTotal,

@@ -66,11 +66,22 @@ export function getBillingPreferences() {
 
 const inFlightBillingSyncs = new Map()
 const pendingBillingSaves = new Map()
-let billingPrefsSyncRevision = 0
+const billingPrefsSyncRevisions = new Map()
 
-export function bumpBillingPreferencesRevision() {
-  billingPrefsSyncRevision += 1
-  inFlightBillingSyncs.clear()
+export function getBillingPreferencesRevision(scopedKey = getScopedBillingPreferencesKey()) {
+  return billingPrefsSyncRevisions.get(scopedKey) || 0
+}
+
+export async function waitForPendingBillingSave(scopedKey = getScopedBillingPreferencesKey()) {
+  const pendingSave = pendingBillingSaves.get(scopedKey)
+  if (pendingSave) {
+    await pendingSave
+  }
+}
+
+export function bumpBillingPreferencesRevision(scopedKey = getScopedBillingPreferencesKey()) {
+  billingPrefsSyncRevisions.set(scopedKey, getBillingPreferencesRevision(scopedKey) + 1)
+  inFlightBillingSyncs.delete(scopedKey)
 }
 
 export function trackBillingPreferencesSave(scopedKey, savePromise) {
@@ -94,14 +105,11 @@ export async function syncBillingPreferencesFromServer(force = false) {
   }
 
   const syncPromise = (async () => {
-    const pendingSave = pendingBillingSaves.get(scopedKey)
-    if (pendingSave) {
-      await pendingSave
-    }
-    const revisionBefore = billingPrefsSyncRevision
+    await waitForPendingBillingSave(scopedKey)
+    const revisionBefore = getBillingPreferencesRevision(scopedKey)
     try {
       const res = await api.get('/auth/profile')
-      if (billingPrefsSyncRevision !== revisionBefore || getActiveWorkspaceId() !== workspaceId) {
+      if (getBillingPreferencesRevision(scopedKey) !== revisionBefore || getActiveWorkspaceId() !== workspaceId) {
         return getBillingPreferences()
       }
       const serverPrefs = res?.data?.billingPreferences

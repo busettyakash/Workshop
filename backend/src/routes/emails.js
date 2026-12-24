@@ -334,12 +334,11 @@ router.post('/', async (req, res) => {
   }
 })
 
-/* PATCH /api/emails/:id/read */
-router.patch('/:id/read', async (req, res) => {
+async function updateEmailFlag(req, res, setClause) {
   const userId = req.workspaceId
   try {
     const { rows } = await query(
-      'UPDATE emails SET is_read=true, updated_at=NOW() WHERE id=$1 AND user_id=$2 RETURNING *',
+      `UPDATE emails SET ${setClause}, updated_at=NOW() WHERE id=$1 AND user_id=$2 RETURNING *`,
       [req.params.id, userId]
     )
     if (!rows.length) return res.status(404).json({ error: 'Email not found' })
@@ -348,23 +347,13 @@ router.patch('/:id/read', async (req, res) => {
   } catch (err) {
     res.status(500).json({ error: err.message })
   }
-})
+}
+
+/* PATCH /api/emails/:id/read */
+router.patch('/:id/read', (req, res) => updateEmailFlag(req, res, 'is_read=true'))
 
 /* PATCH /api/emails/:id/star */
-router.patch('/:id/star', async (req, res) => {
-  const userId = req.workspaceId
-  try {
-    const { rows } = await query(
-      'UPDATE emails SET starred = NOT starred, updated_at=NOW() WHERE id=$1 AND user_id=$2 RETURNING *',
-      [req.params.id, userId]
-    )
-    if (!rows.length) return res.status(404).json({ error: 'Email not found' })
-    await clearEmailsCache(userId)
-    res.json(rows[0])
-  } catch (err) {
-    res.status(500).json({ error: err.message })
-  }
-})
+router.patch('/:id/star', (req, res) => updateEmailFlag(req, res, 'starred = NOT starred'))
 
 /* DELETE /api/emails/:id */
 router.delete('/:id', async (req, res) => {

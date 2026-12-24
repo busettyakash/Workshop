@@ -340,84 +340,7 @@ function resolveCustomerFilterValues(customerFilter) {
   return { isWalkIn: false, customerName: customerFilter }
 }
 
-async function queryBarData({ timeConfig, series, params }) {
-  const { buckets, groupBy } = timeConfig
-
-  const barRes = groupBy === 'day'
-    ? await query(
-      `SELECT
-           (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date::text AS date_str,
-           COALESCE(NULLIF(TRIM(p.category), ''), 'Others') AS category,
-           COALESCE(SUM(bi.quantity * bi.price), 0) AS category_revenue,
-           COALESCE(SUM(CASE WHEN bt.subtotal > 0 THEN (bi.quantity * bi.price) * (b.amount / bt.subtotal) ELSE (bi.quantity * bi.price) END), 0) AS category_revenue_with_gst
-         FROM bills b
-         JOIN bill_items bi ON bi.bill_id = b.id
-         LEFT JOIN products p ON bi.product_id = p.id
-         LEFT JOIN people c ON b.customer_id = c.id
-         LEFT JOIN (
-           SELECT bi2.bill_id, NULLIF(SUM(bi2.quantity * bi2.price), 0) AS subtotal
-           FROM bill_items bi2
-           JOIN bills b2 ON b2.id = bi2.bill_id
-           WHERE (b2.user_id::text = $1::text OR b2.user_id = 'default-user' OR $1 = 'default-user')
-           GROUP BY bi2.bill_id
-         ) bt ON bt.bill_id = b.id
-         WHERE (b.user_id::text = $1::text OR b.user_id = 'default-user' OR $1 = 'default-user')
-           AND (
-             CASE
-               WHEN $2::date IS NOT NULL AND $3::date IS NOT NULL
-                 THEN (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date BETWEEN $2::date AND $3::date
-               WHEN $4::integer IS NOT NULL
-                 THEN (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata') >= ((NOW() AT TIME ZONE 'Asia/Kolkata')::date - make_interval(days => COALESCE($4::integer, 0)))
-               WHEN $5::integer IS NOT NULL
-                 THEN (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata') >= DATE_TRUNC('month', (NOW() AT TIME ZONE 'Asia/Kolkata') - make_interval(months => COALESCE($5::integer, 0)))
-               ELSE TRUE
-             END
-           )
-           AND ($6::boolean = false OR b.customer_id IS NULL OR c.name ILIKE '%walk%' OR c.name IS NULL)
-           AND ($7::text IS NULL OR c.name = $7 OR c.name ILIKE $7)
-           AND ($8::text IS NULL OR p.name = $8 OR p.name ILIKE $8)
-           AND ($9::text IS NULL OR b.status = $9)
-         GROUP BY (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date, COALESCE(NULLIF(TRIM(p.category), ''), 'Others')`,
-      params
-    )
-    : await query(
-      `SELECT
-           EXTRACT(MONTH FROM (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')) AS month_num,
-           EXTRACT(YEAR FROM (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')) AS year_num,
-           COALESCE(NULLIF(TRIM(p.category), ''), 'Others') AS category,
-           COALESCE(SUM(bi.quantity * bi.price), 0) AS category_revenue,
-           COALESCE(SUM(CASE WHEN bt.subtotal > 0 THEN (bi.quantity * bi.price) * (b.amount / bt.subtotal) ELSE (bi.quantity * bi.price) END), 0) AS category_revenue_with_gst
-         FROM bills b
-         JOIN bill_items bi ON bi.bill_id = b.id
-         LEFT JOIN products p ON bi.product_id = p.id
-         LEFT JOIN people c ON b.customer_id = c.id
-         LEFT JOIN (
-           SELECT bi2.bill_id, NULLIF(SUM(bi2.quantity * bi2.price), 0) AS subtotal
-           FROM bill_items bi2
-           JOIN bills b2 ON b2.id = bi2.bill_id
-           WHERE (b2.user_id::text = $1::text OR b2.user_id = 'default-user' OR $1 = 'default-user')
-           GROUP BY bi2.bill_id
-         ) bt ON bt.bill_id = b.id
-         WHERE (b.user_id::text = $1::text OR b.user_id = 'default-user' OR $1 = 'default-user')
-           AND (
-             CASE
-               WHEN $2::date IS NOT NULL AND $3::date IS NOT NULL
-                 THEN (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date BETWEEN $2::date AND $3::date
-               WHEN $4::integer IS NOT NULL
-                 THEN (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata') >= ((NOW() AT TIME ZONE 'Asia/Kolkata')::date - make_interval(days => COALESCE($4::integer, 0)))
-               WHEN $5::integer IS NOT NULL
-                 THEN (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata') >= DATE_TRUNC('month', (NOW() AT TIME ZONE 'Asia/Kolkata') - make_interval(months => COALESCE($5::integer, 0)))
-               ELSE TRUE
-             END
-           )
-           AND ($6::boolean = false OR b.customer_id IS NULL OR c.name ILIKE '%walk%' OR c.name IS NULL)
-           AND ($7::text IS NULL OR c.name = $7 OR c.name ILIKE $7)
-           AND ($8::text IS NULL OR p.name = $8 OR p.name ILIKE $8)
-           AND ($9::text IS NULL OR b.status = $9)
-         GROUP BY EXTRACT(MONTH FROM (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')), EXTRACT(YEAR FROM (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')), COALESCE(NULLIF(TRIM(p.category), ''), 'Others')`,
-      params
-    )
-
+function aggregateBarRowsByTime({ rows, buckets, groupBy, series, resolveSeriesKey, revField, revGstField, fallbackToOthers = false }) {
   const barDataMap = {}
   buckets.forEach(b => {
     const entry = { label: b.label, total_without_gst: 0, total_with_gst: 0 }
@@ -428,41 +351,97 @@ async function queryBarData({ timeConfig, series, params }) {
     barDataMap[b.key] = entry
   })
 
-  barRes.rows.forEach(r => {
-    const rawCat = r.category || 'Others'
-    const seriesKey = rawCat.toLowerCase().replace(/[^a-z0-9]/g, '_')
-    const rev = Number.parseFloat(r.category_revenue) || 0
-    const revWithGst = Number.parseFloat(r.category_revenue_with_gst) || rev
+  const addToEntry = (entry, rawKey, rev, revWithGst) => {
+    if (!entry) return
+    let targetKey = null
+    if (entry[rawKey] !== undefined) targetKey = rawKey
+    else if (fallbackToOthers) targetKey = 'others'
+    if (!targetKey) return
+    entry[targetKey] = (entry[targetKey] || 0) + Math.round(rev)
+    entry[`${targetKey}_with_gst`] = (entry[`${targetKey}_with_gst`] || 0) + Math.round(revWithGst)
+    entry.total_without_gst += Math.round(rev)
+    entry.total_with_gst += Math.round(revWithGst)
+  }
+
+  rows.forEach(r => {
+    const seriesKey = resolveSeriesKey(r)
+    const rev = Number.parseFloat(r[revField]) || 0
+    const revWithGst = Number.parseFloat(r[revGstField]) || rev
 
     if (groupBy === 'day') {
       const rowDate = r.date_str
       buckets.forEach(b => {
         const matches = (b.type === 'day' && b.dateStr === rowDate) || (b.type === 'range' && rowDate >= b.startDateStr && rowDate <= b.endDateStr)
-
-        if (matches && barDataMap[b.key]) {
-          const sKey = barDataMap[b.key][seriesKey] !== undefined ? seriesKey : 'others'
-          barDataMap[b.key][sKey] = (barDataMap[b.key][sKey] || 0) + Math.round(rev)
-          barDataMap[b.key][`${sKey}_with_gst`] = (barDataMap[b.key][`${sKey}_with_gst`] || 0) + Math.round(revWithGst)
-          barDataMap[b.key].total_without_gst += Math.round(rev)
-          barDataMap[b.key].total_with_gst += Math.round(revWithGst)
-        }
+        if (matches) addToEntry(barDataMap[b.key], seriesKey, rev, revWithGst)
       })
     } else {
-      const m = Number.parseInt(r.month_num, 10)
-      const y = Number.parseInt(r.year_num, 10)
-      const key = `${y}-${m}`
-      if (barDataMap[key]) {
-        const sKey = barDataMap[key][seriesKey] !== undefined ? seriesKey : 'others'
-        barDataMap[key][sKey] = (barDataMap[key][sKey] || 0) + Math.round(rev)
-        barDataMap[key][`${sKey}_with_gst`] = (barDataMap[key][`${sKey}_with_gst`] || 0) + Math.round(revWithGst)
-        barDataMap[key].total_without_gst += Math.round(rev)
-        barDataMap[key].total_with_gst += Math.round(revWithGst)
-      }
+      const key = `${Number.parseInt(r.year_num, 10)}-${Number.parseInt(r.month_num, 10)}`
+      addToEntry(barDataMap[key], seriesKey, rev, revWithGst)
     }
   })
 
+  return buckets.map(b => barDataMap[b.key])
+}
+
+async function queryBarData({ timeConfig, series, params }) {
+  const { buckets, groupBy } = timeConfig
+  const isDay = groupBy === 'day'
+  const selectDateCols = isDay
+    ? "(b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date::text AS date_str,"
+    : `EXTRACT(MONTH FROM (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')) AS month_num,
+           EXTRACT(YEAR FROM (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')) AS year_num,`
+  const groupDateCols = isDay
+    ? "(b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date"
+    : "EXTRACT(MONTH FROM (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')), EXTRACT(YEAR FROM (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata'))"
+
+  const barRes = await query(
+    `SELECT
+         ${selectDateCols}
+         COALESCE(NULLIF(TRIM(p.category), ''), 'Others') AS category,
+         COALESCE(SUM(bi.quantity * bi.price), 0) AS category_revenue,
+         COALESCE(SUM(CASE WHEN bt.subtotal > 0 THEN (bi.quantity * bi.price) * (b.amount / bt.subtotal) ELSE (bi.quantity * bi.price) END), 0) AS category_revenue_with_gst
+       FROM bills b
+       JOIN bill_items bi ON bi.bill_id = b.id
+       LEFT JOIN products p ON bi.product_id = p.id
+       LEFT JOIN people c ON b.customer_id = c.id
+       LEFT JOIN (
+         SELECT bi2.bill_id, NULLIF(SUM(bi2.quantity * bi2.price), 0) AS subtotal
+         FROM bill_items bi2
+         JOIN bills b2 ON b2.id = bi2.bill_id
+         WHERE (b2.user_id::text = $1::text OR b2.user_id = 'default-user' OR $1 = 'default-user')
+         GROUP BY bi2.bill_id
+       ) bt ON bt.bill_id = b.id
+       WHERE (b.user_id::text = $1::text OR b.user_id = 'default-user' OR $1 = 'default-user')
+         AND (
+           CASE
+             WHEN $2::date IS NOT NULL AND $3::date IS NOT NULL
+               THEN (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date BETWEEN $2::date AND $3::date
+             WHEN $4::integer IS NOT NULL
+               THEN (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata') >= ((NOW() AT TIME ZONE 'Asia/Kolkata')::date - make_interval(days => COALESCE($4::integer, 0)))
+             WHEN $5::integer IS NOT NULL
+               THEN (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata') >= DATE_TRUNC('month', (NOW() AT TIME ZONE 'Asia/Kolkata') - make_interval(months => COALESCE($5::integer, 0)))
+             ELSE TRUE
+           END
+         )
+         AND ($6::boolean = false OR b.customer_id IS NULL OR c.name ILIKE '%walk%' OR c.name IS NULL)
+         AND ($7::text IS NULL OR c.name = $7 OR c.name ILIKE $7)
+         AND ($8::text IS NULL OR p.name = $8 OR p.name ILIKE $8)
+         AND ($9::text IS NULL OR b.status = $9)
+       GROUP BY ${groupDateCols}, COALESCE(NULLIF(TRIM(p.category), ''), 'Others')`,
+    params
+  )
+
   return {
-    barData: buckets.map(b => barDataMap[b.key]),
+    barData: aggregateBarRowsByTime({
+      rows: barRes.rows,
+      buckets,
+      groupBy,
+      series,
+      resolveSeriesKey: (r) => (r.category || 'Others').toLowerCase().replace(/[^a-z0-9]/g, '_'),
+      revField: 'category_revenue',
+      revGstField: 'category_revenue_with_gst',
+      fallbackToOthers: true
+    }),
     barRows: barRes.rows
   }
 }
@@ -642,132 +621,66 @@ function buildCategoryBreakdownParams(userId, category, customerFilter, productF
   return [userId, category, customStart, customEnd, daysBack, monthsBack, isWalkIn, customerName, productName, statusValue]
 }
 
-function aggregateCategoryBarRows(rows, buckets, groupBy, series) {
-  const barDataMap = {}
-  buckets.forEach(b => {
-    const entry = { label: b.label, total_without_gst: 0, total_with_gst: 0 }
-    series.forEach(s => {
-      entry[s.key] = 0
-      entry[`${s.key}_with_gst`] = 0
-    })
-    barDataMap[b.key] = entry
-  })
-
-  rows.forEach(r => {
-    const seriesKey = `prod_${r.product_id}`
-    const rev = Number.parseFloat(r.product_revenue) || 0
-    const revWithGst = Number.parseFloat(r.product_revenue_with_gst) || rev
-
-    if (groupBy === 'day') {
-      const rowDate = r.date_str
-      buckets.forEach(b => {
-        const matches = (b.type === 'day' && b.dateStr === rowDate) || (b.type === 'range' && rowDate >= b.startDateStr && rowDate <= b.endDateStr)
-        if (matches && barDataMap[b.key]?.[seriesKey] !== undefined) {
-          barDataMap[b.key][seriesKey] = (barDataMap[b.key][seriesKey] || 0) + Math.round(rev)
-          barDataMap[b.key][`${seriesKey}_with_gst`] = (barDataMap[b.key][`${seriesKey}_with_gst`] || 0) + Math.round(revWithGst)
-          barDataMap[b.key].total_without_gst += Math.round(rev)
-          barDataMap[b.key].total_with_gst += Math.round(revWithGst)
-        }
-      })
-    } else {
-      const m = Number.parseInt(r.month_num, 10)
-      const y = Number.parseInt(r.year_num, 10)
-      const key = `${y}-${m}`
-      if (barDataMap[key]?.[seriesKey] !== undefined) {
-        barDataMap[key][seriesKey] = (barDataMap[key][seriesKey] || 0) + Math.round(rev)
-        barDataMap[key][`${seriesKey}_with_gst`] = (barDataMap[key][`${seriesKey}_with_gst`] || 0) + Math.round(revWithGst)
-        barDataMap[key].total_without_gst += Math.round(rev)
-        barDataMap[key].total_with_gst += Math.round(revWithGst)
-      }
-    }
-  })
-
-  return buckets.map(b => barDataMap[b.key])
-}
-
 async function queryCategoryBarData({ timeConfig, series, params }) {
   const { buckets, groupBy } = timeConfig
-  const barRes = groupBy === 'day'
-    ? await query(
-      `SELECT
-           (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date::text AS date_str,
-           p.id AS product_id,
-           p.name AS product_name,
-           COALESCE(SUM(bi.quantity), 0) AS units_sold,
-           COALESCE(SUM(bi.quantity * bi.price), 0) AS product_revenue,
-           COALESCE(SUM(CASE WHEN bt.subtotal > 0 THEN (bi.quantity * bi.price) * (b.amount / bt.subtotal) ELSE (bi.quantity * bi.price) END), 0) AS product_revenue_with_gst
-         FROM bills b
-         JOIN bill_items bi ON bi.bill_id = b.id
-         JOIN products p ON bi.product_id = p.id
-         LEFT JOIN people c ON b.customer_id = c.id
-         LEFT JOIN (
-           SELECT bi2.bill_id, NULLIF(SUM(bi2.quantity * bi2.price), 0) AS subtotal
-           FROM bill_items bi2
-           JOIN bills b2 ON b2.id = bi2.bill_id
-           WHERE (b2.user_id::text = $1::text OR b2.user_id = 'default-user' OR $1 = 'default-user')
-           GROUP BY bi2.bill_id
-         ) bt ON bt.bill_id = b.id
-         WHERE (b.user_id::text = $1::text OR b.user_id = 'default-user' OR $1 = 'default-user')
-           AND COALESCE(NULLIF(TRIM(p.category), ''), 'Others') ILIKE $2
-           AND (
-             CASE
-               WHEN $3::date IS NOT NULL AND $4::date IS NOT NULL
-                 THEN (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date BETWEEN $3::date AND $4::date
-               WHEN $5::integer IS NOT NULL
-                 THEN (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata') >= ((NOW() AT TIME ZONE 'Asia/Kolkata')::date - make_interval(days => COALESCE($5::integer, 0)))
-               WHEN $6::integer IS NOT NULL
-                 THEN (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata') >= DATE_TRUNC('month', (NOW() AT TIME ZONE 'Asia/Kolkata') - make_interval(months => COALESCE($6::integer, 0)))
-               ELSE TRUE
-             END
-           )
-           AND ($7::boolean = false OR b.customer_id IS NULL OR c.name ILIKE '%walk%' OR c.name IS NULL)
-           AND ($8::text IS NULL OR c.name = $8 OR c.name ILIKE $8)
-           AND ($9::text IS NULL OR p.name = $9 OR p.name ILIKE $9)
-           AND ($10::text IS NULL OR b.status = $10)
-         GROUP BY (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date, p.id, p.name`,
-      params
-    )
-    : await query(
-      `SELECT
-           EXTRACT(MONTH FROM (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')) AS month_num,
-           EXTRACT(YEAR FROM (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')) AS year_num,
-           p.id AS product_id,
-           p.name AS product_name,
-           COALESCE(SUM(bi.quantity), 0) AS units_sold,
-           COALESCE(SUM(bi.quantity * bi.price), 0) AS product_revenue,
-           COALESCE(SUM(CASE WHEN bt.subtotal > 0 THEN (bi.quantity * bi.price) * (b.amount / bt.subtotal) ELSE (bi.quantity * bi.price) END), 0) AS product_revenue_with_gst
-         FROM bills b
-         JOIN bill_items bi ON bi.bill_id = b.id
-         JOIN products p ON bi.product_id = p.id
-         LEFT JOIN people c ON b.customer_id = c.id
-         LEFT JOIN (
-           SELECT bi2.bill_id, NULLIF(SUM(bi2.quantity * bi2.price), 0) AS subtotal
-           FROM bill_items bi2
-           JOIN bills b2 ON b2.id = bi2.bill_id
-           WHERE (b2.user_id::text = $1::text OR b2.user_id = 'default-user' OR $1 = 'default-user')
-           GROUP BY bi2.bill_id
-         ) bt ON bt.bill_id = b.id
-         WHERE (b.user_id::text = $1::text OR b.user_id = 'default-user' OR $1 = 'default-user')
-           AND COALESCE(NULLIF(TRIM(p.category), ''), 'Others') ILIKE $2
-           AND (
-             CASE
-               WHEN $3::date IS NOT NULL AND $4::date IS NOT NULL
-                 THEN (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date BETWEEN $3::date AND $4::date
-               WHEN $5::integer IS NOT NULL
-                 THEN (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata') >= ((NOW() AT TIME ZONE 'Asia/Kolkata')::date - make_interval(days => COALESCE($5::integer, 0)))
-               WHEN $6::integer IS NOT NULL
-                 THEN (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata') >= DATE_TRUNC('month', (NOW() AT TIME ZONE 'Asia/Kolkata') - make_interval(months => COALESCE($6::integer, 0)))
-               ELSE TRUE
-             END
-           )
-           AND ($7::boolean = false OR b.customer_id IS NULL OR c.name ILIKE '%walk%' OR c.name IS NULL)
-           AND ($8::text IS NULL OR c.name = $8 OR c.name ILIKE $8)
-           AND ($9::text IS NULL OR p.name = $9 OR p.name ILIKE $9)
-           AND ($10::text IS NULL OR b.status = $10)
-         GROUP BY EXTRACT(MONTH FROM (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')), EXTRACT(YEAR FROM (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')), p.id, p.name`,
-      params
-    )
-  return aggregateCategoryBarRows(barRes.rows, buckets, groupBy, series)
+  const isDay = groupBy === 'day'
+  const selectDateCols = isDay
+    ? "(b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date::text AS date_str,"
+    : `EXTRACT(MONTH FROM (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')) AS month_num,
+           EXTRACT(YEAR FROM (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')) AS year_num,`
+  const groupDateCols = isDay
+    ? "(b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date"
+    : "EXTRACT(MONTH FROM (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')), EXTRACT(YEAR FROM (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata'))"
+
+  const barRes = await query(
+    `SELECT
+         ${selectDateCols}
+         p.id AS product_id,
+         p.name AS product_name,
+         COALESCE(SUM(bi.quantity), 0) AS units_sold,
+         COALESCE(SUM(bi.quantity * bi.price), 0) AS product_revenue,
+         COALESCE(SUM(CASE WHEN bt.subtotal > 0 THEN (bi.quantity * bi.price) * (b.amount / bt.subtotal) ELSE (bi.quantity * bi.price) END), 0) AS product_revenue_with_gst
+       FROM bills b
+       JOIN bill_items bi ON bi.bill_id = b.id
+       JOIN products p ON bi.product_id = p.id
+       LEFT JOIN people c ON b.customer_id = c.id
+       LEFT JOIN (
+         SELECT bi2.bill_id, NULLIF(SUM(bi2.quantity * bi2.price), 0) AS subtotal
+         FROM bill_items bi2
+         JOIN bills b2 ON b2.id = bi2.bill_id
+         WHERE (b2.user_id::text = $1::text OR b2.user_id = 'default-user' OR $1 = 'default-user')
+         GROUP BY bi2.bill_id
+       ) bt ON bt.bill_id = b.id
+       WHERE (b.user_id::text = $1::text OR b.user_id = 'default-user' OR $1 = 'default-user')
+         AND COALESCE(NULLIF(TRIM(p.category), ''), 'Others') ILIKE $2
+         AND (
+           CASE
+             WHEN $3::date IS NOT NULL AND $4::date IS NOT NULL
+               THEN (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date BETWEEN $3::date AND $4::date
+             WHEN $5::integer IS NOT NULL
+               THEN (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata') >= ((NOW() AT TIME ZONE 'Asia/Kolkata')::date - make_interval(days => COALESCE($5::integer, 0)))
+             WHEN $6::integer IS NOT NULL
+               THEN (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata') >= DATE_TRUNC('month', (NOW() AT TIME ZONE 'Asia/Kolkata') - make_interval(months => COALESCE($6::integer, 0)))
+             ELSE TRUE
+           END
+         )
+         AND ($7::boolean = false OR b.customer_id IS NULL OR c.name ILIKE '%walk%' OR c.name IS NULL)
+         AND ($8::text IS NULL OR c.name = $8 OR c.name ILIKE $8)
+         AND ($9::text IS NULL OR p.name = $9 OR p.name ILIKE $9)
+         AND ($10::text IS NULL OR b.status = $10)
+       GROUP BY ${groupDateCols}, p.id, p.name`,
+    params
+  )
+
+  return aggregateBarRowsByTime({
+    rows: barRes.rows,
+    buckets,
+    groupBy,
+    series,
+    resolveSeriesKey: (r) => `prod_${r.product_id}`,
+    revField: 'product_revenue',
+    revGstField: 'product_revenue_with_gst'
+  })
 }
 
 async function queryCategoryDonutData({ params, isProductFiltered, filteredProds, series }) {

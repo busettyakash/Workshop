@@ -115,6 +115,27 @@ function registerDataAndStockTools(server, invokeTool) {
     (args) => invokeTool('create_uom', args)
   )
 
+  const IMPORT_STOCK_COMMON_FIELDS = {
+    hsn_code: z.string().optional().describe('HSN / SAC tax code'),
+    category: z.string().optional().describe('Product category'),
+    buying_price: z.number().nonnegative().optional().describe('Buying/supplier cost price in INR'),
+    selling_price: z.number().positive().optional().describe('Selling/retail price per pack/unit in INR'),
+    price: z.number().positive().optional().describe('Fallback selling price'),
+    price_covers: z.number().positive().optional().describe('Quantity that the buying/selling price covers (e.g. 1 per unit, or 100 for per-100kg)'),
+    updated_price: z.number().nonnegative().optional().describe('Updated market/selling price'),
+    stock: z.number().nonnegative().optional().describe('Stock quantity'),
+    unit: z.string().optional().describe('UOM code (from list_uoms or newly created via create_uom)'),
+    package_quantity: z.number().positive().optional().describe('Package quantity per unit/roll/bag/box (e.g. 50 for a 50 mtr pipe roll, 25 for a 25kg bag, 1 for pcs/box/set)'),
+    bag_weight: z.number().positive().optional().describe('Legacy alias for package_quantity'),
+    buyer_name: z.string().optional().describe('Supplier / buyer name'),
+    buyer_phone: z.string().optional().describe('Supplier / buyer phone (7-15 digits)'),
+    buyer_city: z.string().optional().describe('Supplier city'),
+    buyer_state: z.string().optional().describe('Supplier state'),
+    status: z.enum(['pending', 'active', 'added']).optional().describe('Stock status (default pending)'),
+    description: z.string().optional().describe('Optional product description'),
+    note: z.string().optional().describe('Optional review summary note')
+  }
+
   server.registerTool(
     'add_to_import_stock',
     {
@@ -122,25 +143,8 @@ function registerDataAndStockTools(server, invokeTool) {
       description: 'Save a new product batch in import_stock (or update a matching entry). Unless the user already provided all details upfront, guide them step by step matching Workshop UI: Step 1 Supplier Details (buyer_name, buyer_phone, buyer_city, buyer_state) -> Step 2 Product, UOM & Pricing (first call list_uoms; collect required name & selling_price, buying_price, price_covers, stock, package_quantity, sku, hsn_code, category; if a new UOM is needed call create_uom first) -> Step 3 show a Review Summary and save only after user confirms.',
       inputSchema: {
         name: z.string().min(1).describe('Product name (required)'),
-        selling_price: z.number().positive().optional().describe('Selling/retail price per pack/unit in INR (required)'),
-        price: z.number().positive().optional().describe('Fallback selling price'),
-        buying_price: z.number().nonnegative().optional().describe('Buying/supplier cost price in INR'),
-        price_covers: z.number().positive().optional().describe('Quantity that the buying/selling price covers (e.g. 1 per unit, or 100 for per-100kg)'),
-        updated_price: z.number().nonnegative().optional().describe('Updated market/selling price'),
-        stock: z.number().nonnegative().optional().describe('Opening stock quantity'),
-        unit: z.string().optional().describe('UOM code (from list_uoms or newly created via create_uom)'),
-        package_quantity: z.number().positive().optional().describe('Package quantity per unit/roll/bag/box (e.g. 50 for a 50 mtr pipe roll, 25 for a 25kg bag, 1 for pcs/box/set)'),
-        bag_weight: z.number().positive().optional().describe('Legacy alias for package_quantity'),
         sku: z.string().optional().describe('SKU or barcode'),
-        hsn_code: z.string().optional().describe('HSN / SAC tax code'),
-        category: z.string().optional().describe('Product category'),
-        buyer_name: z.string().optional().describe('Step 1: Supplier / buyer name'),
-        buyer_phone: z.string().optional().describe('Step 1: Supplier / buyer phone (7-15 digits)'),
-        buyer_city: z.string().optional().describe('Step 1: Supplier city'),
-        buyer_state: z.string().optional().describe('Step 1: Supplier state'),
-        status: z.enum(['pending', 'active', 'added']).optional().describe('Stock status (default pending)'),
-        description: z.string().optional().describe('Optional product description'),
-        note: z.string().optional().describe('Optional review summary note')
+        ...IMPORT_STOCK_COMMON_FIELDS
       }
     },
     (args) => invokeTool('add_to_import_stock', args)
@@ -155,24 +159,7 @@ function registerDataAndStockTools(server, invokeTool) {
         id: z.number().optional().describe('Import stock item ID'),
         name: z.string().optional().describe('Product name'),
         sku: z.string().optional().describe('SKU or barcode'),
-        hsn_code: z.string().optional().describe('Updated HSN code'),
-        category: z.string().optional().describe('Updated category'),
-        buying_price: z.number().optional().describe('Updated supplier/buying price'),
-        selling_price: z.number().optional().describe('Updated selling price'),
-        price: z.number().optional().describe('Fallback selling price'),
-        price_covers: z.number().positive().optional().describe('Updated price coverage quantity'),
-        updated_price: z.number().nonnegative().optional().describe('Updated market price'),
-        stock: z.number().optional().describe('Updated stock quantity'),
-        unit: z.string().optional().describe('Updated UOM code'),
-        package_quantity: z.number().positive().optional().describe('Updated package quantity (length, weight, boxes, or items per pack)'),
-        bag_weight: z.number().optional().describe('Legacy alias for package_quantity'),
-        buyer_name: z.string().optional().describe('Updated supplier/buyer name'),
-        buyer_phone: z.string().optional().describe('Updated supplier/buyer phone'),
-        buyer_city: z.string().optional().describe('Updated supplier city'),
-        buyer_state: z.string().optional().describe('Updated supplier state'),
-        status: z.enum(['pending', 'active', 'added']).optional().describe('Updated status'),
-        description: z.string().optional().describe('Updated description'),
-        note: z.string().optional().describe('Updated review note')
+        ...IMPORT_STOCK_COMMON_FIELDS
       }
     },
     (args) => invokeTool('update_import_stock', args)

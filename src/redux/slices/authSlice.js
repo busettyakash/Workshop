@@ -135,15 +135,7 @@ export const registerThunk = createAsyncThunk(
       // user's workspace data. Reset cached responses before switching users.
       clearCache()
       const data = await authApi.register(formData)
-      const userObj = {
-        shopName: data.user.shopName,
-        email: data.user.email,
-        firstName: data.user.firstName || data.user.first_name || '',
-        lastName: data.user.lastName || data.user.last_name || '',
-        phone: data.user.phone || '',
-        gstin: data.user.gstin || '',
-        address: data.user.address || '',
-      }
+      const userObj = buildStoredUser(data.user)
       sessionStorage.setItem('ws_token', data.token)
       sessionStorage.setItem('ws_user', JSON.stringify(userObj))
       sessionStorage.setItem('ws_show_welcome_banner', '1')
@@ -230,93 +222,45 @@ const authSlice = createSlice({
     },
   },
   extraReducers: (builder) => {
-    // Login
+    const authPendingMatcher = (action) =>
+      [loginThunk.pending.type, registerThunk.pending.type, googleLoginThunk.pending.type, loginWithOtpThunk.pending.type].includes(action.type)
+    const authRejectedMatcher = (action) =>
+      [loginThunk.rejected.type, registerThunk.rejected.type, googleLoginThunk.rejected.type, loginWithOtpThunk.rejected.type].includes(action.type)
+
     builder
-      .addCase(loginThunk.pending, (state) => {
-        state.status = 'loading'
-        state.error = null
-      })
       .addCase(loginThunk.fulfilled, (state, action) => {
         state.status = 'succeeded'
-        state.user = {
-          shopName: action.payload.user.shopName,
-          email: action.payload.user.email,
-          firstName: action.payload.user.firstName || action.payload.user.first_name || '',
-          lastName: action.payload.user.lastName || action.payload.user.last_name || '',
-          phone: action.payload.user.phone || '',
-          gstin: action.payload.user.gstin || '',
-          address: action.payload.user.address || '',
-        }
+        state.user = action.payload.userObj || buildStoredUser(action.payload.user)
         state.token = action.payload.token
-      })
-      .addCase(loginThunk.rejected, (state, action) => {
-        state.status = 'failed'
-        state.error = action.payload
-      })
-
-    // Register
-    builder
-      .addCase(registerThunk.pending, (state) => {
-        state.status = 'loading'
-        state.error = null
       })
       .addCase(registerThunk.fulfilled, (state, action) => {
         state.status = 'succeeded'
-        state.user = {
-          shopName: action.payload.user.shopName,
-          email: action.payload.user.email,
-          firstName: action.payload.user.firstName || action.payload.user.first_name || '',
-          lastName: action.payload.user.lastName || action.payload.user.last_name || '',
-          phone: action.payload.user.phone || '',
-          gstin: action.payload.user.gstin || '',
-          address: action.payload.user.address || '',
-        }
+        state.user = buildStoredUser(action.payload.user)
         state.token = action.payload.token
-      })
-      .addCase(registerThunk.rejected, (state, action) => {
-        state.status = 'failed'
-        state.error = action.payload
-      })
-
-    // Google Login
-    builder
-      .addCase(googleLoginThunk.pending, (state) => {
-        state.status = 'loading'
-        state.error = null
       })
       .addCase(googleLoginThunk.fulfilled, (state, action) => {
         state.status = 'succeeded'
         state.user = action.payload.userObj
         state.token = action.payload.token
       })
-      .addCase(googleLoginThunk.rejected, (state, action) => {
-        state.status = 'failed'
-        state.error = action.payload
-      })
-
-    // Email OTP Login
-    builder
-      .addCase(loginWithOtpThunk.pending, (state) => {
-        state.status = 'loading'
-        state.error = null
-      })
       .addCase(loginWithOtpThunk.fulfilled, (state, action) => {
         state.status = 'succeeded'
         state.user = action.payload.userObj
         state.token = action.payload.token
       })
-      .addCase(loginWithOtpThunk.rejected, (state, action) => {
-        state.status = 'failed'
-        state.error = action.payload
-      })
-
-    // Complete Profile after Google Login
-    builder
       .addCase(completeProfileThunk.fulfilled, (state, action) => {
         state.user = action.payload.userObj
         if (action.payload.token) {
           state.token = action.payload.token
         }
+      })
+      .addMatcher(authPendingMatcher, (state) => {
+        state.status = 'loading'
+        state.error = null
+      })
+      .addMatcher(authRejectedMatcher, (state, action) => {
+        state.status = 'failed'
+        state.error = action.payload
       })
   },
 })

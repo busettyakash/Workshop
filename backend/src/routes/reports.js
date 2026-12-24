@@ -2410,7 +2410,7 @@ async function buildPurchaseReportPayload(userId, dateBounds) {
 }
 
 /* GET /api/reports/sales-report — Tabular product-wise & invoice sales report */
-router.get('/sales-report', requirePermission('reports', 'read'), async (req, res) => {
+router.get('/sales-report', requirePermission('sales_report', 'read'), async (req, res) => {
   const userId = req.workspaceId
   const {
     dayFilter = 'Last 6 months',
@@ -2452,7 +2452,7 @@ router.get('/sales-report', requirePermission('reports', 'read'), async (req, re
 })
 
 /* GET /api/reports/purchase-report — Tabular item-wise & supplier purchase report */
-router.get('/purchase-report', requirePermission('reports', 'read'), async (req, res) => {
+router.get('/purchase-report', requirePermission('purchase_report', 'read'), async (req, res) => {
   const userId = req.workspaceId
   const {
     dayFilter = 'Last 6 months',

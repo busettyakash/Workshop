@@ -49,11 +49,19 @@
       "dest": "/assets/$1"
     },
     {
-      "src": "/(favicon\\.svg|icons\\.svg|robots\\.txt|sitemap\\.xml)",
+      "src": "/(favicon\\.svg|icons\\.svg|robots\\.txt|sitemap\\.xml|llms\\.txt)",
       "headers": {
         "Cache-Control": "public, max-age=86400"
       },
       "dest": "/$1"
+    },
+    {
+      "src": "/\\.well-known/(ard\\.json|ai-catalog\\.json)",
+      "headers": {
+        "Cache-Control": "public, max-age=86400",
+        "Content-Type": "application/json; charset=utf-8"
+      },
+      "dest": "/.well-known/ard.json"
     },
     {
       "src": "/mcp",

@@ -1,0 +1,17 @@
+# Workshop — Smart Retail Platform
+
+> Modern retail operations platform for managing billing, GST invoices, quotations, inventory, customers, suppliers, and workflow automations.
+
+## Public Pages
+- [Home](https://workshop-workspace.vercel.app/): Platform overview and capabilities
+- [Login](https://workshop-workspace.vercel.app/login): Sign in to your Workshop workspace
+- [Sign Up](https://workshop-workspace.vercel.app/signup): Create a new Workshop workspace
+- [Privacy Policy](https://workshop-workspace.vercel.app/privacy): Privacy and data handling policy
+- [Terms of Service](https://workshop-workspace.vercel.app/terms): Terms of service
+
+## Capabilities
+- GST-compliant billing and custom HTML invoice templates
+- Quotation builder with customer email acceptance workflows
+- Multi-UOM inventory and stock import tracking
+- Sales, purchase, and profit-margin analytics
+- Model Context Protocol (MCP) server endpoint at `/mcp`

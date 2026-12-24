@@ -1,0 +1,19 @@
+{
+  "name": "Workshop",
+  "description": "Smart retail operations platform for billing, GST invoices, quotations, inventory, and workflow automations.",
+  "url": "https://workshop-workspace.vercel.app",
+  "resources": [
+    {
+      "name": "Workshop MCP Server",
+      "type": "mcp",
+      "url": "https://workshop-workspace.vercel.app/mcp",
+      "description": "Authenticated Model Context Protocol endpoint for Workshop workspace operations."
+    },
+    {
+      "name": "llms.txt",
+      "type": "documentation",
+      "url": "https://workshop-workspace.vercel.app/llms.txt",
+      "description": "Markdown summary of Workshop platform features and public routes."
+    }
+  ]
+}

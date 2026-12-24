@@ -48,7 +48,7 @@ import { ROUTES } from '../../constants'
 import api from '../../api/client'
 import { authApi } from '../../services/authApi'
 import { getWorkspacesShared } from '../../utils/workspaceSync'
-import { isOwnerOrAdmin, hasModulePermission } from '../../utils/permissionUtils'
+import { isOwnerOrAdmin, hasModulePermission, NAV_MODULE_MAP } from '../../utils/permissionUtils'
 import { preloadRoute, preloadRoutes } from '../../routes/routeLoaders'
 import './Sidebar.css'
 
@@ -113,30 +113,6 @@ const ALL_NAV_ITEMS = {
   'Settings': { icon: 'Settings', path: '/settings' },
 }
 
-const NAV_MODULE_MAP = {
-  'Home': 'dashboard',
-  'Notes': 'notes',
-  'Emails': 'emails',
-  'Reports': 'reports',
-  'Sales Report': 'reports',
-  'Purchase Report': 'reports',
-  'Workflows': 'workflows',
-  'Automations': 'workflows',
-  'Products': 'products',
-  'People': 'people',
-  'Product History': 'price_history',
-  'Price History': 'price_history',
-  'Quotes': 'quotes',
-  'Orders': 'orders',
-  'Import Stock': 'import_stock',
-  'Payments': 'import_stock',
-  'Profit Margin': 'profit_margin',
-  'Billing': 'billing',
-  'Paid': 'paid',
-  'Unpaid': 'unpaid',
-  'Chats': 'chats'
-}
-
 const MAIN_NAV = [
   { label: 'Home', icon: 'Home', path: ROUTES.DASHBOARD },
   { label: 'Notes', icon: 'Notes', path: ROUTES.NOTES },
@@ -165,8 +141,8 @@ const SEARCH_ITEMS = [
   { label: 'Notes', path: ROUTES.NOTES, icon: 'Notes', module: 'notes', category: 'Navigation', keywords: 'memo text' },
   { label: 'Emails', path: ROUTES.EMAILS, icon: 'Emails', module: 'emails', category: 'Navigation', keywords: 'messages mail send inbox' },
   { label: 'Reports', path: ROUTES.REPORTS, icon: 'Reports', module: 'reports', category: 'Navigation', keywords: 'analytics stats metrics overview' },
-  { label: 'Sales Report', path: ROUTES.REPORTS_SALES, icon: 'SalesReport', module: 'reports', category: 'Reports', keywords: 'sales product sold revenue invoices billing' },
-  { label: 'Purchase Report', path: ROUTES.REPORTS_PURCHASE, icon: 'PurchaseReport', module: 'reports', category: 'Reports', keywords: 'purchase import stock supplier items bought' },
+  { label: 'Sales Report', path: ROUTES.REPORTS_SALES, icon: 'SalesReport', module: 'sales_report', category: 'Reports', keywords: 'sales product sold revenue invoices billing' },
+  { label: 'Purchase Report', path: ROUTES.REPORTS_PURCHASE, icon: 'PurchaseReport', module: 'purchase_report', category: 'Reports', keywords: 'purchase import stock supplier items bought' },
   { label: 'Products', path: ROUTES.PRODUCTS, icon: 'Products', module: 'products', category: 'Records', keywords: 'inventory item stock goods' },
   { label: 'People', path: '/people', icon: 'People', module: 'people', category: 'Records', keywords: 'customers contacts client users' },
   { label: 'Product History', path: '/price-history', icon: 'PriceHistory', module: 'price_history', category: 'Records', keywords: 'price changes log track history' },
@@ -877,7 +853,10 @@ export default function Sidebar() {
   const filteredRecordsNav = RECORDS_NAV.filter(item => canAccessNav(item.label))
   const filteredInvoicesNav = INVOICES_NAV.filter(item => canAccessNav(item.label))
   const showAutomations = canAccessNav('Workflows')
-  const showReports = canAccessNav('Reports')
+  const showReportsOverview = canAccessNav('Reports')
+  const showSalesReport = canAccessNav('Sales Report')
+  const showPurchaseReport = canAccessNav('Purchase Report')
+  const showReports = showReportsOverview || showSalesReport || showPurchaseReport
 
   const [sidebarWidth, setSidebarWidth] = useState(() => {
     const saved = localStorage.getItem('ws_sidebar_width')
@@ -1609,62 +1588,68 @@ export default function Sidebar() {
 
                 {reportsOpen && (
                   <div className="ws-sb-sublist">
-                    <Link
-                      to={ROUTES.REPORTS}
-                      style={{ textDecoration: 'none' }}
-                      onMouseEnter={() => preloadRoute(ROUTES.REPORTS)}
-                      onFocus={() => preloadRoute(ROUTES.REPORTS)}
-                      onClick={handleNav}
-                    >
-                      <div className={`ws-sb-subitem ${activeNav === 'Reports' ? 'active' : ''}`}>
-                        {ICON_MAP.ReportsOverview}
-                        <span>Overview</span>
-                        <button
-                          className={`ws-sb-star-btn ${favorites.includes('Reports') ? 'favorited' : ''}`}
-                          onClick={(e) => toggleFavorite('Reports', e)}
-                        >
-                          <Star size={12} fill="none" stroke="currentColor" strokeWidth={1.8} />
-                        </button>
-                      </div>
-                    </Link>
+                    {showReportsOverview && (
+                      <Link
+                        to={ROUTES.REPORTS}
+                        style={{ textDecoration: 'none' }}
+                        onMouseEnter={() => preloadRoute(ROUTES.REPORTS)}
+                        onFocus={() => preloadRoute(ROUTES.REPORTS)}
+                        onClick={handleNav}
+                      >
+                        <div className={`ws-sb-subitem ${activeNav === 'Reports' ? 'active' : ''}`}>
+                          {ICON_MAP.ReportsOverview}
+                          <span>Overview</span>
+                          <button
+                            className={`ws-sb-star-btn ${favorites.includes('Reports') ? 'favorited' : ''}`}
+                            onClick={(e) => toggleFavorite('Reports', e)}
+                          >
+                            <Star size={12} fill="none" stroke="currentColor" strokeWidth={1.8} />
+                          </button>
+                        </div>
+                      </Link>
+                    )}
 
-                    <Link
-                      to={ROUTES.REPORTS_SALES}
-                      style={{ textDecoration: 'none' }}
-                      onMouseEnter={() => preloadRoute(ROUTES.REPORTS_SALES)}
-                      onFocus={() => preloadRoute(ROUTES.REPORTS_SALES)}
-                      onClick={handleNav}
-                    >
-                      <div className={`ws-sb-subitem ${activeNav === 'Sales Report' ? 'active' : ''}`}>
-                        {ICON_MAP.SalesReport}
-                        <span>Sales Report</span>
-                        <button
-                          className={`ws-sb-star-btn ${favorites.includes('Sales Report') ? 'favorited' : ''}`}
-                          onClick={(e) => toggleFavorite('Sales Report', e)}
-                        >
-                          <Star size={12} fill="none" stroke="currentColor" strokeWidth={1.8} />
-                        </button>
-                      </div>
-                    </Link>
+                    {showSalesReport && (
+                      <Link
+                        to={ROUTES.REPORTS_SALES}
+                        style={{ textDecoration: 'none' }}
+                        onMouseEnter={() => preloadRoute(ROUTES.REPORTS_SALES)}
+                        onFocus={() => preloadRoute(ROUTES.REPORTS_SALES)}
+                        onClick={handleNav}
+                      >
+                        <div className={`ws-sb-subitem ${activeNav === 'Sales Report' ? 'active' : ''}`}>
+                          {ICON_MAP.SalesReport}
+                          <span>Sales Report</span>
+                          <button
+                            className={`ws-sb-star-btn ${favorites.includes('Sales Report') ? 'favorited' : ''}`}
+                            onClick={(e) => toggleFavorite('Sales Report', e)}
+                          >
+                            <Star size={12} fill="none" stroke="currentColor" strokeWidth={1.8} />
+                          </button>
+                        </div>
+                      </Link>
+                    )}
 
-                    <Link
-                      to={ROUTES.REPORTS_PURCHASE}
-                      style={{ textDecoration: 'none' }}
-                      onMouseEnter={() => preloadRoute(ROUTES.REPORTS_PURCHASE)}
-                      onFocus={() => preloadRoute(ROUTES.REPORTS_PURCHASE)}
-                      onClick={handleNav}
-                    >
-                      <div className={`ws-sb-subitem ${activeNav === 'Purchase Report' ? 'active' : ''}`}>
-                        {ICON_MAP.PurchaseReport}
-                        <span>Purchase Report</span>
-                        <button
-                          className={`ws-sb-star-btn ${favorites.includes('Purchase Report') ? 'favorited' : ''}`}
-                          onClick={(e) => toggleFavorite('Purchase Report', e)}
-                        >
-                          <Star size={12} fill="none" stroke="currentColor" strokeWidth={1.8} />
-                        </button>
-                      </div>
-                    </Link>
+                    {showPurchaseReport && (
+                      <Link
+                        to={ROUTES.REPORTS_PURCHASE}
+                        style={{ textDecoration: 'none' }}
+                        onMouseEnter={() => preloadRoute(ROUTES.REPORTS_PURCHASE)}
+                        onFocus={() => preloadRoute(ROUTES.REPORTS_PURCHASE)}
+                        onClick={handleNav}
+                      >
+                        <div className={`ws-sb-subitem ${activeNav === 'Purchase Report' ? 'active' : ''}`}>
+                          {ICON_MAP.PurchaseReport}
+                          <span>Purchase Report</span>
+                          <button
+                            className={`ws-sb-star-btn ${favorites.includes('Purchase Report') ? 'favorited' : ''}`}
+                            onClick={(e) => toggleFavorite('Purchase Report', e)}
+                          >
+                            <Star size={12} fill="none" stroke="currentColor" strokeWidth={1.8} />
+                          </button>
+                        </div>
+                      </Link>
+                    )}
                   </div>
                 )}
               </div>
@@ -1931,8 +1916,7 @@ export default function Sidebar() {
           )}
 
         </nav>
-        <div
-          role="separator"
+        <hr
           aria-orientation="vertical"
           aria-label="Resize sidebar"
           aria-valuemin={200}

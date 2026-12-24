@@ -266,7 +266,9 @@ const MODULE_DEFINITIONS = [
   { id: 'dashboard', label: 'Dashboard / Home', icon: LayoutDashboard, desc: 'Overview metrics, live analytics, recent activity logs, and widgets' },
   { id: 'notes', label: 'Notes', icon: StickyNote, desc: 'Workspace scratchpad notes, memos, and internal team documentation' },
   { id: 'emails', label: 'Emails & Inbox', icon: Mail, desc: 'Direct email communications, multi-contact invoice dispatches, and client mail log' },
-  { id: 'reports', label: 'Reports', icon: BarChart3, desc: 'Financial reports, revenue analytics, and performance summaries' },
+  { id: 'reports', label: 'Reports Overview', icon: BarChart3, desc: 'Executive overview, KPI dashboards, and performance summaries' },
+  { id: 'sales_report', label: 'Sales Report', icon: BarChart3, desc: 'Product-wise and invoice-wise sales report ledger' },
+  { id: 'purchase_report', label: 'Purchase Report', icon: BarChart3, desc: 'Supplier-wise and item-wise stock purchase report ledger' },
   { id: 'workflows', label: 'Automations & Workflows', icon: GitBranch, desc: 'Visual drag-and-drop workflow canvas, condition nodes, and automation triggers' },
 
   // ── Records Section ──
@@ -336,7 +338,11 @@ export default function MembersManager() {
     setActiveRole('Member')
     const initial = {}
     MODULE_DEFINITIONS.forEach(m => {
-      initial[m.id] = { read: m.id !== 'profit_margin', edit: false, delete: false }
+      initial[m.id] = {
+        read: !['profit_margin', 'sales_report', 'purchase_report'].includes(m.id),
+        edit: false,
+        delete: false
+      }
     })
     setActivePermissions(initial)
   }
@@ -358,7 +364,9 @@ export default function MembersManager() {
     MODULE_DEFINITIONS.forEach(m => {
       let canRead = true
       if (!isMemberAdmin) {
-        canRead = current[m.id] !== undefined ? current[m.id]?.read === true : m.id !== 'profit_margin'
+        canRead = current[m.id] !== undefined
+          ? current[m.id]?.read === true
+          : !['profit_margin', 'sales_report', 'purchase_report'].includes(m.id)
       }
       full[m.id] = {
         read: canRead,

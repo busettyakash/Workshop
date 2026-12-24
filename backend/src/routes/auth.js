@@ -580,7 +580,7 @@ async function issueOtp(email, logPrefix = 'OTP', knownUserName = null, skipPreC
 // ─────────────────────────────────────────────
 
 const MODULE_KEYS = [
-  'dashboard', 'notes', 'emails', 'reports', 'workflows',
+  'dashboard', 'notes', 'emails', 'reports', 'sales_report', 'purchase_report', 'workflows',
   'products', 'people', 'price_history', 'quotes', 'orders',
   'import_stock', 'profit_margin', 'billing', 'paid', 'unpaid', 'chats',
 ]
@@ -592,7 +592,7 @@ const FULL_ADMIN_PERMISSIONS = Object.fromEntries(
 const DEFAULT_MEMBER_PERMISSIONS = Object.fromEntries(
   MODULE_KEYS.map(k => [
     k,
-    k === 'profit_margin'
+    ['profit_margin', 'sales_report', 'purchase_report'].includes(k)
       ? { read: false, edit: false, delete: false }
       : { read: true, edit: false, delete: false }
   ])
@@ -1529,10 +1529,13 @@ router.post('/google', authLimiter, async (req, res) => {
     const email = googleUser.email
 
     let decodedInvite = null
+    let inviteWorkspaceId = null
     if (inviteToken) {
       try {
         decodedInvite = jwt.verify(inviteToken, JWT_SECRET)
-        if (decodedInvite?.type !== 'workspace_invite' || !decodedInvite.workspaceOwnerId) {
+        const invitePurpose = decodedInvite?.purpose || decodedInvite?.type
+        inviteWorkspaceId = decodedInvite?.workspaceId || decodedInvite?.workspaceOwnerId || null
+        if (invitePurpose !== 'workspace_invite' || !inviteWorkspaceId) {
           return res.status(400).json({ message: 'Invalid workspace invitation token' })
         }
         if (decodedInvite.email && normalizeEmail(decodedInvite.email) !== email) {
@@ -1584,19 +1587,19 @@ router.post('/google', authLimiter, async (req, res) => {
       ).catch(() => { })
     }
 
-    if (decodedInvite?.workspaceOwnerId) {
+    if (inviteWorkspaceId) {
       await query(
         `UPDATE workspace_members
          SET status = 'active'
          WHERE LOWER(member_email) = LOWER($1) AND workspace_owner_id = $2`,
-        [email, String(decodedInvite.workspaceOwnerId)]
+        [email, String(inviteWorkspaceId)]
       ).catch(() => { })
       deleteMemoryCache(`workspaces:${email}`)
-      deleteMemoryCache(`ws_membership:${decodedInvite.workspaceOwnerId}:${email}`)
+      deleteMemoryCache(`ws_membership:${inviteWorkspaceId}:${email}`)
       await Promise.allSettled([
         deleteCached(redis, `workspaces:${email}`),
-        deleteCached(redis, `ws_membership:${decodedInvite.workspaceOwnerId}:${email}`),
-        deleteCached(redis, `auth:members:${decodedInvite.workspaceOwnerId}`),
+        deleteCached(redis, `ws_membership:${inviteWorkspaceId}:${email}`),
+        deleteCached(redis, `auth:members:${inviteWorkspaceId}`),
       ])
       const refreshed = await fetchLoginBundle(email)
       dbProf = refreshed.dbProf || dbProf
@@ -2213,7 +2216,10 @@ router.put('/members/:id/permissions', apiLimiter, requireAuth, requireOwnerOrAd
     if (finalMember?.member_email) {
       const memberEmail = finalMember.member_email.toLowerCase()
 
-      // 1. Clear all caches for this member
+      // 1. Clear all caches for this member (in-memory + Redis)
+      deleteMemoryCache(`workspaces:${memberEmail}`)
+      deleteMemoryCache(`ws_membership:${req.workspaceId}:${memberEmail}`)
+      deleteMemoryCache(`auth:profile:${req.workspaceId}:${memberEmail}`)
       await Promise.allSettled([
         deleteCached(redis, `workspaces:${memberEmail}`),
         deleteCached(redis, `ws_membership:${req.workspaceId}:${memberEmail}`),

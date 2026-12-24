@@ -4,6 +4,7 @@ import pool, { query } from '../lib/db.js'
 import { ensureSchemaOnce } from '../lib/schemaReady.js'
 import redis from '../lib/redis.js'
 import { deleteCached, deleteCachedPattern, getCached, setCached, getMemoryCache, setMemoryCache, deleteMemoryCache } from '../lib/fastCache.js'
+import { clearInvoicePrefixCache, validateInvoicePrefix } from '../lib/invoicePrefix.js'
 import { sendEmail } from '../lib/smtp.js'
 import {
   getOtpTemplate,
@@ -86,11 +87,11 @@ async function ensureWorkspaceTable() {
          AND column_name = 'permissions') AS wm_col,
       (SELECT COUNT(*) FROM information_schema.columns
        WHERE table_schema = 'public' AND table_name = 'shop_profiles'
-         AND column_name IN ('password','first_name','last_name','phone','gstin','address','logo_url','avatar_url','workspace_handle','billing_country','referral_source','usage_type')) AS sp_cols
+         AND column_name IN ('password','first_name','last_name','phone','gstin','address','logo_url','avatar_url','workspace_handle','billing_country','referral_source','usage_type','billing_preferences')) AS sp_cols
   `).catch(() => ({ rows: [] }))
 
   const row = checkRes.rows[0]
-  if (Number(row?.wm_col) === 1 && Number(row?.sp_cols) === 12) {
+  if (Number(row?.wm_col) === 1 && Number(row?.sp_cols) === 13) {
     return
   }
 
@@ -121,6 +122,7 @@ async function ensureWorkspaceTable() {
     ALTER TABLE shop_profiles ADD COLUMN IF NOT EXISTS billing_country VARCHAR(100);
     ALTER TABLE shop_profiles ADD COLUMN IF NOT EXISTS referral_source VARCHAR(100);
     ALTER TABLE shop_profiles ADD COLUMN IF NOT EXISTS usage_type VARCHAR(100);
+    ALTER TABLE shop_profiles ADD COLUMN IF NOT EXISTS billing_preferences JSONB DEFAULT '{}'::jsonb;
 
     CREATE INDEX IF NOT EXISTS idx_workspace_members_member_email ON workspace_members (LOWER(member_email));
     CREATE INDEX IF NOT EXISTS idx_workspace_members_owner_id ON workspace_members (workspace_owner_id);
@@ -2506,20 +2508,56 @@ router.get('/diagnostic', apiLimiter, requireAuth, async (req, res) => {
   res.json(status)
 })
 
+const profileCacheGen = new Map()
+
+function bumpProfileCacheGen(ids = []) {
+  for (const rawId of ids) {
+    const key = String(rawId || '').trim()
+    if (!key) continue
+    profileCacheGen.set(key, (profileCacheGen.get(key) || 0) + 1)
+  }
+}
+
+async function resolveWorkspaceOwnerId(rawWorkspaceId) {
+  const id = String(rawWorkspaceId || '').trim()
+  if (!id || !id.includes('@')) return id
+  const r = await query(
+    `SELECT user_id FROM shop_profiles WHERE user_id::text = $1::text OR LOWER(email) = LOWER($1) LIMIT 1`,
+    [id]
+  )
+  return r.rows[0]?.user_id ? String(r.rows[0].user_id) : id
+}
+
 /* GET /api/auth/profile — Fetch full profile and workspace role for the logged-in user */
 router.get('/profile', apiLimiter, requireAuth, async (req, res) => {
   try {
     const email = req.user?.email
     if (!email) return res.status(401).json({ error: 'Unauthorized' })
 
-    const cacheKey = `auth:profile:${req.workspaceId || 'default'}:${email.toLowerCase()}`
+    const cacheWsKey = String(req.workspaceId || 'default')
+    const cacheKey = `auth:profile:${cacheWsKey}:${email.toLowerCase()}`
     const cached = await getCached(redis, cacheKey, 200)
     if (cached) return res.json(cached)
 
-    const { rows } = await query(
-      'SELECT user_id, shop_name, email, first_name, last_name, phone, gstin, address, avatar_url, logo_url FROM shop_profiles WHERE LOWER(email) = LOWER($1)',
-      [email]
-    )
+    const genBefore = profileCacheGen.get(cacheWsKey) || 0
+    const billingWorkspaceId = await resolveWorkspaceOwnerId(req.workspaceId)
+    const billingGenBefore = billingWorkspaceId ? (profileCacheGen.get(billingWorkspaceId) || 0) : 0
+    const [{ rows }, wsBillingRes] = await Promise.all([
+      query(
+        'SELECT user_id, shop_name, email, first_name, last_name, phone, gstin, address, avatar_url, logo_url FROM shop_profiles WHERE LOWER(email) = LOWER($1)',
+        [email]
+      ),
+      billingWorkspaceId
+        ? query(
+          'SELECT billing_preferences FROM shop_profiles WHERE user_id::text = $1::text LIMIT 1',
+          [billingWorkspaceId]
+        )
+        : Promise.resolve({ rows: [] }),
+    ])
+    const rawWsBilling = wsBillingRes?.rows?.[0]?.billing_preferences
+    const billingPreferences = (rawWsBilling && typeof rawWsBilling === 'object' && !Array.isArray(rawWsBilling))
+      ? rawWsBilling
+      : {}
 
     let role = 'Owner'
     let permissions = null
@@ -2543,6 +2581,7 @@ router.get('/profile', apiLimiter, requireAuth, async (req, res) => {
         shopName: req.user?.shopName || '',
         phone: '', gstin: '', address: '',
         avatarUrl: '', logoUrl: '',
+        billingPreferences,
         role, permissions,
       }
     } else {
@@ -2558,10 +2597,16 @@ router.get('/profile', apiLimiter, requireAuth, async (req, res) => {
         address: row.address || '',
         avatarUrl: row.avatar_url || '',
         logoUrl: row.logo_url || '',
+        billingPreferences,
         role, permissions,
       }
     }
-    void setCached(redis, cacheKey, profilePayload, 120)
+    const sameGen =
+      (profileCacheGen.get(cacheWsKey) || 0) === genBefore &&
+      (!billingWorkspaceId || (profileCacheGen.get(billingWorkspaceId) || 0) === billingGenBefore)
+    if (sameGen) {
+      void setCached(redis, cacheKey, profilePayload, 120)
+    }
     res.json(profilePayload)
   } catch (err) {
     res.status(500).json({ error: err.message })
@@ -2626,32 +2671,109 @@ router.put('/workspace', apiLimiter, requireAuth, requireOwnerOrAdmin, async (re
     const workspaceId = req.workspaceId
     if (!userEmail) return res.status(401).json({ error: 'Unauthorized' })
 
-    const { shopName, phone, gstin, address, logoUrl, logo_url } = req.body
+    const { shopName, phone, gstin, address, logoUrl, logo_url, billingPreferences, billing_preferences } = req.body
     const targetName = shopName !== undefined ? (shopName?.trim() || null) : null
     const targetPhone = phone !== undefined ? phone : null
     const targetGstin = gstin !== undefined ? gstin : null
     const targetAddress = address !== undefined ? address : null
+    const rawBillingPrefs = billingPreferences ?? billing_preferences
+    let targetBillingPrefs = null
+    if (rawBillingPrefs && typeof rawBillingPrefs === 'object' && !Array.isArray(rawBillingPrefs)) {
+      const normalizedPrefs = { ...rawBillingPrefs }
+      if (normalizedPrefs.invoicePrefix !== undefined) {
+        const prefixCheck = validateInvoicePrefix(normalizedPrefs.invoicePrefix)
+        if (!prefixCheck.ok) {
+          return res.status(400).json({ error: prefixCheck.error })
+        }
+        normalizedPrefs.invoicePrefix = prefixCheck.value
+      }
+      targetBillingPrefs = JSON.stringify(normalizedPrefs)
+    }
     let targetLogo = null
     if (logoUrl !== undefined) {
       targetLogo = logoUrl
     } else if (logo_url !== undefined) {
       targetLogo = logo_url
     }
-    const targetWorkspaceId = String(workspaceId || '')
+    const targetWorkspaceId = await resolveWorkspaceOwnerId(workspaceId)
     if (!targetWorkspaceId) {
       return res.status(400).json({ error: 'Workspace ID is required' })
     }
 
-    await query(
+    const hasWorkspaceIdentityChange =
+      targetName !== null ||
+      targetPhone !== null ||
+      targetGstin !== null ||
+      targetAddress !== null ||
+      targetLogo !== null
+
+    if (targetBillingPrefs && !hasWorkspaceIdentityChange) {
+      const migrateIfEmpty = Boolean(req.body?.migrateIfEmpty)
+      if (migrateIfEmpty) {
+        const migRes = await query(
+          `UPDATE shop_profiles
+           SET billing_preferences = $2::jsonb
+           WHERE user_id::text = $1
+             AND (billing_preferences IS NULL OR billing_preferences = '{}'::jsonb)
+           RETURNING billing_preferences`,
+          [targetWorkspaceId, targetBillingPrefs]
+        )
+        if (migRes.rows.length === 0) {
+          const existingRes = await query(
+            `SELECT billing_preferences FROM shop_profiles WHERE user_id::text = $1 LIMIT 1`,
+            [targetWorkspaceId]
+          )
+          const existingPrefs = existingRes.rows[0]?.billing_preferences || {}
+          return res.json({ migrated: false, billingPreferences: existingPrefs })
+        }
+        const wsCacheIds = Array.from(new Set([String(targetWorkspaceId || ''), String(workspaceId || '')].filter(Boolean)))
+        bumpProfileCacheGen([...wsCacheIds, 'default'])
+        await Promise.all([
+          ...wsCacheIds.map(id => clearInvoicePrefixCache(id)),
+          ...wsCacheIds.map(id => deleteCachedPattern(redis, `auth:profile:${id}:*`)),
+          deleteCachedPattern(redis, `auth:profile:default:*`),
+        ])
+        return res.json({ migrated: true, billingPreferences: migRes.rows[0].billing_preferences })
+      }
+      const prefsUpdateRes = await query(
+        `UPDATE shop_profiles
+         SET billing_preferences = $2::jsonb
+         WHERE user_id::text = $1`,
+        [targetWorkspaceId, targetBillingPrefs]
+      )
+      if (!prefsUpdateRes.rowCount) {
+        return res.status(404).json({ error: 'Workspace profile not found' })
+      }
+      const wsCacheIds = Array.from(new Set([String(targetWorkspaceId || ''), String(workspaceId || '')].filter(Boolean)))
+      bumpProfileCacheGen([...wsCacheIds, 'default'])
+      await Promise.all([
+        ...wsCacheIds.map(id => clearInvoicePrefixCache(id)),
+        ...wsCacheIds.map(id => deleteCachedPattern(redis, `auth:profile:${id}:*`)),
+        deleteCachedPattern(redis, `auth:profile:default:*`),
+      ])
+      return res.json({ message: 'Billing preferences saved successfully!' })
+    }
+
+    const wsUpdateRes = await query(
       `UPDATE shop_profiles
-       SET shop_name = COALESCE(NULLIF($1, ''), shop_name),
-           phone     = COALESCE($2, phone),
-           gstin     = COALESCE($3, gstin),
-           address   = COALESCE($4, address),
-           logo_url  = COALESCE($5, logo_url)
+       SET shop_name           = COALESCE(NULLIF($1, ''), shop_name),
+           phone               = COALESCE($2, phone),
+           gstin               = COALESCE($3, gstin),
+           address             = COALESCE($4, address),
+           logo_url            = COALESCE($5, logo_url),
+           billing_preferences = COALESCE($7::jsonb, billing_preferences)
        WHERE user_id::text = $6`,
-      [targetName, targetPhone, targetGstin, targetAddress, targetLogo, targetWorkspaceId]
+      [targetName, targetPhone, targetGstin, targetAddress, targetLogo, targetWorkspaceId, targetBillingPrefs]
     )
+    if (!wsUpdateRes.rowCount) {
+      return res.status(404).json({ error: 'Workspace profile not found' })
+    }
+
+    const wsCacheIds = Array.from(new Set([String(targetWorkspaceId || ''), String(workspaceId || '')].filter(Boolean)))
+    bumpProfileCacheGen([...wsCacheIds, 'default'])
+    if (targetBillingPrefs) {
+      await Promise.all(wsCacheIds.map(id => clearInvoicePrefixCache(id)))
+    }
 
     const normalized = normalizeEmail(userEmail)
     deleteMemoryCache(`workspaces:${normalized}`)
@@ -2662,7 +2784,8 @@ router.put('/workspace', apiLimiter, requireAuth, requireOwnerOrAdmin, async (re
       deleteCached(redis, `user_auth_prof:${normalized}`),
       deleteCached(redis, `user_id_map:${normalized}`),
       deleteCached(redis, `auth:members:${workspaceId}`),
-      deleteCachedPattern(redis, `auth:profile:${workspaceId || 'default'}:*`),
+      ...wsCacheIds.map(id => deleteCachedPattern(redis, `auth:profile:${id}:*`)),
+      deleteCachedPattern(redis, `auth:profile:default:*`),
       deleteCachedPattern(redis, `billing:list:${workspaceId}:*`),
       deleteCachedPattern(redis, `billing:item:${workspaceId}:*`),
       deleteCachedPattern(redis, `quotes:${workspaceId}:*`),

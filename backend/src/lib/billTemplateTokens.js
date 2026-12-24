@@ -1,28 +1,28 @@
+const ITEM_BLOCK_PATTERNS = [
+  /\{\{#each\s+(?:items|line_items)\}\}[\s\S]*?\{\{\/each\}\}/gi,
+  /\{\{#(items|line_items)\}\}[\s\S]*?\{\{\/\1\}\}/gi,
+  /\{\{\{\s*(items|itemsRows|items_rows)\s*\}\}\}/gi,
+  /\{\{\s*(items|itemsRows|items_rows)\s*\}\}/gi,
+]
+
 /**
  * Extracts unique scalar placeholder names from an HTML invoice template.
  * Items loops and raw item table tokens are skipped.
  */
 export function extractTemplateFields(templateHtml) {
-  let html = String(templateHtml || '')
-  if (!html.trim()) return []
-  html = html
-    .replace(/\{\{#each\s+(?:items|line_items)\}\}[\s\S]*?\{\{\/each\}\}/gi, '')
-    .replace(/\{\{#(items|line_items)\}\}[\s\S]*?\{\{\/\1\}\}/gi, '')
-    .replace(/\{\{\{\s*(items|itemsRows|items_rows)\s*\}\}\}/gi, '')
-    .replace(/\{\{\s*(items|itemsRows|items_rows)\s*\}\}/gi, '')
+  const source = String(templateHtml || '')
+  if (!source.trim()) return []
 
-  const fields = []
-  const seen = new Set()
-  const regex = /\{\{\s*([A-Za-z_]\w*)\s*\}\}/g
-  let match
-  while ((match = regex.exec(html)) !== null) {
-    const key = match[1]
-    const lower = key.toLowerCase()
-    if (seen.has(lower)) continue
-    seen.add(lower)
-    fields.push(key)
+  const withoutItems = ITEM_BLOCK_PATTERNS.reduce(
+    (acc, pattern) => acc.replace(pattern, ''),
+    source,
+  )
+  const uniqueByLower = new Map()
+  for (const [, token] of withoutItems.matchAll(/\{\{\s*([A-Za-z_]\w*)\s*\}\}/g)) {
+    const key = token.toLowerCase()
+    if (!uniqueByLower.has(key)) uniqueByLower.set(key, token)
   }
-  return fields
+  return Array.from(uniqueByLower.values())
 }
 
 /**

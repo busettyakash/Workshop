@@ -14,7 +14,15 @@ import MembersManager from '../../components/settings/MembersManager'
 import ConfirmModal from '../../components/ui/ConfirmModal'
 import EditIconButton from '../../components/ui/EditIconButton'
 import { usePermissions, isOwnerOrAdmin } from '../../utils/permissionUtils'
-import { BILLING_PREFERENCES_KEY, DEFAULT_BILLING_PREFERENCES } from '../../utils/billingPreferences'
+import {
+  BILLING_PREFERENCES_KEY,
+  BILLING_PREFERENCES_OWNER_KEY,
+  DEFAULT_BILLING_PREFERENCES,
+  getActiveWorkspaceId,
+  getScopedBillingPreferencesKey,
+  bumpBillingPreferencesRevision,
+  trackBillingPreferencesSave,
+} from '../../utils/billingPreferences'
 import '../Dashboard/Dashboard.css'
 
 function getSanitizedImageUrl(url) {
@@ -154,21 +162,145 @@ export default function Settings() {
     }
   })
 
-  // Billing Preferences state
-  const [billingForm, setBillingForm] = useState(() => {
-    const saved = localStorage.getItem(BILLING_PREFERENCES_KEY)
-    if (saved) {
-      try {
-        return { ...DEFAULT_BILLING_PREFERENCES, ...JSON.parse(saved) }
-      } catch { }
-    }
-    return { ...DEFAULT_BILLING_PREFERENCES }
-  })
+  // Billing Preferences state (scoped per active workspace)
+  const activeWorkspaceId = getActiveWorkspaceId()
+  const ownUserId = (() => {
+    try {
+      const u = JSON.parse(sessionStorage.getItem('ws_user') || '{}')
+      return String(u?.id || u?.userId || '')
+    } catch { return '' }
+  })()
+  const isLegacyOwnWorkspace = Boolean(!activeWorkspaceId || (ownUserId && activeWorkspaceId === ownUserId))
+  const scopedBillingPrefsKey = getScopedBillingPreferencesKey(activeWorkspaceId)
+  const dirtyBillingFieldsRef = useRef(new Set())
+  const billingSavedRef = useRef(false)
+  const importedDraftRef = useRef(false)
+  const savingBillingPrefsRef = useRef(false)
+  const [billingPrefsLoaded, setBillingPrefsLoaded] = useState(false)
+  const [savingBillingPrefs, setSavingBillingPrefs] = useState(false)
 
-  const handleSaveBillingPreferences = (e) => {
+  const safeSetStorage = (storageKey, value) => {
+    try {
+      localStorage.setItem(storageKey, value)
+    } catch {
+      // Ignore storage quota/access errors so API sync continues cleanly.
+    }
+  }
+
+  const [billingPrefsLoadError, setBillingPrefsLoadError] = useState('')
+
+  const readLocalBillingPrefs = (key, allowLegacyMigration) => {
+    const readObj = (storageKey) => {
+      let raw = null
+      try { raw = localStorage.getItem(storageKey) } catch { return null }
+      if (!raw) return null
+      try {
+        const parsed = JSON.parse(raw)
+        return (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) ? parsed : null
+      } catch {
+        return null
+      }
+    }
+    const scoped = readObj(key)
+    if (scoped) return scoped
+    if (allowLegacyMigration && key !== BILLING_PREFERENCES_KEY) {
+      let legacyOwner = ''
+      try { legacyOwner = localStorage.getItem(BILLING_PREFERENCES_OWNER_KEY) || '' } catch { legacyOwner = '' }
+      if (ownUserId && legacyOwner && legacyOwner === ownUserId) {
+        const legacy = readObj(BILLING_PREFERENCES_KEY)
+        if (legacy) {
+          safeSetStorage(key, JSON.stringify(legacy))
+          return legacy
+        }
+      }
+    }
+    return null
+  }
+
+  const getUnownedLegacyPrefs = () => {
+    if (!isLegacyOwnWorkspace || scopedBillingPrefsKey === BILLING_PREFERENCES_KEY) return null
+    try {
+      if (localStorage.getItem(scopedBillingPrefsKey)) return null
+      if (localStorage.getItem(BILLING_PREFERENCES_OWNER_KEY)) return null
+      const raw = localStorage.getItem(BILLING_PREFERENCES_KEY)
+      if (!raw) return null
+      const parsed = JSON.parse(raw)
+      return (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) ? parsed : null
+    } catch {
+      return null
+    }
+  }
+
+  const [unownedLegacyPrefs, setUnownedLegacyPrefs] = useState(() => getUnownedLegacyPrefs())
+
+  const handleImportLegacyPrefs = () => {
+    if (!unownedLegacyPrefs) return
+    const nextPrefs = { ...DEFAULT_BILLING_PREFERENCES, ...unownedLegacyPrefs }
+    importedDraftRef.current = true
+    Object.keys(nextPrefs).forEach(k => dirtyBillingFieldsRef.current.add(k))
+    setBillingForm(nextPrefs)
+    setUnownedLegacyPrefs(null)
+    dispatch(addToast({ message: 'Imported saved browser billing preferences. Click Save to apply to your workspace.', type: 'info' }))
+  }
+
+  const handleDismissLegacyPrefs = () => {
+    try { localStorage.removeItem(BILLING_PREFERENCES_KEY) } catch { /* ignore */ }
+    setUnownedLegacyPrefs(null)
+  }
+
+  const [billingForm, setBillingForm] = useState(() => ({
+    ...DEFAULT_BILLING_PREFERENCES,
+    ...(readLocalBillingPrefs(scopedBillingPrefsKey, isLegacyOwnWorkspace) || {}),
+  }))
+
+  useEffect(() => {
+    dirtyBillingFieldsRef.current.clear()
+    billingSavedRef.current = false
+    importedDraftRef.current = false
+    setBillingPrefsLoaded(false)
+    setUnownedLegacyPrefs(getUnownedLegacyPrefs())
+    setBillingForm({
+      ...DEFAULT_BILLING_PREFERENCES,
+      ...(readLocalBillingPrefs(scopedBillingPrefsKey, isLegacyOwnWorkspace) || {}),
+    })
+  }, [scopedBillingPrefsKey, isLegacyOwnWorkspace])
+
+  const updateBillingField = (field, value) => {
+    dirtyBillingFieldsRef.current.add(field)
+    setBillingForm(prev => ({ ...prev, [field]: value }))
+  }
+
+  const handleSaveBillingPreferences = async (e) => {
     e.preventDefault()
-    localStorage.setItem(BILLING_PREFERENCES_KEY, JSON.stringify(billingForm))
-    dispatch(addToast({ message: 'Billing preferences saved successfully!', type: 'success' }))
+    if (!billingPrefsLoaded) {
+      dispatch(addToast({ message: 'Please wait for billing preferences to finish loading.', type: 'info' }))
+      return
+    }
+    if (savingBillingPrefsRef.current) return
+    savingBillingPrefsRef.current = true
+    setSavingBillingPrefs(true)
+    const wasImportedDraft = importedDraftRef.current
+    billingSavedRef.current = true
+    importedDraftRef.current = false
+    bumpBillingPreferencesRevision()
+    const nextPrefs = { ...billingForm }
+    try {
+      safeSetStorage(scopedBillingPrefsKey, JSON.stringify(nextPrefs))
+      setUnownedLegacyPrefs(null)
+      const savePromise = api.put('/auth/workspace', { billingPreferences: nextPrefs })
+      trackBillingPreferencesSave(scopedBillingPrefsKey, savePromise)
+      await savePromise
+      if (wasImportedDraft && ownUserId) {
+        safeSetStorage(BILLING_PREFERENCES_OWNER_KEY, ownUserId)
+      }
+      bumpBillingPreferencesRevision()
+      dispatch(addToast({ message: 'Billing preferences saved successfully!', type: 'success' }))
+    } catch (err) {
+      dispatch(addToast({ message: err.response?.data?.error || 'Saved locally, failed to sync billing preferences to server.', type: 'error' }))
+    } finally {
+      savingBillingPrefsRef.current = false
+      setSavingBillingPrefs(false)
+    }
   }
 
   // Password state
@@ -199,8 +331,10 @@ export default function Settings() {
   )
 
   useEffect(() => {
+    let active = true
     api.get('/auth/profile')
-      .then(res => {
+      .then(async res => {
+        if (!active) return
         if (res.data) {
           const fName = res.data.firstName || res.data.first_name || ''
           const lName = res.data.lastName || res.data.last_name || ''
@@ -209,13 +343,54 @@ export default function Settings() {
           if (res.data.email) setEmail(res.data.email)
           if (res.data.avatarUrl) {
             setProfileAvatarUrl(res.data.avatarUrl)
-            localStorage.setItem('ws_user_avatar', res.data.avatarUrl)
+            safeSetStorage('ws_user_avatar', res.data.avatarUrl)
           }
           if (res.data.logoUrl) {
             setWorkspaceLogoUrl(res.data.logoUrl)
-            sessionStorage.setItem('ws_active_workspace_logo', res.data.logoUrl)
-            localStorage.setItem('ws_workspace_logo', res.data.logoUrl)
+            try { sessionStorage.setItem('ws_active_workspace_logo', res.data.logoUrl) } catch { /* ignore */ }
+            safeSetStorage('ws_workspace_logo', res.data.logoUrl)
           }
+          const serverBilling = res.data.billingPreferences
+          if (!billingSavedRef.current && serverBilling && typeof serverBilling === 'object' && !Array.isArray(serverBilling)) {
+            const hasServerKeys = Object.keys(serverBilling).length > 0
+            const localFallback = !hasServerKeys ? readLocalBillingPrefs(scopedBillingPrefsKey, isLegacyOwnWorkspace) : null
+            const baseBillingPrefs = {
+              ...DEFAULT_BILLING_PREFERENCES,
+              ...(localFallback || {}),
+              ...serverBilling,
+            }
+            // Cache server-authoritative or migrated prefs without hiding unowned legacy prefs under defaults.
+            if (hasServerKeys || (localFallback && !importedDraftRef.current)) {
+              safeSetStorage(scopedBillingPrefsKey, JSON.stringify(baseBillingPrefs))
+            }
+            if (hasServerKeys) {
+              setUnownedLegacyPrefs(null)
+            }
+            // Persist migrated legacy local prefs conditionally only if server prefs are still empty
+            // and the value is not an unsaved imported draft.
+            let effectiveBase = baseBillingPrefs
+            if (!hasServerKeys && localFallback && !importedDraftRef.current) {
+              try {
+                const migRes = await api.put('/auth/workspace', { billingPreferences: baseBillingPrefs, migrateIfEmpty: true })
+                if (migRes.data?.migrated === false && migRes.data?.billingPreferences && typeof migRes.data.billingPreferences === 'object') {
+                  effectiveBase = { ...DEFAULT_BILLING_PREFERENCES, ...migRes.data.billingPreferences }
+                  safeSetStorage(scopedBillingPrefsKey, JSON.stringify(effectiveBase))
+                }
+              } catch {
+                // Keep local fallback in state; user can save again explicitly.
+              }
+              if (!active || billingSavedRef.current) return
+            }
+            setBillingForm(prev => {
+              const merged = { ...effectiveBase }
+              for (const field of dirtyBillingFieldsRef.current) {
+                merged[field] = prev[field]
+              }
+              return merged
+            })
+          }
+          setBillingPrefsLoadError('')
+          setBillingPrefsLoaded(true)
           const nextWorkspace = {
             shopName: res.data.shopName || '',
             phone: res.data.phone || '',
@@ -244,8 +419,14 @@ export default function Settings() {
           })
         }
       })
-      .catch(() => { })
-  }, [dispatch])
+      .catch(() => {
+        if (active) {
+          setBillingPrefsLoaded(false)
+          setBillingPrefsLoadError('Could not load billing preferences from server. Refresh to retry before saving.')
+        }
+      })
+    return () => { active = false }
+  }, [dispatch, scopedBillingPrefsKey, isLegacyOwnWorkspace])
 
   const handleProfileAvatarChange = (e) => {
     const file = e.target.files?.[0]
@@ -1205,6 +1386,32 @@ export default function Settings() {
               </div>
 
               <form onSubmit={handleSaveBillingPreferences}>
+                {unownedLegacyPrefs && (
+                  <div style={{ marginBottom: 14, padding: '10px 12px', borderRadius: 7, background: '#eff6ff', border: '1px solid #bfdbfe', color: '#1e3a8a', fontSize: '0.8rem', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+                    <span>Saved browser billing preferences were found without an owner marker. Import them into this workspace?</span>
+                    <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
+                      <button
+                        type="button"
+                        onClick={handleImportLegacyPrefs}
+                        style={{ padding: '5px 10px', borderRadius: 6, border: '1px solid #93c5fd', background: '#ffffff', color: '#1d4ed8', fontSize: '0.78rem', fontWeight: 600, cursor: 'pointer' }}
+                      >
+                        Import
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleDismissLegacyPrefs}
+                        style={{ padding: '5px 10px', borderRadius: 6, border: '1px solid #cbd5e1', background: 'transparent', color: '#475569', fontSize: '0.78rem', fontWeight: 500, cursor: 'pointer' }}
+                      >
+                        Dismiss
+                      </button>
+                    </div>
+                  </div>
+                )}
+                {billingPrefsLoadError && (
+                  <div style={{ marginBottom: 14, padding: '10px 12px', borderRadius: 7, background: '#fef2f2', border: '1px solid #fecaca', color: '#b91c1c', fontSize: '0.8rem' }}>
+                    {billingPrefsLoadError}
+                  </div>
+                )}
                 <div className="ws-settings-grid-2" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16, marginBottom: 16 }}>
                   <div>
                     <label style={{ display: 'block', fontSize: '0.76rem', fontWeight: 500, color: '#64748b', marginBottom: 4 }}>
@@ -1213,7 +1420,7 @@ export default function Settings() {
                     <input
                       type="text"
                       value={billingForm.currencySymbol}
-                      onChange={e => setBillingForm({ ...billingForm, currencySymbol: e.target.value })}
+                      onChange={e => updateBillingField('currencySymbol', e.target.value)}
                       style={{
                         width: '100%',
                         height: 38,
@@ -1236,7 +1443,7 @@ export default function Settings() {
                     <input
                       type="text"
                       value={billingForm.defaultGstRate}
-                      onChange={e => setBillingForm({ ...billingForm, defaultGstRate: e.target.value })}
+                      onChange={e => updateBillingField('defaultGstRate', e.target.value)}
                       style={{
                         width: '100%',
                         height: 38,
@@ -1259,7 +1466,9 @@ export default function Settings() {
                     <input
                       type="text"
                       value={billingForm.invoicePrefix}
-                      onChange={e => setBillingForm({ ...billingForm, invoicePrefix: e.target.value })}
+                      maxLength={44}
+                      placeholder="e.g. TAX-"
+                      onChange={e => updateBillingField('invoicePrefix', e.target.value)}
                       style={{
                         width: '100%',
                         height: 38,
@@ -1282,7 +1491,7 @@ export default function Settings() {
                     <input
                       type="text"
                       value={billingForm.paymentTerms}
-                      onChange={e => setBillingForm({ ...billingForm, paymentTerms: e.target.value })}
+                      onChange={e => updateBillingField('paymentTerms', e.target.value)}
                       style={{
                         width: '100%',
                         height: 38,
@@ -1306,7 +1515,7 @@ export default function Settings() {
                   <textarea
                     rows={3}
                     value={billingForm.footerNote}
-                    onChange={e => setBillingForm({ ...billingForm, footerNote: e.target.value })}
+                    onChange={e => updateBillingField('footerNote', e.target.value)}
                     style={{
                       width: '100%',
                       padding: '10px 12px',
@@ -1327,6 +1536,7 @@ export default function Settings() {
                 <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
                   <button
                     type="submit"
+                    disabled={!billingPrefsLoaded || savingBillingPrefs}
                     style={{
                       background: '#2563eb',
                       color: '#ffffff',
@@ -1335,7 +1545,8 @@ export default function Settings() {
                       padding: '7px 18px',
                       fontSize: '0.8rem',
                       fontWeight: 500,
-                      cursor: 'pointer',
+                      cursor: (!billingPrefsLoaded || savingBillingPrefs) ? 'not-allowed' : 'pointer',
+                      opacity: (!billingPrefsLoaded || savingBillingPrefs) ? 0.65 : 1,
                       fontFamily: 'inherit'
                     }}
                   >

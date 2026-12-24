@@ -49,6 +49,7 @@ import PageLoader from './components/ui/PageLoader'
 import { useAppSelector } from './redux/hooks'
 import { selectIsAuth, selectUser } from './redux/slices/authSlice'
 import { hasModulePermission, getFirstAccessibleRoute } from './utils/permissionUtils'
+import { syncBillingPreferencesFromServer } from './utils/billingPreferences'
 
 /* ── Private Route Guard ── */
 function PrivateRoute({ children, module }) {
@@ -140,6 +141,7 @@ export default function App() {
 
   useEffect(() => {
     if (!isAuth) return undefined
+    void syncBillingPreferencesFromServer()
     return scheduleWorkspacePrefetch()
   }, [isAuth])
 

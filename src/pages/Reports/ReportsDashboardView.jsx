@@ -19,7 +19,7 @@ import './Reports.css'
 import ReportPageLoader from '../../components/ui/ReportPageLoader'
 import TablePagination from '../../components/ui/TablePagination'
 import { useColumnReorder } from '../../hooks/useColumnReorder'
-import { getAvatarColor, getSingleLetter, getCategoryTagStyle } from '../../utils/tableHelpers'
+import { getCategoryTagStyle } from '../../utils/tableHelpers'
 
 const MODE_TABS = [
   { key: 'billing', title: 'Billing & Sales', sub: 'Revenue & GST', icon: Receipt, route: '/billing', routeLabel: 'Open billing' },
@@ -779,14 +779,9 @@ export default function ReportsDashboardView({
                         case 'account':
                           return (
                             <td key={colKey}>
-                              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                                <div className="attio-avatar" style={{ background: getAvatarColor(row.account) }}>
-                                  {getSingleLetter(row.account)}
-                                </div>
-                                <span style={{ fontWeight: 535, fontSize: '0.89rem', color: '#1e293b' }} title={row.account}>
-                                  {row.account}
-                                </span>
-                              </div>
+                              <span style={{ fontWeight: 535, fontSize: '0.89rem', color: '#1e293b' }} title={row.account}>
+                                {row.account}
+                              </span>
                             </td>
                           )
                         case 'primaryValue':

@@ -1,17 +1,18 @@
-import React, { useEffect } from 'react'
+import React, { Suspense, lazy, useEffect } from 'react'
 import { Link } from 'react-router'
 import { preloadRoute, preloadRoutes } from '../../routes/routeLoaders'
 import WorkshopLogo from '../../components/WorkshopLogo'
 import HeroSection from './HeroSection'
-import AutomateSection from './AutomateSection'
-import AskWorkshopSection from './AskWorkshopSection'
-import ConnectDataSection from './ConnectDataSection'
-import ReportingSection from './ReportingSection'
-import BuildFastSection from './BuildFastSection'
-import FinalCTASection from './FinalCTASection'
-import LandingFooter from './LandingFooter'
 import './Landing.css'
 import './LandingFixes.css'
+
+const AutomateSection = lazy(() => import('./AutomateSection'))
+const AskWorkshopSection = lazy(() => import('./AskWorkshopSection'))
+const ConnectDataSection = lazy(() => import('./ConnectDataSection'))
+const ReportingSection = lazy(() => import('./ReportingSection'))
+const BuildFastSection = lazy(() => import('./BuildFastSection'))
+const FinalCTASection = lazy(() => import('./FinalCTASection'))
+const LandingFooter = lazy(() => import('./LandingFooter'))
 
 export default function Landing() {
   useEffect(() => {
@@ -81,32 +82,38 @@ export default function Landing() {
             </h2>
           </div>
 
-          <div className="cds-unified-wrapper">
-            {/* ── 2. "Retail at full throttle" + Automate workflow ── */}
-            <AutomateSection />
+          <Suspense fallback={<div style={{ minHeight: '1600px' }} aria-hidden="true" />}>
+            <div className="cds-unified-wrapper">
+              {/* ── 2. "Retail at full throttle" + Automate workflow ── */}
+              <AutomateSection />
 
-            {/* ── 3. Deploy AI / Ask Workshop ── */}
-            <AskWorkshopSection />
+              {/* ── 3. Deploy AI / Ask Workshop ── */}
+              <AskWorkshopSection />
 
-            {/* ── 4. Connect any type of data ── */}
-            <ConnectDataSection />
-          </div>
+              {/* ── 4. Connect any type of data ── */}
+              <ConnectDataSection />
+            </div>
+          </Suspense>
 
         </div>
       </section>
 
-      {/* ── 6. Business Metrics Reporting ── */}
-      <ReportingSection />
+      <Suspense fallback={null}>
+        {/* ── 6. Business Metrics Reporting ── */}
+        <ReportingSection />
 
-      {/* ── 7. Build fast ── */}
-      <BuildFastSection />
+        {/* ── 7. Build fast ── */}
+        <BuildFastSection />
 
         {/* ── 8. Final CTA ── */}
         <FinalCTASection />
+      </Suspense>
       </main>
 
       {/* ── 9. Footer ── */}
-      <LandingFooter />
+      <Suspense fallback={null}>
+        <LandingFooter />
+      </Suspense>
     </div>
   )
 }

@@ -122,14 +122,27 @@ export function SequencesIcon({ size = 16, strokeWidth = 1.35, className = "" })
   )
 }
 
-/** Attio Workflows / Automations: Two connected nodes in a loop */
-export function WorkflowsIcon({ size = 16, strokeWidth = 1.35, className = "" }) {
+/** Automations: Normal outline icon with two connected nodes in a loop */
+export function AutomationsIcon({ size = 16, strokeWidth = 1.35, className = "" }) {
   return (
     <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
       <circle cx="4.5" cy="4.5" r="1.6" />
       <circle cx="11.5" cy="11.5" r="1.6" />
       <path d="M6.5 4.5h2.5a2 2 0 0 1 2 2v1.5" />
       <path d="M9.5 11.5h-2.5a2 2 0 0 1-2-2v-1.5" />
+    </svg>
+  )
+}
+
+/** Workflows: Solid orange rounded-square badge with connected loop nodes */
+export function WorkflowsIcon({ size = 18, className = "" }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 18 18" fill="none" className={className} aria-hidden="true">
+      <rect width="18" height="18" rx="5" fill="#f97316" />
+      <circle cx="5.4" cy="5.4" r="1.75" fill="#ffffff" />
+      <circle cx="12.6" cy="12.6" r="1.75" fill="#ffffff" />
+      <path d="M7.6 5.4h2.8a2.2 2.2 0 0 1 2.2 2.2v1.6" stroke="#ffffff" strokeWidth="1.45" strokeLinecap="round" strokeLinejoin="round" />
+      <path d="M10.4 12.6H7.6a2.2 2.2 0 0 1-2.2-2.2V8.8" stroke="#ffffff" strokeWidth="1.45" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   )
 }
@@ -258,38 +271,40 @@ export function SettingsIcon({ size = 16, strokeWidth = 1.35, className = "" }) 
   )
 }
 
-/** Reports Overview: 4-panel dashboard grid */
-export function ReportsOverviewIcon({ size = 16, strokeWidth = 1.35, className = "" }) {
+/** Reports Overview: Solid light purple rounded-square badge with 4-panel dashboard grid */
+export function ReportsOverviewIcon({ size = 18, className = "" }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
-      <rect x="2.5" y="2.5" width="4.5" height="4.5" rx="1.2" />
-      <rect x="9" y="2.5" width="4.5" height="4.5" rx="1.2" />
-      <rect x="2.5" y="9" width="4.5" height="4.5" rx="1.2" />
-      <rect x="9" y="9" width="4.5" height="4.5" rx="1.2" />
+    <svg width={size} height={size} viewBox="0 0 18 18" fill="none" className={className} aria-hidden="true">
+      <rect width="18" height="18" rx="5" fill="#8b5cf6" />
+      <rect x="4.1" y="4.1" width="4.2" height="4.2" rx="1.15" fill="#ffffff" />
+      <rect x="9.7" y="4.1" width="4.2" height="4.2" rx="1.15" fill="#ffffff" />
+      <rect x="4.1" y="9.7" width="4.2" height="4.2" rx="1.15" fill="#ffffff" />
+      <rect x="9.7" y="9.7" width="4.2" height="4.2" rx="1.15" fill="#ffffff" />
     </svg>
   )
 }
 
-/** Sales Report: Ascending bars with growth arrow */
-export function SalesReportIcon({ size = 16, strokeWidth = 1.35, className = "" }) {
+/** Sales Report: Solid green rounded-square badge with ascending bars & trend arrow */
+export function SalesReportIcon({ size = 18, className = "" }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
-      <path d="M3 13.5h10" />
-      <path d="M4.5 11.5v-2.5" />
-      <path d="M8 11.5V7" />
-      <path d="M11.5 11.5V4.5" />
-      <path d="M3.5 6.5L7 3.5l2.2 1.8L12.5 2.5" />
+    <svg width={size} height={size} viewBox="0 0 18 18" fill="none" className={className} aria-hidden="true">
+      <rect width="18" height="18" rx="5" fill="#16a34a" />
+      <rect x="4.4" y="10.4" width="2.2" height="3.5" rx="0.7" fill="#ffffff" />
+      <rect x="7.9" y="8.4" width="2.2" height="5.5" rx="0.7" fill="#ffffff" />
+      <rect x="11.4" y="6.2" width="2.2" height="7.7" rx="0.7" fill="#ffffff" />
+      <path d="M4.6 7.8L8.1 5.3l2.2 1.4 3.1-2.5" stroke="#ffffff" strokeWidth="1.45" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   )
 }
 
-/** Purchase Report: Inbound tote bag */
-export function PurchaseReportIcon({ size = 16, strokeWidth = 1.35, className = "" }) {
+/** Purchase Report: Solid light blue rounded-square badge with filled white inbound bag glyph */
+export function PurchaseReportIcon({ size = 18, className = "" }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
-      <path d="M3.2 5.5h9.6l-.8 8H4l-.8-8z" />
-      <path d="M5.8 5.5V4.2a2.2 2.2 0 0 1 4.4 0v1.3" />
-      <path d="M8 8v3M6.6 9.6L8 11l1.4-1.4" />
+    <svg width={size} height={size} viewBox="0 0 18 18" fill="none" className={className} aria-hidden="true">
+      <rect width="18" height="18" rx="5" fill="#0ea5e9" />
+      <path d="M6.9 7.8V6.1a2.1 2.1 0 0 1 4.2 0v1.7" stroke="#ffffff" strokeWidth="1.35" strokeLinecap="round" />
+      <rect x="4.8" y="7.6" width="8.4" height="6.3" rx="1.6" fill="#ffffff" />
+      <path d="M9 9.2v3.1M7.6 11l1.4 1.4 1.4-1.4" stroke="#0ea5e9" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   )
 }

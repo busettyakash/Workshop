@@ -1,5 +1,4 @@
 import { Router } from 'express'
-import crypto from 'node:crypto'
 import { query } from '../lib/db.js'
 import { requireAuth } from '../middleware/auth.js'
 import { apiLimiter } from '../middleware/rateLimit.js'
@@ -14,6 +13,7 @@ import { mergeLineItemMetadata, parseItemsArray } from '../lib/packDisplay.js'
 import { clearBillingCache } from './billing.js'
 
 import { processPendingOutboxBatch } from '../lib/workflowOutbox.js'
+import { generateWorkspaceBillNumber } from '../lib/invoicePrefix.js'
 
 const router = Router()
 const recoveringRunLocks = new Set()
@@ -280,6 +280,52 @@ async function getShopProfileForWorkflow(targetUserId, sharedContext) {
   return shop
 }
 
+async function resolveWorkflowInvoicePdfAttachment({ quote, bill, billItems, shop, invNum, sharedContext, logLabel }) {
+  const cacheKey = `${bill?.id ?? ''}:${invNum ?? ''}`
+  const pdfCache = sharedContext?.invoicePdfCache
+  let pdfBuffer = (pdfCache && pdfCache[cacheKey]) || null
+  if (!pdfBuffer && quote?.id) {
+    // quote_pdf_cache stores the rendered default bill template PDF keyed by quote_id
+    // with filename "Quotation_<quote_number>.pdf", so do not filter it by bill.id/invNum
+    // or workflows will fall back to the platform default template.
+    const cachedPdf = await query(
+      `SELECT pdf_base64 FROM quote_pdf_cache WHERE quote_id = $1 LIMIT 1`,
+      [quote.id]
+    ).catch(() => ({ rows: [] }))
+    if (cachedPdf.rows[0]?.pdf_base64) {
+      const decoded = Buffer.from(cachedPdf.rows[0].pdf_base64, 'base64')
+      if (decoded.length > 0) {
+        pdfBuffer = decoded
+        if (sharedContext) {
+          sharedContext.invoicePdfCache = { ...(sharedContext.invoicePdfCache || {}), [cacheKey]: pdfBuffer }
+        }
+      }
+    }
+  }
+  if (!pdfBuffer) {
+    pdfBuffer = await generateInvoicePdfBuffer({
+      quote,
+      bill,
+      billItems,
+      shop,
+      type: 'invoice'
+    }).catch(e => {
+      console.error(`[${logLabel}]`, e.message)
+      return null
+    })
+    if (sharedContext && pdfBuffer) {
+      sharedContext.invoicePdfCache = { ...(sharedContext.invoicePdfCache || {}), [cacheKey]: pdfBuffer }
+    }
+  }
+  return pdfBuffer ? [
+    {
+      filename: `Tax_Invoice_${invNum}.pdf`,
+      content: Buffer.isBuffer(pdfBuffer) ? pdfBuffer : Buffer.from(pdfBuffer),
+      contentType: 'application/pdf'
+    }
+  ] : []
+}
+
 async function executeMultiContactAction(currentAction, run, companyName, logKey, step, sharedContext) {
   const recipients = Array.isArray(currentAction.recipients) ? currentAction.recipients : []
   const targetUserId = run.user_id || 'default-user'
@@ -292,40 +338,15 @@ async function executeMultiContactAction(currentAction, run, companyName, logKey
   const sellerName = shop.shop_name || quote?.shop_name || bill?.shop_name || (shop.first_name ? `${shop.first_name}'s Store` : 'Store')
   const totalValFormatted = Number.parseFloat(quote.total_amount || bill.amount || run.test_value || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 
-  let pdfBuffer = sharedContext?.pdfBuffer || null
-  if (!pdfBuffer && quote?.id) {
-    const cachedPdf = await query(
-      `SELECT pdf_base64 FROM quote_pdf_cache WHERE quote_id = $1 LIMIT 1`,
-      [quote.id]
-    ).catch(() => ({ rows: [] }))
-    if (cachedPdf.rows[0]?.pdf_base64) {
-      pdfBuffer = Buffer.from(cachedPdf.rows[0].pdf_base64, 'base64')
-      if (sharedContext && pdfBuffer.length > 0) sharedContext.pdfBuffer = pdfBuffer
-    }
-  }
-  if (!pdfBuffer) {
-    pdfBuffer = await generateInvoicePdfBuffer({
-      quote,
-      bill,
-      billItems,
-      shop,
-      type: 'invoice'
-    }).catch(e => {
-      console.error('[Multi-Contact Invoice PDF Generation Warning]', e.message)
-      return null
-    })
-    if (sharedContext && pdfBuffer) {
-      sharedContext.pdfBuffer = pdfBuffer
-    }
-  }
-
-  const attachments = pdfBuffer ? [
-    {
-      filename: `Tax_Invoice_${invNum}.pdf`,
-      content: Buffer.isBuffer(pdfBuffer) ? pdfBuffer : Buffer.from(pdfBuffer),
-      contentType: 'application/pdf'
-    }
-  ] : []
+  const attachments = await resolveWorkflowInvoicePdfAttachment({
+    quote,
+    bill,
+    billItems,
+    shop,
+    invNum,
+    sharedContext,
+    logLabel: 'Multi-Contact Invoice PDF Generation Warning'
+  })
 
   let sentCount = 0
   // Deduplicate: skip the customer who already received the invoice from the previous email step
@@ -425,40 +446,15 @@ async function executeCustomerInvoiceEmailAction(currentAction, run, companyName
     totalAmount
   })
 
-  let pdfBuffer = sharedContext?.pdfBuffer || null
-  if (!pdfBuffer && quote?.id) {
-    const cachedPdf = await query(
-      `SELECT pdf_base64 FROM quote_pdf_cache WHERE quote_id = $1 LIMIT 1`,
-      [quote.id]
-    ).catch(() => ({ rows: [] }))
-    if (cachedPdf.rows[0]?.pdf_base64) {
-      pdfBuffer = Buffer.from(cachedPdf.rows[0].pdf_base64, 'base64')
-      if (sharedContext && pdfBuffer.length > 0) sharedContext.pdfBuffer = pdfBuffer
-    }
-  }
-  if (!pdfBuffer) {
-    pdfBuffer = await generateInvoicePdfBuffer({
-      quote,
-      bill,
-      billItems: enrichedBillItems,
-      shop,
-      type: 'invoice'
-    }).catch(e => {
-      console.error('[Invoice PDF Generation Warning in Workflow]', e.message)
-      return null
-    })
-    if (sharedContext && pdfBuffer) {
-      sharedContext.pdfBuffer = pdfBuffer
-    }
-  }
-
-  const attachments = pdfBuffer ? [
-    {
-      filename: `Tax_Invoice_${invNum}.pdf`,
-      content: Buffer.isBuffer(pdfBuffer) ? pdfBuffer : Buffer.from(pdfBuffer),
-      contentType: 'application/pdf'
-    }
-  ] : []
+  const attachments = await resolveWorkflowInvoicePdfAttachment({
+    quote,
+    bill,
+    billItems: enrichedBillItems,
+    shop,
+    invNum,
+    sharedContext,
+    logLabel: 'Invoice PDF Generation Warning in Workflow'
+  })
 
   const res = await sendEmail({
     to: customerEmail,
@@ -499,14 +495,7 @@ async function executeCustomerDeclineEmailAction(currentAction, run, companyName
   const quote = await resolveWorkflowQuote(run, companyName)
   const targetUserId = run.user_id || quote?.user_id || 'default-user'
 
-  const shopProfileRes = await query(
-    `SELECT shop_name, first_name, last_name, phone, gstin, email, address FROM shop_profiles 
-     WHERE user_id::text = $1::text 
-        OR user_id::text = (SELECT workspace_owner_id::text FROM workspace_members WHERE member_email = $1 LIMIT 1)
-     LIMIT 1`,
-    [targetUserId]
-  ).catch(() => ({ rows: [] }))
-  const shop = shopProfileRes.rows[0] || {}
+  const shop = await getShopProfileForWorkflow(targetUserId)
 
   const sellerName = shop.shop_name || quote?.shop_name || 'Workshop'
   const customerEmail = quote?.customer_email
@@ -547,60 +536,60 @@ async function executeCustomerDeclineEmailAction(currentAction, run, companyName
 }
 
 
-async function executeBillingAction(currentAction, run, companyName, _logKey, _step) {
-  try {
-    const quote = await resolveWorkflowQuote(run, companyName)
-    const targetUserId = run.user_id || quote?.user_id || 'default-user'
-    const orderNum = quote?.order_number || `ORD-${String(quote?.id || 1).padStart(4, '0')}`
+async function executeBillingAction(currentAction, run, companyName, _logKey, _step, sharedContext) {
+  const quote = await resolveWorkflowQuote(run, companyName)
+  const targetUserId = run.user_id || quote?.user_id || 'default-user'
+  const orderNum = quote?.order_number || `ORD-${String(quote?.id || 1).padStart(4, '0')}`
 
-    const existingBillRes = await query(
-      'SELECT id, bill_number FROM bills WHERE (notes ILIKE $1 OR order_number = $2) AND (user_id::text = $3::text OR user_id = \'default-user\') LIMIT 1',
-      [`%Quotation #${quote?.quote_number}%`, orderNum, targetUserId]
-    ).catch(() => ({ rows: [] }))
+  const existingBillRes = await query(
+    'SELECT id, bill_number FROM bills WHERE (notes ILIKE $1 OR order_number = $2) AND user_id::text = $3::text LIMIT 1',
+    [`%Quotation #${quote?.quote_number}%`, orderNum, targetUserId]
+  ).catch(() => ({ rows: [] }))
 
-    let invNum = existingBillRes.rows[0]?.bill_number
-    if (!invNum) {
-      invNum = `INV-${crypto.randomInt(100000, 1000000)}`
-      const quoteTotal = Number.parseFloat(quote?.total_amount || run.test_value || 0)
-      let rawItems = []
-      if (Array.isArray(quote?.line_items)) {
-        rawItems = quote.line_items
-      } else if (typeof quote?.line_items === 'string') {
-        try { rawItems = JSON.parse(quote.line_items) } catch { }
-      }
-      const personRes = await query(
-        `SELECT id FROM people
-         WHERE user_id::text = $1::text
-           AND (
-             (NULLIF(TRIM($2), '') IS NOT NULL AND LOWER(email) = LOWER($2))
-             OR LOWER(name) = LOWER($3)
-           )
-         LIMIT 1`,
-        [String(targetUserId), quote?.customer_email || '', quote?.customer_name || '']
-      ).catch(() => ({ rows: [] }))
-      const resolvedCustomerId = quote?.person_id || personRes.rows[0]?.id || null
-      await query(
-        `INSERT INTO bills (customer_id, bill_number, order_number, items, amount, status, due_date, notes, user_id, created_at)
-         VALUES ($1, $2, $3, $4, $5, 'unpaid', NOW() + INTERVAL '15 days', $6, $7, NOW())`,
-        [
-          resolvedCustomerId,
-          invNum,
-          orderNum,
-          JSON.stringify(rawItems),
-          quoteTotal,
-          `Generated from Quotation #${quote?.quote_number || 'New'} (Order ${orderNum})`,
-          targetUserId
-        ]
-      ).catch(e => console.error('[Workflow Auto Bill Insert Error]', e.message))
-
-      await clearBillingCache(targetUserId)
+  let invNum = existingBillRes.rows[0]?.bill_number
+  if (!invNum) {
+    // Balanced intentionally: uses in-process reservation + indexed bills lookup (no extra reservation table or per-bill Redis lock).
+    invNum = await generateWorkspaceBillNumber(targetUserId, 6)
+    const quoteTotal = Number.parseFloat(quote?.total_amount || run.test_value || 0)
+    let rawItems = []
+    if (Array.isArray(quote?.line_items)) {
+      rawItems = quote.line_items
+    } else if (typeof quote?.line_items === 'string') {
+      try { rawItems = JSON.parse(quote.line_items) } catch { }
     }
+    const personRes = await query(
+      `SELECT id FROM people
+       WHERE user_id::text = $1::text
+         AND (
+           (NULLIF(TRIM($2), '') IS NOT NULL AND LOWER(email) = LOWER($2))
+           OR LOWER(name) = LOWER($3)
+         )
+       LIMIT 1`,
+      [String(targetUserId), quote?.customer_email || '', quote?.customer_name || '']
+    ).catch(() => ({ rows: [] }))
+    const resolvedCustomerId = quote?.person_id || personRes.rows[0]?.id || null
+    await query(
+      `INSERT INTO bills (customer_id, bill_number, order_number, items, amount, status, due_date, notes, user_id, created_at)
+       VALUES ($1, $2, $3, $4, $5, 'unpaid', NOW() + INTERVAL '15 days', $6, $7, NOW())`,
+      [
+        resolvedCustomerId,
+        invNum,
+        orderNum,
+        JSON.stringify(rawItems),
+        quoteTotal,
+        `Generated from Quotation #${quote?.quote_number || 'New'} (Order ${orderNum})`,
+        targetUserId
+      ]
+    )
 
-    return `Generate Bill: Auto-generated Tax Invoice (${invNum}) and created order in Unpaid Bills for '${companyName}'.`
-  } catch (err) {
-    console.error('[Workflow Billing Step Error]', err.message)
-    return `Generate Bill: Auto-generated Tax Invoice and created order in Unpaid Bills for '${companyName}'.`
+    // clearBillingCache catches and absorbs all cache errors internally, so it cannot reject or fail this workflow step.
+    await clearBillingCache(targetUserId)
+    if (sharedContext) {
+      sharedContext.invoicePdfCache = {}
+    }
   }
+
+  return `Generate Bill: Auto-generated Tax Invoice (${invNum}) and created order in Unpaid Bills for '${companyName}'.`
 }
 
 async function resolveStepActionLogText(currentAction, run, companyName, logKey, step, isDeclinedBranch, sharedContext) {
@@ -614,7 +603,7 @@ async function resolveStepActionLogText(currentAction, run, companyName, logKey,
     return executeCustomerDeclineEmailAction(currentAction, run, companyName, logKey, step)
   }
   if (tag === 'billing' || title.includes('generate bill') || currentAction.id === 'step-bill') {
-    return executeBillingAction(currentAction, run, companyName, logKey, step)
+    return executeBillingAction(currentAction, run, companyName, logKey, step, sharedContext)
   }
   if (tag === 'email' || currentAction.id === 'step-email' || title.includes('send invoice email') || title.includes('invoice email')) {
     return executeCustomerInvoiceEmailAction(currentAction, run, companyName, logKey, step, sharedContext)
@@ -709,10 +698,16 @@ export async function executeWorkflowPipeline({ runId, startStep = 1, branch = '
     if (idx >= branchSteps.length) return
     const stepNum = idx + 2
     const currentAction = branchSteps[idx]
+    const actionTag = String(currentAction?.tag || '').toLowerCase()
+    const actionTitle = String(currentAction?.title || '').toLowerCase()
     const isCriticalEmail =
-      String(currentAction?.tag || '').toLowerCase() === 'email' ||
+      actionTag === 'email' ||
       currentAction?.id === 'step-email' ||
-      String(currentAction?.title || '').toLowerCase().includes('email')
+      actionTitle.includes('email')
+    const isCriticalBilling =
+      actionTag === 'billing' ||
+      currentAction?.id === 'step-bill' ||
+      actionTitle.includes('generate bill')
 
     try {
       const logText = await resolveStepActionLogText(currentAction, run, companyName, logKey, stepNum, isDeclinedBranch, sharedContext)
@@ -734,12 +729,16 @@ export async function executeWorkflowPipeline({ runId, startStep = 1, branch = '
         step: stepNum,
         text: `Execution notice on step ${stepNum}: ${stepErr.message}`
       })).catch(() => { })
-      if (isCriticalEmail) {
+      if (isCriticalEmail || isCriticalBilling) {
         await query(
           `UPDATE workflow_runs SET status = 'Failed', duration = $1 WHERE id = $2`,
           [formatWorkflowDuration(run.created_at), run.id]
         ).catch(() => { })
         invalidateWorkflowRunCaches(run.workflow_id, run.id)
+        if (run.user_id) {
+          await redis.del(`workflows:list:${run.user_id}`).catch(() => { })
+          deleteMemoryCache(`workflows:list:${run.user_id}`)
+        }
         throw stepErr
       }
     }

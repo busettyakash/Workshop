@@ -1,5 +1,4 @@
 import { Router } from 'express'
-import crypto from 'node:crypto'
 import pool, { query } from '../lib/db.js'
 import { ensureSchemaOnce } from '../lib/schemaReady.js'
 import { requireAuth } from '../middleware/auth.js'
@@ -9,6 +8,7 @@ import { getCached, setCached, deleteCachedPattern, clearMemoryCachePrefix, flus
 import { getProductHsnMap, enrichItemsWithCache } from '../lib/productCache.js'
 import { clearProductsCache } from './products.js'
 import { deductStockForItemsBatch, insertBillItemsBatch } from '../lib/batchHelpers.js'
+import { generateWorkspaceBillNumber } from '../lib/invoicePrefix.js'
 
 export async function clearBillingCache(userId) {
   try {
@@ -795,18 +795,19 @@ function resolveBillTaxFields(items, rawTaxRate, rawTaxAmount, discount) {
   return { taxRate: parsedTaxRate, taxAmount: Number(computedTax.toFixed(2)) }
 }
 
-async function generateUniqueBillNumber(customBillNum) {
-  let billNumber = customBillNum?.trim() ? customBillNum.trim() : `INV-${crypto.randomInt(10000, 100000)}`
-  try {
-    for (let attempts = 0; attempts < 5; attempts++) {
-      const check = await query("SELECT id FROM bills WHERE bill_number = $1 LIMIT 1", [billNumber]).catch(() => ({ rows: [] }))
-      if (!check.rows.length) break
-      billNumber = `INV-${crypto.randomInt(10000, 100000)}`
+async function generateUniqueBillNumber(customBillNum, userId) {
+  const trimmed = customBillNum?.trim()
+  if (trimmed) {
+    try {
+      const check = await query("SELECT id FROM bills WHERE bill_number = $1 LIMIT 1", [trimmed])
+      if (!check.rows.length) {
+        return trimmed
+      }
+    } catch {
+      // Lookup failed: do not assume the custom number is available; generate a replacement.
     }
-  } catch {
-    // Intentionally ignored: fallback to generated billNumber
   }
-  return billNumber
+  return generateWorkspaceBillNumber(userId, 5)
 }
 
 async function insertBillRecord({
@@ -878,7 +879,7 @@ export async function createBillWithItems({ userId, user = null, memberRole = nu
   const finalAmount = calculateBillAmount(items, amount, discount, tax_rate)
   const parsedCustomerId = Number.isInteger(Number(customer_id)) && Number(customer_id) > 0 ? Number.parseInt(customer_id, 10) : null
   const [billNumber, catalogMap] = await Promise.all([
-    generateUniqueBillNumber(customBillNum),
+    generateUniqueBillNumber(customBillNum, userId),
     getProductHsnMap(userId),
   ])
   const enrichedItems = enrichItemsWithCache(items || [], catalogMap)

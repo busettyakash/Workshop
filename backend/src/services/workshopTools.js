@@ -711,12 +711,12 @@ export async function handleAddImportStock(args, userId, reqUser) {
   if (stockUnit.error) return { error: stockUnit.error }
   const { unit: unitVal, unitName: unitNameVal, packageQuantity: bagWeightVal } = stockUnit
 
-  let sellingPriceVal = parseOptionalNumber(selling_price, parseOptionalNumber(price, null))
+  const sellingPriceVal = parseOptionalNumber(selling_price, parseOptionalNumber(price, null))
   const buyingPriceVal = parseOptionalNumber(buying_price, null)
   const priceCoversVal = parseOptionalNumber(price_covers, null)
   const updatedPriceVal = parseOptionalNumber(updated_price, null)
-  if (sellingPriceVal === null && buyingPriceVal !== null) {
-    sellingPriceVal = buyingPriceVal
+  if (!Number.isFinite(sellingPriceVal) || sellingPriceVal <= 0) {
+    return { error: 'A positive selling_price (or fallback price) is required to add new import stock.' }
   }
 
   const stockQty = Number.parseFloat(stock) || 0

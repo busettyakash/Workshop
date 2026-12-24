@@ -8,9 +8,8 @@ import { setActiveNav, selectSidebarOpen, addToast } from '../../redux/slices/ui
 import { ArrowLeft, Loader2, Plus, Minus, Trash2, Search, UserPlus, X, ChevronDown, ArrowRight, User } from 'lucide-react'
 import WorkflowJourneyHeader from '../../components/ui/WorkflowJourneyHeader'
 import api from '../../api/client'
-import { getBillingPreferences, clearBillingViewCache } from '../../utils/billingPreferences'
+import { getBillingPreferences, clearBillingViewCache, syncBillingPreferencesFromServer } from '../../utils/billingPreferences'
 import { clearCache } from '../../utils/apiCache'
-import { getRandomInt } from '../../utils/cryptoUtils'
 
 function getPackageQuantity(item, fallback = 1) {
   const parsed = Number.parseFloat(item?.package_quantity ?? item?.packageQuantity)
@@ -335,7 +334,7 @@ export default function BillForm() {
 
   const billingPrefs = getBillingPreferences()
   const [form, setForm] = useState(() => ({
-    bill_number: `${billingPrefs.invoicePrefix}${getRandomInt(10000, 100000)}`,
+    bill_number: '',
     customer_id: createdPersonId || '',
     status: 'unpaid',
     due_date: '',
@@ -362,6 +361,8 @@ export default function BillForm() {
 
   const custSearchInputRef = useRef(null)
   const custDropdownRef = useRef(null)
+  const editedPrefFieldsRef = useRef({ tax_rate: false, notes: false })
+  const billingSyncPromiseRef = useRef(null)
 
   useEffect(() => {
     if (showCustDropdown) {
@@ -385,8 +386,22 @@ export default function BillForm() {
   }, [showCustDropdown])
 
   useEffect(() => {
+    let active = true
     dispatch(setActiveNav('Billing'))
     void fetchData()
+    // syncBillingPreferencesFromServer() catches all errors and resolves to null, so this promise never rejects.
+    const syncPromise = syncBillingPreferencesFromServer().then((prefs) => {
+      if (active && prefs) {
+        setForm(prev => ({
+          ...prev,
+          tax_rate: editedPrefFieldsRef.current.tax_rate ? prev.tax_rate : prefs.defaultGstNumber,
+          notes: editedPrefFieldsRef.current.notes ? prev.notes : prefs.footerNote
+        }))
+      }
+      return prefs
+    })
+    billingSyncPromiseRef.current = syncPromise
+    return () => { active = false }
   }, [dispatch])
 
   const fetchData = async () => {
@@ -440,8 +455,19 @@ export default function BillForm() {
 
   const handleChange = (e) => {
     const { name, value } = e.target
+    if (name === 'tax_rate' || name === 'notes') {
+      editedPrefFieldsRef.current[name] = true
+    }
     setForm(prev => ({ ...prev, [name]: value }))
     if (errors[name]) setErrors(prev => ({ ...prev, [name]: '' }))
+  }
+
+  const updateTaxRate = (nextOrUpdater) => {
+    editedPrefFieldsRef.current.tax_rate = true
+    setForm(prev => ({
+      ...prev,
+      tax_rate: typeof nextOrUpdater === 'function' ? nextOrUpdater(prev.tax_rate) : nextOrUpdater
+    }))
   }
 
   function calcProductPrices(prod) {
@@ -663,18 +689,46 @@ export default function BillForm() {
 
     setSaving(true)
     try {
-      const totalDiscount = lineDiscounts + discountAmt
+      const formSnapshot = { ...form }
+      const itemsSnapshot = lineItems.map(li => ({ ...li }))
+      const editedSnapshot = { ...editedPrefFieldsRef.current }
+      const subtotalSnapshot = itemsSnapshot.reduce(
+        (sum, li) => sum + Number.parseFloat(li.qty || 1) * Number.parseFloat(li.price || 0),
+        0
+      )
+      const lineDiscountsSnapshot = itemsSnapshot.reduce(
+        (sum, li) => sum + Number.parseFloat(li.discount || 0),
+        0
+      )
+      const orderDiscountSnapshot = Number.parseFloat(formSnapshot.discount || 0)
+      const netSubtotalSnapshot = Math.max(0, subtotalSnapshot - lineDiscountsSnapshot - orderDiscountSnapshot)
+      let resolvedTaxRate = Number.parseFloat(formSnapshot.tax_rate || 0)
+      let resolvedNotes = formSnapshot.notes
+      if ((!editedSnapshot.tax_rate || !editedSnapshot.notes) && billingSyncPromiseRef.current) {
+        const syncedPrefs = await billingSyncPromiseRef.current
+        if (syncedPrefs) {
+          if (!editedSnapshot.tax_rate) {
+            resolvedTaxRate = syncedPrefs.defaultGstNumber
+          }
+          if (!editedSnapshot.notes) {
+            resolvedNotes = syncedPrefs.footerNote
+          }
+        }
+      }
+      const resolvedTaxAmount = netSubtotalSnapshot * (resolvedTaxRate / 100)
+      const resolvedTotal = netSubtotalSnapshot + resolvedTaxAmount
+      const totalDiscount = lineDiscountsSnapshot + orderDiscountSnapshot
       const payload = {
-        bill_number: form.bill_number ? form.bill_number.trim() : undefined,
-        customer_id: form.customer_id || null,
-        amount: total,
-        status: form.status,
-        due_date: form.status === 'unpaid' ? form.due_date : null,
+        bill_number: formSnapshot.bill_number ? formSnapshot.bill_number.trim() : undefined,
+        customer_id: formSnapshot.customer_id || null,
+        amount: resolvedTotal,
+        status: formSnapshot.status,
+        due_date: formSnapshot.status === 'unpaid' ? formSnapshot.due_date : null,
         discount: Number.parseFloat(totalDiscount || 0),
-        tax_rate: Number.parseFloat(form.tax_rate || 0),
-        tax_amount: Number(taxAmount.toFixed(2)),
-        notes: form.notes,
-        items: lineItems.map(li => ({
+        tax_rate: resolvedTaxRate,
+        tax_amount: Number(resolvedTaxAmount.toFixed(2)),
+        notes: resolvedNotes,
+        items: itemsSnapshot.map(li => ({
           product_id: li.product_id,
           name: li.name || li.product_name || li.productName || 'Product',
           product_name: li.name || li.product_name || li.productName || 'Product',
@@ -1427,9 +1481,9 @@ export default function BillForm() {
                               type="button"
                               onClick={() => {
                                 if (opt.key === 'non_gst') {
-                                  setForm(prev => ({ ...prev, tax_rate: 0 }))
+                                  updateTaxRate(0)
                                 } else {
-                                  setForm(prev => ({ ...prev, tax_rate: Number(prev.tax_rate) > 0 ? prev.tax_rate : 18 }))
+                                  updateTaxRate(prevTax => (Number(prevTax) > 0 ? prevTax : 18))
                                 }
                               }}
                               style={{
@@ -1453,7 +1507,7 @@ export default function BillForm() {
                         name="tax_rate"
                         value={form.tax_rate}
                         disabled={Number(form.tax_rate) === 0}
-                        onChange={e => setForm(prev => ({ ...prev, tax_rate: Number.parseInt(e.target.value, 10) }))}
+                        onChange={e => updateTaxRate(Number.parseInt(e.target.value, 10))}
                         style={{
                           ...S.input,
                           height: 30,

@@ -564,3 +564,10 @@
   align-items: center;
   justify-content: center;
 }
+
+/* ── Below-the-fold rendering optimization for mobile LCP/TBT ── */
+.cds-section,
+.ws-footer {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 700px;
+}

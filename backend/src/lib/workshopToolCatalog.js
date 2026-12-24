@@ -2,6 +2,41 @@ import { z } from 'zod'
 
 const templateFieldsSchema = z.record(z.string(), z.union([z.string(), z.number()]))
 
+const importStockCommonFields = {
+  selling_price: z.number().positive().optional().describe('Selling/retail price per pack/unit in INR'),
+  price: z.number().positive().optional().describe('Fallback selling price'),
+  buying_price: z.number().nonnegative().optional().describe('Buying/supplier cost price in INR'),
+  price_covers: z.number().positive().optional().describe('Quantity that the buying/selling price covers (e.g. 1 per unit, or 100 for per-100kg)'),
+  updated_price: z.number().nonnegative().optional().describe('Updated market/selling price'),
+  stock: z.number().nonnegative().optional().describe('Stock quantity'),
+  unit: z.string().optional().describe('Active UOM code or name from list_uoms. Must exist in workspace UOMs.'),
+  package_quantity: z.number().positive().optional().describe('Package quantity per unit. Required for bulk UOMs when no preset exists; defaults to the UOM preset or 1 for direct units.'),
+  sku: z.string().optional().describe('SKU or barcode'),
+  hsn_code: z.string().optional().describe('HSN / SAC tax code'),
+  category: z.string().optional().describe('Product category'),
+  buyer_name: z.string().optional().describe('Supplier / buyer name'),
+  buyer_phone: z.string().optional().describe('Supplier / buyer phone (7-15 digits)'),
+  buyer_city: z.string().optional().describe('Supplier city'),
+  buyer_state: z.string().optional().describe('Supplier state'),
+  status: z.enum(['pending', 'active', 'added']).optional().describe('Stock status (default pending)'),
+  description: z.string().optional().describe('Optional product description'),
+  note: z.string().optional().describe('Optional review summary note')
+}
+
+const customerContactFields = {
+  customer_email: z.string().optional().describe('Customer email address (optional; looked up from People if omitted)'),
+  customer_phone: z.string().optional().describe('Customer phone number (optional)'),
+  customer_company: z.string().optional().describe('Customer company or shop name (optional)'),
+}
+
+const baseLineItemShape = {
+  product_id: z.number().optional().describe('Optional catalog product ID'),
+  name: z.string().min(1).describe('Product or service name'),
+  quantity: z.number().positive().describe('Line item quantity'),
+  unit_price: z.number().nonnegative().optional().describe('Selling price per unit in INR (optional if product exists in catalog)'),
+  unit: z.string().optional().describe('Unit label from the product UOM'),
+}
+
 /**
  * Single source of truth for Workshop AI and MCP tools.
  * MCP registers these Zod schemas directly; the AI chat converts them to JSON Schema.
@@ -55,24 +90,7 @@ export const WORKSHOP_TOOLS = [
     description: 'Add a new product batch in import_stock, or update a matching entry when the same name or SKU already exists. Unless the user already provided all details upfront, guide them step by step matching Workshop UI: Step 1 Supplier Details (buyer_name, buyer_phone, buyer_city, buyer_state) -> Step 2 Product, UOM & Pricing (first call list_uoms and use an active UOM code or name; collect required name & selling_price, buying_price, price_covers, stock, package_quantity, sku, hsn_code, category; package_quantity is required for bulk UOMs and defaults to 1 for direct units or the UOM preset; if a new UOM is needed call create_uom first) -> Step 3 show a Review Summary and save only after user confirms.',
     schema: {
       name: z.string().min(1).describe('Product name (required)'),
-      selling_price: z.number().positive().optional().describe('Selling/retail price per pack/unit in INR (required)'),
-      price: z.number().positive().optional().describe('Fallback selling price'),
-      buying_price: z.number().nonnegative().optional().describe('Buying/supplier cost price in INR'),
-      price_covers: z.number().positive().optional().describe('Quantity that the buying/selling price covers (e.g. 1 per unit, or 100 for per-100kg)'),
-      updated_price: z.number().nonnegative().optional().describe('Updated market/selling price'),
-      stock: z.number().nonnegative().optional().describe('Opening stock quantity'),
-      unit: z.string().optional().describe('Active UOM code or name from list_uoms. Must exist in workspace UOMs.'),
-      package_quantity: z.number().positive().optional().describe('Package quantity per unit. Required for bulk UOMs when no preset exists; defaults to the UOM preset or 1 for direct units.'),
-      sku: z.string().optional().describe('SKU or barcode'),
-      hsn_code: z.string().optional().describe('HSN / SAC tax code'),
-      category: z.string().optional().describe('Product category'),
-      buyer_name: z.string().optional().describe('Step 1: Supplier / buyer name'),
-      buyer_phone: z.string().optional().describe('Step 1: Supplier / buyer phone (7-15 digits)'),
-      buyer_city: z.string().optional().describe('Step 1: Supplier city'),
-      buyer_state: z.string().optional().describe('Step 1: Supplier state'),
-      status: z.enum(['pending', 'active', 'added']).optional().describe('Stock status (default pending)'),
-      description: z.string().optional().describe('Optional product description'),
-      note: z.string().optional().describe('Optional review summary note')
+      ...importStockCommonFields
     }
   },
   {
@@ -82,24 +100,7 @@ export const WORKSHOP_TOOLS = [
     schema: {
       id: z.number().optional().describe('Import stock item ID'),
       name: z.string().optional().describe('Product name to find and update (case-insensitive)'),
-      sku: z.string().optional().describe('SKU or barcode'),
-      hsn_code: z.string().optional().describe('Updated HSN code'),
-      category: z.string().optional().describe('Updated category'),
-      buying_price: z.number().optional().describe('Updated supplier/buying price'),
-      selling_price: z.number().optional().describe('Updated selling price'),
-      price: z.number().optional().describe('Fallback selling price'),
-      price_covers: z.number().positive().optional().describe('Updated price coverage quantity'),
-      updated_price: z.number().nonnegative().optional().describe('Updated market price'),
-      stock: z.number().optional().describe('Updated stock quantity'),
-      unit: z.string().optional().describe('Updated active UOM code or name from list_uoms. Must exist in workspace UOMs.'),
-      package_quantity: z.number().positive().optional().describe('Updated package quantity. Must be positive; required for bulk UOMs when no preset exists.'),
-      buyer_name: z.string().optional().describe('Updated supplier/buyer name'),
-      buyer_phone: z.string().optional().describe('Updated supplier/buyer phone'),
-      buyer_city: z.string().optional().describe('Updated supplier city'),
-      buyer_state: z.string().optional().describe('Updated supplier state'),
-      status: z.enum(['pending', 'active', 'added']).optional().describe('Updated status'),
-      description: z.string().optional().describe('Updated description'),
-      note: z.string().optional().describe('Updated review note')
+      ...importStockCommonFields
     }
   },
   {
@@ -133,16 +134,10 @@ export const WORKSHOP_TOOLS = [
     description: 'Create and save a real quotation in Postgres with an auto-generated QT-XXXXXX quote number, automatic customer lookup, and optional immediate email sending. ALWAYS call this tool whenever the user asks to create, generate, make, or draft a quote or quotation, or asks for a quote number. Never claim a quote was created or say you cannot generate a quote number without calling this tool.',
     schema: {
       customer_name: z.string().min(1).describe('Customer full name or contact name'),
-      customer_email: z.string().optional().describe('Customer email address (optional; looked up from People if omitted)'),
-      customer_phone: z.string().optional().describe('Customer phone number (optional; looked up from People if omitted)'),
-      customer_company: z.string().optional().describe('Customer company name (optional)'),
+      ...customerContactFields,
       shop_name: z.string().optional().describe('Customer shop or business name (optional)'),
       items: z.array(z.object({
-        product_id: z.number().optional().describe('Optional catalog product ID'),
-        name: z.string().min(1).describe('Product or service name'),
-        quantity: z.number().positive().describe('Quantity requested'),
-        unit_price: z.number().nonnegative().optional().describe('Selling price per unit in INR (optional if product exists in catalog)'),
-        unit: z.string().optional().describe('Unit label from the product UOM'),
+        ...baseLineItemShape,
         discount: z.number().min(0).max(100).optional().describe('Optional percentage discount (0-100)')
       })).min(1).describe('Line items included in the quotation'),
       tax_rate: z.number().min(0).max(100).optional().describe('Optional GST/tax percentage (default 0 unless user explicitly requests tax/GST)'),
@@ -168,16 +163,10 @@ export const WORKSHOP_TOOLS = [
     schema: {
       customer_id: z.number().optional().describe('Existing customer/people ID'),
       customer_name: z.string().optional().describe('Customer name; matched to People or created as a Customer when not found'),
-      customer_email: z.string().optional().describe('Customer email (optional)'),
-      customer_phone: z.string().optional().describe('Customer phone (optional)'),
-      customer_company: z.string().optional().describe('Customer company or shop name (optional)'),
+      ...customerContactFields,
       bill_number: z.string().optional().describe('Optional custom bill number; auto-generated when omitted'),
       items: z.array(z.object({
-        product_id: z.number().optional().describe('Optional catalog product ID'),
-        name: z.string().min(1).describe('Product or service name'),
-        quantity: z.number().positive().describe('Quantity sold'),
-        unit_price: z.number().nonnegative().optional().describe('Selling price per unit in INR (optional if product exists in catalog)'),
-        unit: z.string().optional().describe('Unit label from the product UOM'),
+        ...baseLineItemShape,
         hsn_code: z.string().optional().describe('HSN / SAC code (optional)'),
         discount_amount: z.number().nonnegative().optional().describe('Line discount amount in INR'),
         discount_percent: z.number().min(0).max(100).optional().describe('Line discount percentage (0-100)')

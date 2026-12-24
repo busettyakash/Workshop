@@ -8,6 +8,7 @@ import { apiLimiter, emailLimiter } from '../middleware/rateLimit.js'
 import { getInvoiceEmailTemplate, getQuoteEmailTemplate } from '../utils/emailTemplates.js'
 import { getProductHsnMap, enrichItemsWithCache } from '../lib/productCache.js'
 import { mergeLineItemMetadata, parseItemsArray } from '../lib/packDisplay.js'
+import { generateWorkspaceBillNumber } from '../lib/invoicePrefix.js'
 import { clearProductsCache } from './products.js'
 import { deductStockForItemsBatch, insertBillItemsBatch } from '../lib/batchHelpers.js'
 import redis from '../lib/redis.js'
@@ -143,6 +144,9 @@ router.get('/respond', emailLimiter, async (req, res) => {
     }
 
     const generatedOrderNum = (quote.order_number && quote.order_number !== 'null') ? quote.order_number : `ORD-${crypto.randomInt(10000, 100000)}`
+    const precomputedBillNum = action === 'Accepted'
+      ? await generateWorkspaceBillNumber(quote.user_id, 6)
+      : null
 
     // Atomically claim the quotation only if it has not yet been accepted or declined
     const updateRes = await query(
@@ -188,7 +192,7 @@ router.get('/respond', emailLimiter, async (req, res) => {
     ).catch(eErr => console.error('[Quote Response Inbox Record Error]', eErr.message))
 
     const autoBillNotice = action === 'Accepted'
-      ? await handleQuoteAcceptedResponse(updatedQuote, generatedOrderNum)
+      ? await handleQuoteAcceptedResponse(updatedQuote, generatedOrderNum, precomputedBillNum)
       : await handleQuoteDeclinedResponse(updatedQuote)
 
     await inboxRecordPromise
@@ -930,13 +934,14 @@ async function insertBillItemsForConvertedQuote(billId, items) {
   return createdItems
 }
 
-async function handleQuoteAcceptedResponse(quote, generatedOrderNum) {
+async function handleQuoteAcceptedResponse(quote, generatedOrderNum, precomputedBillNum = null) {
+  let createdBill = null
   try {
     const customerId = await resolveCustomerForQuote(quote, quote.user_id)
     const items = parseQuoteLineItems(quote.line_items)
     const catalogMap = await getProductHsnMap(quote.user_id)
     const enrichedItems = enrichItemsWithCache(items, catalogMap)
-    const autoBillNum = `INV-${crypto.randomInt(100000, 1000000)}`
+    const autoBillNum = precomputedBillNum || await generateWorkspaceBillNumber(quote.user_id, 6)
 
     const lineSum = enrichedItems.reduce((acc, it) => acc + (Number.parseFloat(it.quantity || 1) * Number.parseFloat(it.rate || it.price || 0)), 0)
     const quoteTotal = Number.parseFloat(quote.total_amount || 0)
@@ -961,6 +966,7 @@ async function handleQuoteAcceptedResponse(quote, generatedOrderNum) {
     )
 
     const bill = billRes.rows[0]
+    createdBill = bill
     await insertBillItemsForConvertedQuote(bill.id, items)
     await clearBillingCache(quote.user_id)
     void clearOrdersCache(quote.user_id)
@@ -990,15 +996,42 @@ async function handleQuoteAcceptedResponse(quote, generatedOrderNum) {
     </div>`
   } catch (billErr) {
     console.error('[Auto Bill Generation Error]', billErr.message)
-    const isEmailEnabled = await isEmailStepActiveInWorkflow(quote.user_id).catch(() => false)
-    const safeCustomerEmail = escapeHtml(quote.customer_email || 'your email')
     const safeOrderNum = escapeHtml(generatedOrderNum)
-    const emailNoticeText = isEmailEnabled
-      ? ` The official billing invoice will come to your mail (<strong>${safeCustomerEmail}</strong>) — please check your inbox!`
-      : ''
-    return `<div style="background:#ecfdf5; border:1px solid #a7f3d0; color:#065f46; padding:20px; border-radius:12px; margin-top:20px; text-align:center;">
-      <div style="font-size:1.15rem; font-weight:800; margin-bottom:6px; color:#047857;">Official Billing Invoice Issued Successfully</div>
-      <div style="font-size:0.95rem; line-height:1.5;">Order <strong>${safeOrderNum}</strong> ·${emailNoticeText}</div>
+    if (createdBill) {
+      const createdBillNum = createdBill.bill_number || `#${createdBill.id}`
+      const safeCreatedBillNum = escapeHtml(createdBillNum)
+      console.error('[Quote Acceptance Post-Bill Processing Incomplete]', {
+        quoteId: quote.id,
+        quoteNumber: quote.quote_number,
+        orderNumber: generatedOrderNum,
+        billId: createdBill.id,
+        billNumber: createdBillNum,
+        error: billErr.message,
+      })
+      await query(
+        `INSERT INTO emails (from_name, from_email, subject, body, preview, direction, is_read, user_id, created_at, updated_at)
+         VALUES ($1, $2, $3, $4, $5, 'inbox', false, $6, NOW(), NOW())`,
+        [
+          'Workshop System',
+          'system@workshop.app',
+          `Action needed: Quotation #${quote.quote_number || quote.id} invoice ${createdBillNum}`,
+          `<div style="font-family:-apple-system,BlinkMacSystemFont,sans-serif; padding:16px; color:#1e293b;">
+            <h3 style="margin-top:0; color:#b45309;">Invoice Created — Processing Incomplete</h3>
+            <p>Quotation <strong>#${escapeHtml(quote.quote_number || quote.id)}</strong> was accepted (Order <strong>${safeOrderNum}</strong>) and Invoice <strong>${safeCreatedBillNum}</strong> (Bill ID <strong>${escapeHtml(createdBill.id)}</strong>) was created, but follow-up processing did not finish.</p>
+            <p>Please complete stock sync / email follow-up without creating a duplicate invoice.</p>
+          </div>`,
+          `Invoice ${createdBillNum} (ID ${createdBill.id}) needs follow-up processing`,
+          quote.user_id,
+        ]
+      ).catch(eErr => console.error('[Quote Incomplete Processing Inbox Error]', eErr.message))
+      return `<div style="background:#ecfdf5; border:1px solid #a7f3d0; color:#065f46; padding:20px; border-radius:12px; margin-top:20px; text-align:center;">
+        <div style="font-size:1.1rem; font-weight:800; margin-bottom:6px; color:#047857;">Quotation Accepted</div>
+        <div style="font-size:0.95rem; line-height:1.5;">Order <strong>${safeOrderNum}</strong> · Invoice <strong>${safeCreatedBillNum}</strong> is being finalized. We will follow up with you shortly.</div>
+      </div>`
+    }
+    return `<div style="background:#fffbeb; border:1px solid #fde68a; color:#92400e; padding:20px; border-radius:12px; margin-top:20px; text-align:center;">
+      <div style="font-size:1.1rem; font-weight:800; margin-bottom:6px; color:#b45309;">Quotation Accepted — Invoice Pending</div>
+      <div style="font-size:0.95rem; line-height:1.5;">Order <strong>${safeOrderNum}</strong> has been recorded, but the invoice could not be generated automatically. Please retry generating the invoice from Workshop.</div>
     </div>`
   }
 }
@@ -1363,6 +1396,7 @@ router.post('/', async (req, res) => {
     const creatorEmail = req.user?.email || ''
     const creatorRole = req.memberRole?.toLowerCase() === 'member' ? 'Member' : 'Admin'
 
+    const requestedOrderNum = typeof req.body?.order_number === 'string' ? req.body.order_number.trim() : ''
     let quoteRecord
     if (existingQuoteRes.rows.length > 0) {
       const existingId = existingQuoteRes.rows[0].id
@@ -1370,6 +1404,7 @@ router.post('/', async (req, res) => {
       const targetStatus = (existingQuoteRes.rows[0].status === 'Accepted' && status === 'Draft')
         ? 'Accepted'
         : (status || existingQuoteRes.rows[0].status)
+      const fallbackOrderNum = requestedOrderNum || `ORD-${crypto.randomInt(10000, 100000)}`
 
       const updateRes = await query(
         `UPDATE quotes SET
@@ -1387,26 +1422,28 @@ router.post('/', async (req, res) => {
           valid_until = $12,
           notes = $13,
           line_items = $14,
+          order_number = COALESCE(NULLIF(order_number, ''), $16),
           updated_at = NOW()
         WHERE id = $15
         RETURNING *`,
         [
           finalShopName, customer_company, customer_name, customer_phone, customer_email, customer_address,
           Number.parseFloat(total_amount || 0), Number.parseFloat(tax_amount || 0), Number.parseFloat(tax_rate || 0),
-          targetStatus, issue_date, valid_until || null, notes, itemsJson, existingId
+          targetStatus, issue_date, valid_until || null, notes, itemsJson, existingId, fallbackOrderNum
         ]
       )
       quoteRecord = updateRes.rows[0]
     } else {
+      const orderNum = requestedOrderNum || `ORD-${crypto.randomInt(10000, 100000)}`
       const result = await query(
         `INSERT INTO quotes (
-          quote_number, shop_name, customer_company, customer_name, customer_phone, customer_email, customer_address,
+          quote_number, order_number, shop_name, customer_company, customer_name, customer_phone, customer_email, customer_address,
           total_amount, tax_amount, tax_rate, status, issue_date, valid_until, 
           notes, line_items, user_id, created_by_name, created_by_email, created_by_role
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)
         RETURNING *`,
         [
-          qNum, finalShopName, customer_company, customer_name, customer_phone, customer_email, customer_address,
+          qNum, orderNum, finalShopName, customer_company, customer_name, customer_phone, customer_email, customer_address,
           Number.parseFloat(total_amount || 0), Number.parseFloat(tax_amount || 0), Number.parseFloat(tax_rate || 0),
           status, issue_date, valid_until || null, notes, itemsJson, userId,
           creatorName, creatorEmail, creatorRole
@@ -1428,8 +1465,19 @@ router.post('/', async (req, res) => {
   }
 })
 
-async function handleQuoteUpdateAccepted(updatedQuote, userId) {
+async function handleQuoteUpdateAccepted(updatedQuote, userId, precomputedBillNum = null) {
   const orderNum = updatedQuote.order_number || `ORD-${crypto.randomInt(10000, 100000)}`
+  const existingBillRes = await query(
+    'SELECT id FROM bills WHERE (notes ILIKE $1 OR order_number = $2) AND (user_id::text = $3::text OR user_id = \'default-user\') LIMIT 1',
+    [`%Quotation #${updatedQuote.quote_number}%`, orderNum, userId]
+  ).catch(() => ({ rows: [] }))
+
+  const needsNewBill = existingBillRes.rows.length === 0
+  let autoBillNum = precomputedBillNum
+  if (needsNewBill && !autoBillNum) {
+    autoBillNum = await generateWorkspaceBillNumber(userId, 6)
+  }
+
   await query(
     "UPDATE quotes SET order_number = $1, updated_at = NOW() WHERE id = $2",
     [orderNum, updatedQuote.id]
@@ -1441,19 +1489,20 @@ async function handleQuoteUpdateAccepted(updatedQuote, userId) {
     await decreaseProductStockForQuote(itemsToDeduct, userId, updatedQuote.quote_number || updatedQuote.id)
   }
 
-  const existingBillRes = await query(
+  // Re-check after stock deduction in case a concurrent acceptance created or removed the bill.
+  const recheckBillRes = await query(
     'SELECT id FROM bills WHERE (notes ILIKE $1 OR order_number = $2) AND (user_id::text = $3::text OR user_id = \'default-user\') LIMIT 1',
     [`%Quotation #${updatedQuote.quote_number}%`, orderNum, userId]
   ).catch(() => ({ rows: [] }))
 
-  if (existingBillRes.rows.length === 0) {
-    const autoBillNum = `INV-${crypto.randomInt(100000, 1000000)}`
+  if (recheckBillRes.rows.length === 0) {
+    const billNumToInsert = autoBillNum || await generateWorkspaceBillNumber(userId, 6)
     const quoteTotal = Number.parseFloat(updatedQuote.total_amount || 0)
     await query(
       `INSERT INTO bills (bill_number, order_number, items, amount, tax_rate, tax_amount, status, due_date, notes, user_id, created_at)
        VALUES ($1, $2, $3, $4, $5, $6, 'unpaid', NOW() + INTERVAL '15 days', $7, $8, NOW())`,
       [
-        autoBillNum,
+        billNumToInsert,
         orderNum,
         JSON.stringify(itemsToDeduct),
         quoteTotal,
@@ -1544,10 +1593,21 @@ router.put('/:id', requirePermission('quotes', 'edit'), async (req, res) => {
     } = req.body
 
     const prevQuoteRes = await query(
-      "SELECT status FROM quotes WHERE id = $1 AND (user_id::text = $2::text OR user_id = 'default-user' OR $2 = 'default-user') LIMIT 1",
+      "SELECT status, quote_number, order_number FROM quotes WHERE id = $1 AND (user_id::text = $2::text OR user_id = 'default-user' OR $2 = 'default-user') LIMIT 1",
       [id, userId]
     ).catch(() => ({ rows: [] }))
-    const prevStatus = String(prevQuoteRes.rows[0]?.status || '').trim().toLowerCase()
+    const prevQuote = prevQuoteRes.rows[0]
+    const prevStatus = String(prevQuote?.status || '').trim().toLowerCase()
+    let precomputedBillNum = null
+    if (status === 'Accepted' && prevStatus !== 'accepted') {
+      const existingBillRes = await query(
+        'SELECT id FROM bills WHERE (notes ILIKE $1 OR (NULLIF($2, \'\') IS NOT NULL AND order_number = $2)) AND (user_id::text = $3::text OR user_id = \'default-user\') LIMIT 1',
+        [`%Quotation #${prevQuote?.quote_number || quote_number || ''}%`, String(prevQuote?.order_number || ''), userId]
+      ).catch(() => ({ rows: [] }))
+      if (existingBillRes.rows.length === 0) {
+        precomputedBillNum = await generateWorkspaceBillNumber(userId, 6)
+      }
+    }
 
     const itemsJson = line_items !== undefined ? JSON.stringify(line_items) : null
 
@@ -1587,7 +1647,7 @@ router.put('/:id', requirePermission('quotes', 'edit'), async (req, res) => {
     const updatedQuote = result.rows[0]
 
     if (updatedQuote.status === 'Accepted' && prevStatus !== 'accepted') {
-      await handleQuoteUpdateAccepted(updatedQuote, userId)
+      await handleQuoteUpdateAccepted(updatedQuote, userId, precomputedBillNum)
     }
 
     await clearQuoteCache(userId)
@@ -1625,6 +1685,14 @@ router.patch('/:id/status', requirePermission('quotes', 'edit'), async (req, res
       if (!orderNum || orderNum === 'null') {
         orderNum = `ORD-${crypto.randomInt(10000, 100000)}`
       }
+      // Resolve existing bill & generate invoice number BEFORE stock deduction
+      const existingBillRes = await query(
+        'SELECT id FROM bills WHERE (notes ILIKE $1 OR order_number = $2) AND (user_id::text = $3::text OR user_id = \'default-user\') LIMIT 1',
+        [`%Quotation #${quote.quote_number}%`, orderNum, userId]
+      ).catch(() => ({ rows: [] }))
+      const needsNewBill = existingBillRes.rows.length === 0
+      const autoBillNum = needsNewBill ? await generateWorkspaceBillNumber(userId, 6) : null
+
       let itemsToDeduct = []
       if (Array.isArray(quote.line_items)) {
         itemsToDeduct = quote.line_items
@@ -1634,20 +1702,21 @@ router.patch('/:id/status', requirePermission('quotes', 'edit'), async (req, res
       if (itemsToDeduct.length > 0) {
         await decreaseProductStockForQuote(itemsToDeduct, userId, quote.quote_number || quote.id)
       }
-      // Ensure Invoice bill is created in bills table if not already present
-      const existingBillRes = await query(
+
+      // Re-check after stock deduction in case a concurrent acceptance created or removed the bill.
+      const recheckBillRes = await query(
         'SELECT id FROM bills WHERE (notes ILIKE $1 OR order_number = $2) AND (user_id::text = $3::text OR user_id = \'default-user\') LIMIT 1',
         [`%Quotation #${quote.quote_number}%`, orderNum, userId]
       ).catch(() => ({ rows: [] }))
 
-      if (existingBillRes.rows.length === 0) {
-        const autoBillNum = `INV-${crypto.randomInt(100000, 1000000)}`
+      if (recheckBillRes.rows.length === 0) {
+        const billNumToInsert = autoBillNum || await generateWorkspaceBillNumber(userId, 6)
         const quoteTotal = Number.parseFloat(quote.total_amount || 0)
         await query(
           `INSERT INTO bills (bill_number, order_number, items, amount, tax_rate, tax_amount, status, due_date, notes, user_id, created_at)
            VALUES ($1, $2, $3, $4, $5, $6, 'unpaid', NOW() + INTERVAL '15 days', $7, $8, NOW())`,
           [
-            autoBillNum,
+            billNumToInsert,
             orderNum,
             JSON.stringify(itemsToDeduct),
             quoteTotal,

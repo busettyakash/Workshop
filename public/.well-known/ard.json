@@ -18,7 +18,7 @@
     {
       "identifier": "urn:air:workshop-workspace:docs:llms-txt",
       "displayName": "Workshop Documentation (llms.txt)",
-      "type": "text/markdown",
+      "type": "text/markdown; profile=\"urn:air:agent-skills\"",
       "url": "https://workshop-workspace.vercel.app/llms.txt",
       "description": "Markdown summary of Workshop platform features and public routes.",
       "representativeQueries": [

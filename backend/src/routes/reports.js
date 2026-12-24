@@ -2383,64 +2383,51 @@ async function sendCachedReport({ res, cacheKey, ttl = 180, logLabel, buildResul
   }
 }
 
-/* GET /api/reports/sales-report — Tabular product-wise & invoice sales report */
-router.get('/sales-report', requirePermission('sales_report', 'read'), async (req, res) => {
-  const userId = req.workspaceId
-  const {
-    dayFilter = 'Last 6 months',
-    startDate = '',
-    endDate = '',
-    _t = ''
-  } = req.query
+function registerTabularReportRoute(path, { permission, cachePrefix, logLabel, buildPayload }) {
+  router.get(path, requirePermission(permission, 'read'), async (req, res) => {
+    const userId = req.workspaceId
+    const {
+      dayFilter = 'Last 6 months',
+      startDate = '',
+      endDate = '',
+      _t = ''
+    } = req.query
 
-  const cacheKey = !_t
-    ? `reports:sales-report:v5:${userId}:${dayFilter}:${startDate}:${endDate}`
-    : null
+    const cacheKey = !_t
+      ? `${cachePrefix}:${userId}:${dayFilter}:${startDate}:${endDate}`
+      : null
 
-  return sendCachedReport({
-    res,
-    cacheKey,
-    logLabel: 'SALES REPORT ERROR',
-    buildResult: async () => {
-      const dateBounds = resolveReportDateBounds(dayFilter, startDate, endDate)
-      const payload = await buildSalesReportPayload(userId, dateBounds)
-      return {
-        dayFilter,
-        periodLabels: { start: dateBounds.startLabel, end: dateBounds.endLabel },
-        ...payload
+    return sendCachedReport({
+      res,
+      cacheKey,
+      logLabel,
+      buildResult: async () => {
+        const dateBounds = resolveReportDateBounds(dayFilter, startDate, endDate)
+        const payload = await buildPayload(userId, dateBounds)
+        return {
+          dayFilter,
+          periodLabels: { start: dateBounds.startLabel, end: dateBounds.endLabel },
+          ...payload
+        }
       }
-    }
+    })
   })
+}
+
+/* GET /api/reports/sales-report — Tabular product-wise & invoice sales report */
+registerTabularReportRoute('/sales-report', {
+  permission: 'sales_report',
+  cachePrefix: 'reports:sales-report:v5',
+  logLabel: 'SALES REPORT ERROR',
+  buildPayload: buildSalesReportPayload
 })
 
 /* GET /api/reports/purchase-report — Tabular item-wise & supplier purchase report */
-router.get('/purchase-report', requirePermission('purchase_report', 'read'), async (req, res) => {
-  const userId = req.workspaceId
-  const {
-    dayFilter = 'Last 6 months',
-    startDate = '',
-    endDate = '',
-    _t = ''
-  } = req.query
-
-  const cacheKey = !_t
-    ? `reports:purchase-report:v3:${userId}:${dayFilter}:${startDate}:${endDate}`
-    : null
-
-  return sendCachedReport({
-    res,
-    cacheKey,
-    logLabel: 'PURCHASE REPORT ERROR',
-    buildResult: async () => {
-      const dateBounds = resolveReportDateBounds(dayFilter, startDate, endDate)
-      const payload = await buildPurchaseReportPayload(userId, dateBounds)
-      return {
-        dayFilter,
-        periodLabels: { start: dateBounds.startLabel, end: dateBounds.endLabel },
-        ...payload
-      }
-    }
-  })
+registerTabularReportRoute('/purchase-report', {
+  permission: 'purchase_report',
+  cachePrefix: 'reports:purchase-report:v3',
+  logLabel: 'PURCHASE REPORT ERROR',
+  buildPayload: buildPurchaseReportPayload
 })
 
 /* GET /api/reports/overview — Unified CPQ-style executive reports payload */

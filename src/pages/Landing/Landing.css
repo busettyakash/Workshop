@@ -175,7 +175,7 @@
   font-size: 0.8125rem;
   color: #475467;
   margin-bottom: 24px;
-  animation: ws-fade-up 0.5s ease both;
+
 }
 
 .ws-hero-pill-badge {
@@ -195,7 +195,7 @@
   letter-spacing: -0.035em;
   color: var(--color-text-primary);
   margin-bottom: 20px;
-  animation: ws-fade-up 0.5s ease 0.1s both;
+
 }
 
 .ws-hero-sub {
@@ -204,7 +204,7 @@
   line-height: 1.6;
   max-width: 520px;
   margin-bottom: 32px;
-  animation: ws-fade-up 0.5s ease 0.2s both;
+
 }
 
 .ws-hero-cta {
@@ -212,7 +212,7 @@
   align-items: center;
   gap: 10px;
   margin-bottom: 60px;
-  animation: ws-fade-up 0.5s ease 0.3s both;
+
 }
 
 .ws-hero-btn-primary {

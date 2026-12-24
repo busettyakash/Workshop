@@ -403,11 +403,11 @@ function hasValue(val) {
 }
 
 function parseExplicitPackageQuantity(args) {
-  const raw = args?.package_quantity ?? args?.bag_weight
+  const raw = args?.package_quantity
   if (!hasValue(raw)) return { provided: false }
   const parsed = Number.parseFloat(raw)
   if (!Number.isFinite(parsed) || parsed <= 0) {
-    return { error: 'package_quantity (or bag_weight) must be a positive number.' }
+    return { error: 'package_quantity must be a positive number.' }
   }
   return { provided: true, value: parsed }
 }
@@ -1450,7 +1450,7 @@ export async function handleCreateUom(args, userId, req) {
   const code = String(args?.code || '').toLowerCase().trim()
   const name = String(args?.name || '').trim()
   if (!code || !name) {
-    return { error: 'Both UOM code (e.g. "bag", "kg", "crate") and name (e.g. "Bags", "Kilograms") are required.' }
+    return { error: 'Both UOM code and display name are required.' }
   }
 
   await ensureUomsTable()

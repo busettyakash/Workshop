@@ -80,7 +80,7 @@ const DATASET_ROW_FORMATTERS = {
     category: p.category || '-',
     price: formatMoney(p.price),
     updated_price: formatMoney(p.updated_price),
-    package_quantity: p.package_quantity ?? p.bag_weight ?? '-',
+    package_quantity: p.package_quantity ?? '-',
     stock: p.stock ?? 0,
     unit: p.unit || '-',
     status: p.status || '-'
@@ -93,7 +93,7 @@ const DATASET_ROW_FORMATTERS = {
     category: i.category || '-',
     stock: i.stock ?? 0,
     unit: i.unit || '-',
-    package_quantity: i.package_quantity ?? i.bag_weight ?? 1,
+    package_quantity: i.package_quantity ?? 1,
     buying_price: formatMoney(i.buying_price),
     selling_price: formatMoney(i.selling_price ?? i.price),
     supplier: i.supplier_name || '-',
@@ -241,7 +241,7 @@ function formatReadEmailsResult(result) {
 function formatUomsResult(result) {
   const uomCta = 'Need to create a new UOM or add new stock using one of these units?'
   if (!result?.uoms?.length) {
-    return 'No UOMs configured yet. You can create a new UOM with create_uom (for example: code "bag", name "Bags", category "Count", is_bulk true, presets "25,50").'
+    return 'No UOMs configured yet. You can create a new UOM with create_uom.'
   }
   const rows = result.uoms.map((u) => ({
     code: u.code,
@@ -323,7 +323,7 @@ const TOOL_TEXT_FORMATTERS = {
   add_to_import_stock: (result) => {
     if (result.message) return result.message
     const p = result.product || {}
-    return `Added stock "${p.name}" (${p.stock ?? 0} ${p.unit || 'pcs'}, Package Quantity: ${p.package_quantity ?? p.bag_weight ?? 1}, Buying: ₹${p.buying_price ?? 0}, Selling: ₹${p.price ?? 0}, Total Payable: ₹${p.total_amount ?? 0}, Status: ${p.status || 'pending'}).`
+    return `Added stock "${p.name}" (${p.stock ?? 0} ${p.unit || ''}, Package Quantity: ${p.package_quantity ?? 1}, Buying: ₹${p.buying_price ?? 0}, Selling: ₹${p.price ?? 0}, Total Payable: ₹${p.total_amount ?? 0}, Status: ${p.status || 'pending'}).`
   },
   update_import_stock: (result) => result.message || 'Import stock updated.',
   delete_import_stock: (result) => {

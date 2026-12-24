@@ -1,30 +1,3 @@
-const AUTO_TOKEN_KEYS = new Set([
-  'shopname', 'shop_name', 'companyname', 'supplier_name', 'suppliername',
-  'shopgstin', 'shop_gstin', 'companygstin', 'supplier_gstin', 'gstin',
-  'shopphone', 'shop_phone', 'supplier_phone', 'shopemail', 'shop_email',
-  'shopstate', 'shop_state', 'shopaddress', 'shop_address', 'supplier_address',
-  'supplier_address_line1', 'supplier_address_line2', 'supplier_city',
-  'supplier_state', 'supplier_pincode',
-  'invoiceid', 'invoice_id', 'invoiceno', 'billno', 'billnumber', 'bill_number',
-  'ordernumber', 'order_number', 'quotenumber', 'quote_number',
-  'date', 'invoicedate', 'invoice_date', 'duedate', 'due_date', 'terms',
-  'paymentterms', 'payment_terms', 'status',
-  'customerid', 'customer_id', 'customername', 'customer_name', 'buyer_name',
-  'buyername', 'customercompany', 'customer_company', 'buyer_company',
-  'customerphone', 'customer_phone', 'buyer_phone',
-  'customeremail', 'customer_email', 'customeraddress', 'customer_address',
-  'buyer_address', 'customerstate', 'customer_state', 'buyer_city',
-  'buyer_state', 'buyer_pincode', 'customergstin', 'customer_gstin', 'buyer_gstin',
-  'subtotal', 'total_taxable_amount', 'totaltaxableamount', 'grosssubtotal',
-  'discount', 'taxrate', 'tax_rate', 'halftaxrate', 'cgst', 'cgst_amount',
-  'sgst', 'sgst_amount', 'igst_amount', 'cess_amount', 'cess_non_advol_amount',
-  'other_amount', 'tax', 'taxamount', 'tax_amount', 'total', 'totalamount',
-  'total_amount', 'total_invoice_amount', 'totalinvoiceamount',
-  'notes', 'remarks', 'billtype', 'bill_type', 'hsn', 'hsn_code',
-  'amountinwords', 'amount_in_words', 'taxamountinwords', 'tax_amount_in_words',
-  'totalquantity', 'total_quantity'
-])
-
 /**
  * Extracts unique scalar placeholder names from an HTML invoice template.
  * Items loops and raw item table tokens are skipped.
@@ -53,10 +26,10 @@ export function extractTemplateFields(templateHtml) {
 }
 
 /**
- * Returns only placeholders that are specific to the template and need manual input.
+ * Returns template placeholders discovered in the template HTML without hardcoded filtering.
  */
 export function filterCustomTemplateFields(fields) {
-  return fields.filter((key) => !AUTO_TOKEN_KEYS.has(String(key).toLowerCase()))
+  return Array.isArray(fields) ? fields : []
 }
 
 export function extractCustomTemplateFields(templateHtml) {

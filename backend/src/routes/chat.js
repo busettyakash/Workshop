@@ -333,8 +333,8 @@ CRITICAL QUOTATION CREATION RULES:
 CRITICAL BILL / INVOICE RULES:
 - When the user asks to create, generate, or make an invoice or bill, ALWAYS call "create_bill". NEVER claim a bill was created without calling the tool.
 - Only pass tax_rate if the user explicitly asks for GST/tax; otherwise omit it (defaults to 0%).
-- Bills include optional custom template fields such as vehicleNumber, bankName, accountNo, ifscCode, branchName. To see the active template placeholders, call "get_bill_template" or "list_bill_templates".
-- When the user asks to fill, change, or update a template field on an existing bill (for example vehicle number or bank details), ALWAYS call "update_bill_template_fields" with the exact placeholder key from the template. Do not claim it was saved without calling the tool.
+- Bills can include optional custom template fields defined by the active HTML bill template. Always call "get_bill_template" or "list_bill_templates" first to inspect the exact placeholder keys before setting them.
+- When the user asks to fill, change, or update any template field on an existing bill, ALWAYS call "update_bill_template_fields" with the exact placeholder key from the template. Do not claim it was saved without calling the tool.
 - When the user asks to mark a bill paid, ALWAYS call "mark_bill_paid".
 - In your confirmation reply, show the exact Bill Number, Customer Name, Items breakdown, Tax, and Total Amount (₹).
 

@@ -7,6 +7,8 @@ import { setActiveNav, selectSidebarOpen, addToast } from '../../redux/slices/ui
 import { ArrowLeft, Loader2, Plus, Minus, Trash2, Search, UserPlus, X, ChevronDown, ArrowRight, User } from 'lucide-react'
 import WorkflowJourneyHeader from '../../components/ui/WorkflowJourneyHeader'
 import api from '../../api/client'
+import { getBillingPreferences, clearBillingViewCache } from '../../utils/billingPreferences'
+import { clearCache } from '../../utils/apiCache'
 import { getRandomInt } from '../../utils/cryptoUtils'
 
 function getPackageQuantity(item, fallback = 1) {
@@ -330,15 +332,16 @@ export default function BillForm() {
 
   const [step, setStep] = useState(1) // 1: Cart & Products, 2: Checkout Details & Summary
 
-  const [form, setForm] = useState({
-    bill_number: `INV-${getRandomInt(10000, 100000)}`,
+  const billingPrefs = getBillingPreferences()
+  const [form, setForm] = useState(() => ({
+    bill_number: `${billingPrefs.invoicePrefix}${getRandomInt(10000, 100000)}`,
     customer_id: createdPersonId || '',
     status: 'unpaid',
     due_date: '',
     discount: 0,
-    tax_rate: 0,
-    notes: ''
-  })
+    tax_rate: billingPrefs.defaultGstNumber,
+    notes: billingPrefs.footerNote
+  }))
   const [lineItems, setLineItems] = useState([])
 
   const [customers, setCustomers] = useState([])
@@ -684,6 +687,8 @@ export default function BillForm() {
         }))
       }
       await api.post('/billing', payload)
+      clearCache('/billing')
+      clearBillingViewCache()
       dispatch(addToast({ message: 'Invoice created successfully!', type: 'success' }))
       navigate('/billing')
     } catch {

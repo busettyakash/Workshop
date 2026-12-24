@@ -23,6 +23,7 @@ import { useNavigate } from 'react-router'
 import { usePermissions, getFirstAccessibleRoute } from '../../utils/permissionUtils'
 import { useColumnReorder } from '../../hooks/useColumnReorder'
 import { useDebouncedValue, isRequestCanceled } from '../../hooks/useDebouncedValue'
+import { getBillingPreferences, getCachedBillingView, setCachedBillingView } from '../../utils/billingPreferences'
 
 const STATUS_MAP = {
   paid: { bg: '#dcfce7', text: '#166534', label: 'Paid' },
@@ -44,9 +45,6 @@ const SORT_LABELS = {
   amount_asc: 'Min Amt',
   amount_desc: 'Max Amt'
 }
-
-// Last default-page result, so a return to Billing paints at once and then refreshes.
-let cachedBillingView = null
 
 function formatLocalYmd(d) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
@@ -135,7 +133,8 @@ function renderSourceBadge(orderMatch, quoteMatch) {
 
 function buildRealPreviewData(bill, shopInfo) {
   if (!bill) return null
-  const fmtCurrency = (v) => `₹${Number(v || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+  const billingPrefs = getBillingPreferences()
+  const fmtCurrency = (v) => `${billingPrefs.currencyGlyph}${Number(v || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
   let parsedItems = []
   try {
     const raw = bill.line_items || bill.items || []
@@ -159,7 +158,8 @@ function buildRealPreviewData(bill, shopInfo) {
     orderNumber: bill.order_number || '',
     date: bill.created_at ? new Date(bill.created_at).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'long', year: 'numeric' }) : '',
     dueDate: bill.due_date ? new Date(bill.due_date).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'long', year: 'numeric' }) : '',
-    terms: bill.due_date ? `Due ${new Date(bill.due_date).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata' })}` : '',
+    terms: bill.due_date ? `Due ${new Date(bill.due_date).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata' })}` : (billingPrefs.paymentTerms || ''),
+    paymentTerms: bill.payment_terms || billingPrefs.paymentTerms || '',
     status: String(bill.status || 'issued').toUpperCase(),
     customerId: bill.customer_id ? String(bill.customer_id) : '',
     customerName: bill.customer_name || '',
@@ -181,7 +181,7 @@ function buildRealPreviewData(bill, shopInfo) {
     igst: fmtCurrency(0),
     taxAmount: fmtCurrency(taxNum),
     total: fmtCurrency(totalNum),
-    notes: bill.notes || '',
+    notes: bill.notes || billingPrefs.footerNote || '',
     customFields: (() => {
       const raw = bill.template_fields
       if (!raw) return {}
@@ -745,7 +745,8 @@ export default function Billing() {
   ], [])
   const { orderedColumns: orderedBillingCols, getHeaderDragProps } = useColumnReorder('billing', billingColumns)
 
-  const cachedView = cachedBillingView?.date === getTodayYmd() ? cachedBillingView : null
+  const initialCached = getCachedBillingView()
+  const cachedView = initialCached?.date === getTodayYmd() ? initialCached : null
   const [bills, setBills] = useState(() => cachedView?.bills || [])
   const [summary, setSummary] = useState(() => cachedView?.summary || {
     revenue: 0,
@@ -1005,7 +1006,7 @@ export default function Billing() {
         filterStatus === 'all' && filterGstType === 'all' &&
         !filterStartDate && !filterEndDate && filterDate === getTodayYmd()
       if (isDefaultView) {
-        cachedBillingView = { date: filterDate, bills: nextBills, total: nextTotal, summary: nextSummary }
+        setCachedBillingView({ date: filterDate, bills: nextBills, total: nextTotal, summary: nextSummary })
       }
     } catch (err) {
       if (requestId !== fetchRequestRef.current || isRequestCanceled(err)) return

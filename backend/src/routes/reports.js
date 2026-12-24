@@ -385,18 +385,12 @@ function aggregateBarRowsByTime({ rows, buckets, groupBy, series, resolveSeriesK
 
 async function queryBarData({ timeConfig, series, params }) {
   const { buckets, groupBy } = timeConfig
-  const isDay = groupBy === 'day'
-  const selectDateCols = isDay
-    ? "(b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date::text AS date_str,"
-    : `EXTRACT(MONTH FROM (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')) AS month_num,
-           EXTRACT(YEAR FROM (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')) AS year_num,`
-  const groupDateCols = isDay
-    ? "(b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date"
-    : "EXTRACT(MONTH FROM (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')), EXTRACT(YEAR FROM (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata'))"
 
   const barRes = await query(
     `SELECT
-         ${selectDateCols}
+         (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date::text AS date_str,
+         EXTRACT(MONTH FROM (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')) AS month_num,
+         EXTRACT(YEAR FROM (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')) AS year_num,
          COALESCE(NULLIF(TRIM(p.category), ''), 'Others') AS category,
          COALESCE(SUM(bi.quantity * bi.price), 0) AS category_revenue,
          COALESCE(SUM(CASE WHEN bt.subtotal > 0 THEN (bi.quantity * bi.price) * (b.amount / bt.subtotal) ELSE (bi.quantity * bi.price) END), 0) AS category_revenue_with_gst
@@ -427,7 +421,7 @@ async function queryBarData({ timeConfig, series, params }) {
          AND ($7::text IS NULL OR c.name = $7 OR c.name ILIKE $7)
          AND ($8::text IS NULL OR p.name = $8 OR p.name ILIKE $8)
          AND ($9::text IS NULL OR b.status = $9)
-       GROUP BY ${groupDateCols}, COALESCE(NULLIF(TRIM(p.category), ''), 'Others')`,
+       GROUP BY (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date, EXTRACT(MONTH FROM (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')), EXTRACT(YEAR FROM (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')), COALESCE(NULLIF(TRIM(p.category), ''), 'Others')`,
     params
   )
 
@@ -623,18 +617,12 @@ function buildCategoryBreakdownParams(userId, category, customerFilter, productF
 
 async function queryCategoryBarData({ timeConfig, series, params }) {
   const { buckets, groupBy } = timeConfig
-  const isDay = groupBy === 'day'
-  const selectDateCols = isDay
-    ? "(b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date::text AS date_str,"
-    : `EXTRACT(MONTH FROM (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')) AS month_num,
-           EXTRACT(YEAR FROM (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')) AS year_num,`
-  const groupDateCols = isDay
-    ? "(b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date"
-    : "EXTRACT(MONTH FROM (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')), EXTRACT(YEAR FROM (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata'))"
 
   const barRes = await query(
     `SELECT
-         ${selectDateCols}
+         (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date::text AS date_str,
+         EXTRACT(MONTH FROM (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')) AS month_num,
+         EXTRACT(YEAR FROM (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')) AS year_num,
          p.id AS product_id,
          p.name AS product_name,
          COALESCE(SUM(bi.quantity), 0) AS units_sold,
@@ -668,7 +656,7 @@ async function queryCategoryBarData({ timeConfig, series, params }) {
          AND ($8::text IS NULL OR c.name = $8 OR c.name ILIKE $8)
          AND ($9::text IS NULL OR p.name = $9 OR p.name ILIKE $9)
          AND ($10::text IS NULL OR b.status = $10)
-       GROUP BY ${groupDateCols}, p.id, p.name`,
+       GROUP BY (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date, EXTRACT(MONTH FROM (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')), EXTRACT(YEAR FROM (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')), p.id, p.name`,
     params
   )
 

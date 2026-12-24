@@ -42,11 +42,11 @@ export const WORKSHOP_TOOLS = [
     title: 'Create Unit of Measure (UOM)',
     description: 'Create a new Unit of Measure (UOM) in the workspace when the user needs a unit that is not in list_uoms.',
     schema: {
-      code: z.string().min(1).describe('Short lowercase UOM code, e.g. bag, kg, crate, box, ltr'),
-      name: z.string().min(1).describe('Display name, e.g. Bags, Kilograms, Crates'),
+      code: z.string().min(1).describe('Short lowercase UOM code'),
+      name: z.string().min(1).describe('Display name for the unit of measure'),
       category: z.enum(['Count', 'Weight', 'Volume', 'Length', 'Bulk']).optional().describe('UOM category (default Count)'),
-      is_bulk: z.boolean().optional().describe('Set true if each unit holds a bulk weight/pack size (like 25kg/50kg bags)'),
-      presets: z.string().optional().describe('Comma-separated default pack sizes/presets, e.g. "1" or "25,50"')
+      is_bulk: z.boolean().optional().describe('Set true if each unit holds a configurable pack/package quantity'),
+      presets: z.string().optional().describe('Comma-separated default pack sizes/presets')
     }
   },
   {
@@ -61,9 +61,8 @@ export const WORKSHOP_TOOLS = [
       price_covers: z.number().positive().optional().describe('Quantity that the buying/selling price covers (e.g. 1 per unit, or 100 for per-100kg)'),
       updated_price: z.number().nonnegative().optional().describe('Updated market/selling price'),
       stock: z.number().nonnegative().optional().describe('Opening stock quantity'),
-      unit: z.string().optional().describe('Active UOM code or name from list_uoms (default pcs). Must exist in workspace UOMs.'),
-      package_quantity: z.number().positive().optional().describe('Package quantity per pack/roll/bag/box (e.g. 50 for a 50 mtr pipe roll, 25 for a 25kg bag, 1 for pcs). Required for bulk UOMs when no preset exists; defaults to the UOM preset or 1 for direct units.'),
-      bag_weight: z.number().positive().optional().describe('Legacy alias for package_quantity. Ignored when package_quantity is set.'),
+      unit: z.string().optional().describe('Active UOM code or name from list_uoms. Must exist in workspace UOMs.'),
+      package_quantity: z.number().positive().optional().describe('Package quantity per unit. Required for bulk UOMs when no preset exists; defaults to the UOM preset or 1 for direct units.'),
       sku: z.string().optional().describe('SKU or barcode'),
       hsn_code: z.string().optional().describe('HSN / SAC tax code'),
       category: z.string().optional().describe('Product category'),
@@ -94,7 +93,6 @@ export const WORKSHOP_TOOLS = [
       stock: z.number().optional().describe('Updated stock quantity'),
       unit: z.string().optional().describe('Updated active UOM code or name from list_uoms. Must exist in workspace UOMs.'),
       package_quantity: z.number().positive().optional().describe('Updated package quantity. Must be positive; required for bulk UOMs when no preset exists.'),
-      bag_weight: z.number().positive().optional().describe('Legacy alias for package_quantity. Ignored when package_quantity is set.'),
       buyer_name: z.string().optional().describe('Updated supplier/buyer name'),
       buyer_phone: z.string().optional().describe('Updated supplier/buyer phone'),
       buyer_city: z.string().optional().describe('Updated supplier city'),
@@ -144,7 +142,7 @@ export const WORKSHOP_TOOLS = [
         name: z.string().min(1).describe('Product or service name'),
         quantity: z.number().positive().describe('Quantity requested'),
         unit_price: z.number().nonnegative().optional().describe('Selling price per unit in INR (optional if product exists in catalog)'),
-        unit: z.string().optional().describe('Unit label such as Bags, Pieces, Boxes, Kg'),
+        unit: z.string().optional().describe('Unit label from the product UOM'),
         discount: z.number().min(0).max(100).optional().describe('Optional percentage discount (0-100)')
       })).min(1).describe('Line items included in the quotation'),
       tax_rate: z.number().min(0).max(100).optional().describe('Optional GST/tax percentage (default 0 unless user explicitly requests tax/GST)'),
@@ -179,7 +177,7 @@ export const WORKSHOP_TOOLS = [
         name: z.string().min(1).describe('Product or service name'),
         quantity: z.number().positive().describe('Quantity sold'),
         unit_price: z.number().nonnegative().optional().describe('Selling price per unit in INR (optional if product exists in catalog)'),
-        unit: z.string().optional().describe('Unit label such as Bags, Pieces, Boxes, Kg'),
+        unit: z.string().optional().describe('Unit label from the product UOM'),
         hsn_code: z.string().optional().describe('HSN / SAC code (optional)'),
         discount_amount: z.number().nonnegative().optional().describe('Line discount amount in INR'),
         discount_percent: z.number().min(0).max(100).optional().describe('Line discount percentage (0-100)')
@@ -190,17 +188,17 @@ export const WORKSHOP_TOOLS = [
       status: z.enum(['unpaid', 'paid']).optional().describe('Bill status (default unpaid)'),
       due_date: z.string().optional().describe('Due date in YYYY-MM-DD format for unpaid bills'),
       notes: z.string().optional().describe('Optional bill notes'),
-      template_fields: templateFieldsSchema.optional().describe('Optional custom template field values such as vehicleNumber and bankName')
+      template_fields: templateFieldsSchema.optional().describe('Optional custom template field values matching keys from get_bill_template')
     }
   },
   {
     name: 'update_bill_template_fields',
     title: 'Update Bill Template Fields',
-    description: 'Save custom template field values (for example vehicleNumber, bankName, accountNo, ifscCode, branchName) for one existing bill. Merges with existing fields unless replace is true. Use exact placeholder keys from list_bill_templates or get_bill_template.',
+    description: 'Save custom template field values for one existing bill. Merges with existing fields unless replace is true. Use exact placeholder keys from list_bill_templates or get_bill_template.',
     schema: {
       bill_id: z.number().optional().describe('Numeric bill ID'),
-      bill_number: z.string().optional().describe('Bill number like INV-12345'),
-      fields: templateFieldsSchema.describe('Template placeholder values to save, e.g. { vehicleNumber: "TN 01 AB 1234", bankName: "HDFC Bank" }'),
+      bill_number: z.string().optional().describe('Bill number'),
+      fields: templateFieldsSchema.describe('Template placeholder key-value pairs from get_bill_template to save'),
       replace: z.boolean().optional().describe('Set true to replace all template fields instead of merging')
     }
   },

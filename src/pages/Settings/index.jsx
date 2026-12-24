@@ -14,6 +14,7 @@ import MembersManager from '../../components/settings/MembersManager'
 import ConfirmModal from '../../components/ui/ConfirmModal'
 import EditIconButton from '../../components/ui/EditIconButton'
 import { usePermissions, isOwnerOrAdmin } from '../../utils/permissionUtils'
+import { BILLING_PREFERENCES_KEY, DEFAULT_BILLING_PREFERENCES } from '../../utils/billingPreferences'
 import '../Dashboard/Dashboard.css'
 
 function getSanitizedImageUrl(url) {
@@ -155,22 +156,18 @@ export default function Settings() {
 
   // Billing Preferences state
   const [billingForm, setBillingForm] = useState(() => {
-    const saved = localStorage.getItem('ws_billing_preferences')
+    const saved = localStorage.getItem(BILLING_PREFERENCES_KEY)
     if (saved) {
-      try { return JSON.parse(saved) } catch { }
+      try {
+        return { ...DEFAULT_BILLING_PREFERENCES, ...JSON.parse(saved) }
+      } catch { }
     }
-    return {
-      currencySymbol: '₹ (INR)',
-      defaultGstRate: '18',
-      invoicePrefix: 'INV-',
-      paymentTerms: 'Due on Receipt',
-      footerNote: 'Thank you for your business! Terms & Conditions apply.'
-    }
+    return { ...DEFAULT_BILLING_PREFERENCES }
   })
 
   const handleSaveBillingPreferences = (e) => {
     e.preventDefault()
-    localStorage.setItem('ws_billing_preferences', JSON.stringify(billingForm))
+    localStorage.setItem(BILLING_PREFERENCES_KEY, JSON.stringify(billingForm))
     dispatch(addToast({ message: 'Billing preferences saved successfully!', type: 'success' }))
   }
 

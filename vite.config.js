@@ -18,8 +18,8 @@ export default defineConfig({
               test: /[\\/]node_modules[\\/](react-router|@reduxjs\/toolkit|react-redux|redux|redux-thunk|immer|reselect)[\\/]/,
             },
             {
-              name: 'net-sanitize-vendor',
-              test: /[\\/]node_modules[\\/](axios|dompurify)[\\/]/,
+              name: 'net-vendor',
+              test: /[\\/]node_modules[\\/]axios[\\/]/,
             },
           ],
         },

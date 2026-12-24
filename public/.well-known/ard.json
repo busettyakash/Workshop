@@ -1,19 +1,30 @@
 {
-  "name": "Workshop",
-  "description": "Smart retail operations platform for billing, GST invoices, quotations, inventory, and workflow automations.",
-  "url": "https://workshop-workspace.vercel.app",
-  "resources": [
+  "specVersion": "0.91",
+  "host": {
+    "displayName": "Workshop"
+  },
+  "entries": [
     {
-      "name": "Workshop MCP Server",
-      "type": "mcp",
+      "identifier": "urn:air:workshop-workspace:tools:mcp-server",
+      "displayName": "Workshop MCP Server",
+      "type": "application/vnd.mcp+json",
       "url": "https://workshop-workspace.vercel.app/mcp",
-      "description": "Authenticated Model Context Protocol endpoint for Workshop workspace operations."
+      "description": "Authenticated Model Context Protocol endpoint for Workshop workspace operations.",
+      "representativeQueries": [
+        "List products and stock levels in Workshop",
+        "Create a customer quotation or check unpaid bills in Workshop"
+      ]
     },
     {
-      "name": "llms.txt",
-      "type": "documentation",
+      "identifier": "urn:air:workshop-workspace:docs:llms-txt",
+      "displayName": "Workshop Documentation (llms.txt)",
+      "type": "text/markdown",
       "url": "https://workshop-workspace.vercel.app/llms.txt",
-      "description": "Markdown summary of Workshop platform features and public routes."
+      "description": "Markdown summary of Workshop platform features and public routes.",
+      "representativeQueries": [
+        "What features does Workshop provide?",
+        "How does Workshop handle GST billing and inventory?"
+      ]
     }
   ]
 }

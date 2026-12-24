@@ -974,8 +974,8 @@ async function buildBillingOverview(userId, timeConfig) {
               b.customer_id
        FROM bills b
        WHERE (b.user_id::text = $1::text OR b.user_id = 'default-user' OR $1 = 'default-user')
-         AND (::timestamptz IS NULL OR b.created_at >= ::timestamptz)
-         AND (::timestamptz IS NULL OR b.created_at < ::timestamptz)
+         AND ($2::timestamptz IS NULL OR b.created_at >= $2::timestamptz)
+         AND ($3::timestamptz IS NULL OR b.created_at < $3::timestamptz)
      ),
      bi_agg AS (
        SELECT bi.bill_id,
@@ -1815,7 +1815,7 @@ async function buildSalesReportPayload(userId, dateBounds) {
        )
        SELECT fb.id, fb.bill_number, fb.order_number, fb.amount, fb.discount,
               fb.status, fb.due_date, fb.created_at,
-              CASE WHEN bg.db_items IS NULL THEN fb.items ELSE NULL END AS items,
+              fb.items AS items,
               fb.notes,
               COALESCE(NULLIF(TRIM(c.name), ''), 'Walk-in Customer') AS customer_name,
               COALESCE(c.phone, '') AS customer_phone,
@@ -2026,8 +2026,14 @@ async function buildSalesReportPayload(userId, dateBounds) {
       const share = billGrossSubtotal > 0 ? (grossLine / billGrossSubtotal) : (1 / Math.max(lines.length, 1))
       const netLine = billAmt * share
 
-      const soldLineUnit = String(line.sold_unit || line.unit || unit).trim() || unit
-      itemSummaryParts.push(`${productName} (${qty} ${soldLineUnit})`)
+      const pkgQty = resolvePackageQuantity(prod, 1)
+      const fallbackUnit = (unitName && pkgQty > 1) ? unitName : unit
+      const soldLineUnit = String(line.sold_unit || line.unit || fallbackUnit).trim() || fallbackUnit
+      const { baseQty: lineBaseQty, isContainerSale: lineIsContainer } = resolveLineBaseQty(qty, soldLineUnit, prod)
+      const baseSuffix = (lineIsContainer && unit && lineBaseQty !== qty)
+        ? ` · ${lineBaseQty} ${unit}`
+        : ''
+      itemSummaryParts.push(`${productName} (${qty} ${soldLineUnit}${baseSuffix})`)
 
       const aggKey = prod?.id ? `id:${prod.id}` : `name:${normalizeNameKey(productName) || productName.toLowerCase()}`
       if (!productAgg.has(aggKey)) {
@@ -2073,7 +2079,6 @@ async function buildSalesReportPayload(userId, dateBounds) {
         entry.unpaidBillIds.add(b.id)
         entry.unpaidRevenue += netLine
       }
-      const { baseQty: lineBaseQty, isContainerSale: lineIsContainer } = resolveLineBaseQty(qty, soldLineUnit, prod)
       if (isQuoteBill) {
         entry.quoteBaseSold += lineBaseQty
       } else {

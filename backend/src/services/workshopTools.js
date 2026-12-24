@@ -413,11 +413,10 @@ function parseExplicitPackageQuantity(args) {
 }
 
 function firstUomPreset(uom) {
-  const presets = String(uom?.presets || '')
+  return String(uom?.presets || '')
     .split(',')
     .map((value) => Number.parseFloat(value.trim()))
-    .filter((value) => Number.isFinite(value) && value > 0)
-  return presets[0] || null
+    .find((value) => Number.isFinite(value) && value > 0) || null
 }
 
 const UOM_TOOL_COLUMNS = 'id, code, name, category, is_bulk, presets, status'

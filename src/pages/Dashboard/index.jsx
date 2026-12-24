@@ -797,14 +797,16 @@ export default function Dashboard() {
               </div>
               
               <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <button 
-                  onClick={handleNewChatClick}
-                  style={{ display: 'inline-flex', alignItems: 'center', gap: 5, padding: '5px 11px', borderRadius: 8, border: '1px solid #e2e8f0', background: '#ffffff', fontSize: '0.78rem', fontWeight: 500, color: '#0f172a', cursor: 'pointer', transition: 'all 0.12s ease' }}
-                  title="Start new chat"
-                >
-                  <Plus size={14} />
-                  <span>New chat</span>
-                </button>
+                {messages.length > 0 && (
+                  <button 
+                    onClick={handleNewChatClick}
+                    style={{ display: 'inline-flex', alignItems: 'center', gap: 5, padding: '5px 11px', borderRadius: 8, border: '1px solid #e2e8f0', background: '#ffffff', fontSize: '0.78rem', fontWeight: 500, color: '#0f172a', cursor: 'pointer', transition: 'all 0.12s ease' }}
+                    title="Start new chat"
+                  >
+                    <Plus size={14} />
+                    <span>New chat</span>
+                  </button>
+                )}
 
                 <div style={{ position: 'relative' }}>
                   <button 

@@ -134,112 +134,116 @@ export function WorkflowsIcon({ size = 16, strokeWidth = 1.35, className = "" })
   )
 }
 
-/** Records / Folder Icon */
-export function FolderIcon({ size = 16, strokeWidth = 1.35, className = "" }) {
+/** Billing: Solid blue rounded-square badge with filled white receipt glyph */
+export function BillingIcon({ size = 18, className = "" }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
-      <path d="M2.5 4.5a1.5 1.5 0 0 1 1.5-1.5h2.5l1.5 1.5h4a1.5 1.5 0 0 1 1.5 1.5v5.5a1.5 1.5 0 0 1-1.5 1.5h-8a1.5 1.5 0 0 1-1.5-1.5V4.5z" />
+    <svg width={size} height={size} viewBox="0 0 18 18" fill="none" className={className} aria-hidden="true">
+      <rect width="18" height="18" rx="5" fill="#2563eb" />
+      <rect x="5" y="4.2" width="8" height="9.6" rx="1.6" fill="#ffffff" />
+      <rect x="6.7" y="6.4" width="4.6" height="1.1" rx="0.55" fill="#2563eb" />
+      <rect x="6.7" y="8.6" width="4.6" height="1.1" rx="0.55" fill="#2563eb" />
+      <rect x="6.7" y="10.8" width="2.8" height="1.1" rx="0.55" fill="#2563eb" />
     </svg>
   )
 }
 
-/** Clean Billing Receipt (Receipt document outline with lines, no dollar sign) */
-export function BillingIcon({ size = 16, strokeWidth = 1.35, className = "" }) {
+/** Products: Solid blue rounded-square badge with filled white box glyph */
+export function ProductsIcon({ size = 18, className = "" }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
-      <rect x="3" y="2.5" width="10" height="11" rx="2" />
-      <line x1="5.5" y1="5.5" x2="10.5" y2="5.5" />
-      <line x1="5.5" y1="8" x2="10.5" y2="8" />
-      <line x1="5.5" y1="10.5" x2="8.5" y2="10.5" />
+    <svg width={size} height={size} viewBox="0 0 18 18" fill="none" className={className} aria-hidden="true">
+      <rect width="18" height="18" rx="5" fill="#2563eb" />
+      <path d="M9 3.8L13.5 6.3v5.4L9 14.2 4.5 11.7V6.3L9 3.8z" fill="#ffffff" />
+      <path d="M9 9L13.5 6.3M9 9L4.5 6.3M9 9v5.2" stroke="#2563eb" strokeWidth="1.15" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   )
 }
 
-/** Products / Inventory Package Box */
-export function ProductsIcon({ size = 16, strokeWidth = 1.35, className = "" }) {
+/** People: Solid sky blue rounded-square badge with filled white user glyph */
+export function PeopleIcon({ size = 18, className = "" }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
-      <path d="M8 2.5L13.5 5.5v5L8 13.5 2.5 10.5v-5L8 2.5z" />
-      <path d="M8 8v5.5M8 8L2.5 5.5M8 8l5.5-2.5" />
+    <svg width={size} height={size} viewBox="0 0 18 18" fill="none" className={className} aria-hidden="true">
+      <rect width="18" height="18" rx="5" fill="#06b6d4" />
+      <circle cx="9" cy="6.6" r="2.35" fill="#ffffff" />
+      <path d="M4.6 13.6c0-2.15 1.95-3.6 4.4-3.6s4.4 1.45 4.4 3.6c0 .35-.25.6-.6.6H5.2c-.35 0-.6-.25-.6-.6z" fill="#ffffff" />
     </svg>
   )
 }
 
-/** People / Contacts User Profile */
-export function PeopleIcon({ size = 16, strokeWidth = 1.35, className = "" }) {
+/** Price History: Solid light purple rounded-square badge with filled white clock glyph */
+export function PriceHistoryIcon({ size = 18, className = "" }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
-      <circle cx="8" cy="5.5" r="2.5" />
-      <path d="M3.5 13.5c0-2.5 2-4 4.5-4s4.5 1.5 4.5 4" />
+    <svg width={size} height={size} viewBox="0 0 18 18" fill="none" className={className} aria-hidden="true">
+      <rect width="18" height="18" rx="5" fill="#8b5cf6" />
+      <circle cx="9" cy="9" r="4.6" fill="#ffffff" />
+      <path d="M9 6.3V9l2 1.3" stroke="#8b5cf6" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   )
 }
 
-/** Price History / Clock */
-export function PriceHistoryIcon({ size = 16, strokeWidth = 1.35, className = "" }) {
+/** Quotes: Solid orange rounded-square badge with filled white document glyph */
+export function QuotesIcon({ size = 18, className = "" }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
-      <circle cx="8" cy="8" r="5.5" />
-      <polyline points="8,5 8,8 10,9.5" />
+    <svg width={size} height={size} viewBox="0 0 18 18" fill="none" className={className} aria-hidden="true">
+      <rect width="18" height="18" rx="5" fill="#f97316" />
+      <rect x="5" y="4.2" width="8" height="9.6" rx="1.6" fill="#ffffff" />
+      <rect x="6.7" y="6.4" width="4.6" height="1.1" rx="0.55" fill="#f97316" />
+      <rect x="6.7" y="8.6" width="4.6" height="1.1" rx="0.55" fill="#f97316" />
+      <rect x="6.7" y="10.8" width="2.8" height="1.1" rx="0.55" fill="#f97316" />
     </svg>
   )
 }
 
-/** Quotes / Estimates Scroll Document */
-export function QuotesIcon({ size = 16, strokeWidth = 1.35, className = "" }) {
+/** Orders: Solid light blue rounded-square badge with filled white bag glyph */
+export function OrdersIcon({ size = 18, className = "" }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
-      <path d="M4 2.5h8a1.5 1.5 0 0 1 1.5 1.5v8a1.5 1.5 0 0 1-1.5 1.5H4a1.5 1.5 0 0 1-1.5-1.5v-8A1.5 1.5 0 0 1 4 2.5z" />
-      <path d="M5.5 6h5M5.5 8.5h5M5.5 11h3" />
+    <svg width={size} height={size} viewBox="0 0 18 18" fill="none" className={className} aria-hidden="true">
+      <rect width="18" height="18" rx="5" fill="#0ea5e9" />
+      <path d="M6.9 8.1V6.3a2.1 2.1 0 0 1 4.2 0v1.8" stroke="#ffffff" strokeWidth="1.35" strokeLinecap="round" />
+      <rect x="4.8" y="7.9" width="8.4" height="6.2" rx="1.6" fill="#ffffff" />
     </svg>
   )
 }
 
-/** Orders / Shopping Bag */
-export function OrdersIcon({ size = 16, strokeWidth = 1.35, className = "" }) {
+/** Paid: Solid green rounded-square badge with filled white check glyph */
+export function PaidIcon({ size = 18, className = "" }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
-      <rect x="3" y="5" width="10" height="8.5" rx="2" />
-      <path d="M5.5 5V3.8a2.5 2.5 0 0 1 5 0V5" />
+    <svg width={size} height={size} viewBox="0 0 18 18" fill="none" className={className} aria-hidden="true">
+      <rect width="18" height="18" rx="5" fill="#16a34a" />
+      <circle cx="9" cy="9" r="4.6" fill="#ffffff" />
+      <path d="M6.8 9.1l1.5 1.5 3-3.2" stroke="#16a34a" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   )
 }
 
-/** Paid / Settled Checkmark Circle */
-export function PaidIcon({ size = 16, strokeWidth = 1.35, className = "" }) {
+/** Unpaid: Solid orange rounded-square badge with filled white X glyph */
+export function UnpaidIcon({ size = 18, className = "" }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
-      <circle cx="8" cy="8" r="5.5" />
-      <path d="M5.5 8l1.8 1.8 3.2-3.6" />
+    <svg width={size} height={size} viewBox="0 0 18 18" fill="none" className={className} aria-hidden="true">
+      <rect width="18" height="18" rx="5" fill="#f97316" />
+      <circle cx="9" cy="9" r="4.6" fill="#ffffff" />
+      <path d="M7.2 7.2l3.6 3.6M10.8 7.2l-3.6 3.6" stroke="#f97316" strokeWidth="1.4" strokeLinecap="round" />
     </svg>
   )
 }
 
-/** Unpaid / Pending Cross Circle */
-export function UnpaidIcon({ size = 16, strokeWidth = 1.35, className = "" }) {
+/** Import Stock: Solid blue rounded-square badge with filled white upload glyph */
+export function ImportStockIcon({ size = 18, className = "" }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
-      <circle cx="8" cy="8" r="5.5" />
-      <path d="M6 6l4 4M10 6l-4 4" />
+    <svg width={size} height={size} viewBox="0 0 18 18" fill="none" className={className} aria-hidden="true">
+      <rect width="18" height="18" rx="5" fill="#2563eb" />
+      <rect x="4.5" y="11.8" width="9" height="1.8" rx="0.9" fill="#ffffff" />
+      <path d="M9 4.4v6.2M6.4 6.9L9 4.3l2.6 2.6" stroke="#ffffff" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   )
 }
 
-/** Import Stock Upload Arrow */
-export function ImportStockIcon({ size = 16, strokeWidth = 1.35, className = "" }) {
+/** Profit Margin: Solid orange rounded-square badge with crisp trend arrow */
+export function ProfitMarginIcon({ size = 18, className = "" }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
-      <path d="M8 2.5v7.5M5.5 5.5L8 2.5l2.5 3M2.5 11v1.5a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1V11" />
-    </svg>
-  )
-}
-
-/** Profit Margin / Percent Trend Up Icon */
-export function ProfitMarginIcon({ size = 16, strokeWidth = 1.35, className = "" }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
-      <path d="M2.5 11.5L6.5 7.5L9.5 10.5L13.5 4.5" />
-      <path d="M10 4.5h3.5v3.5" />
+    <svg width={size} height={size} viewBox="0 0 18 18" fill="none" className={className} aria-hidden="true">
+      <rect width="18" height="18" rx="5" fill="#f97316" />
+      <path d="M4.6 11.8L7.6 8.8l2.2 2.1L13.2 6.8" stroke="#ffffff" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
+      <path d="M10.6 6.8h2.6v2.6" stroke="#ffffff" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   )
 }
@@ -290,14 +294,14 @@ export function PurchaseReportIcon({ size = 16, strokeWidth = 1.35, className = 
   )
 }
 
-/** Payments: Minimal wallet / ledger card */
-export function PaymentsIcon({ size = 16, strokeWidth = 1.35, className = "" }) {
+/** Payments: Solid orange rounded-square badge with filled white card glyph */
+export function PaymentsIcon({ size = 18, className = "" }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
-      <rect x="2" y="3.5" width="12" height="9" rx="1.6" />
-      <path d="M2 6.5h12" />
-      <path d="M5 9.8h2.5" />
-      <circle cx="11.2" cy="9.8" r="0.8" fill="currentColor" stroke="none" />
+    <svg width={size} height={size} viewBox="0 0 18 18" fill="none" className={className} aria-hidden="true">
+      <rect width="18" height="18" rx="5" fill="#f97316" />
+      <rect x="4" y="5.1" width="10" height="7.8" rx="1.6" fill="#ffffff" />
+      <rect x="4" y="7.1" width="10" height="1.5" fill="#f97316" />
+      <rect x="5.8" y="10.2" width="3" height="1.1" rx="0.55" fill="#f97316" />
     </svg>
   )
 }

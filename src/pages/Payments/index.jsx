@@ -22,6 +22,8 @@ import '../Dashboard/Dashboard.css'
 import '../Products/Products.css'
 import PageLoader from '../../components/ui/PageLoader'
 import TablePagination from '../../components/ui/TablePagination'
+import ExpandableSearch from '../../components/ui/ExpandableSearch'
+import ViewSettingsButton from '../../components/ui/ViewSettingsButton'
 import ImportCalculatorButton from '../../components/ui/ImportCalculator'
 import { getFirstAccessibleRoute, usePermissions } from '../../utils/permissionUtils'
 import { useColumnReorder } from '../../hooks/useColumnReorder'
@@ -282,54 +284,45 @@ export default function PurchasePayments() {
                   </button>
                 )}
 
-                <div className="attio-search-box">
-                  <Search size={14} className="attio-search-icon" />
-                  <input
-                    type="text"
-                    className="attio-input-search"
-                    placeholder="Search payments..."
-                    value={search}
-                    onChange={(e) => { setSearch(e.target.value); setPage(1) }}
-                    style={{ width: 150 }}
-                  />
-                </div>
+                <ExpandableSearch
+                  placeholder="Search payments..."
+                  value={search}
+                  onChange={(e) => { setSearch(e.target.value); setPage(1) }}
+                />
 
-                {(() => {
-                  let sortBadge = ''
-                  if (sort === 'name_asc') sortBadge = 'A-Z'
-                  else if (sort === 'name_desc') sortBadge = 'Z-A'
-                  return (
+                <ViewSettingsButton active={Boolean(sort || showFilterBar || paymentFilter !== 'all')}>
+                  <div className="ws-vs-title">View settings</div>
+                  <div className="ws-vs-row">
+                    <span className="ws-vs-label">Sort</span>
                     <button
                       type="button"
-                      className="attio-btn"
+                      className="ws-vs-action-btn"
                       onClick={() => {
                         setSort(getNextSortOrder)
                         setPage(1)
                       }}
-                      style={{
-                        background: sort ? '#f1f5f9' : '#ffffff',
-                        borderColor: sort ? '#0f172a' : '#cbd5e1',
-                        fontWeight: sort ? 600 : 500
-                      }}
                     >
-                      <ArrowUpDown size={13} />
-                      Sort {sortBadge}
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                        <ArrowUpDown size={13} /> Order
+                      </span>
+                      <span style={{ color: '#64748b', fontSize: '0.76rem' }}>
+                        {sort === 'name_asc' ? 'A-Z' : sort === 'name_desc' ? 'Z-A' : 'Default'}
+                      </span>
                     </button>
-                  )
-                })()}
-
-                <button
-                  type="button"
-                  className="attio-btn"
-                  onClick={() => setShowFilterBar(prev => !prev)}
-                  style={{
-                    background: showFilterBar || paymentFilter !== 'all' ? '#f1f5f9' : '#ffffff',
-                    borderColor: showFilterBar || paymentFilter !== 'all' ? '#0f172a' : '#cbd5e1',
-                    fontWeight: showFilterBar || paymentFilter !== 'all' ? 600 : 500
-                  }}
-                >
-                  <Filter size={13} /> Filter
-                </button>
+                  </div>
+                  <div className="ws-vs-row">
+                    <span className="ws-vs-label">Filters</span>
+                    <button
+                      type="button"
+                      className="ws-vs-action-btn"
+                      onClick={() => setShowFilterBar(prev => !prev)}
+                    >
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                        <Filter size={13} /> {showFilterBar ? 'Hide filters' : 'Show filters'}
+                      </span>
+                    </button>
+                  </div>
+                </ViewSettingsButton>
 
                 <button
                   type="button"

@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react'
 import { useParams, useNavigate } from 'react-router'
 import Sidebar from '../../components/layout/Sidebar'
 import Topbar from '../../components/layout/Topbar'
+import { ImportStockIcon } from '../../components/icons/SidebarIcons'
 import { useAppDispatch, useAppSelector } from '../../redux/hooks'
 import { setActiveNav, selectSidebarOpen, addToast } from '../../redux/slices/uiSlice'
 import WorkflowJourneyHeader from '../../components/ui/WorkflowJourneyHeader'
@@ -176,7 +177,12 @@ export default function ImportStockPricing() {
       <div className="ws-dash-layout">
         <Sidebar />
         <div className={`ws-dash-content ${sidebarOpen ? 'sidebar-open' : 'sidebar-closed'}`}>
-          <Topbar />
+          <Topbar
+          breadcrumbs={[
+            { label: 'Import Stock', icon: <ImportStockIcon size={15} />, to: '/import-stock' },
+            { label: item?.name || 'Pricing View' },
+          ]}
+        />
           <main className="ws-dash-body">
             <PageLoader label="Loading pricing view..." rows={5} />
           </main>
@@ -256,7 +262,12 @@ export default function ImportStockPricing() {
     <div className="ws-dash-layout">
       <Sidebar />
       <div className={`ws-dash-content ${sidebarOpen ? 'sidebar-open' : 'sidebar-closed'}`}>
-        <Topbar />
+        <Topbar
+          breadcrumbs={[
+            { label: 'Import Stock', icon: <ImportStockIcon size={15} />, to: '/import-stock' },
+            { label: item?.name || 'Pricing View' },
+          ]}
+        />
         <main className="ws-dash-body">
 
           <WorkflowJourneyHeader
@@ -284,8 +295,6 @@ export default function ImportStockPricing() {
               icon: <Edit3 size={13} aria-hidden="true" />,
               onClick: () => navigate(`/import-stock/edit/${item.id}`)
             }}
-            onBack={() => navigate('/import-stock')}
-            backLabel="Back to Import Stock"
           />
 
           {/* 4 Pricing KPI Overview Cards */}

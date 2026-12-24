@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react'
 import Sidebar from '../../components/layout/Sidebar'
 import Topbar from '../../components/layout/Topbar'
+import { BillingIcon } from '../../components/icons/SidebarIcons'
 import { useAppDispatch, useAppSelector } from '../../redux/hooks'
 import { setActiveNav, selectSidebarOpen, addToast } from '../../redux/slices/uiSlice'
 import {
@@ -17,6 +18,7 @@ import PageLoader from '../../components/ui/PageLoader'
 import TablePagination from '../../components/ui/TablePagination'
 import BillPreview from './BillPreview'
 import EditIconButton from '../../components/ui/EditIconButton'
+import ExpandableSearch from '../../components/ui/ExpandableSearch'
 import DOMPurify from 'dompurify'
 import { renderCustomBillTemplate, getManualTemplateFields } from '../../utils/billTemplateRenderer'
 import { useNavigate } from 'react-router'
@@ -1193,17 +1195,11 @@ export default function Billing() {
                 )}
               </div>
               <div className="ws-unified-header-actions">
-                {/* Search box */}
-                <div className="attio-search-box">
-                  <Search size={14} className="attio-search-icon" />
-                  <input
-                    type="text"
-                    className="attio-input-search"
-                    placeholder="Search bills..."
-                    value={search}
-                    onChange={(e) => { setSearch(e.target.value); setPage(1); }}
-                  />
-                </div>
+                <ExpandableSearch
+                  placeholder="Search bills..."
+                  value={search}
+                  onChange={(e) => { setSearch(e.target.value); setPage(1); }}
+                />
 
                 {/* < Today / Date > Date Navigator */}
                 <div style={{ display: 'inline-flex', alignItems: 'center', background: '#ffffff', border: '1px solid #cbd5e1', borderRadius: 6, padding: '2px', gap: 2 }}>
@@ -1770,27 +1766,18 @@ export default function Billing() {
         <div className="ws-dash-layout" style={{ position: 'fixed', inset: 0, zIndex: 2000, background: '#f8fafc', overflow: 'hidden' }}>
           <Sidebar />
           <div className={`ws-dash-content ${sidebarOpen ? 'sidebar-open' : 'sidebar-closed'}`} style={{ height: '100vh', display: 'flex', flexDirection: 'column', minHeight: 0 }}>
-            <Topbar />
+            <Topbar
+              breadcrumbs={[
+                { label: 'Billing', icon: <BillingIcon size={15} />, onClick: () => { setTemplateFieldsBill(null); setTemplateFieldsTemplate(null) } },
+                { label: templateFieldsBill.bill_number || `INV-${String(templateFieldsBill.id).padStart(5, '0')}` },
+              ]}
+            />
             <main className="ws-dash-body" style={{ flex: 1, display: 'flex', flexDirection: 'column', minHeight: 0, overflow: 'hidden', paddingBottom: 16 }}>
               {/* Standard Workshop Page Header */}
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 14, marginBottom: 16, flexShrink: 0 }}>
-                <div>
-                  <h1 style={{ fontSize: '1.25rem', fontWeight: 700, color: '#111827', letterSpacing: '-0.02em', margin: 0 }}>
-                    Template Fields
-                  </h1>
-                  <p style={{ fontSize: '0.8125rem', color: '#6b7280', margin: '1px 0 0' }}>
-                    Billing / {templateFieldsBill.bill_number || `INV-${String(templateFieldsBill.id).padStart(5, '0')}`}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => { setTemplateFieldsBill(null); setTemplateFieldsTemplate(null) }}
-                  className="btn-blue"
-                  style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexShrink: 0 }}
-                >
-                  <ArrowLeft size={14} />
-                  Back to Billing
-                </button>
+                <h1 style={{ fontSize: '1.25rem', fontWeight: 700, color: '#111827', letterSpacing: '-0.02em', margin: 0 }}>
+                  Template Fields
+                </h1>
               </div>
 
               {/* Left: Input Box Card | Right: Live Preview Card */}

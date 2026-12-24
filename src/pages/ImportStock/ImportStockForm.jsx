@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react'
 import { useNavigate, useParams } from 'react-router'
 import Sidebar from '../../components/layout/Sidebar'
 import Topbar from '../../components/layout/Topbar'
+import { ImportStockIcon } from '../../components/icons/SidebarIcons'
 import { useAppDispatch, useAppSelector } from '../../redux/hooks'
 import { setActiveNav, selectSidebarOpen, addToast } from '../../redux/slices/uiSlice'
 import { ArrowRight } from 'lucide-react'
@@ -510,7 +511,12 @@ Total Quantity (Base Units): ${(Number.parseFloat(form.stock || 0) * (isContaine
     <div className="ws-dash-layout">
       <Sidebar />
       <div className={`ws-dash-content ${sidebarOpen ? 'sidebar-open' : 'sidebar-closed'}`}>
-        <Topbar />
+        <Topbar
+          breadcrumbs={[
+            { label: 'Import Stock', icon: <ImportStockIcon size={15} />, to: '/import-stock' },
+            { label: id ? (form?.name || 'Edit Stock') : 'Add New Stock' },
+          ]}
+        />
         <main className="ws-dash-body">
 
           <WorkflowJourneyHeader
@@ -571,8 +577,6 @@ Total Quantity (Base Units): ${(Number.parseFloat(form.stock || 0) * (isContaine
             }}
             secondaryAction={secondaryAction}
             extraActions={<ImportCalculatorButton variant="journey" />}
-            onBack={() => navigate('/import-stock')}
-            backLabel="Back to Import Stock"
           />
 
           {loading ? (

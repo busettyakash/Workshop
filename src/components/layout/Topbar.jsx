@@ -1,4 +1,5 @@
 import React from 'react'
+import { useNavigate } from 'react-router'
 import { Sparkles } from 'lucide-react'
 import { ExpandSidebarIcon } from '../icons/SidebarIcons'
 import { useAppDispatch, useAppSelector } from '../../redux/hooks'
@@ -8,8 +9,9 @@ import './Topbar.css'
 
 let topbarLeaveTimer = null
 
-export default function Topbar() {
+export default function Topbar({ breadcrumbs = null }) {
   const dispatch    = useAppDispatch()
+  const navigate    = useNavigate()
   const activeNav   = useAppSelector(selectActiveNav)
   const sidebarOpen = useAppSelector(selectSidebarOpen)
   const chatOpen    = useAppSelector(selectChatOpen)
@@ -63,7 +65,35 @@ export default function Topbar() {
         )}
 
         <div className="ws-topbar-breadcrumb">
-          <h1 className="ws-topbar-title">{activeNav}</h1>
+          {Array.isArray(breadcrumbs) && breadcrumbs.length > 0 ? (
+            <nav aria-label="Breadcrumb" className="ws-tb-crumbs">
+              {breadcrumbs.map((crumb, idx) => {
+                const isLast = idx === breadcrumbs.length - 1
+                const handleClick = () => {
+                  if (typeof crumb.onClick === 'function') crumb.onClick()
+                  else if (crumb.to) navigate(crumb.to)
+                }
+                return (
+                  <React.Fragment key={`${crumb.label}-${idx}`}>
+                    {idx > 0 && <span className="ws-tb-sep" aria-hidden="true">/</span>}
+                    {isLast || (!crumb.onClick && !crumb.to) ? (
+                      <span className={isLast ? 'ws-tb-current' : 'ws-tb-parent-static'}>
+                        {crumb.icon && <span className="ws-tb-icon">{crumb.icon}</span>}
+                        <span>{crumb.label}</span>
+                      </span>
+                    ) : (
+                      <button type="button" className="ws-tb-parent" onClick={handleClick}>
+                        {crumb.icon && <span className="ws-tb-icon">{crumb.icon}</span>}
+                        <span>{crumb.label}</span>
+                      </button>
+                    )}
+                  </React.Fragment>
+                )
+              })}
+            </nav>
+          ) : (
+            <h1 className="ws-topbar-title">{activeNav}</h1>
+          )}
         </div>
       </div>
 

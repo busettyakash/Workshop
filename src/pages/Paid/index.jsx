@@ -10,6 +10,9 @@ import '../Dashboard/Dashboard.css'
 import ConfirmModal from '../../components/ui/ConfirmModal'
 import PageLoader from '../../components/ui/PageLoader'
 import TablePagination from '../../components/ui/TablePagination'
+import ExpandableSearch from '../../components/ui/ExpandableSearch'
+import ViewSettingsButton from '../../components/ui/ViewSettingsButton'
+import ViewSettingsControls from '../../components/ui/ViewSettingsControls'
 import BillPreview from '../Billing/BillPreview'
 import { useNavigate } from 'react-router'
 import { getFirstAccessibleRoute, usePermissions } from '../../utils/permissionUtils'
@@ -153,47 +156,23 @@ export default function PaidBills() {
                   <span className="ws-unified-header-badge">{total} paid</span>
                 </div>
                 <div className="ws-unified-header-actions">
-                  {/* Search box */}
-                  <div className="attio-search-box">
-                    <Search size={14} className="attio-search-icon" />
-                    <input
-                      type="text"
-                      className="attio-input-search"
-                      placeholder="Search invoices..."
-                      value={search}
-                      onChange={(e) => { setSearch(e.target.value); setPage(1); }}
+                  <ExpandableSearch
+                    placeholder="Search invoices..."
+                    value={search}
+                    onChange={(e) => { setSearch(e.target.value); setPage(1); }}
+                  />
+
+                  <ViewSettingsButton active={Boolean(sort || showFilterBar)}>
+                    <ViewSettingsControls
+                      sortLabel={sort === 'id_asc' ? 'ID Asc' : sort === 'id_desc' ? 'ID Desc' : sort === 'amount_asc' ? 'Min Amt' : sort === 'amount_desc' ? 'Max Amt' : 'Default'}
+                      onCycleSort={() => {
+                        setSort(prev => prev === 'id_asc' ? 'id_desc' : prev === 'id_desc' ? 'amount_asc' : prev === 'amount_asc' ? 'amount_desc' : prev === 'amount_desc' ? '' : 'id_asc')
+                        setPage(1)
+                      }}
+                      showFilterBar={showFilterBar}
+                      onToggleFilters={() => setShowFilterBar(prev => !prev)}
                     />
-                  </div>
-
-                  {/* Sort button */}
-                  <button
-                    className="attio-btn"
-                    onClick={() => {
-                      setSort(prev => prev === 'id_asc' ? 'id_desc' : prev === 'id_desc' ? 'amount_asc' : prev === 'amount_asc' ? 'amount_desc' : prev === 'amount_desc' ? '' : 'id_asc');
-                      setPage(1);
-                    }}
-                    style={{
-                      background: sort ? '#f1f5f9' : '#ffffff',
-                      borderColor: sort ? '#0f172a' : '#cbd5e1',
-                      fontWeight: sort ? 600 : 500
-                    }}
-                  >
-                    <ArrowUpDown size={13} />
-                    Sort {sort === 'id_asc' ? 'ID Asc' : sort === 'id_desc' ? 'ID Desc' : sort === 'amount_asc' ? 'Min Amt' : sort === 'amount_desc' ? 'Max Amt' : ''}
-                  </button>
-
-                  {/* Filter button */}
-                  <button
-                    className="attio-btn"
-                    onClick={() => setShowFilterBar(prev => !prev)}
-                    style={{
-                      background: showFilterBar ? '#f1f5f9' : '#ffffff',
-                      borderColor: showFilterBar ? '#0f172a' : '#cbd5e1',
-                      fontWeight: showFilterBar ? 600 : 500
-                    }}
-                  >
-                    <Filter size={13} /> Filter
-                  </button>
+                  </ViewSettingsButton>
                 </div>
               </div>
 

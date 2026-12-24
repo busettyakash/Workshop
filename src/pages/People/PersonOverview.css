@@ -1,0 +1,418 @@
+.ws-po-wrap {
+  padding: 16px 24px 36px;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.ws-po-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-bottom: 18px;
+}
+
+.ws-po-edit-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border: 1px solid #e2e8f0;
+  border-radius: 7px;
+  background: #ffffff;
+  color: #334155;
+  font-size: 0.78rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease;
+}
+
+.ws-po-edit-btn:hover {
+  background: #f8fafc;
+  border-color: #cbd5e1;
+}
+
+.ws-po-back-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border: 1px solid #2563eb;
+  border-radius: 7px;
+  background: #2563eb;
+  color: #ffffff;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease;
+}
+
+.ws-po-back-btn:hover {
+  background: #1d4ed8;
+  border-color: #1d4ed8;
+}
+
+.ws-po-loader-box {
+  padding: 48px 24px;
+}
+
+.ws-po-error {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 18px;
+  background: #fef2f2;
+  border-radius: 8px;
+  color: #b91c1c;
+  font-size: 0.875rem;
+}
+
+/* Clean borderless flat two-column layout */
+.ws-po-layout {
+  display: grid;
+  grid-template-columns: 310px 1fr;
+  gap: 0;
+  align-items: start;
+}
+
+/* ── Left Column ── */
+.ws-po-left {
+  padding: 4px 36px 24px 0;
+}
+
+.ws-po-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 18px;
+}
+
+.ws-po-avatar {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  color: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 700;
+  font-size: 0.9rem;
+  flex-shrink: 0;
+}
+
+.ws-po-head-text {
+  min-width: 0;
+}
+
+.ws-po-name {
+  margin: 0;
+  font-size: 1.05rem;
+  font-weight: 700;
+  color: #0f172a;
+  line-height: 1.3;
+  word-break: break-word;
+}
+
+.ws-po-subtitle {
+  font-size: 0.78rem;
+  color: #64748b;
+  margin-top: 2px;
+}
+
+.ws-po-primary-btn {
+  width: 100%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 8px 14px;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  background: #ffffff;
+  color: #334155;
+  font-size: 0.82rem;
+  font-weight: 500;
+  cursor: pointer;
+  margin-bottom: 22px;
+  transition: background 140ms ease, border-color 140ms ease;
+}
+
+.ws-po-primary-btn:hover {
+  background: #f8fafc;
+  border-color: #cbd5e1;
+}
+
+.ws-po-details-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0;
+  margin-bottom: 12px;
+  border: none;
+  background: transparent;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: #334155;
+  cursor: pointer;
+}
+
+.ws-po-details-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.ws-po-detail-row {
+  display: grid;
+  grid-template-columns: 104px 1fr;
+  gap: 8px;
+  align-items: baseline;
+  font-size: 0.8125rem;
+}
+
+.ws-po-detail-key {
+  color: #64748b;
+  white-space: nowrap;
+}
+
+.ws-po-detail-val {
+  color: #0f172a;
+  font-weight: 500;
+  word-break: break-word;
+}
+
+.ws-po-link {
+  color: #1d4ed8;
+}
+
+.ws-po-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-weight: 600;
+}
+
+.ws-po-status.is-active {
+  color: #047857;
+}
+
+.ws-po-balance.is-paid {
+  color: #047857;
+  font-weight: 600;
+}
+
+.ws-po-balance.is-due {
+  color: #b45309;
+  font-weight: 600;
+}
+
+.ws-po-muted {
+  color: #64748b;
+  font-weight: 400;
+  font-size: 0.74rem;
+}
+
+/* ── Right Column ── */
+.ws-po-right {
+  padding: 4px 0 24px 64px;
+}
+
+.ws-po-section-title {
+  margin: 0 0 18px;
+  font-size: 1rem;
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.ws-po-block {
+  padding: 2px 0;
+}
+
+.ws-po-divider {
+  height: 1px;
+  background: #eceef2;
+  margin: 20px 0;
+}
+
+.ws-po-label {
+  font-size: 0.76rem;
+  font-weight: 500;
+  color: #64748b;
+  margin-bottom: 6px;
+}
+
+.ws-po-body {
+  margin: 0;
+  font-size: 0.875rem;
+  line-height: 1.6;
+  color: #334155;
+  max-width: 100%;
+}
+
+.ws-po-metrics-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 32px;
+  max-width: 100%;
+}
+
+.ws-po-metric-btn {
+  padding: 0;
+  margin: 0;
+  border: none;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ws-po-metric-btn:disabled {
+  cursor: default;
+}
+
+.ws-po-metric-btn:hover:not(:disabled) .ws-po-invoice-link {
+  text-decoration: underline;
+}
+
+.ws-po-metric-col {
+  min-width: 0;
+}
+
+.ws-po-highlight-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ws-po-highlight-main {
+  font-size: 0.95rem;
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.ws-po-invoice-link {
+  color: #1d4ed8;
+}
+
+.ws-po-highlight-quote {
+  font-size: 0.88rem;
+  font-weight: 600;
+}
+
+.ws-po-highlight-sub {
+  font-size: 0.78rem;
+  color: #475569;
+  margin-top: 5px;
+  font-weight: 500;
+}
+
+.ws-po-status-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 5px;
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+.ws-po-status-pill.is-paid {
+  background: #dcfce7;
+  color: #166534;
+}
+
+.ws-po-status-pill.is-unpaid {
+  background: #fef3c7;
+  color: #92400e;
+}
+
+.ws-po-progress-track {
+  height: 4px;
+  border-radius: 999px;
+  background: #e2e8f0;
+  overflow: hidden;
+  margin-top: 10px;
+}
+
+.ws-po-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: #059669;
+  transition: width 250ms ease;
+}
+
+.ws-po-progress-caption {
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: #047857;
+  margin-top: 6px;
+}
+
+.ws-po-recent-wrap {
+  max-width: 100%;
+}
+
+.ws-po-recent-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.ws-po-recent-row {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 1fr auto auto auto;
+  align-items: center;
+  gap: 16px;
+  padding: 10px 4px;
+  border: none;
+  border-bottom: 1px solid #f1f5f9;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  font-size: 0.825rem;
+  transition: background 120ms ease;
+}
+
+.ws-po-recent-row:hover {
+  background: #f8fafc;
+}
+
+.ws-po-recent-row:hover .ws-po-invoice-link {
+  text-decoration: underline;
+}
+
+.ws-po-recent-num {
+  font-weight: 600;
+}
+
+.ws-po-recent-date {
+  color: #64748b;
+  font-size: 0.78rem;
+}
+
+.ws-po-recent-amt {
+  font-weight: 600;
+  color: #334155;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 860px) {
+  .ws-po-layout {
+    grid-template-columns: 1fr;
+  }
+
+  .ws-po-left {
+    padding: 0 0 20px;
+    border-right: none;
+    border-bottom: 1px solid #eceef2;
+  }
+
+  .ws-po-right {
+    padding: 20px 0 12px;
+  }
+
+  .ws-po-metrics-row {
+    grid-template-columns: 1fr;
+    gap: 18px;
+  }
+}

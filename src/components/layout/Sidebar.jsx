@@ -20,7 +20,6 @@ import {
   ReportsIcon,
   SequencesIcon,
   WorkflowsIcon,
-  FolderIcon,
   BillingIcon,
   ProductsIcon,
   PeopleIcon,
@@ -70,7 +69,6 @@ const ICON_MAP = {
   Automations: <WorkflowsIcon size={16} />,
   Sequences: <SequencesIcon size={16} />,
   Workflows: <WorkflowsIcon size={16} />,
-  Folder: <FolderIcon size={16} />,
   PriceHistory: <PriceHistoryIcon size={16} />,
   Products: <ProductsIcon size={16} />,
   Customers: <PeopleIcon size={16} />,
@@ -1754,7 +1752,6 @@ export default function Sidebar() {
                   className="ws-sb-nav-item-btn"
                   onClick={toggleRecords}
                 >
-                  {ICON_MAP.Folder}
                   <span>Records</span>
                 </button>
                 <button
@@ -1802,7 +1799,6 @@ export default function Sidebar() {
                   className="ws-sb-nav-item-btn"
                   onClick={toggleBilling}
                 >
-                  {ICON_MAP.Billing}
                   <span>Billing</span>
                 </button>
                 <button

@@ -1,4 +1,3 @@
-
 /* ── Sidebar Shell ── */
 .ws-sidebar {
   width: var(--sidebar-width);
@@ -536,12 +535,23 @@
 .ws-sb-folder-body {
   display: flex;
   flex-direction: column;
-  gap: 1px;
-  margin-left: 10px;
-  padding-left: 6px;
-  border-left: 1px solid var(--color-border);
+  gap: 0.85px;
+  margin-left: 0;
+  padding-left: 0;
   margin-top: 1px;
   margin-bottom: 2px;
+}
+
+/* Flush-aligned native solid SVG badges aligned with nav items */
+.ws-sb-sublist .ws-sb-subitem {
+  padding-left: 8px;
+}
+
+.ws-sb-sublist .ws-sb-subitem svg:not(.ws-sb-star-btn svg) {
+  width: 15.75px !important;
+  height: 15.75px !important;
+  flex-shrink: 0;
+  overflow: visible;
 }
 
 .ws-sb-subitem {
@@ -550,9 +560,9 @@
   gap: 8px;
   width: 100%;
   box-sizing: border-box;
-  padding: 4px 6px;
-  height: 28px;
-  min-height: 28px;
+  padding: 2px 6px;
+  height: 26.5px;
+  min-height: 26.5px;
   border-radius: var(--radius-md);
   font-size: 13.5px;
   line-height: 20px;
@@ -786,7 +796,7 @@
   align-items: center;
   gap: 8px;
   flex: 1;
-  padding: 4px 8px;
+  padding: 3px 8px;
   background: transparent;
   border: none;
   font-family: inherit;

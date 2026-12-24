@@ -1,7 +1,7 @@
 import { Router } from 'express'
 import { query } from '../lib/db.js'
 import { ensureSchemaOnce } from '../lib/schemaReady.js'
-import { requireAuth } from '../middleware/auth.js'
+import { requireAuth, requirePermission, hasWorkspacePermission } from '../middleware/auth.js'
 import { apiLimiter } from '../middleware/rateLimit.js'
 import redis from '../lib/redis.js'
 import { getCached, setCached, deleteCachedPattern, clearMemoryCachePrefix } from '../lib/fastCache.js'
@@ -204,6 +204,136 @@ router.post('/', async (req, res) => {
     res.status(201).json(rows[0])
   } catch (err) {
     res.status(500).json({ error: err.message })
+  }
+})
+
+/* GET /api/people/:id/overview */
+router.get('/:id/overview', requirePermission('people', 'read'), async (req, res) => {
+  const userId = req.workspaceId
+  try {
+    const personRes = await query(
+      `SELECT people.*,
+         COALESCE(
+           NULLIF(TRIM(people.created_by_name), 'Admin'),
+           NULLIF(TRIM(CONCAT(sp.first_name, ' ', sp.last_name)), ''),
+           sp.shop_name,
+           'Admin'
+         ) AS created_by_name,
+         CASE WHEN people.created_by_role ILIKE 'member' THEN 'Member' ELSE 'Admin' END AS created_by_role
+       FROM people
+       LEFT JOIN shop_profiles sp ON people.user_id::text = sp.user_id::text
+       WHERE people.id = $1 AND people.user_id = $2
+       LIMIT 1`,
+      [req.params.id, userId]
+    )
+    if (!personRes.rows.length) {
+      return res.status(404).json({ error: 'Person not found' })
+    }
+    const person = personRes.rows[0]
+    const personEmail = String(person.email || '').trim()
+    const personName = String(person.name || '').trim()
+
+    const canReadBilling = hasWorkspacePermission(req, 'billing', 'read')
+    const canReadQuotes = hasWorkspacePermission(req, 'quotes', 'read')
+
+    const [billsSummaryRes, recentBillsRes, quotesRes] = await Promise.all([
+      canReadBilling
+        ? query(
+            `SELECT
+               COUNT(*)::int AS total_invoices,
+               COALESCE(SUM(CASE WHEN LOWER(COALESCE(status, 'unpaid')) = 'paid' THEN 1 ELSE 0 END), 0)::int AS paid_count,
+               COALESCE(SUM(COALESCE(amount, 0)), 0)::numeric(14,2) AS total_billed,
+               COALESCE(SUM(CASE WHEN LOWER(COALESCE(status, 'unpaid')) <> 'paid' THEN COALESCE(amount, 0) ELSE 0 END), 0)::numeric(14,2) AS balance_due
+             FROM bills
+             WHERE user_id::text = $1::text AND customer_id = $2`,
+            [userId, person.id]
+          ).catch((err) => {
+            console.error('[PEOPLE OVERVIEW] bills summary query failed:', err.message)
+            return null
+          })
+        : Promise.resolve({ skipped: true }),
+      canReadBilling
+        ? query(
+            `SELECT id, bill_number, order_number, amount, discount, tax_rate, tax_amount, status, due_date, created_at
+             FROM bills
+             WHERE user_id::text = $1::text AND customer_id = $2
+             ORDER BY created_at DESC, id DESC
+             LIMIT 5`,
+            [userId, person.id]
+          ).catch((err) => {
+            console.error('[PEOPLE OVERVIEW] recent bills query failed:', err.message)
+            return null
+          })
+        : Promise.resolve({ skipped: true }),
+      canReadQuotes
+        ? query(
+            `SELECT id, quote_number, order_number, total_amount, tax_rate, tax_amount, status, created_at, items,
+                    COUNT(*) OVER()::int AS total_quotes
+             FROM quotes
+             WHERE user_id::text = $1::text
+               AND (
+                 ($2::text <> '' AND LOWER(COALESCE(customer_email, '')) = LOWER($2::text))
+                 OR (
+                   $3::text <> ''
+                   AND LOWER(COALESCE(customer_name, '')) = LOWER($3::text)
+                   AND (
+                     $2::text = ''
+                     OR LOWER(COALESCE(customer_email, '')) = ''
+                     OR LOWER(COALESCE(customer_email, '')) = LOWER($2::text)
+                   )
+                 )
+               )
+             ORDER BY created_at DESC, id DESC
+             LIMIT 5`,
+            [userId, personEmail, personName]
+          ).catch((err) => {
+            console.error('[PEOPLE OVERVIEW] quotes query failed:', err.message)
+            return null
+          })
+        : Promise.resolve({ skipped: true }),
+    ])
+
+    const billsSummaryUnavailable = canReadBilling && billsSummaryRes === null
+    const recentBillsUnavailable = canReadBilling && recentBillsRes === null
+    const quotesUnavailable = canReadQuotes && quotesRes === null
+
+    const summary = (canReadBilling && billsSummaryRes?.rows?.[0]) || null
+    const recentBills = (canReadBilling && recentBillsRes?.rows) || []
+    const rawQuotes = (canReadQuotes && quotesRes?.rows) || []
+    let totalQuotes = null
+    if (canReadQuotes && !quotesUnavailable) {
+      totalQuotes = rawQuotes.length > 0 ? Number(rawQuotes[0].total_quotes || 0) : 0
+    }
+    const recentQuotes = rawQuotes.map(({ total_quotes: _tq, ...rest }) => rest)
+
+    const partial = billsSummaryUnavailable || recentBillsUnavailable || quotesUnavailable
+
+    return res.json({
+      person,
+      permissions: {
+        canReadBilling,
+        canReadQuotes,
+      },
+      partial,
+      unavailable: {
+        billsSummary: billsSummaryUnavailable,
+        recentBills: recentBillsUnavailable,
+        quotes: quotesUnavailable,
+      },
+      stats: {
+        totalInvoices: summary ? Number(summary.total_invoices || 0) : null,
+        paidCount: summary ? Number(summary.paid_count || 0) : null,
+        totalBilled: summary ? Number(summary.total_billed || 0) : null,
+        balanceDue: summary ? Number(summary.balance_due || 0) : null,
+        totalQuotes,
+      },
+      latestInvoice: canReadBilling && !recentBillsUnavailable ? (recentBills[0] || null) : null,
+      latestQuote: canReadQuotes && !quotesUnavailable ? (recentQuotes[0] || null) : null,
+      recentBills: canReadBilling && !recentBillsUnavailable ? recentBills : [],
+      recentQuotes: canReadQuotes && !quotesUnavailable ? recentQuotes : [],
+    })
+  } catch (err) {
+    return res.status(500).json({ error: err.message })
   }
 })
 

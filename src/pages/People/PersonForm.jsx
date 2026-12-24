@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router'
 import Sidebar from '../../components/layout/Sidebar'
 import Topbar from '../../components/layout/Topbar'
+import { PeopleIcon } from '../../components/icons/SidebarIcons'
 import { useAppDispatch, useAppSelector } from '../../redux/hooks'
 import { setActiveNav, selectSidebarOpen, addToast } from '../../redux/slices/uiSlice'
 import { ArrowLeft, Loader2, Info } from 'lucide-react'
@@ -160,28 +161,20 @@ export default function PersonForm() {
     <div className="ws-dash-layout">
       <Sidebar />
       <div className={`ws-dash-content ${sidebarOpen ? 'sidebar-open' : 'sidebar-closed'}`}>
-        <Topbar />
+        <Topbar
+          breadcrumbs={[
+            { label: 'People', icon: <PeopleIcon size={15} />, to: '/people' },
+            ...(id && form.name ? [{ label: form.name, to: `/people/${id}` }] : []),
+            { label: id ? 'Edit' : 'Add Person' },
+          ]}
+        />
         <main className="ws-dash-body">
 
           {/* Header */}
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 14, marginBottom: 28 }}>
-            <div>
-              <h1 style={{ fontSize: '1.25rem', fontWeight: 700, color: '#111827', letterSpacing: '-0.02em', margin: 0 }}>
-                {id ? 'Edit Person' : 'Add Person'}
-              </h1>
-              <p style={{ fontSize: '0.8125rem', color: '#6b7280', margin: '1px 0 0' }}>
-                People / {id ? 'Edit' : 'Add'}
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => navigate(returnUrl || '/people')}
-              className="btn-blue"
-              style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexShrink: 0 }}
-            >
-              <ArrowLeft size={14} />
-              Back to People
-            </button>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 14, marginBottom: 24 }}>
+            <h1 style={{ fontSize: '1.25rem', fontWeight: 700, color: '#111827', letterSpacing: '-0.02em', margin: 0 }}>
+              {id ? 'Edit Person' : 'Add Person'}
+            </h1>
           </div>
 
           {loading ? (

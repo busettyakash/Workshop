@@ -7,6 +7,9 @@ import { setActiveNav, selectSidebarOpen, addToast } from '../../redux/slices/ui
 import { Plus, Download, Trash2, Check, Search, Filter, ArrowUpDown, Eye } from 'lucide-react'
 import { getAvatarColor, getSingleLetter, getCategoryTagStyle } from '../../utils/tableHelpers'
 import api from '../../api/client'
+import ExpandableSearch from '../../components/ui/ExpandableSearch'
+import ViewSettingsButton from '../../components/ui/ViewSettingsButton'
+import ViewSettingsControls from '../../components/ui/ViewSettingsControls'
 
 function isContainerUomName(unitName) {
   const clean = String(unitName || '').trim().toLowerCase()
@@ -320,47 +323,23 @@ export default function ImportStock() {
                   </button>
                 )}
 
-                {/* Search box */}
-                <div className="attio-search-box">
-                  <Search size={14} className="attio-search-icon" />
-                  <input
-                    type="text"
-                    className="attio-input-search"
-                    placeholder="Search stock..."
-                    value={search}
-                    onChange={(e) => { setSearch(e.target.value); setPage(1); }}
+                <ExpandableSearch
+                  placeholder="Search stock..."
+                  value={search}
+                  onChange={(e) => { setSearch(e.target.value); setPage(1); }}
+                />
+
+                <ViewSettingsButton active={Boolean(sort || showFilterBar || filterStatus !== 'all')}>
+                  <ViewSettingsControls
+                    sortLabel={sort === 'name_asc' ? 'A-Z' : sort === 'name_desc' ? 'Z-A' : 'Default'}
+                    onCycleSort={() => {
+                      setSort(prev => prev === 'name_asc' ? 'name_desc' : prev === 'name_desc' ? '' : 'name_asc')
+                      setPage(1)
+                    }}
+                    showFilterBar={showFilterBar}
+                    onToggleFilters={() => setShowFilterBar(prev => !prev)}
                   />
-                </div>
-
-                {/* Sort button */}
-                <button
-                  className="attio-btn"
-                  onClick={() => {
-                    setSort(prev => prev === 'name_asc' ? 'name_desc' : prev === 'name_desc' ? '' : 'name_asc');
-                    setPage(1);
-                  }}
-                  style={{
-                    background: sort ? '#f1f5f9' : '#ffffff',
-                    borderColor: sort ? '#0f172a' : '#cbd5e1',
-                    fontWeight: sort ? 600 : 500
-                  }}
-                >
-                  <ArrowUpDown size={13} />
-                  Sort {sort === 'name_asc' ? 'A-Z' : sort === 'name_desc' ? 'Z-A' : ''}
-                </button>
-
-                {/* Filter button */}
-                <button
-                  className="attio-btn"
-                  onClick={() => setShowFilterBar(prev => !prev)}
-                  style={{
-                    background: showFilterBar || filterStatus !== 'all' ? '#f1f5f9' : '#ffffff',
-                    borderColor: showFilterBar || filterStatus !== 'all' ? '#0f172a' : '#cbd5e1',
-                    fontWeight: showFilterBar || filterStatus !== 'all' ? 600 : 500
-                  }}
-                >
-                  <Filter size={13} /> Filter
-                </button>
+                </ViewSettingsButton>
 
                 <button
                   type="button"
@@ -488,14 +467,12 @@ export default function ImportStock() {
                                     <div className="attio-avatar" style={{ background: getAvatarColor(row.name) }}>
                                       {getSingleLetter(row.name)}
                                     </div>
-                                    <button
-                                      type="button"
+                                    <span
                                       className="ws-table-primary-text"
-                                      onClick={() => navigate(`/import-stock/edit/${row.id}`)}
-                                      style={{ background: 'none', border: 'none', padding: 0, textAlign: 'left', fontWeight: 535, fontSize: '0.89rem', color: '#1e293b', cursor: 'pointer' }}
+                                      style={{ fontWeight: 535, fontSize: '0.89rem', color: '#1e293b' }}
                                     >
                                       {row.name}
-                                    </button>
+                                    </span>
                                   </div>
                                 </td>
                               )

@@ -9,6 +9,9 @@ import {
   Search, TrendingUp, TrendingDown 
 } from 'lucide-react'
 import { getAvatarColor, getSingleLetter, getCategoryTagStyle } from '../../utils/tableHelpers'
+import ExpandableSearch from '../../components/ui/ExpandableSearch'
+import ViewSettingsButton from '../../components/ui/ViewSettingsButton'
+import ViewSettingsControls from '../../components/ui/ViewSettingsControls'
 function getPackageQuantity(item, fallback = 1) {
   const parsed = Number.parseFloat(item?.package_quantity ?? item?.packageQuantity)
   return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback
@@ -273,59 +276,32 @@ export default function ProfitMargin() {
               </div>
 
               <div className="ws-unified-header-actions">
-                {/* Search Box */}
-                <div className="attio-search-box">
-                  <Search size={14} className="attio-search-icon" />
-                  <input
-                    type="text"
-                    className="attio-input-search"
-                    placeholder="Search profit margin..."
-                    value={search}
-                    onChange={(e) => { setSearch(e.target.value); setPage(1) }}
+                <ExpandableSearch
+                  placeholder="Search profit margin..."
+                  value={search}
+                  onChange={(e) => { setSearch(e.target.value); setPage(1) }}
+                />
+
+                <ViewSettingsButton active={Boolean(sort !== 'margin_desc' || showFilterBar || hasActiveFilters)}>
+                  <ViewSettingsControls
+                    sortLabel={{
+                      margin_desc: 'Margin High-Low',
+                      margin_asc: 'Margin Low-High',
+                      profit_desc: 'Profit High-Low'
+                    }[sort] || 'Name A-Z'}
+                    onCycleSort={() => {
+                      setSort(prev => {
+                        if (prev === 'margin_desc') return 'margin_asc'
+                        if (prev === 'margin_asc') return 'profit_desc'
+                        if (prev === 'profit_desc') return 'name_asc'
+                        return 'margin_desc'
+                      })
+                      setPage(1)
+                    }}
+                    showFilterBar={showFilterBar}
+                    onToggleFilters={() => setShowFilterBar(prev => !prev)}
                   />
-                </div>
-
-                {/* Sort Button */}
-                <button 
-                  type="button"
-                  className="attio-btn"
-                  onClick={() => {
-                    setSort(prev => {
-                      if (prev === 'margin_desc') return 'margin_asc'
-                      if (prev === 'margin_asc') return 'profit_desc'
-                      if (prev === 'profit_desc') return 'name_asc'
-                      return 'margin_desc'
-                    })
-                    setPage(1)
-                  }}
-                  style={{
-                    background: sort !== 'margin_desc' ? '#f1f5f9' : '#ffffff',
-                    borderColor: sort !== 'margin_desc' ? '#0f172a' : '#cbd5e1',
-                    fontWeight: sort !== 'margin_desc' ? 600 : 500
-                  }}
-                  title="Cycle sort orders"
-                >
-                  <ArrowUpDown size={13} />
-                  Sort: {{
-                    margin_desc: 'Margin % High-Low',
-                    margin_asc: 'Margin % Low-High',
-                    profit_desc: 'Potential Profit High-Low'
-                  }[sort] || 'Name A-Z'}
-                </button>
-
-                {/* Filter Button */}
-                <button 
-                  type="button"
-                  className="attio-btn"
-                  onClick={() => setShowFilterBar(prev => !prev)}
-                  style={{
-                    background: showFilterBar || hasActiveFilters ? '#f1f5f9' : '#ffffff',
-                    borderColor: showFilterBar || hasActiveFilters ? '#0f172a' : '#cbd5e1',
-                    fontWeight: showFilterBar || hasActiveFilters ? 600 : 500
-                  }}
-                >
-                  <Filter size={13} /> Filter
-                </button>
+                </ViewSettingsButton>
 
                 {/* Export CSV Button */}
                 <button 

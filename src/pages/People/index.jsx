@@ -13,6 +13,8 @@ import ConfirmModal from '../../components/ui/ConfirmModal'
 import TablePagination from '../../components/ui/TablePagination'
 import PageLoader from '../../components/ui/PageLoader'
 import EditIconButton from '../../components/ui/EditIconButton'
+import ExpandableSearch from '../../components/ui/ExpandableSearch'
+import ViewSettingsButton from '../../components/ui/ViewSettingsButton'
 import { getFirstAccessibleRoute, usePermissions } from '../../utils/permissionUtils'
 import { useColumnReorder } from '../../hooks/useColumnReorder'
 import { useDebouncedValue, isRequestCanceled } from '../../hooks/useDebouncedValue'
@@ -142,47 +144,45 @@ export default function People() {
                   <span className="ws-unified-header-badge">{total} {total === 1 ? 'person' : 'people'}</span>
                 </div>
                 <div className="ws-unified-header-actions">
-                  {/* Search box */}
-                  <div className="attio-search-box">
-                    <Search size={14} className="attio-search-icon" />
-                    <input
-                      type="text"
-                      className="attio-input-search"
-                      placeholder="Search people..."
-                      value={search}
-                      onChange={(e) => { setSearch(e.target.value); setPage(1); }}
-                    />
-                  </div>
+                  <ExpandableSearch
+                    placeholder="Search people..."
+                    value={search}
+                    onChange={(e) => { setSearch(e.target.value); setPage(1); }}
+                  />
 
-                  {/* Sort button */}
-                  <button
-                    className="attio-btn"
-                    onClick={() => {
-                      setSort(prev => prev === 'name_asc' ? 'name_desc' : prev === 'name_desc' ? '' : 'name_asc');
-                      setPage(1);
-                    }}
-                    style={{
-                      background: sort ? '#f1f5f9' : '#ffffff',
-                      borderColor: sort ? '#0f172a' : '#cbd5e1',
-                      fontWeight: sort ? 600 : 500
-                    }}
-                  >
-                    <ArrowUpDown size={13} />
-                    Sort {sort === 'name_asc' ? 'A-Z' : sort === 'name_desc' ? 'Z-A' : ''}
-                  </button>
-
-                  {/* Filter button */}
-                  <button
-                    className="attio-btn"
-                    onClick={() => setShowFilterBar(prev => !prev)}
-                    style={{
-                      background: showFilterBar || filterPersona !== 'all' || filterStatus !== 'all' ? '#f1f5f9' : '#ffffff',
-                      borderColor: showFilterBar || filterPersona !== 'all' || filterStatus !== 'all' ? '#0f172a' : '#cbd5e1',
-                      fontWeight: showFilterBar || filterPersona !== 'all' || filterStatus !== 'all' ? 600 : 500
-                    }}
-                  >
-                    <Filter size={13} /> Filter
-                  </button>
+                  <ViewSettingsButton active={Boolean(sort || showFilterBar || filterPersona !== 'all' || filterStatus !== 'all')}>
+                    <div className="ws-vs-title">View settings</div>
+                    <div className="ws-vs-row">
+                      <span className="ws-vs-label">Sort</span>
+                      <button
+                        type="button"
+                        className="ws-vs-action-btn"
+                        onClick={() => {
+                          setSort(prev => prev === 'name_asc' ? 'name_desc' : prev === 'name_desc' ? '' : 'name_asc')
+                          setPage(1)
+                        }}
+                      >
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                          <ArrowUpDown size={13} /> Order
+                        </span>
+                        <span style={{ color: '#64748b', fontSize: '0.76rem' }}>
+                          {sort === 'name_asc' ? 'A-Z' : sort === 'name_desc' ? 'Z-A' : 'Default'}
+                        </span>
+                      </button>
+                    </div>
+                    <div className="ws-vs-row">
+                      <span className="ws-vs-label">Filters</span>
+                      <button
+                        type="button"
+                        className="ws-vs-action-btn"
+                        onClick={() => setShowFilterBar(prev => !prev)}
+                      >
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                          <Filter size={13} /> {showFilterBar ? 'Hide filters' : 'Show filters'}
+                        </span>
+                      </button>
+                    </div>
+                  </ViewSettingsButton>
 
                   {canCreate && (
                     <button className="attio-btn attio-btn-primary" onClick={() => navigate('/people/add')}>
@@ -281,23 +281,17 @@ export default function People() {
                                       <div className="attio-avatar" style={{ background: getAvatarColor(row.name) }}>
                                         {getSingleLetter(row.name)}
                                       </div>
-                                      {canEdit ? (
-                                        <button
-                                          type="button"
-                                          className="ws-table-primary-text"
-                                          style={{ background: 'none', border: 'none', padding: 0, textAlign: 'left', fontWeight: 535, fontSize: '0.89rem', color: '#1e293b', cursor: 'pointer' }}
-                                          onClick={() => navigate(`/people/edit/${row.id}`)}
-                                        >
-                                          {row.name}
-                                        </button>
-                                      ) : (
-                                        <span
-                                          className="ws-table-primary-text"
-                                          style={{ fontWeight: 535, fontSize: '0.89rem', color: '#1e293b' }}
-                                        >
-                                          {row.name}
-                                        </span>
-                                      )}
+                                      <button
+                                        type="button"
+                                        className="ws-table-primary-text"
+                                        style={{ background: 'none', border: 'none', padding: 0, textAlign: 'left', fontWeight: 535, fontSize: '0.89rem', color: '#1e293b', cursor: 'pointer' }}
+                                        onClick={(e) => {
+                                          e.stopPropagation()
+                                          navigate(`/people/${row.id}`)
+                                        }}
+                                      >
+                                        {row.name}
+                                      </button>
                                     </div>
                                   </td>
                                 )
@@ -376,8 +370,15 @@ export default function People() {
                           }
 
                           return (
-                            <tr key={row.id} style={{ background: isRowSelected ? '#f0f5ff' : undefined }}>
-                              <td style={{ textAlign: 'left', paddingLeft: 4 }}>
+                            <tr
+                              key={row.id}
+                              onClick={() => navigate(`/people/${row.id}`)}
+                              style={{ background: isRowSelected ? '#f0f5ff' : undefined, cursor: 'pointer' }}
+                            >
+                              <td
+                                style={{ textAlign: 'left', paddingLeft: 4 }}
+                                onClick={(e) => e.stopPropagation()}
+                              >
                                 <input
                                   type="checkbox"
                                   className="attio-chk"
@@ -387,7 +388,7 @@ export default function People() {
                               </td>
                               {orderedPeopleCols.map(col => renderPeopleCell(col.key))}
                               {(canEdit || canDelete) && (
-                                <td>
+                                <td onClick={(e) => e.stopPropagation()}>
                                   <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
                                     {canEdit && (
                                       <EditIconButton

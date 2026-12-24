@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback } from 'react'
 import { useNavigate } from 'react-router'
 import Topbar from '../../components/layout/Topbar'
 import Sidebar from '../../components/layout/Sidebar'
+import { ReportsIcon } from '../../components/icons/SidebarIcons'
 import { useAppDispatch, useAppSelector } from '../../redux/hooks'
 import { setActiveNav, selectSidebarOpen } from '../../redux/slices/uiSlice'
 import api from '../../api/client'
@@ -69,7 +70,12 @@ export default function ReportsPage() {
     <div className="ws-dash-layout">
       <Sidebar />
       <div className={`ws-dash-content ${sidebarOpen ? 'sidebar-open' : 'sidebar-closed'}`}>
-        <Topbar />
+        <Topbar
+          breadcrumbs={[
+            { label: 'Reports', icon: <ReportsIcon size={15} />, to: '/reports' },
+            { label: 'Overview' },
+          ]}
+        />
 
           <main className="ws-reports-main">
             <ReportsDashboardView

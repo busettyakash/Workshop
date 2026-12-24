@@ -1,9 +1,36 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 
+function inlineEntryCss() {
+  return {
+    name: 'inline-entry-css',
+    apply: 'build',
+    enforce: 'post',
+    generateBundle(_, bundle) {
+      const htmlAsset = bundle['index.html']
+      if (!htmlAsset || htmlAsset.type !== 'asset' || typeof htmlAsset.source !== 'string') return
+
+      let html = htmlAsset.source
+      html = html.replace(
+        /<link\s+rel="stylesheet"[^>]*href="\/(assets\/index-[^"]+\.css)"[^>]*>\s*/g,
+        (match, assetKey) => {
+          const cssAsset = bundle[assetKey]
+          if (!cssAsset || cssAsset.type !== 'asset') return match
+          const cssSource = typeof cssAsset.source === 'string'
+            ? cssAsset.source
+            : Buffer.from(cssAsset.source).toString('utf8')
+          delete bundle[assetKey]
+          return `<style>${cssSource}</style>\n  `
+        },
+      )
+      htmlAsset.source = html
+    },
+  }
+}
+
 // https://vite.dev/config/
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), inlineEntryCss()],
   build: {
     rolldownOptions: {
       output: {

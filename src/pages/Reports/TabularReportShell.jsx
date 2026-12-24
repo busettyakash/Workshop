@@ -9,6 +9,7 @@ import {
 } from 'lucide-react'
 import Topbar from '../../components/layout/Topbar'
 import Sidebar from '../../components/layout/Sidebar'
+import { ReportsIcon } from '../../components/icons/SidebarIcons'
 import ReportPageLoader from '../../components/ui/ReportPageLoader'
 import TablePagination from '../../components/ui/TablePagination'
 import { useAppDispatch, useAppSelector } from '../../redux/hooks'
@@ -236,7 +237,12 @@ export default function TabularReportShell({
     <div className="ws-dash-layout">
       <Sidebar />
       <div className={`ws-dash-content ${sidebarOpen ? 'sidebar-open' : 'sidebar-closed'}`}>
-        <Topbar />
+        <Topbar
+          breadcrumbs={[
+            { label: 'Reports', icon: <ReportsIcon size={15} />, to: '/reports' },
+            { label: title },
+          ]}
+        />
 
         <main className="ws-reports-main">
           <div className="ws-reports-wrap">

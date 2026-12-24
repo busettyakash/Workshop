@@ -5,6 +5,9 @@ import { useAppDispatch, useAppSelector } from '../../redux/hooks'
 import { addToast, selectSidebarOpen, setActiveNav } from '../../redux/slices/uiSlice'
 import api from '../../api/client'
 import TablePagination from '../../components/ui/TablePagination'
+import ExpandableSearch from '../../components/ui/ExpandableSearch'
+import ViewSettingsButton from '../../components/ui/ViewSettingsButton'
+import ViewSettingsControls from '../../components/ui/ViewSettingsControls'
 import PageLoader from '../../components/ui/PageLoader'
 import { ArrowUpDown, Eye, Search, ArrowLeftRight, X } from 'lucide-react'
 import { getAvatarColor, getSingleLetter } from '../../utils/tableHelpers'
@@ -474,30 +477,18 @@ export default function Orders() {
               </div>
 
               <div className="ws-unified-header-actions">
-                <div className="attio-search-box">
-                  <Search size={14} className="attio-search-icon" />
-                  <input
-                    type="text"
-                    className="attio-input-search"
-                    placeholder="Search orders..."
-                    value={search}
-                    onChange={(e) => { setSearch(e.target.value); setPage(1) }}
-                  />
-                </div>
+                <ExpandableSearch
+                  placeholder="Search orders..."
+                  value={search}
+                  onChange={(e) => { setSearch(e.target.value); setPage(1) }}
+                />
 
-                <button
-                  type="button"
-                  className="attio-btn"
-                  onClick={() => setSort(prev => getNextSort(prev))}
-                  style={{
-                    background: sort ? '#f1f5f9' : '#ffffff',
-                    borderColor: sort ? '#0f172a' : '#cbd5e1',
-                    fontWeight: sort ? 600 : 500,
-                  }}
-                >
-                  <ArrowUpDown size={13} />
-                  Sort {SORT_LABELS[sort] || ''}
-                </button>
+                <ViewSettingsButton active={Boolean(sort)}>
+                  <ViewSettingsControls
+                    sortLabel={SORT_LABELS[sort] || 'Default'}
+                    onCycleSort={() => setSort(prev => getNextSort(prev))}
+                  />
+                </ViewSettingsButton>
 
               </div>
             </div>

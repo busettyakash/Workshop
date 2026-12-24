@@ -29,6 +29,7 @@ import {
   Unpaid,
   People,
   PersonForm,
+  PersonOverview,
   PriceHistory,
   ProfitMargin,
   Quotes,
@@ -125,6 +126,7 @@ function AppRoutes() {
         <Route path="/people"    element={<PrivateRoute module="people"><People /></PrivateRoute>} />
         <Route path="/people/add" element={<PrivateRoute module="people"><PersonForm /></PrivateRoute>} />
         <Route path="/people/edit/:id" element={<PrivateRoute module="people"><PersonForm /></PrivateRoute>} />
+        <Route path="/people/:id" element={<PrivateRoute module="people"><PersonOverview /></PrivateRoute>} />
 
         {/* 404 */}
         <Route path="*" element={<NotFound />} />

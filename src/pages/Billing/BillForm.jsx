@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react'
 import { useNavigate, useSearchParams } from 'react-router'
 import Sidebar from '../../components/layout/Sidebar'
 import Topbar from '../../components/layout/Topbar'
+import { BillingIcon } from '../../components/icons/SidebarIcons'
 import { useAppDispatch, useAppSelector } from '../../redux/hooks'
 import { setActiveNav, selectSidebarOpen, addToast } from '../../redux/slices/uiSlice'
 import { ArrowLeft, Loader2, Plus, Minus, Trash2, Search, UserPlus, X, ChevronDown, ArrowRight, User } from 'lucide-react'
@@ -733,7 +734,12 @@ export default function BillForm() {
     <div className="ws-dash-layout">
       <Sidebar />
       <div className={`ws-dash-content ${sidebarOpen ? 'sidebar-open' : 'sidebar-closed'}`}>
-        <Topbar />
+        <Topbar
+          breadcrumbs={[
+            { label: 'Billing', icon: <BillingIcon size={15} />, to: '/billing' },
+            { label: billCustLabel || 'New Bill' },
+          ]}
+        />
         <main className="ws-dash-body">
           <WorkflowJourneyHeader
             eyebrow="INVOICE · NEW BILL"
@@ -761,8 +767,6 @@ export default function BillForm() {
               { stepNumber: 1, label: 'Add Products & Customer' },
               { stepNumber: 2, label: 'Payment, Tax & Finalize' }
             ]}
-            onBack={() => navigate('/billing')}
-            backLabel="Back to Billing"
           />
 
           {step === 1 ? (

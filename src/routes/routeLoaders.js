@@ -101,6 +101,7 @@ const ROUTE_IMPORTERS = {
   '/unpaid': () => import('../pages/Unpaid/index'),
   '/people': () => import('../pages/People/index'),
   '/people/form': () => import('../pages/People/PersonForm'),
+  '/people/overview': () => import('../pages/People/PersonOverview'),
   '/chat-drawer': () => import('../components/chat/AiChatDrawer'),
   '/404': () => import('../pages/NotFound/index'),
 }
@@ -132,6 +133,7 @@ export const Paid               = lazyWithRetry('/paid', ROUTE_IMPORTERS['/paid'
 export const Unpaid             = lazyWithRetry('/unpaid', ROUTE_IMPORTERS['/unpaid'])
 export const People             = lazyWithRetry('/people', ROUTE_IMPORTERS['/people'])
 export const PersonForm         = lazyWithRetry('/people/form', ROUTE_IMPORTERS['/people/form'])
+export const PersonOverview     = lazyWithRetry('/people/overview', ROUTE_IMPORTERS['/people/overview'])
 export const PriceHistory       = lazyWithRetry('/price-history', ROUTE_IMPORTERS['/price-history'])
 export const ProfitMargin       = lazyWithRetry('/profit-margin', ROUTE_IMPORTERS['/profit-margin'])
 export const Quotes             = lazyWithRetry('/quotes', ROUTE_IMPORTERS['/quotes'])

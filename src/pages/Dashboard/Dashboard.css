@@ -3286,6 +3286,32 @@ button.attio-page-btn.active {
   min-width: 0 !important;
 }
 
+/* Product History table: narrower name column and tighter padding so all columns fit on desktop */
+.attio-table.ws-price-history-table tr:has(th:first-child .attio-chk) th:nth-child(2),
+.attio-table.ws-price-history-table tr:has(td:first-child .attio-chk) td:nth-child(2) {
+  width: clamp(160px, 14vw, 210px) !important;
+  min-width: clamp(160px, 14vw, 210px) !important;
+  max-width: clamp(160px, 14vw, 210px) !important;
+}
+
+.attio-table.ws-price-history-table th,
+.attio-table.ws-price-history-table td {
+  padding-left: 8px !important;
+  padding-right: 8px !important;
+}
+
+@media (max-width: 1399px) {
+  .attio-table.ws-price-history-table th,
+  .attio-table.ws-price-history-table td {
+    padding-left: 6px !important;
+    padding-right: 6px !important;
+  }
+
+  .ws-price-history-table .ws-ph-spark {
+    width: 44px;
+  }
+}
+
 @media (max-width: 768px) {
   .ws-table-wrap,
   .attio-table-wrap {

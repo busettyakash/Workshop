@@ -221,7 +221,7 @@ const renderPriceTrendGraph = (baseDisplayPrice, updatedDisplayPrice, rowId) => 
         {renderTrendBadge(isUp, isDrop, absDiffFormatted, pct)}
       </div>
 
-      <svg aria-hidden="true" width="84" height="26" viewBox="0 0 84 26" style={{ overflow: 'visible' }}>
+      <svg aria-hidden="true" className="ws-ph-spark" width="84" height="26" viewBox="0 0 84 26" style={{ overflow: 'visible' }}>
         <defs>
           <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
             <stop offset="0%" stopColor={color} stopOpacity="0.28" />
@@ -863,7 +863,7 @@ export default function PriceHistory() {
                   <NoFilterMatches entity="product history records" onClear={() => setFilterRules([])} />
                 )}
                 {!loading && products.length > 0 && (!isPriceHistoryFiltered || displayedProducts.length > 0) && (
-                  <table className="attio-table">
+                  <table className="attio-table ws-price-history-table">
                     <thead>
                       <tr>
                         <th style={{ width: 28, textAlign: 'left', paddingLeft: 4 }}>

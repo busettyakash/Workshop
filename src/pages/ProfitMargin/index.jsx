@@ -74,8 +74,6 @@ export default function ProfitMargin() {
 
   // Filters & Sorting matching Products / ImportStock
   const [search, setSearch] = useState('')
-  const [filterCategory, setFilterCategory] = useState('all')
-  const [filterTier, setFilterTier] = useState('all')
   const [sort, setSort] = useState('margin_desc')
   const [showFilterBar, setShowFilterBar] = useState(false)
   const [filterRules, setFilterRules] = useState([])
@@ -108,12 +106,6 @@ export default function ProfitMargin() {
     fetchMargins()
   }, [dispatch, fetchMargins, canRead, navigate, permissions, role])
 
-  // Distinct categories
-  const categories = useMemo(() => {
-    const set = new Set(products.map(p => p.category).filter(Boolean))
-    return ['all', ...Array.from(set)]
-  }, [products])
-
   // Filtered and sorted data
   const filteredProducts = useMemo(() => {
     let list = [...products]
@@ -129,22 +121,6 @@ export default function ProfitMargin() {
       )
     }
 
-    if (filterCategory !== 'all') {
-      list = list.filter(p => p.category === filterCategory)
-    }
-
-    if (filterTier !== 'all') {
-      if (filterTier === 'high') {
-        list = list.filter(p => p.margin_pct >= 20)
-      } else if (filterTier === 'healthy') {
-        list = list.filter(p => p.margin_pct >= 10 && p.margin_pct < 20)
-      } else if (filterTier === 'low') {
-        list = list.filter(p => p.margin_pct >= 0 && p.margin_pct < 10)
-      } else if (filterTier === 'loss') {
-        list = list.filter(p => p.margin_pct < 0)
-      }
-    }
-
     // Sorting
     list.sort((a, b) => {
       if (sort === 'margin_desc') return b.margin_pct - a.margin_pct
@@ -157,7 +133,7 @@ export default function ProfitMargin() {
     })
 
     return list
-  }, [products, search, filterCategory, filterTier, sort])
+  }, [products, search, sort])
 
   const marginColumns = useMemo(() => [
     { key: 'name', label: 'PRODUCT NAME', dragLabel: 'Product Name' },
@@ -307,8 +283,6 @@ export default function ProfitMargin() {
     dispatch(addToast({ message: 'Profit margins exported to CSV', type: 'success' }))
   }
 
-  const hasActiveFilters = filterCategory !== 'all' || filterTier !== 'all'
-
   return (
     <div className="ws-dash-layout">
       <Sidebar />
@@ -331,7 +305,7 @@ export default function ProfitMargin() {
                   onChange={(e) => { setSearch(e.target.value); setPage(1) }}
                 />
 
-                <ViewSettingsButton active={Boolean(sort !== 'margin_desc' || showFilterBar || hasActiveFilters)}>
+                <ViewSettingsButton active={Boolean(sort !== 'margin_desc' || showFilterBar || isMarginFiltered)}>
                   <ViewSettingsControls
                     sortLabel={{
                       margin_desc: 'Margin High-Low',

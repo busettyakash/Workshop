@@ -128,7 +128,6 @@ export default function PurchasePayments() {
   const [search, setSearch] = useState('')
   const debouncedSearch = useDebouncedValue(search, 300)
   const [sort, setSort] = useState('') // '', 'name_asc', 'name_desc'
-  const [paymentFilter, setPaymentFilter] = useState('all') // 'all', 'unpaid', 'partial', 'paid'
   const [showFilterBar, setShowFilterBar] = useState(false)
   const [filterRules, setFilterRules] = useState([])
 
@@ -169,15 +168,7 @@ export default function PurchasePayments() {
     }))
   }, [records])
 
-  const filteredRows = useMemo(() => {
-    if (paymentFilter === 'all') return enrichedRows
-    if (paymentFilter === 'paid') return enrichedRows.filter(r => r.fin.paymentStatus === 'Paid')
-    if (paymentFilter === 'partial') return enrichedRows.filter(r => r.fin.paymentStatus === 'Partial')
-    if (paymentFilter === 'unpaid') {
-      return enrichedRows.filter(r => r.fin.paymentStatus === 'Unpaid' || r.fin.paymentStatus === 'Partial')
-    }
-    return enrichedRows
-  }, [enrichedRows, paymentFilter])
+  const filteredRows = enrichedRows
 
   const paymentFilterFields = useMemo(() => {
     const getters = {
@@ -322,7 +313,7 @@ export default function PurchasePayments() {
                   onChange={(e) => { setSearch(e.target.value); setPage(1) }}
                 />
 
-                <ViewSettingsButton active={Boolean(sort || showFilterBar || paymentFilter !== 'all')}>
+                <ViewSettingsButton active={Boolean(sort || showFilterBar)}>
                   <div className="ws-vs-title">View settings</div>
                   <div className="ws-vs-row">
                     <span className="ws-vs-label">Sort</span>

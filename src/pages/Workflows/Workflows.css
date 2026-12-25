@@ -328,7 +328,7 @@
 }
 
 .ws-wfl-badge--live {
-  color: #059669;
+  color: #047857;
   border-color: #10b981;
   background: #f0fdf4;
 }
@@ -340,7 +340,7 @@
 }
 
 .ws-wfl-badge--draft {
-  color: #3d68f5;
+  color: #1d4ed8;
   border-color: #93c5fd;
   background: #eff6ff;
 }
@@ -619,7 +619,7 @@
 }
 
 .ws-wfe-status-chip.live {
-  color: #059669;
+  color: #047857;
   border-color: #10b981;
   background: #f0fdf4;
 }

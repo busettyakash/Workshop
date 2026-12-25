@@ -774,7 +774,7 @@ export default function BillPreview({ bill, quote, type, shopName, shopGstin, sh
 
                 {/* Barcode Graphic */}
                 <div className="barcode-wrapper">
-                  <svg width="220" height="40" viewBox="0 0 220 40" fill="none" xmlns="http://www.w3.org/2000/svg">
+                  <svg width="220" height="40" viewBox="0 0 220 40" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
                     <rect x="0" width="3" height="30" fill="black" />
                     <rect x="5" width="1" height="30" fill="black" />
                     <rect x="8" width="4" height="30" fill="black" />

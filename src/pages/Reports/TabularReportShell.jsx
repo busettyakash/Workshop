@@ -514,7 +514,7 @@ export default function TabularReportShell({
                   </div>
                 </div>
 
-                <div className="ws-rep-table-scroll" tabIndex={0} role="region" aria-label="Scrollable report table">
+                <section className="ws-rep-table-scroll" tabIndex={0} aria-label="Scrollable report table">
                   <table className="attio-table ws-rep-table">
                     <thead>
                       <tr>
@@ -546,7 +546,7 @@ export default function TabularReportShell({
                       )}
                     </tbody>
                   </table>
-                </div>
+                </section>
 
                 {filteredRows.length > 0 && (
                   <TablePagination

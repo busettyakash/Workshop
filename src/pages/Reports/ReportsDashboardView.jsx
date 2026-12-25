@@ -70,6 +70,12 @@ function buildLinearTicks(maxVal, steps = 5) {
   return ticks
 }
 
+function getAccountFontWeight(tab) {
+  if (tab === 'quotes') return 600
+  if (tab === 'inventory') return 400
+  return 500
+}
+
 function getStatusPillTone(status) {
   const s = String(status || '').toLowerCase()
   if (s === 'unpaid' || s === 'overdue' || s === 'out of stock' || s === 'declined') return 'red'
@@ -804,7 +810,7 @@ export default function ReportsDashboardView({
                             <td key={colKey}>
                               <span
                                 style={{
-                                  fontWeight: activeTab === 'quotes' ? 600 : (activeTab === 'inventory' ? 400 : 500),
+                                  fontWeight: getAccountFontWeight(activeTab),
                                   fontSize: '0.74rem',
                                   color: activeTab === 'inventory' ? '#475569' : '#1e293b',
                                 }}

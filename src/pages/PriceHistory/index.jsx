@@ -5,7 +5,7 @@ import Topbar from '../../components/layout/Topbar'
 import { PriceHistoryIcon } from '../../components/icons/SidebarIcons'
 import { useAppDispatch, useAppSelector } from '../../redux/hooks'
 import { setActiveNav, selectSidebarOpen, addToast } from '../../redux/slices/uiSlice'
-import { Filter, ArrowUpDown, X } from 'lucide-react'
+import { Filter, ArrowUpDown } from 'lucide-react'
 import { getAvatarColor, getSingleLetter, getCategoryTagStyle } from '../../utils/tableHelpers'
 import ExpandableSearch from '../../components/ui/ExpandableSearch'
 import ViewSettingsButton from '../../components/ui/ViewSettingsButton'
@@ -642,8 +642,6 @@ export default function PriceHistory() {
     { key: 'created_by', label: 'CREATED BY', dragLabel: 'Created By' },
   ], [])
   const { orderedColumns: orderedHistoryCols, getHeaderDragProps } = useColumnReorder('price-history', priceHistoryColumns)
-  const [filterCategory, setFilterCategory] = useState('')
-  const [categoryOptions, setCategoryOptions] = useState([])
   const [filterStatus, setFilterStatus] = useState('active')
   const [showFilterBar, setShowFilterBar] = useState(false)
   const [filterRules, setFilterRules] = useState([])
@@ -712,7 +710,7 @@ export default function PriceHistory() {
     setLoading(true)
     try {
       const res = await api.get(
-        `/products?page=${currentPage}&limit=${limit}&search=${encodeURIComponent(searchQuery)}&sort=${sort}&category=${filterCategory}&status=${filterStatus}`,
+        `/products?page=${currentPage}&limit=${limit}&search=${encodeURIComponent(searchQuery)}&sort=${sort}&status=${filterStatus}`,
         signal ? { signal } : {}
       )
       setProducts(res.data?.data || [])
@@ -731,15 +729,7 @@ export default function PriceHistory() {
     const controller = new AbortController()
     void fetchProducts(page, debouncedSearch, controller.signal)
     return () => controller.abort()
-  }, [dispatch, page, debouncedSearch, sort, filterCategory, filterStatus])
-
-  useEffect(() => {
-    let active = true
-    api.get('/products/categories')
-      .then(res => { if (active) setCategoryOptions(Array.isArray(res.data) ? res.data : []) })
-      .catch(() => { if (active) setCategoryOptions([]) })
-    return () => { active = false }
-  }, [])
+  }, [dispatch, page, debouncedSearch, sort, filterStatus])
 
   const getStockBadgeClass = (stock, looseKg = 0, bagWeight = 1) => {
     const s = Number.parseFloat(stock || 0)
@@ -787,7 +777,7 @@ export default function PriceHistory() {
                       onChange={(e) => { setSearch(e.target.value); setPage(1); }}
                     />
 
-                    <ViewSettingsButton active={Boolean(sort || showFilterBar || filterCategory || filterStatus !== 'active')}>
+                    <ViewSettingsButton active={Boolean(sort || showFilterBar || filterStatus !== 'active')}>
                       <div className="ws-vs-title">View settings</div>
                       <div className="ws-vs-row">
                         <span className="ws-vs-label">Sort</span>

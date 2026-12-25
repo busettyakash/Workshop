@@ -89,7 +89,6 @@ export default function Workflows() {
 
   // List view search & filter
   const [search, setSearch] = useState('')
-  const [filterStatus, setFilterStatus] = useState('all') // 'all' | 'live' | 'draft'
   const [showFilterBar, setShowFilterBar] = useState(false)
   const [filterRules, setFilterRules] = useState([])
 
@@ -346,18 +345,9 @@ export default function Workflows() {
   }
 
   /* ── Filtered workflows ── */
-  const filteredWorkflows = workflows.filter(wf => {
-    const matchSearch = !search || wf.name?.toLowerCase().includes(search.toLowerCase())
-    let matchStatus = !wf.is_live
-    if (filterStatus === 'all') {
-      matchStatus = true
-    } else if (filterStatus === 'starred') {
-      matchStatus = !!wf.is_starred
-    } else if (filterStatus === 'live') {
-      matchStatus = !!wf.is_live
-    }
-    return matchSearch && matchStatus
-  })
+  const filteredWorkflows = workflows.filter(wf =>
+    !search || wf.name?.toLowerCase().includes(search.toLowerCase())
+  )
 
   const workflowFilterFields = deriveFilterFields(
     filteredWorkflows,
@@ -409,9 +399,9 @@ export default function Workflows() {
                   className="attio-btn"
                   onClick={() => setShowFilterBar(prev => !prev)}
                   style={{
-                    background: showFilterBar || filterStatus !== 'all' ? '#f1f5f9' : '#ffffff',
-                    borderColor: showFilterBar || filterStatus !== 'all' ? '#0f172a' : '#cbd5e1',
-                    fontWeight: showFilterBar || filterStatus !== 'all' ? 600 : 500
+                    background: showFilterBar ? '#f1f5f9' : '#ffffff',
+                    borderColor: showFilterBar ? '#0f172a' : '#cbd5e1',
+                    fontWeight: showFilterBar ? 600 : 500
                   }}
                 >
                   <Filter size={13} /> Filter
@@ -451,7 +441,7 @@ export default function Workflows() {
                     <GitBranch size={32} style={{ margin: '0 auto 12px', opacity: 0.4 }} />
                     <div style={{ fontWeight: 600, color: '#334155', fontSize: '0.92rem' }}>No workflows found</div>
                     <div style={{ fontSize: '0.8rem', marginTop: 4 }}>
-                      {search || filterStatus !== 'all' ? 'Try adjusting your search query or filter.' : 'Create your first workflow to automate your quotes & sales pipeline.'}
+                      {search ? 'Try adjusting your search query or filter.' : 'Create your first workflow to automate your quotes & sales pipeline.'}
                     </div>
                   </div>
                 )}

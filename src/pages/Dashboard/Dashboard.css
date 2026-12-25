@@ -3157,6 +3157,9 @@ button.attio-page-btn.active {
   overflow-x: auto !important;
   -webkit-overflow-scrolling: touch;
   position: relative;
+  margin-left: -16px !important;
+  margin-right: -16px !important;
+  width: calc(100% + 32px) !important;
 }
 
 .ws-table,
@@ -3280,14 +3283,6 @@ button.attio-page-btn.active {
   text-overflow: ellipsis !important;
   white-space: nowrap !important;
   min-width: 0 !important;
-}
-
-/* Flush horizontal edge-to-edge merge with .ws-dash-body (padding: 16px) */
-.ws-table-wrap,
-.attio-table-wrap {
-  margin-left: -16px !important;
-  margin-right: -16px !important;
-  width: calc(100% + 32px) !important;
 }
 
 @media (max-width: 768px) {

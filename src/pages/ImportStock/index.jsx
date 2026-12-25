@@ -455,7 +455,7 @@ export default function ImportStock() {
                           <input
                             type="checkbox"
                             className="attio-chk"
-                            checked={displayedProducts.filter(p => p.status === 'active').length > 0 && displayedProducts.filter(p => p.status === 'active').every(p => selectedIds.includes(p.id))}
+                            checked={displayedProducts.some(p => p.status === 'active') && displayedProducts.filter(p => p.status === 'active').every(p => selectedIds.includes(p.id))}
                             onChange={() => {
                               const selectables = displayedProducts.filter(p => p.status === 'active')
                               const allSelected = selectables.length > 0 && selectables.every(p => selectedIds.includes(p.id))

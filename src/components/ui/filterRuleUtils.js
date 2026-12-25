@@ -60,7 +60,7 @@ export function deriveFilterFields(rows = [], columns = []) {
   // Prefer ordered UI column definitions exclusively so internal DB columns stay hidden
   if (Array.isArray(columns) && columns.length > 0) {
     for (const col of columns) {
-      if (!col || !col.key) continue
+      if (!col?.key) continue
       pushField(col.key, col.label, col.getValue)
     }
     return result

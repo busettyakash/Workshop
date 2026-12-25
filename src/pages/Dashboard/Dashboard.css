@@ -47,6 +47,7 @@
   background: #ffffff !important;
   padding: 20px 16px !important;
   min-height: calc(100vh - 60px) !important;
+  overflow-x: hidden;
   overflow-y: auto;
   min-width: 0;
   scrollbar-width: thin;

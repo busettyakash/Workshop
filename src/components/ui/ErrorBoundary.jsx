@@ -68,7 +68,7 @@ export default class ErrorBoundary extends React.Component {
               An error occurred while displaying this view. You can reload the page or go back.
             </p>
             {this.state.error?.message && (
-              <pre style={{
+              <pre className="ws-hscroll-hidden" style={{
                 background: '#f1f5f9',
                 padding: '10px 14px',
                 borderRadius: 8,

@@ -77,6 +77,26 @@ table { border-collapse: collapse; }
 }
 ::-webkit-scrollbar-thumb:hover { background: var(--color-gray-400); }
 
+/* Hide horizontal scrollbars on table and panel scroll areas. Scrolling still works. */
+.ws-table-wrap,
+.attio-table-wrap,
+.ws-rep-table-scroll,
+.ws-wjh-track-wrap,
+.ws-erd-canvas,
+.ws-hscroll-hidden {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.ws-table-wrap::-webkit-scrollbar:horizontal,
+.attio-table-wrap::-webkit-scrollbar:horizontal,
+.ws-rep-table-scroll::-webkit-scrollbar:horizontal,
+.ws-wjh-track-wrap::-webkit-scrollbar:horizontal,
+.ws-erd-canvas::-webkit-scrollbar:horizontal,
+.ws-hscroll-hidden::-webkit-scrollbar:horizontal {
+  display: none;
+  height: 0;
+}
+
 /* ─── Global Blue Primary Button ─────────────────────────────────────────── */
 .btn-blue {
   background: #2563eb !important;

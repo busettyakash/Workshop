@@ -248,7 +248,7 @@ export default function QuotePreviewModal({ quote, products: initialProducts, on
             </div>
           </div>
 
-          <div style={{ border: '1px solid #e2e8f0', borderRadius: 8, overflowX: 'auto', flexShrink: 0 }}>
+          <div className="ws-hscroll-hidden" style={{ border: '1px solid #e2e8f0', borderRadius: 8, overflowX: 'auto', flexShrink: 0 }}>
             <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.79rem' }}>
               <thead style={{ position: 'sticky', top: 0, background: '#ffffff', borderBottom: '1px solid #f1f5f9', zIndex: 2 }}>
                 <tr style={{ color: '#64748b', textAlign: 'left', fontSize: '0.72rem' }}>

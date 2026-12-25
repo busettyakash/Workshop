@@ -204,7 +204,7 @@ export default function PricingPreviewModal({ product, onClose, titleLabel = 'Pr
             </div>
           </div>
 
-          <div style={{ border: '1px solid #e2e8f0', borderRadius: 8, overflowX: 'auto', flexShrink: 0 }}>
+          <div className="ws-hscroll-hidden" style={{ border: '1px solid #e2e8f0', borderRadius: 8, overflowX: 'auto', flexShrink: 0 }}>
             {loadingHistory && (
               <div style={{ padding: 18, textAlign: 'center', color: '#64748b', fontSize: '0.8rem' }}>Loading price history...</div>
             )}

@@ -82,7 +82,7 @@ export default function PriceHistoryLogTable({
   const midPadX = compact ? '10px' : '16px'
 
   return (
-    <div style={{ overflowX: 'auto' }}>
+    <div className="ws-hscroll-hidden" style={{ overflowX: 'auto' }}>
       <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: compact ? '0.78rem' : '0.82rem' }}>
         <thead style={stickyHeader ? { position: 'sticky', top: 0, zIndex: 2, background: '#ffffff' } : undefined}>
           <tr style={{ background: '#ffffff', borderBottom: '1px solid #f1f5f9', color: '#64748b', fontSize: '0.72rem', letterSpacing: '0.02em' }}>

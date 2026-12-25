@@ -1746,7 +1746,7 @@ function AddStepModal({ branch, onClose, onSelectAction }) {
             />
           </div>
 
-          <div style={{ display: 'flex', gap: 6, overflowX: 'auto', paddingBottom: 2 }}>
+          <div className="ws-hscroll-hidden" style={{ display: 'flex', gap: 6, overflowX: 'auto', paddingBottom: 2 }}>
             {categories.map(cat => (
               <button
                 key={cat}

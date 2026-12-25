@@ -1083,7 +1083,7 @@ function ProductPerformanceTable({ selectedCategory, displayDonutSegments, taxMo
         </div>
       </div>
 
-      <div style={{ overflowX: 'auto' }}>
+      <div className="ws-hscroll-hidden" style={{ overflowX: 'auto' }}>
         <table style={{ margin: 0, width: '100%', borderCollapse: 'collapse', textAlign: 'left' }}>
           <thead>
             <tr style={{ background: '#f8fafc', borderBottom: '1px solid #e2e8f0' }}>

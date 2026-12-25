@@ -4,7 +4,8 @@ import Sidebar from '../../components/layout/Sidebar'
 import Topbar from '../../components/layout/Topbar'
 import { useAppDispatch, useAppSelector } from '../../redux/hooks'
 import { setActiveNav, selectSidebarOpen, addToast } from '../../redux/slices/uiSlice'
-import { Loader2, Trash2, Check, ArrowLeft, IndianRupee, CheckCircle2, AlertTriangle, Clock, FileText } from 'lucide-react'
+import { Loader2, Trash2, Check, IndianRupee, CheckCircle2, AlertTriangle, Clock, FileText } from 'lucide-react'
+import { PaymentsIcon } from '../../components/icons/SidebarIcons'
 import PageLoader from '../../components/ui/PageLoader'
 import ImportCalculatorButton from '../../components/ui/ImportCalculator'
 import api from '../../api/client'
@@ -212,7 +213,12 @@ export default function PaymentDetails() {
     <div className="ws-dash-layout">
       <Sidebar />
       <div className={`ws-dash-content ${sidebarOpen ? 'sidebar-open' : 'sidebar-closed'}`}>
-        <Topbar />
+        <Topbar
+          breadcrumbs={[
+            { label: 'Payments', icon: <PaymentsIcon size={15} />, to: '/payments' },
+            { label: stockItem?.name || 'Payment Details' },
+          ]}
+        />
         <main className="ws-dash-body">
           {loading ? (
             <PageLoader label="Loading supplier payment details..." rows={4} />
@@ -237,13 +243,6 @@ export default function PaymentDetails() {
                   </span>
                 </div>
                 <div className="ws-unified-header-actions">
-                  <button
-                    type="button"
-                    className="attio-btn attio-btn-primary"
-                    onClick={() => navigate('/payments')}
-                  >
-                    <ArrowLeft size={13} /> Payments
-                  </button>
                   <ImportCalculatorButton variant="toolbar" />
                 </div>
               </div>

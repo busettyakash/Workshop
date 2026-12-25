@@ -702,7 +702,7 @@
   text-decoration: underline;
 }
 
-@media (max-width: 768px) {
+@media (max-width: 900px) {
   .ws-preview-window {
     display: none;
   }
@@ -711,6 +711,7 @@
   .ws-auth-main {
     padding: 16px;
     align-items: flex-start;
+    justify-content: center;
   }
 
   .ws-auth-card {
@@ -727,8 +728,32 @@
     display: none !important;
   }
 
+  .ws-auth-topbar {
+    padding: 12px 16px;
+  }
+
   .ws-auth-footer {
     flex-wrap: wrap;
-    gap: 10px 16px;
+    gap: 6px 12px;
+    padding: 12px 16px;
+    font-size: 0.75rem;
+    text-align: center;
+  }
+
+  /* 16px stops iOS Safari from zooming in when a field gets focus. */
+  .ws-auth-layout .ws-auth-input,
+  .ws-auth-layout .ws-input,
+  .ws-auth-layout .ws-otp-box,
+  .ws-auth-layout .ws-handle-input,
+  .ws-auth-layout .ws-styled-select,
+  .ws-auth-layout .ws-styled-textarea {
+    font-size: 16px;
+  }
+}
+
+@media (max-width: 360px) {
+  .ws-auth-footer {
+    gap: 4px 10px;
+    font-size: 0.6875rem;
   }
 }

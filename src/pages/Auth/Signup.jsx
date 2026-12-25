@@ -499,7 +499,7 @@ export default function Signup() {
               <Input
                 name="password"
                 type="password"
-                placeholder="Create a password (min 8 chars)"
+                placeholder="Create password"
                 icon={Lock}
                 value={form.password}
                 onChange={handleChange}
@@ -551,7 +551,7 @@ export default function Signup() {
               <Input
                 name="confirmPassword"
                 type="password"
-                placeholder="Confirm your password"
+                placeholder="Confirm password"
                 icon={Lock}
                 value={form.confirmPassword}
                 onChange={handleChange}
@@ -601,7 +601,7 @@ export default function Signup() {
                 <form className="ws-auth-form" onSubmit={handleStep1} noValidate>
                   <Input name="email" type="email" placeholder="Work email address" icon={Mail}
                     value={form.email} onChange={handleChange} error={errors.email} autoFocus />
-                  <Input name="password" type="password" placeholder="Create a password (min 8 chars)" icon={Lock}
+                  <Input name="password" type="password" placeholder="Create password" icon={Lock}
                     value={form.password} onChange={handleChange} error={errors.password} />
 
                   {/* Password Strength Meter & Live Checklist */}
@@ -646,7 +646,7 @@ export default function Signup() {
                     </div>
                   )}
 
-                  <Input name="confirmPassword" type="password" placeholder="Confirm your password" icon={Lock}
+                  <Input name="confirmPassword" type="password" placeholder="Confirm password" icon={Lock}
                     value={form.confirmPassword} onChange={handleChange} error={errors.confirmPassword} />
                   <button type="submit" className="ws-auth-submit-btn" disabled={isLoading}>
                     {isLoading ? 'Sending code…' : 'Continue'}

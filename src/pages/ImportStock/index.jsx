@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react'
+import React, { useState, useEffect, useMemo } from 'react'
 import { useNavigate, useLocation } from 'react-router'
 import Sidebar from '../../components/layout/Sidebar'
 import Topbar from '../../components/layout/Topbar'
@@ -10,6 +10,9 @@ import api from '../../api/client'
 import ExpandableSearch from '../../components/ui/ExpandableSearch'
 import ViewSettingsButton from '../../components/ui/ViewSettingsButton'
 import ViewSettingsControls from '../../components/ui/ViewSettingsControls'
+import FilterRuleBar from '../../components/ui/FilterRuleBar'
+import NoFilterMatches from '../../components/ui/NoFilterMatches'
+import { applyFilterRules, deriveFilterFields, hasActiveFilterRules } from '../../components/ui/filterRuleUtils'
 
 function isContainerUomName(unitName) {
   const clean = String(unitName || '').trim().toLowerCase()
@@ -118,6 +121,50 @@ export default function ImportStock() {
   const [sort, setSort] = useState('') // '' (default), 'name_asc', 'name_desc'
   const [filterStatus, setFilterStatus] = useState('all') // default all
   const [showFilterBar, setShowFilterBar] = useState(false)
+  const [filterRules, setFilterRules] = useState([])
+  const importStockFilterFields = useMemo(() => {
+    const getters = {
+      name: (row) => row.name || '',
+      hsn: (row) => row.hsn_code || row.sku || '',
+      category: (row) => row.category || 'Unassigned',
+      buying_price: (row) => row.buying_price ?? '',
+      selling_price: (row) => {
+        if (row.price === null || row.price === undefined || row.price === '') return ''
+        const bw = Number.parseFloat(row.package_quantity ?? 1)
+        const pc = Number.parseFloat(row.price_covers || 0)
+        const rawP = Number.parseFloat(row.price)
+        if (!Number.isFinite(rawP)) return ''
+        const val = (pc > 0 && bw > 0 && pc !== bw) ? (rawP / bw) * pc : rawP
+        return val.toFixed(2)
+      },
+      updated_price: (row) => {
+        if (row.updated_price === null || row.updated_price === undefined || row.updated_price === '') return ''
+        const bw = Number.parseFloat(row.package_quantity ?? 1)
+        const pc = Number.parseFloat(row.price_covers || 0)
+        const rawUP = Number.parseFloat(row.updated_price)
+        if (!Number.isFinite(rawUP)) return ''
+        const val = (pc > 0 && bw > 0 && pc !== bw) ? (rawUP / bw) * pc : rawUP
+        return val.toFixed(2)
+      },
+      stock: (row) => formatStockDisplay(row.stock, row.package_quantity ?? 1, row.unit, row.loose_kg, row.unit_name),
+      status: (row) => row.status || '',
+      supplier: (row) => row.buyer_name || row.supplier_name || '',
+      created_by: (row) => row.created_by_name || 'Admin',
+    }
+    return deriveFilterFields(
+      products,
+      orderedImportCols.map(c => ({
+        key: c.key,
+        label: c.dragLabel || c.label,
+        getValue: getters[c.key],
+      })),
+    )
+  }, [products, orderedImportCols])
+  const isImportStockFiltered = hasActiveFilterRules(filterRules, importStockFilterFields)
+  const displayedProducts = useMemo(
+    () => applyFilterRules(products, filterRules, importStockFilterFields),
+    [products, filterRules, importStockFilterFields],
+  )
 
   const totalPages = Math.ceil(total / limit) || 1
   const getPageNumbers = () => {
@@ -363,29 +410,19 @@ export default function ImportStock() {
 
             {/* Expandable Filter Box */}
             {showFilterBar && (
-              <div className="attio-filter-box">
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.8125rem', color: '#475467' }}>
-                  <span>Status:</span>
-                  <select
-                    className="attio-select"
-                    value={filterStatus}
-                    onChange={(e) => { setFilterStatus(e.target.value); setPage(1); }}
-                  >
-                    <option value="all">All Statuses</option>
-                    <option value="pending">Pending</option>
-                    <option value="active">Active</option>
-                    <option value="added">Added</option>
-                  </select>
-                </div>
-
-                {filterStatus !== 'all' && (
-                  <button
-                    onClick={() => { setFilterStatus('all'); setPage(1); }}
-                    style={{ marginLeft: 'auto', background: 'none', border: 'none', color: '#2563eb', fontSize: '0.8125rem', cursor: 'pointer', fontWeight: 500 }}
-                  >
-                    Reset Filters
-                  </button>
-                )}
+              <div className="attio-filter-box" style={{ flexWrap: 'wrap', gap: 10 }}>
+                <FilterRuleBar
+                  fields={importStockFilterFields}
+                  rules={filterRules}
+                  onChange={(next) => {
+                    const sRule = Array.isArray(next) ? next.find(r => r?.field === 'status' && r.operator === 'is' && String(r.value ?? '').trim()) : null
+                    const nextStatus = sRule ? String(sRule.value).trim().toLowerCase() : 'all'
+                    setFilterRules(next)
+                    if (nextStatus !== filterStatus) { setFilterStatus(nextStatus); setPage(1) }
+                  }}
+                  searchPlaceholder="Search import stock fields..."
+                  valuePlaceholder="enter value..."
+                />
               </div>
             )}
 
@@ -400,7 +437,17 @@ export default function ImportStock() {
                     No pending stock found. Click "Add stock" to stage one.
                   </div>
                 )}
-                {!loading && products.length > 0 && (
+                {!loading && products.length > 0 && isImportStockFiltered && displayedProducts.length === 0 && (
+                  <NoFilterMatches
+                    entity="import stock items"
+                    onClear={() => {
+                      setFilterRules([])
+                      if (filterStatus !== 'all') setFilterStatus('all')
+                      setPage(1)
+                    }}
+                  />
+                )}
+                {!loading && products.length > 0 && (!isImportStockFiltered || displayedProducts.length > 0) && (
                   <table className="attio-table">
                     <thead>
                       <tr>
@@ -408,14 +455,15 @@ export default function ImportStock() {
                           <input
                             type="checkbox"
                             className="attio-chk"
-                            checked={products.filter(p => p.status === 'active').length > 0 && products.filter(p => p.status === 'active').every(p => selectedIds.includes(p.id))}
+                            checked={displayedProducts.filter(p => p.status === 'active').length > 0 && displayedProducts.filter(p => p.status === 'active').every(p => selectedIds.includes(p.id))}
                             onChange={() => {
-                              const selectables = products.filter(p => p.status === 'active')
+                              const selectables = displayedProducts.filter(p => p.status === 'active')
                               const allSelected = selectables.length > 0 && selectables.every(p => selectedIds.includes(p.id))
                               if (allSelected) {
-                                setSelectedIds([])
+                                const visibleIds = new Set(selectables.map(p => p.id))
+                                setSelectedIds(prev => prev.filter(id => !visibleIds.has(id)))
                               } else {
-                                setSelectedIds(selectables.map(p => p.id))
+                                setSelectedIds(prev => Array.from(new Set([...prev, ...selectables.map(p => p.id)])))
                               }
                             }}
                           />
@@ -427,7 +475,7 @@ export default function ImportStock() {
                       </tr>
                     </thead>
                     <tbody>
-                      {products.map(row => {
+                      {displayedProducts.map(row => {
                         let checkboxElement = (
                           <input
                             type="checkbox"
@@ -470,7 +518,8 @@ export default function ImportStock() {
                                     </div>
                                     <span
                                       className="ws-table-primary-text"
-                                      style={{ fontWeight: 535, fontSize: '0.89rem', color: '#1e293b' }}
+                                      title={row.name}
+                                      style={{ fontWeight: 535, fontSize: '0.74rem', color: '#1e293b', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
                                     >
                                       {row.name}
                                     </span>

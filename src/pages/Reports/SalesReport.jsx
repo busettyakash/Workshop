@@ -33,7 +33,7 @@ const PRODUCT_COLUMNS = [
           {getSingleLetter(r.productName)}
         </div>
         <div style={{ display: 'flex', flexDirection: 'column' }}>
-          <span className="ws-table-primary-text" style={{ fontWeight: 535, fontSize: '0.89rem', color: '#1e293b' }}>
+          <span className="ws-table-primary-text" title={r.productName} style={{ fontWeight: 535, fontSize: '0.78rem', color: '#1e293b', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
             {r.productName}
           </span>
           <span style={{ fontSize: '0.72rem', color: '#64748b', fontWeight: 500 }}>
@@ -151,7 +151,7 @@ const INVOICE_COLUMNS = [
     csvValue: r => r.billNumber,
     render: r => (
       <div>
-        <div className="ws-rep-ref-cell">{r.billNumber}</div>
+        <div className="ws-rep-ref-cell" style={{ fontSize: '0.74rem', fontWeight: 500 }}>{r.billNumber}</div>
         {r.orderNumber && r.orderNumber !== '—' && (
           <div className="ws-rep-subtext">Order: {r.orderNumber}</div>
         )}
@@ -167,7 +167,7 @@ const INVOICE_COLUMNS = [
         <div className="attio-avatar" style={{ background: getAvatarColor(r.customerName) }}>
           {getSingleLetter(r.customerName)}
         </div>
-        <span style={{ fontWeight: 535, fontSize: '0.89rem', color: '#1e293b' }} title={r.customerName}>
+        <span style={{ fontWeight: 500, fontSize: '0.74rem', color: '#1e293b' }} title={r.customerName}>
           {r.customerName}
         </span>
       </div>

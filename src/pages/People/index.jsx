@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useRef } from 'react'
+import React, { useEffect, useState, useRef, useMemo } from 'react'
 import Sidebar from '../../components/layout/Sidebar'
 import Topbar from '../../components/layout/Topbar'
 import { useAppDispatch, useAppSelector } from '../../redux/hooks'
@@ -15,6 +15,9 @@ import PageLoader from '../../components/ui/PageLoader'
 import EditIconButton from '../../components/ui/EditIconButton'
 import ExpandableSearch from '../../components/ui/ExpandableSearch'
 import ViewSettingsButton from '../../components/ui/ViewSettingsButton'
+import FilterRuleBar from '../../components/ui/FilterRuleBar'
+import NoFilterMatches from '../../components/ui/NoFilterMatches'
+import { applyFilterRules, deriveFilterFields, hasActiveFilterRules } from '../../components/ui/filterRuleUtils'
 import { getFirstAccessibleRoute, usePermissions } from '../../utils/permissionUtils'
 import { useColumnReorder } from '../../hooks/useColumnReorder'
 import { useDebouncedValue, isRequestCanceled } from '../../hooks/useDebouncedValue'
@@ -52,15 +55,40 @@ export default function People() {
   const [filterPersona, setFilterPersona] = useState('all')
   const [filterStatus, setFilterStatus] = useState('all')
   const [showFilterBar, setShowFilterBar] = useState(false)
+  const [filterRules, setFilterRules] = useState([])
+  const peopleFilterFields = useMemo(() => {
+    const getters = {
+      name: (row) => row.name || '',
+      email: (row) => row.email || '',
+      phone: (row) => row.phone || '',
+      persona: (row) => row.persona || 'Lead',
+      status: (row) => row.status || '',
+      created_by: (row) => row.created_by_name || 'Admin',
+    }
+    return deriveFilterFields(
+      people,
+      orderedPeopleCols.map(c => ({
+        key: c.key,
+        label: c.dragLabel || c.label,
+        getValue: getters[c.key],
+      })),
+    )
+  }, [people, orderedPeopleCols])
+  const isPeopleFiltered = hasActiveFilterRules(filterRules, peopleFilterFields)
+  const displayedPeople = useMemo(
+    () => applyFilterRules(people, filterRules, peopleFilterFields),
+    [people, filterRules, peopleFilterFields],
+  )
   const [selectedIds, setSelectedIds] = useState([])
   const fetchRequestRef = useRef(0)
 
-  const isAllSelected = people.length > 0 && selectedIds.length === people.length
+  const isAllSelected = displayedPeople.length > 0 && displayedPeople.every(p => selectedIds.includes(p.id))
   const handleSelectAll = (e) => {
     if (e.target.checked) {
-      setSelectedIds(people.map(p => p.id))
+      setSelectedIds(prev => Array.from(new Set([...prev, ...displayedPeople.map(p => p.id)])))
     } else {
-      setSelectedIds([])
+      const visibleIds = new Set(displayedPeople.map(p => p.id))
+      setSelectedIds(prev => prev.filter(id => !visibleIds.has(id)))
     }
   }
 
@@ -195,43 +223,22 @@ export default function People() {
 
               {/* Expandable Filter Box */}
               {showFilterBar && (
-                <div className="attio-filter-box">
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.8125rem', color: '#475467' }}>
-                    <span>Persona:</span>
-                    <select
-                      className="attio-select"
-                      value={filterPersona}
-                      onChange={(e) => { setFilterPersona(e.target.value); setPage(1); }}
-                    >
-                      <option value="all">All Persona</option>
-                      <option value="Vendor">Vendor</option>
-                      <option value="Customer">Customer</option>
-                      <option value="Supplier">Supplier</option>
-                      <option value="Partner">Partner</option>
-                    </select>
-                  </div>
-
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.8125rem', color: '#475467' }}>
-                    <span>Status:</span>
-                    <select
-                      className="attio-select"
-                      value={filterStatus}
-                      onChange={(e) => { setFilterStatus(e.target.value); setPage(1); }}
-                    >
-                      <option value="all">All Statuses</option>
-                      <option value="active">Active</option>
-                      <option value="inactive">Inactive</option>
-                    </select>
-                  </div>
-
-                  {(filterPersona !== 'all' || filterStatus !== 'all') && (
-                    <button
-                      onClick={() => { setFilterPersona('all'); setFilterStatus('all'); setPage(1); }}
-                      style={{ marginLeft: 'auto', background: 'none', border: 'none', color: '#2563eb', fontSize: '0.8125rem', cursor: 'pointer', fontWeight: 500 }}
-                    >
-                      Reset Filters
-                    </button>
-                  )}
+                <div className="attio-filter-box" style={{ flexWrap: 'wrap', gap: 10 }}>
+                  <FilterRuleBar
+                    fields={peopleFilterFields}
+                    rules={filterRules}
+                    onChange={(next) => {
+                      const pRule = Array.isArray(next) ? next.find(r => r?.field === 'persona' && r.operator === 'is' && String(r.value ?? '').trim()) : null
+                      const sRule = Array.isArray(next) ? next.find(r => r?.field === 'status' && r.operator === 'is' && String(r.value ?? '').trim()) : null
+                      const nextPersona = pRule ? String(pRule.value).trim() : 'all'
+                      const nextStatus = sRule ? String(sRule.value).trim().toLowerCase() : 'all'
+                      setFilterRules(next)
+                      if (nextPersona !== filterPersona) { setFilterPersona(nextPersona); setPage(1) }
+                      if (nextStatus !== filterStatus) { setFilterStatus(nextStatus); setPage(1) }
+                    }}
+                    searchPlaceholder="Search people fields..."
+                    valuePlaceholder="enter value..."
+                  />
                 </div>
               )}
 
@@ -247,7 +254,10 @@ export default function People() {
                       <p style={{ fontSize: '0.8rem', color: 'var(--color-gray-400)', marginBottom: 0 }}>Add your first person to get started</p>
                     </div>
                   )}
-                  {!loading && people.length > 0 && (
+                  {!loading && people.length > 0 && isPeopleFiltered && displayedPeople.length === 0 && (
+                    <NoFilterMatches entity="people" onClear={() => { setFilterRules([]); setFilterPersona('all'); setFilterStatus('all'); setPage(1) }} />
+                  )}
+                  {!loading && people.length > 0 && (!isPeopleFiltered || displayedPeople.length > 0) && (
                     <table className="attio-table ws-people-table">
                       <thead>
                         <tr>
@@ -268,7 +278,7 @@ export default function People() {
                         </tr>
                       </thead>
                       <tbody>
-                        {people.map(row => {
+                        {displayedPeople.map(row => {
                           const statusStyle = getPillStyle(row.status)
                           const personaStyle = getPillStyle(row.persona)
                           const isRowSelected = selectedIds.includes(row.id)
@@ -278,14 +288,15 @@ export default function People() {
                               case 'name':
                                 return (
                                   <td key={colKey}>
-                                    <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                                       <div className="attio-avatar" style={{ background: getAvatarColor(row.name) }}>
                                         {getSingleLetter(row.name)}
                                       </div>
                                       <button
                                         type="button"
                                         className="ws-table-primary-text"
-                                        style={{ background: 'none', border: 'none', padding: 0, textAlign: 'left', fontWeight: 535, fontSize: '0.89rem', color: '#1e293b', cursor: 'pointer' }}
+                                        style={{ background: 'none', border: 'none', padding: 0, textAlign: 'left', fontWeight: 535, fontSize: '0.74rem', color: '#1e293b', cursor: 'pointer', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+                                        title={row.name}
                                         onClick={(e) => {
                                           e.stopPropagation()
                                           navigate(`/people/${row.id}`)

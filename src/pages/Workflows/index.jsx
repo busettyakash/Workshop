@@ -14,6 +14,9 @@ import {
 } from 'lucide-react'
 import '../Dashboard/Dashboard.css'
 import '../Products/Products.css'
+import FilterRuleBar from '../../components/ui/FilterRuleBar'
+import NoFilterMatches from '../../components/ui/NoFilterMatches'
+import { applyFilterRules, deriveFilterFields, hasActiveFilterRules } from '../../components/ui/filterRuleUtils'
 import './Workflows.css'
 import ConfirmModal from '../../components/ui/ConfirmModal'
 import PageLoader from '../../components/ui/PageLoader'
@@ -27,8 +30,8 @@ const TRIGGER_CATEGORIES = [
     label: 'Records',
     items: [
       { id: 'record-command', name: 'Record command' },
-      { id: 'record-created',  name: 'Record created (Quotation)' },
-      { id: 'record-updated',  name: 'Record updated (Status Change)' },
+      { id: 'record-created', name: 'Record created (Quotation)' },
+      { id: 'record-updated', name: 'Record updated (Status Change)' },
     ]
   },
   {
@@ -67,35 +70,36 @@ function getToggleLiveConfirmMessage(confirmToggleLive) {
 
 /* ─── Main Export ─── */
 export default function Workflows() {
-  const dispatch    = useAppDispatch()
+  const dispatch = useAppDispatch()
   const sidebarOpen = useAppSelector(selectSidebarOpen)
 
-  const [view,            setView]            = useState('list') // 'list' | 'editor'
-  const [workflows,       setWorkflows]       = useState([])
-  const [currentWf,       setCurrentWf]       = useState(null)
-  const [loading,         setLoading]         = useState(true)
-  const [confirmDelete,   setConfirmDelete]   = useState({ isOpen: false, id: null, name: '' })
+  const [view, setView] = useState('list') // 'list' | 'editor'
+  const [workflows, setWorkflows] = useState([])
+  const [currentWf, setCurrentWf] = useState(null)
+  const [loading, setLoading] = useState(true)
+  const [confirmDelete, setConfirmDelete] = useState({ isOpen: false, id: null, name: '' })
   const [confirmToggleLive, setConfirmToggleLive] = useState({
     isOpen: false,
     targetState: false,
     activeOtherWfName: '',
     targetWf: null
   })
-  const [expandedWfs,     setExpandedWfs]     = useState({})
-  const [initialRun,      setInitialRun]      = useState(null)
+  const [expandedWfs, setExpandedWfs] = useState({})
+  const [initialRun, setInitialRun] = useState(null)
 
   // List view search & filter
-  const [search,          setSearch]          = useState('')
-  const [filterStatus,    setFilterStatus]    = useState('all') // 'all' | 'live' | 'draft'
-  const [showFilterBar,   setShowFilterBar]   = useState(false)
+  const [search, setSearch] = useState('')
+  const [filterStatus, setFilterStatus] = useState('all') // 'all' | 'live' | 'draft'
+  const [showFilterBar, setShowFilterBar] = useState(false)
+  const [filterRules, setFilterRules] = useState([])
 
   // Editor state
-  const [wfName,          setWfName]          = useState('Untitled Workflow')
-  const [isPublished,     setIsPublished]     = useState(false)
-  const [activeTab,       setActiveTab]       = useState('editor')
-  const [triggerSearch,   setTriggerSearch]   = useState('')
+  const [wfName, setWfName] = useState('Untitled Workflow')
+  const [isPublished, setIsPublished] = useState(false)
+  const [activeTab, setActiveTab] = useState('editor')
+  const [triggerSearch, setTriggerSearch] = useState('')
   const [selectedTrigger, setSelectedTrigger] = useState(null)
-  const [zoom,            setZoom]            = useState(100)
+  const [zoom, setZoom] = useState(100)
 
   useEffect(() => {
     dispatch(setActiveNav('Workflows'))
@@ -270,11 +274,11 @@ export default function Workflows() {
   const { orderedColumns: orderedWorkflowCols, getHeaderDragProps } = useColumnReorder('workflows', workflowColumns)
 
   const statusBadge = (wf) => {
-    if (wf.is_live) return { label: 'Live',   cls: 'live' }
+    if (wf.is_live) return { label: 'Live', cls: 'live' }
     const hasNodes = (wf.nodes || []).length > 0
     return hasNodes
       ? { label: 'Paused', cls: 'paused' }
-      : { label: 'Draft',  cls: 'draft' }
+      : { label: 'Draft', cls: 'draft' }
   }
 
   const fmtDate = (d) => {
@@ -301,13 +305,13 @@ export default function Workflows() {
         <div className={`ws-dash-content ${sidebarOpen ? 'sidebar-open' : 'sidebar-closed'}`}>
           <WorkflowEditor
             currentWf={currentWf}
-            wfName={wfName}           setWfName={setWfName}
+            wfName={wfName} setWfName={setWfName}
             isPublished={isPublished}
-            activeTab={activeTab}     setActiveTab={setActiveTab}
+            activeTab={activeTab} setActiveTab={setActiveTab}
             triggerSearch={triggerSearch} setTriggerSearch={setTriggerSearch}
             selectedTrigger={selectedTrigger} setSelectedTrigger={setSelectedTrigger}
             filteredCategories={filteredCategories}
-            zoom={zoom}               setZoom={setZoom}
+            zoom={zoom} setZoom={setZoom}
             initials={initials}
             initialRun={initialRun}
             workflows={workflows}
@@ -354,6 +358,22 @@ export default function Workflows() {
     }
     return matchSearch && matchStatus
   })
+
+  const workflowFilterFields = deriveFilterFields(
+    filteredWorkflows,
+    orderedWorkflowCols.map(c => ({
+      key: c.key,
+      label: c.dragLabel || c.label,
+      getValue: (wf) => {
+        if (c.key === 'workflow') return wf.name || ''
+        if (c.key === 'status') return statusBadge(wf).label
+        if (c.key === 'trigger') return wf.trigger_type || ''
+        return wf[c.key] ?? ''
+      },
+    })),
+  )
+  const isWorkflowFiltered = hasActiveFilterRules(filterRules, workflowFilterFields)
+  const displayedWorkflows = applyFilterRules(filteredWorkflows, filterRules, workflowFilterFields)
 
   /* ─────────────────────────────────────────────────
      LIST VIEW (Products & CRM Unified Structure)
@@ -409,29 +429,14 @@ export default function Workflows() {
 
             {/* Expandable Filter Box */}
             {showFilterBar && (
-              <div className="attio-filter-box">
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.8125rem', color: '#475467' }}>
-                  <span>Status:</span>
-                  <select
-                    className="attio-select"
-                    value={filterStatus}
-                    onChange={(e) => setFilterStatus(e.target.value)}
-                  >
-                    <option value="all">All Workflows</option>
-                    <option value="starred">★ Starred / Favorites</option>
-                    <option value="live">Live (Active)</option>
-                    <option value="draft">Draft / Paused</option>
-                  </select>
-                </div>
-
-                {filterStatus !== 'all' && (
-                  <button
-                    onClick={() => setFilterStatus('all')}
-                    style={{ marginLeft: 'auto', background: 'none', border: 'none', color: '#2563eb', fontSize: '0.8125rem', cursor: 'pointer', fontWeight: 500 }}
-                  >
-                    Reset Filters
-                  </button>
-                )}
+              <div className="attio-filter-box" style={{ flexWrap: 'wrap', gap: 10 }}>
+                <FilterRuleBar
+                  fields={workflowFilterFields}
+                  rules={filterRules}
+                  onChange={setFilterRules}
+                  searchPlaceholder="Search workflow fields..."
+                  valuePlaceholder="enter value..."
+                />
               </div>
             )}
 
@@ -450,7 +455,10 @@ export default function Workflows() {
                     </div>
                   </div>
                 )}
-                {!loading && filteredWorkflows.length > 0 && (
+                {!loading && filteredWorkflows.length > 0 && isWorkflowFiltered && displayedWorkflows.length === 0 && (
+                  <NoFilterMatches entity="workflows" onClear={() => setFilterRules([])} />
+                )}
+                {!loading && filteredWorkflows.length > 0 && (!isWorkflowFiltered || displayedWorkflows.length > 0) && (
                   <table className="attio-table ws-wfl-table">
                     <thead>
                       <tr>
@@ -462,7 +470,7 @@ export default function Workflows() {
                       </tr>
                     </thead>
                     <tbody>
-                      {filteredWorkflows.map(wf => {
+                      {displayedWorkflows.map(wf => {
                         const badge = statusBadge(wf)
                         const isExpanded = !!expandedWfs[wf.id]
 
@@ -856,7 +864,7 @@ function WorkflowRunsView({ workflowId, currentWf, initialSelectedRun = null, wo
     if (Array.isArray(workflows) && workflows.length > 0) {
       setInternalWfs(workflows)
     } else {
-      api.get('/workflows').then(res => setInternalWfs(res.data || [])).catch(() => {})
+      api.get('/workflows').then(res => setInternalWfs(res.data || [])).catch(() => { })
     }
   }, [workflows])
 
@@ -1011,12 +1019,18 @@ function WorkflowRunsView({ workflowId, currentWf, initialSelectedRun = null, wo
       </div>
 
       {/* Main Content Area: Runs Table + Side Log Drawer */}
-      <div style={{ flex: 1, display: 'flex', overflow: 'hidden', gap: 16 }}>
+      <div style={{ flex: 1, display: 'flex', overflow: 'hidden', gap: 16, marginLeft: -16, marginRight: -16, width: 'calc(100% + 32px)' }}>
         {/* Runs List Table */}
         <div className="attio-table-card" style={{
-          flex: selectedRun ? '1 1 55%' : '1 1 100%', overflowY: 'auto', display: 'flex', flexDirection: 'column'
+          flex: selectedRun ? '1 1 55%' : '1 1 100%',
+          overflowY: 'auto',
+          display: 'flex',
+          flexDirection: 'column',
+          borderRadius: 0,
+          borderLeft: 'none',
+          borderRight: 'none',
         }}>
-          <div className="attio-table-wrap">
+          <div className="attio-table-wrap ws-wfl-runs-wrap">
             {loading && runs.length === 0 && (
               <div style={{ padding: 60, display: 'flex', justifyContent: 'center', alignItems: 'center' }}>
                 <Loader2 size={24} style={{ color: '#2563eb', animation: 'spin 1s linear infinite' }} />
@@ -1035,7 +1049,7 @@ function WorkflowRunsView({ workflowId, currentWf, initialSelectedRun = null, wo
               <table className="attio-table" style={{ width: '100%', tableLayout: 'auto' }}>
                 <thead>
                   <tr>
-                    <th style={{ width: 70, textAlign: 'left', paddingLeft: 12 }}>RUN</th>
+                    <th style={{ width: 82, textAlign: 'left', paddingLeft: 16 }}>RUN</th>
                     <th style={{ minWidth: 220, textAlign: 'left' }}>TRIGGER / ENTITY</th>
                     <th style={{ width: 150, textAlign: 'left' }}>DATE & TIME</th>
                     <th style={{ width: 120, textAlign: 'left' }}>STATUS</th>
@@ -1069,7 +1083,7 @@ function WorkflowRunsView({ workflowId, currentWf, initialSelectedRun = null, wo
                           transition: 'background 0.12s'
                         }}
                       >
-                        <td style={{ paddingLeft: 12, fontFamily: 'monospace', fontWeight: 700, color: '#1e293b' }}>
+                        <td style={{ paddingLeft: 16, fontWeight: 600, fontVariantNumeric: 'tabular-nums', color: '#1e293b', whiteSpace: 'nowrap' }}>
                           #{r.id}
                         </td>
                         <td>
@@ -1096,7 +1110,7 @@ function WorkflowRunsView({ workflowId, currentWf, initialSelectedRun = null, wo
                             <span style={{ fontWeight: 600, color: '#0f172a', fontSize: '0.84rem' }}>
                               {r.test_company || 'Quotation Customer'}
                             </span>
-                            
+
                             {r.test_value !== undefined && (
                               <span style={{ fontSize: '0.72rem', color: '#059669', fontWeight: 600 }}>
                                 ₹{Number.parseFloat(r.test_value || 0).toLocaleString('en-IN')}
@@ -2087,7 +2101,7 @@ function WorkflowVisualGraph({
 
       {/* ── ROW 3: DYNAMIC BRANCH CONTENT (Left = Accepted Steps, Right = Declined Steps) ── */}
       <div style={{ width: '100%', display: 'flex', justifyContent: 'space-between', padding: '0 25px', marginTop: 50, zIndex: 2, position: 'relative' }}>
-        
+
         {/* ── LEFT COLUMN: ACCEPTED STEPS WITH SOLID CONTIGUOUS WIRING ── */}
         <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', width: 250 }}>
           {acceptedSteps.map((step, idx) => (
@@ -2336,12 +2350,12 @@ function WorkflowEditor({
 }) {
   const dispatch = useAppDispatch()
   const [editingName, setEditingName] = useState(false)
-  const [tempName,    setTempName]    = useState(wfName)
+  const [tempName, setTempName] = useState(wfName)
   const [selectedNodeId, setSelectedNodeId] = useState('trigger') // 'trigger' | 'switch' | step ID
   // On a phone the details panel would cover the canvas, so it starts closed.
   const [showInspector, setShowInspector] = useState(() => !isPhoneScreen())
   const [addStepBranch, setAddStepBranch] = useState(null) // 'accepted' | 'declined' | null
-  
+
   const getInitialAcceptedSteps = (wf) => {
     let nodes = wf?.nodes
     if (typeof nodes === 'string') {
@@ -2544,8 +2558,8 @@ function WorkflowEditor({
       <div className="ws-wfe-tabbar">
         <div className="ws-wfe-tabs">
           {[
-            { id: 'editor',   label: 'Editor',   icon: <Settings size={12} /> },
-            { id: 'runs',     label: 'Runs',     icon: <RefreshCw size={12} />, badge: String(currentWf?.runs_count ?? '0') },
+            { id: 'editor', label: 'Editor', icon: <Settings size={12} /> },
+            { id: 'runs', label: 'Runs', icon: <RefreshCw size={12} />, badge: String(currentWf?.runs_count ?? '0') },
             { id: 'settings', label: 'Settings', icon: <Layers size={12} /> },
           ].map(t => (
             <button
@@ -2623,7 +2637,7 @@ function WorkflowEditor({
 
             {/* Canvas */}
             <div className="ws-wfe-canvas" style={{ flex: 1, overflow: 'auto', display: 'flex', alignItems: 'flex-start', justifyContent: 'center' }}>
-              
+
               {/* Visual Node Graph with Clean Centered Layout & Interactive Step Controls */}
               <WorkflowVisualGraph
                 selectedNodeId={selectedNodeId}

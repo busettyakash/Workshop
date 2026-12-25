@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react'
+import React, { useState, useEffect, useMemo } from 'react'
 import { useNavigate } from 'react-router'
 import Sidebar from '../../components/layout/Sidebar'
 import Topbar from '../../components/layout/Topbar'
@@ -9,6 +9,9 @@ import { Filter, ArrowUpDown, X } from 'lucide-react'
 import { getAvatarColor, getSingleLetter, getCategoryTagStyle } from '../../utils/tableHelpers'
 import ExpandableSearch from '../../components/ui/ExpandableSearch'
 import ViewSettingsButton from '../../components/ui/ViewSettingsButton'
+import FilterRuleBar from '../../components/ui/FilterRuleBar'
+import NoFilterMatches from '../../components/ui/NoFilterMatches'
+import { applyFilterRules, deriveFilterFields, hasActiveFilterRules } from '../../components/ui/filterRuleUtils'
 function getPackageQuantity(item, fallback = 1) {
   const parsed = Number.parseFloat(item?.package_quantity ?? item?.packageQuantity)
   return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback
@@ -511,7 +514,7 @@ function ProductPriceHistoryDetail({ product }) {
                 <table className="attio-table">
                   <thead>
                     <tr>
-                      <th>DATE & TIME</th>
+                      <th style={{ paddingLeft: 16, position: 'sticky', left: 0, zIndex: 3, background: '#fff', borderRight: '1px solid #e2e8f0', minWidth: 165 }}>DATE & TIME</th>
                       <th>TYPE</th>
                       <th>QTY CHANGE</th>
                       <th>STOCK AFTER</th>
@@ -527,7 +530,7 @@ function ProductPriceHistoryDetail({ product }) {
 
                       return (
                         <tr key={s.id || idx}>
-                          <td>
+                          <td style={{ paddingLeft: 16, position: 'sticky', left: 0, zIndex: 2, background: '#fff', borderRight: '1px solid #e2e8f0', whiteSpace: 'nowrap' }}>
                             <div style={{ color: '#334155', fontWeight: 600, fontSize: '0.8125rem' }}>
                               {dateStr}
                             </div>
@@ -643,6 +646,52 @@ export default function PriceHistory() {
   const [categoryOptions, setCategoryOptions] = useState([])
   const [filterStatus, setFilterStatus] = useState('active')
   const [showFilterBar, setShowFilterBar] = useState(false)
+  const [filterRules, setFilterRules] = useState([])
+  const priceHistoryFilterFields = useMemo(() => {
+    const getters = {
+      name: (row) => row.name || '',
+      hsn: (row) => row.hsn_code || row.sku || '',
+      category: (row) => row.category || 'General',
+      selling_price: (row) => {
+        if (row.price === null || row.price === undefined || row.price === '') return ''
+        const pc = Number.parseFloat(row.price_covers || 0)
+        const bw = getPackageQuantity(row, 1)
+        const val = getDisplayPrice(row.price, bw, pc)
+        return Number.isFinite(val) ? val.toFixed(2) : ''
+      },
+      updated_price: (row) => {
+        if (row.updated_price === null || row.updated_price === undefined || row.updated_price === '') return ''
+        const pc = Number.parseFloat(row.price_covers || 0)
+        const bw = getPackageQuantity(row, 1)
+        const val = getDisplayPrice(row.updated_price, bw, pc)
+        return Number.isFinite(val) ? val.toFixed(2) : ''
+      },
+      price_trend: (row) => {
+        const cur = Number.parseFloat(row.price || 0)
+        const upd = Number.parseFloat(row.updated_price || 0)
+        if (!upd || !cur) return 'Stable'
+        if (upd > cur) return 'Price Up'
+        if (upd < cur) return 'Price Drop'
+        return 'Stable'
+      },
+      stock: (row) => formatStockDisplay(row.stock, getPackageQuantity(row, 1), row.unit, row.loose_kg, row.unit_name),
+      status: (row) => row.status || '',
+      created_by: (row) => row.created_by_name || 'Admin',
+    }
+    return deriveFilterFields(
+      products,
+      orderedHistoryCols.map(c => ({
+        key: c.key,
+        label: c.dragLabel || c.label,
+        getValue: getters[c.key],
+      })),
+    )
+  }, [products, orderedHistoryCols])
+  const isPriceHistoryFiltered = hasActiveFilterRules(filterRules, priceHistoryFilterFields)
+  const displayedProducts = useMemo(
+    () => applyFilterRules(products, filterRules, priceHistoryFilterFields),
+    [products, filterRules, priceHistoryFilterFields],
+  )
 
   const totalPages = Math.ceil(total / limit) || 1
   const getPageNumbers = () => {
@@ -784,43 +833,28 @@ export default function PriceHistory() {
 
             {/* Expandable Filter Box */}
             {showFilterBar && (
-              <div className="attio-filter-box">
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.8125rem', color: '#475467' }}>
-                  <span>Category:</span>
-                  <select
-                    className="attio-select"
-                    value={filterCategory}
-                    onChange={(e) => { setFilterCategory(e.target.value); setPage(1); }}
-                  >
-                    <option value="">All Categories</option>
-                    {categoryOptions.map(cat => (
-                      <option key={cat} value={cat}>{cat}</option>
-                    ))}
-                  </select>
-                </div>
-
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.8125rem', color: '#475467' }}>
+              <div className="attio-filter-box" style={{ flexWrap: 'wrap', gap: 10 }}>
+                <FilterRuleBar
+                  fields={priceHistoryFilterFields}
+                  rules={filterRules}
+                  onChange={setFilterRules}
+                  searchPlaceholder="Search price history fields..."
+                  valuePlaceholder="enter value..."
+                />
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: '0.78rem', color: '#475467', marginLeft: 'auto' }}>
                   <span>Status:</span>
                   <select
                     className="attio-select"
+                    aria-label="Filter product status"
                     value={filterStatus}
                     onChange={(e) => { setFilterStatus(e.target.value); setPage(1); }}
+                    style={{ height: 28, fontSize: '0.78rem' }}
                   >
-                    <option value="all">All Statuses</option>
                     <option value="active">Active</option>
                     <option value="inactive">Inactive</option>
+                    <option value="all">All</option>
                   </select>
                 </div>
-
-                {(filterCategory || filterStatus !== 'active') && (
-                  <button
-                    className="attio-btn"
-                    onClick={() => { setFilterCategory(''); setFilterStatus('active'); setPage(1); }}
-                    style={{ fontSize: '0.75rem', padding: '4px 8px' }}
-                  >
-                    <X size={12} /> Clear Filters
-                  </button>
-                )}
               </div>
             )}
 
@@ -835,7 +869,10 @@ export default function PriceHistory() {
                     No product history records found.
                   </div>
                 )}
-                {!loading && products.length > 0 && (
+                {!loading && products.length > 0 && isPriceHistoryFiltered && displayedProducts.length === 0 && (
+                  <NoFilterMatches entity="product history records" onClear={() => setFilterRules([])} />
+                )}
+                {!loading && products.length > 0 && (!isPriceHistoryFiltered || displayedProducts.length > 0) && (
                   <table className="attio-table">
                     <thead>
                       <tr>
@@ -848,7 +885,7 @@ export default function PriceHistory() {
                       </tr>
                     </thead>
                     <tbody>
-                      {products.map(row => {
+                      {displayedProducts.map(row => {
                         const catStyle = getCategoryTagStyle(row.category)
                         const renderHistoryCell = (colKey) => {
                           switch (colKey) {
@@ -865,11 +902,15 @@ export default function PriceHistory() {
                                       {getSingleLetter(row.name)}
                                     </div>
                                     <span
+                                      title={row.name}
                                       style={{
                                         fontWeight: 535,
-                                        fontSize: '0.89rem',
+                                        fontSize: '0.74rem',
                                         color: '#2563eb',
-                                        transition: 'color 0.15s ease'
+                                        transition: 'color 0.15s ease',
+                                        overflow: 'hidden',
+                                        textOverflow: 'ellipsis',
+                                        whiteSpace: 'nowrap'
                                       }}
                                       onMouseEnter={(e) => e.currentTarget.style.textDecoration = 'underline'}
                                       onMouseLeave={(e) => e.currentTarget.style.textDecoration = 'none'}

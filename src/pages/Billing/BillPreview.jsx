@@ -37,7 +37,7 @@ function resolvePackDisplay(rawUnit, qty, packageQuantity, dbUnit, isQuoteFlow =
   return { displayQty: qty, displayUnit, subtext: sub }
 }
 
-export default function BillPreview({ bill, quote, type, shopName, shopGstin, shopPhone, shopAddress, onClose }) {
+export default function BillPreview({ bill, quote, type, shopName, shopGstin, shopPhone, shopAddress, detailReady = true, detailError = '', onRetryDetail, onClose }) {
   const printRef = useRef(null)
 
   const doc = bill || quote || {}
@@ -67,6 +67,13 @@ export default function BillPreview({ bill, quote, type, shopName, shopGstin, sh
   const [productsMap, setProductsMap] = useState({})
   const [activeTemplate, setActiveTemplate] = useState(null)
   const [templateLoading, setTemplateLoading] = useState(true)
+  const hasShopAddr = Boolean(shopAddress || doc.shop_address || storedUser.address)
+  const [profileFetched, setProfileFetched] = useState(false)
+  const profileReady = hasShopAddr || profileFetched
+  const [productsReady, setProductsReady] = useState(false)
+  const [profileError, setProfileError] = useState('')
+  const [productsError, setProductsError] = useState('')
+  const [retrySeq, setRetrySeq] = useState(0)
   const customFields = useMemo(() => {
     const raw = doc.template_fields ?? bill?.template_fields
     if (!raw) return {}
@@ -81,23 +88,55 @@ export default function BillPreview({ bill, quote, type, shopName, shopGstin, sh
 
   useEffect(() => {
     let active = true
-    const hasShopAddr = Boolean(shopAddress || doc.shop_address || storedUser.address)
-    const fetchData = async () => {
-      try {
-        const [resProds, resTpl, resProf] = await Promise.all([
-          api.get('/products?limit=500').catch(() => null),
-          api.get('/bill-templates/default/active').catch(() => null),
-          hasShopAddr ? Promise.resolve(null) : api.get('/auth/profile').catch(() => null),
-        ])
+
+    // Load template (small) immediately so preview renders fast;
+    // fetch the large products catalog and profile concurrently without blocking template reveal.
+    setTemplateLoading(true)
+    api.get('/bill-templates/default/active')
+      .then(resTpl => {
+        if (active) setActiveTemplate(resTpl?.data?.html ? resTpl.data : null)
+      })
+      .catch(() => {
+        if (active) setActiveTemplate(null)
+      })
+      .finally(() => {
+        if (active) setTemplateLoading(false)
+      })
+
+    if (!hasShopAddr) {
+      setProfileFetched(false)
+      setProfileError('')
+      api.get('/auth/profile')
+        .then(resProf => {
+          if (!active) return
+          if (resProf?.data) {
+            setFetchedProfile({
+              shopName: resProf.data.shopName || '',
+              shopGstin: resProf.data.gstin || '',
+              shopPhone: resProf.data.phone || '',
+              shopAddress: resProf.data.address || '',
+            })
+            setProfileFetched(true)
+            setProfileError('')
+          } else {
+            setProfileFetched(false)
+            setProfileError('Failed to load shop profile.')
+          }
+        })
+        .catch(() => {
+          if (!active) return
+          setProfileFetched(false)
+          setProfileError('Failed to load shop profile.')
+        })
+    } else {
+      setProfileError('')
+    }
+
+    setProductsReady(false)
+    setProductsError('')
+    api.get('/products?limit=500')
+      .then(resProds => {
         if (!active) return
-        if (resProf?.data) {
-          setFetchedProfile({
-            shopName: resProf.data.shopName || '',
-            shopGstin: resProf.data.gstin || '',
-            shopPhone: resProf.data.phone || '',
-            shopAddress: resProf.data.address || '',
-          })
-        }
         if (resProds?.data) {
           const prods = Array.isArray(resProds.data) ? resProds.data : (resProds.data.data || [])
           const pMap = {}
@@ -111,18 +150,21 @@ export default function BillPreview({ bill, quote, type, shopName, shopGstin, sh
             }
           })
           setProductsMap(pMap)
+          setProductsReady(true)
+          setProductsError('')
+        } else {
+          setProductsReady(false)
+          setProductsError('Failed to load product metadata.')
         }
-        setActiveTemplate(resTpl?.data?.html ? resTpl.data : null)
-      } catch {
-        if (active) setActiveTemplate(null)
-      } finally {
-        if (active) setTemplateLoading(false)
-      }
-    }
+      })
+      .catch(() => {
+        if (!active) return
+        setProductsReady(false)
+        setProductsError('Failed to load product metadata.')
+      })
 
-    void fetchData()
     return () => { active = false }
-  }, [isQuote])
+  }, [isQuote, hasShopAddr, retrySeq])
 
   if (!bill && !quote) return null
 
@@ -422,7 +464,12 @@ export default function BillPreview({ bill, quote, type, shopName, shopGstin, sh
     })
     : ''
 
+  // GET /products only requires requireAuth (no separate products permission), so billing readers
+  // can fetch product metadata; keep productsReady in canPrint until all required loads settle.
+  const canPrint = Boolean(!templateLoading && detailReady && profileReady && productsReady)
+
   const handlePrint = () => {
+    if (!canPrint) return
     const win = window.open('', '_blank', 'width=850,height=950')
     if (!win) return
 
@@ -490,7 +537,7 @@ export default function BillPreview({ bill, quote, type, shopName, shopGstin, sh
   }
 
   return (
-    <div className="bp-overlay" aria-hidden="true" onClick={onClose}>
+    <div className="bp-overlay" onClick={onClose}>
       <div className="bp-modal" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
 
         {/* Top Controls Bar */}
@@ -500,7 +547,18 @@ export default function BillPreview({ bill, quote, type, shopName, shopGstin, sh
             <span style={{ background: '#e2e8f0', color: '#334155', padding: '2px 8px', borderRadius: 6, fontSize: '0.78rem', fontWeight: 700 }}>{docId}</span>
           </div>
           <div className="bp-toolbar-actions">
-            <button type="button" className="bp-btn" onClick={handlePrint}>
+            <button
+              type="button"
+              className="bp-btn"
+              onClick={handlePrint}
+              disabled={!canPrint}
+              title={
+                canPrint
+                  ? 'Print / Save PDF'
+                  : (detailError || profileError || productsError || 'Loading full bill details...')
+              }
+              style={!canPrint ? { opacity: 0.55, cursor: 'not-allowed' } : undefined}
+            >
               <Printer size={15} /> Print / Save PDF
             </button>
             <button type="button" className="bp-close" onClick={onClose} title="Close Preview">
@@ -508,6 +566,22 @@ export default function BillPreview({ bill, quote, type, shopName, shopGstin, sh
             </button>
           </div>
         </div>
+
+        {(detailError || profileError || productsError) && (
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, padding: '8px 16px', background: '#fef2f2', borderBottom: '1px solid #fecaca', color: '#991b1b', fontSize: '0.8rem' }}>
+            <span>{detailError || profileError || productsError}</span>
+            <button
+              type="button"
+              onClick={() => {
+                if (detailError && typeof onRetryDetail === 'function') onRetryDetail()
+                if (profileError || productsError) setRetrySeq(s => s + 1)
+              }}
+              style={{ border: '1px solid #fca5a5', background: '#ffffff', color: '#991b1b', borderRadius: 6, padding: '4px 10px', fontSize: '0.78rem', fontWeight: 600, cursor: 'pointer' }}
+            >
+              Retry
+            </button>
+          </div>
+        )}
 
         {/* Scrollable Container */}
         <div className="bp-scroll">

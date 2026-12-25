@@ -19,7 +19,7 @@ import './Reports.css'
 import ReportPageLoader from '../../components/ui/ReportPageLoader'
 import TablePagination from '../../components/ui/TablePagination'
 import { useColumnReorder } from '../../hooks/useColumnReorder'
-import { getCategoryTagStyle } from '../../utils/tableHelpers'
+import { getAvatarColor, getSingleLetter, getCategoryTagStyle } from '../../utils/tableHelpers'
 
 const MODE_TABS = [
   { key: 'billing', title: 'Billing & Sales', sub: 'Revenue & GST', icon: Receipt, route: '/billing', routeLabel: 'Open billing' },
@@ -683,16 +683,18 @@ export default function ReportsDashboardView({
 
           <div className="ws-rep-table-controls">
             <div className="ws-rep-filter-tabs">
-              {tableData.tabs.map(t => (
-                <button
-                  key={t.key}
-                  type="button"
-                  className={`ws-rep-filter-tab ${statusTab === t.key ? 'active' : ''}`}
-                  onClick={() => { setStatusTab(t.key); setPage(1) }}
-                >
-                  {t.label} ({t.count})
-                </button>
-              ))}
+              {tableData.tabs
+                .filter(t => !(activeTab === 'quotes' && t.key === 'Pending'))
+                .map(t => (
+                  <button
+                    key={t.key}
+                    type="button"
+                    className={`ws-rep-filter-tab ${statusTab === t.key ? 'active' : ''}`}
+                    onClick={() => { setStatusTab(t.key); setPage(1) }}
+                  >
+                    {t.label} ({t.count})
+                  </button>
+                ))}
             </div>
 
             {!isLandingPreview && (
@@ -748,7 +750,28 @@ export default function ReportsDashboardView({
                     const renderReportCell = (colKey) => {
                       switch (colKey) {
                         case 'ref':
-                          return <td key={colKey} className="ws-rep-ref-cell">{row.ref}</td>
+                          if (activeTab === 'inventory') {
+                            return (
+                              <td key={colKey}>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+                                  <div className="attio-avatar" style={{ background: getAvatarColor(row.ref) }}>
+                                    {getSingleLetter(row.ref)}
+                                  </div>
+                                  <span
+                                    title={row.ref}
+                                    style={{ fontWeight: 600, fontSize: '0.78rem', color: '#1e293b', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+                                  >
+                                    {row.ref}
+                                  </span>
+                                </div>
+                              </td>
+                            )
+                          }
+                          return (
+                            <td key={colKey} className="ws-rep-ref-cell" style={{ fontSize: '0.78rem', fontWeight: 600 }}>
+                              {row.ref}
+                            </td>
+                          )
                         case 'secondary': {
                           const isCategoryCol = activeTab !== 'quotes'
                           if (!isCategoryCol) {
@@ -779,7 +802,14 @@ export default function ReportsDashboardView({
                         case 'account':
                           return (
                             <td key={colKey}>
-                              <span style={{ fontWeight: 535, fontSize: '0.89rem', color: '#1e293b' }} title={row.account}>
+                              <span
+                                style={{
+                                  fontWeight: activeTab === 'quotes' ? 600 : (activeTab === 'inventory' ? 400 : 500),
+                                  fontSize: '0.74rem',
+                                  color: activeTab === 'inventory' ? '#475569' : '#1e293b',
+                                }}
+                                title={row.account}
+                              >
                                 {row.account}
                               </span>
                             </td>

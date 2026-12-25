@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect } from 'react'
+import React, { useState, useRef, useEffect, useMemo } from 'react'
 import { useNavigate } from 'react-router'
 import Sidebar from '../../components/layout/Sidebar'
 import Topbar from '../../components/layout/Topbar'
@@ -11,6 +11,9 @@ import api from '../../api/client'
 import ExpandableSearch from '../../components/ui/ExpandableSearch'
 import ViewSettingsButton from '../../components/ui/ViewSettingsButton'
 import ViewSettingsControls from '../../components/ui/ViewSettingsControls'
+import FilterRuleBar from '../../components/ui/FilterRuleBar'
+import NoFilterMatches from '../../components/ui/NoFilterMatches'
+import { applyFilterRules, deriveFilterFields, hasActiveFilterRules, isRuleActive } from '../../components/ui/filterRuleUtils'
 
 function getPackageQuantity(item, fallback = 1) {
   const parsed = Number.parseFloat(item?.package_quantity ?? item?.packageQuantity)
@@ -525,6 +528,7 @@ export default function Products() {
   const [categoryOptions, setCategoryOptions] = useState([])
   const [filterStatus, setFilterStatus] = useState('active') // default active
   const [showFilterBar, setShowFilterBar] = useState(false)
+  const [filterRules, setFilterRules] = useState([])
   const fetchRequestRef = useRef(0)
 
   const totalPages = Math.ceil(total / limit) || 1
@@ -544,13 +548,35 @@ export default function Products() {
     return pages
   }
 
+  const hasActiveStatusRule = (rules) =>
+    Array.isArray(rules) && rules.some((r) => r?.field === 'status' && isRuleActive(r))
+
+  const handleFilterRulesChange = (next) => {
+    const prevHasStatus = hasActiveStatusRule(filterRules)
+    const nextHasStatus = hasActiveStatusRule(next)
+    const catRule = Array.isArray(next)
+      ? next.find(r => r?.field === 'category' && r.operator === 'is' && String(r.value ?? '').trim().length > 0)
+      : null
+    const nextCategory = catRule ? String(catRule.value).trim() : ''
+    setFilterRules(next)
+    if (prevHasStatus !== nextHasStatus) {
+      setPage(1)
+      setFilterStatus(nextHasStatus ? 'all' : 'active')
+    }
+    if (nextCategory !== filterCategory) {
+      setPage(1)
+      setFilterCategory(nextCategory)
+    }
+  }
+
   const fetchProducts = async (currentPage = page, searchQuery = debouncedSearch, signal = null) => {
     const requestId = fetchRequestRef.current + 1
     fetchRequestRef.current = requestId
     setLoading(true)
     try {
+      const effectiveStatus = hasActiveStatusRule(filterRules) ? 'all' : filterStatus
       const res = await api.get(
-        `/products?page=${currentPage}&limit=${limit}&search=${encodeURIComponent(searchQuery)}&sort=${sort}&category=${filterCategory}&status=${filterStatus}`,
+        `/products?page=${currentPage}&limit=${limit}&search=${encodeURIComponent(searchQuery)}&sort=${sort}&category=${filterCategory}&status=${effectiveStatus}`,
         signal ? { signal } : {}
       )
       if (requestId !== fetchRequestRef.current) return
@@ -597,6 +623,52 @@ export default function Products() {
     { key: 'barcode', label: 'BARCODE', dragLabel: 'Barcode' },
   ], [])
   const { orderedColumns: orderedProductCols, getHeaderDragProps } = useColumnReorder('products', productColumns)
+  const getCoveredPrice = (rawPrice, row) => {
+    const pc = Number.parseFloat(row?.price_covers || 0)
+    const bw = getPackageQuantity(row, 1)
+    const raw = Number.parseFloat(rawPrice || 0)
+    return (pc > 0 && bw > 0 && pc !== bw) ? (raw / bw) * pc : raw
+  }
+
+  const productFilterFields = useMemo(() => {
+    const getters = {
+      name: (row) => row.name || '',
+      hsn: (row) => row.hsn_code || row.sku || '',
+      category: (row) => row.category || 'Unassigned',
+      selling_price: (row) => {
+        const val = getCoveredPrice(row.price, row)
+        return Number.isFinite(val) ? val.toFixed(2) : ''
+      },
+      updated_price: (row) => {
+        if (!row.updated_price) return ''
+        const val = getCoveredPrice(row.updated_price, row)
+        return Number.isFinite(val) ? val.toFixed(2) : ''
+      },
+      stock: (row) => formatStockDisplay(row.stock, getPackageQuantity(row, 1), row.unit, row.loose_kg, row.unit_name),
+      status: (row) => row.status || '',
+      created_by: (row) => row.created_by_name || 'Admin',
+      next_restock: (row) => {
+        const bwVal = getPackageQuantity(row, 1)
+        const bwMultiplier = Math.max(bwVal, 1)
+        const computedStock = (Number.parseFloat(row.stock || 0) * bwMultiplier) + Number.parseFloat(row.loose_kg || 0)
+        return computedStock <= 0 ? (row.next_restock_time || 'TBD') : ''
+      },
+      barcode: (row) => row.sku || '',
+    }
+    return deriveFilterFields(
+      products,
+      orderedProductCols.map(c => ({
+        key: c.key,
+        label: c.dragLabel || c.label,
+        getValue: getters[c.key],
+      })),
+    )
+  }, [products, orderedProductCols])
+  const isProductFiltered = hasActiveFilterRules(filterRules, productFilterFields)
+  const displayedProducts = useMemo(
+    () => applyFilterRules(products, filterRules, productFilterFields),
+    [products, filterRules, productFilterFields],
+  )
 
 
 
@@ -627,16 +699,16 @@ export default function Products() {
     }
   }
 
-  const allSelectedOnPage = products.length > 0 && products.every(p => selectedProducts.some(sp => sp.id === p.id))
+  const allSelectedOnPage = displayedProducts.length > 0 && displayedProducts.every(p => selectedProducts.some(sp => sp.id === p.id))
 
   const handleToggleSelectAll = () => {
     if (allSelectedOnPage) {
-      const pageIds = new Set(products.map(p => p.id))
+      const pageIds = new Set(displayedProducts.map(p => p.id))
       setSelectedProducts(prev => prev.filter(p => !pageIds.has(p.id)))
     } else {
       setSelectedProducts(prev => {
         const map = new Map(prev.map(p => [p.id, p]))
-        products.forEach(p => map.set(p.id, p))
+        displayedProducts.forEach(p => map.set(p.id, p))
         return Array.from(map.values())
       })
     }
@@ -679,17 +751,17 @@ export default function Products() {
                 />
 
                 <ViewSettingsButton active={Boolean(sort || showFilterBar || filterCategory || filterStatus !== 'active')}>
-                    <ViewSettingsControls
-                      sortLabel={({ name_asc: 'A-Z', name_desc: 'Z-A' })[sort] || 'Default'}
-                      onCycleSort={() => {
-                        const nextSortMap = { name_asc: 'name_desc', name_desc: '' }
-                        setSort(prev => nextSortMap[prev] ?? 'name_asc')
-                        setPage(1)
-                      }}
-                      showFilterBar={showFilterBar}
-                      onToggleFilters={() => setShowFilterBar(prev => !prev)}
-                    />
-                  </ViewSettingsButton>
+                  <ViewSettingsControls
+                    sortLabel={({ name_asc: 'A-Z', name_desc: 'Z-A' })[sort] || 'Default'}
+                    onCycleSort={() => {
+                      const nextSortMap = { name_asc: 'name_desc', name_desc: '' }
+                      setSort(prev => nextSortMap[prev] ?? 'name_asc')
+                      setPage(1)
+                    }}
+                    showFilterBar={showFilterBar}
+                    onToggleFilters={() => setShowFilterBar(prev => !prev)}
+                  />
+                </ViewSettingsButton>
 
                 {canAccessImportStock && (
                   <button className="attio-btn attio-btn-primary" onClick={() => navigate('/import-stock')}>
@@ -702,42 +774,14 @@ export default function Products() {
             {/* Expandable Filter Box */}
             {
               showFilterBar && (
-                <div className="attio-filter-box">
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.8125rem', color: '#475467' }}>
-                    <span>Category:</span>
-                    <select
-                      className="attio-select"
-                      value={filterCategory}
-                      onChange={(e) => { setFilterCategory(e.target.value); setPage(1); }}
-                    >
-                      <option value="">All Categories</option>
-                      {categoryOptions.map(cat => (
-                        <option key={cat} value={cat}>{cat}</option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.8125rem', color: '#475467' }}>
-                    <span>Status:</span>
-                    <select
-                      className="attio-select"
-                      value={filterStatus}
-                      onChange={(e) => { setFilterStatus(e.target.value); setPage(1); }}
-                    >
-                      <option value="all">All Statuses</option>
-                      <option value="active">Active</option>
-                      <option value="inactive">Inactive</option>
-                    </select>
-                  </div>
-
-                  {(filterCategory || filterStatus !== 'active') && (
-                    <button
-                      onClick={() => { setFilterCategory(''); setFilterStatus('active'); setPage(1); }}
-                      style={{ marginLeft: 'auto', background: 'none', border: 'none', color: '#2563eb', fontSize: '0.8125rem', cursor: 'pointer', fontWeight: 500 }}
-                    >
-                      Reset Filters
-                    </button>
-                  )}
+                <div className="attio-filter-box" style={{ flexWrap: 'wrap', gap: 10 }}>
+                  <FilterRuleBar
+                    fields={productFilterFields}
+                    rules={filterRules}
+                    onChange={handleFilterRulesChange}
+                    searchPlaceholder="Search product fields..."
+                    valuePlaceholder="enter value..."
+                  />
                 </div>
               )
             }
@@ -753,7 +797,10 @@ export default function Products() {
                     No products found.
                   </div>
                 )}
-                {!loading && products.length > 0 && (
+                {!loading && products.length > 0 && isProductFiltered && displayedProducts.length === 0 && (
+                  <NoFilterMatches entity="products" onClear={() => handleFilterRulesChange([])} />
+                )}
+                {!loading && products.length > 0 && (!isProductFiltered || displayedProducts.length > 0) && (
                   <table className="attio-table">
                     <thead>
                       <tr>
@@ -773,7 +820,7 @@ export default function Products() {
                       </tr>
                     </thead>
                     <tbody>
-                      {products.map(row => {
+                      {displayedProducts.map(row => {
                         const restockOpts = ['TBD', 'In 30 mins', 'Tomorrow', 'Next week', 'Next month']
                         const restock = row.next_restock_time || 'TBD'
                         const isSelected = selectedProducts.some(sp => sp.id === row.id)
@@ -787,7 +834,7 @@ export default function Products() {
                                     <div className="attio-avatar" style={{ background: getAvatarColor(row.name) }}>
                                       {getSingleLetter(row.name)}
                                     </div>
-                                    <span style={{ fontWeight: 535, fontSize: '0.89rem', color: '#1e293b' }}>
+                                    <span title={row.name} style={{ fontWeight: 535, fontSize: '0.74rem', color: '#1e293b', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                                       {row.name}
                                     </span>
                                   </div>
@@ -816,11 +863,7 @@ export default function Products() {
                               const uomShort = row.unit || bulkUnit?.short || 'unit'
                               const pc = Number.parseFloat(row.price_covers || 0)
                               const bw = getPackageQuantity(row, 1)
-                              const rawP = Number.parseFloat(row.price || 0)
-                              let priceVal = rawP
-                              if (pc > 0 && bw > 0 && pc !== bw) {
-                                priceVal = (rawP / bw) * pc
-                              }
+                              const priceVal = getCoveredPrice(row.price, row)
                               let subtext = `Per ${uomShort} price`
                               if (pc > 0) subtext = `${pc} ${uomShort} price`
                               else if (bw > 1) subtext = `${bw} ${uomShort} price`
@@ -843,11 +886,7 @@ export default function Products() {
                               const uomShort = row.unit || bulkUnit?.short || 'unit'
                               const pc = Number.parseFloat(row.price_covers || 0)
                               const bw = getPackageQuantity(row, 1)
-                              const rawUP = Number.parseFloat(row.updated_price || 0)
-                              let updatedPriceVal = rawUP
-                              if (pc > 0 && bw > 0 && pc !== bw) {
-                                updatedPriceVal = (rawUP / bw) * pc
-                              }
+                              const updatedPriceVal = getCoveredPrice(row.updated_price, row)
                               let subtext = `Per ${uomShort} price`
                               if (pc > 0) subtext = `${pc} ${uomShort} price`
                               else if (bw > 1) subtext = `${bw} ${uomShort} price`

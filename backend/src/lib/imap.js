@@ -32,27 +32,32 @@ if (process.env.NODE_ENV === 'development') {
 }
 // ─────────────────────────────────────────────────────────────────────────────
 
-async function gatherWorkshopMetadata(ownerUserId, user) {
+export async function gatherWorkshopMetadata(ownerUserId, user, { includeExistingEmails = true } = {}) {
   const workshopEmails = new Set()
   if (user) workshopEmails.add(user.toLowerCase().trim())
 
-  const peopleRes = await query(`SELECT LOWER(email) as email FROM people WHERE user_id = $1 AND email IS NOT NULL AND email != ''`, [ownerUserId]).catch(() => ({ rows: [] }))
+  const [peopleRes, quotesRes, billsRes, existingEmailsRes] = await Promise.all([
+    query(`SELECT LOWER(email) as email FROM people WHERE user_id = $1 AND email IS NOT NULL AND email != ''`, [ownerUserId]).catch(() => ({ rows: [] })),
+    query(`SELECT LOWER(customer_email) as email, quote_number FROM quotes WHERE user_id = $1`, [ownerUserId]).catch(() => ({ rows: [] })),
+    query(`SELECT bill_number FROM bills WHERE user_id = $1`, [ownerUserId]).catch(() => ({ rows: [] })),
+    includeExistingEmails
+      ? query(`SELECT DISTINCT LOWER(from_email) as email FROM emails WHERE user_id = $1`, [ownerUserId]).catch(() => ({ rows: [] }))
+      : Promise.resolve({ rows: [] }),
+  ])
+
   peopleRes.rows.forEach(r => workshopEmails.add(r.email.trim()))
 
-  const quotesRes = await query(`SELECT LOWER(customer_email) as email, quote_number FROM quotes WHERE user_id = $1`, [ownerUserId]).catch(() => ({ rows: [] }))
   const quoteNumbers = new Set()
   quotesRes.rows.forEach(r => {
     if (r.email) workshopEmails.add(r.email.trim())
     if (r.quote_number) quoteNumbers.add(r.quote_number.toLowerCase().trim())
   })
 
-  const billsRes = await query(`SELECT bill_number FROM bills WHERE user_id = $1`, [ownerUserId]).catch(() => ({ rows: [] }))
   const billNumbers = new Set()
   billsRes.rows.forEach(r => {
     if (r.bill_number) billNumbers.add(r.bill_number.toLowerCase().trim())
   })
 
-  const existingEmailsRes = await query(`SELECT DISTINCT LOWER(from_email) as email FROM emails WHERE user_id = $1`, [ownerUserId]).catch(() => ({ rows: [] }))
   existingEmailsRes.rows.forEach(r => {
     if (r.email) workshopEmails.add(r.email.trim())
   })
@@ -76,14 +81,15 @@ const IGNORED_SENDER_DOMAINS = [
   'insforge.app'
 ]
 
-function isEmailWorkshopRelated({ fromAddress, subjectClean, bodyClean, workshopEmails, quoteNumbers, billNumbers }) {
+export function isEmailWorkshopRelated({ fromAddress, subjectClean, bodyClean, workshopEmails, quoteNumbers, billNumbers }) {
   // Never import automated bots / developer services
   for (const domain of IGNORED_SENDER_DOMAINS) {
     if (fromAddress.includes(domain)) return false
   }
 
   // Never import verification / auth emails into workshop inbox
-  if (subjectClean.includes('verification code') || subjectClean.includes('otp')) {
+  // Reject "OTP", "OTP123456", and "OTP_123456" while avoiding false matches like "Hotpoint".
+  if (subjectClean.includes('verification code') || /(?:^|[^a-z])otp(?:[_\s-]?\d+)?(?=$|[^a-z])/i.test(subjectClean)) {
     return false
   }
 
@@ -207,7 +213,8 @@ export async function syncGmailInbox(ownerUserId, opts = {}) {
 
   let synced = 0
   try {
-    const meta = await gatherWorkshopMetadata(ownerUserId, user)
+    // Keep sync and cleanup on the exact same metadata policy so cleanup never deletes accepted emails
+    const meta = await gatherWorkshopMetadata(ownerUserId, user, { includeExistingEmails: false })
 
     await client.connect()
     const lock = await client.getMailboxLock('INBOX')

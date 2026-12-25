@@ -32,7 +32,7 @@ const ITEM_SUMMARY_COLUMNS = [
           {getSingleLetter(r.productName)}
         </div>
         <div style={{ display: 'flex', flexDirection: 'column' }}>
-          <span className="ws-table-primary-text" style={{ fontWeight: 535, fontSize: '0.89rem', color: '#1e293b' }}>
+          <span className="ws-table-primary-text" title={r.productName} style={{ fontWeight: 535, fontSize: '0.74rem', color: '#1e293b', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
             {r.productName}
           </span>
           <span style={{ fontSize: '0.72rem', color: '#64748b', fontWeight: 500 }}>
@@ -63,7 +63,7 @@ const ITEM_SUMMARY_COLUMNS = [
         <div className="attio-avatar" style={{ background: getAvatarColor(r.suppliersLabel) }}>
           {getSingleLetter(r.suppliersLabel)}
         </div>
-        <span style={{ fontWeight: 535, fontSize: '0.89rem', color: '#1e293b' }} title={r.suppliersLabel}>
+        <span style={{ fontWeight: 500, fontSize: '0.74rem', color: '#1e293b' }} title={r.suppliersLabel}>
           {r.suppliersLabel}
         </span>
       </div>
@@ -154,10 +154,17 @@ const PURCHASE_ENTRY_COLUMNS = [
     label: 'Item Purchased',
     csvValue: r => r.productName,
     render: r => (
-      <div>
-        <div className="ws-rep-ref-cell">{r.productName}</div>
-        <div className="ws-rep-subtext">
-          {formatItemCodeSubtext(r, 'Import lot')}
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+        <div className="attio-avatar" style={{ background: getAvatarColor(r.productName) }}>
+          {getSingleLetter(r.productName)}
+        </div>
+        <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
+          <span className="ws-rep-ref-cell" title={r.productName} style={{ fontSize: '0.74rem', fontWeight: 535, color: '#1e293b', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            {r.productName}
+          </span>
+          <span className="ws-rep-subtext">
+            {formatItemCodeSubtext(r, 'Import lot')}
+          </span>
         </div>
       </div>
     )
@@ -172,7 +179,7 @@ const PURCHASE_ENTRY_COLUMNS = [
           {getSingleLetter(r.supplierName)}
         </div>
         <div>
-          <div style={{ fontWeight: 535, fontSize: '0.89rem', color: '#1e293b' }} title={r.supplierName}>
+          <div style={{ fontWeight: 500, fontSize: '0.74rem', color: '#1e293b' }} title={r.supplierName}>
             {r.supplierName}
           </div>
           {r.supplierLocation && r.supplierLocation !== '—' && (
@@ -340,7 +347,6 @@ export default function PurchaseReport() {
 
     if (viewKey === 'entries') {
       const addedCount = entries.filter(r => r.status === 'Added').length
-      const pendingCount = entries.length - addedCount
       return {
         title: 'Purchase Entries Ledger',
         subtitle: `${entries.length} stock purchase entr${entries.length === 1 ? 'y' : 'ies'} recorded in period`,
@@ -349,8 +355,7 @@ export default function PurchaseReport() {
         rows: entries,
         statusTabs: [
           { key: 'All', label: 'All Entries', count: entries.length },
-          { key: 'Added', label: 'Added to Stock', count: addedCount },
-          { key: 'Pending', label: 'Pending Sync', count: pendingCount }
+          { key: 'Added', label: 'Added to Stock', count: addedCount }
         ],
         accountAllLabel: 'All suppliers',
         accountOptions: data?.filters?.suppliers || [],

@@ -764,6 +764,9 @@ export default function Billing() {
   const [loading, setLoading] = useState(() => !cachedView)
   const [confirmDelete, setConfirmDelete] = useState({ isOpen: false, id: null, displayId: '' })
   const [previewBill, setPreviewBill] = useState(null)
+  const [previewDetailReady, setPreviewDetailReady] = useState(false)
+  const [previewDetailError, setPreviewDetailError] = useState('')
+  const previewRequestSeqRef = useRef(0)
   const [templateFieldsBill, setTemplateFieldsBill] = useState(null)
   const [templateFieldsTemplate, setTemplateFieldsTemplate] = useState(null)
   const [templateFieldsValues, setTemplateFieldsValues] = useState({})
@@ -1049,12 +1052,35 @@ export default function Billing() {
   }
 
   const handlePreview = async (bill) => {
+    const requestId = previewRequestSeqRef.current + 1
+    previewRequestSeqRef.current = requestId
+    // Open preview immediately with row data so the UI responds on click;
+    // keep printing disabled until full bill details hydrate successfully.
+    setPreviewDetailReady(false)
+    setPreviewDetailError('')
+    setPreviewBill(bill)
+    if (!bill?.id) return
     try {
       const res = await api.get(`/billing/${bill.id}`)
-      setPreviewBill(res.data)
+      if (requestId !== previewRequestSeqRef.current) return
+      if (res?.data) {
+        setPreviewBill(res.data)
+        setPreviewDetailReady(true)
+        setPreviewDetailError('')
+      } else {
+        setPreviewDetailError('Unable to load full bill details.')
+      }
     } catch {
-      setPreviewBill(bill)
+      if (requestId !== previewRequestSeqRef.current) return
+      setPreviewDetailError('Failed to load full bill details. Please retry.')
     }
+  }
+
+  const handleClosePreview = () => {
+    previewRequestSeqRef.current += 1
+    setPreviewBill(null)
+    setPreviewDetailReady(false)
+    setPreviewDetailError('')
   }
 
   const handleOpenTemplateFields = async (bill) => {
@@ -1752,12 +1778,15 @@ export default function Billing() {
       {previewBill && (
         <BillPreview
           bill={previewBill}
+          detailReady={previewDetailReady}
+          detailError={previewDetailError}
+          onRetryDetail={() => handlePreview(previewBill)}
           type="invoice"
           shopName={shopInfo.shopName}
           shopGstin={shopInfo.gstin}
           shopPhone={shopInfo.phone}
           shopAddress={shopInfo.address}
-          onClose={() => setPreviewBill(null)}
+          onClose={handleClosePreview}
         />
       )}
 

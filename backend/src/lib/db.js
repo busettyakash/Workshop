@@ -251,14 +251,15 @@ export const query = async (text, params) => {
       const result = await client.query(text, params)
       const duration = Date.now() - start
 
+      const queryText = typeof text === 'string' ? text : (text?.text || '')
       if (isDevelopment) {
-        const displayQuery = text.replace(/\s+/g, ' ').trim()
+        const displayQuery = queryText.replace(/\s+/g, ' ').trim()
         console.log(`[DB Query] (${duration}ms) ${displayQuery.substring(0, 150)}${displayQuery.length > 150 ? '...' : ''}`)
         if (params && params.length > 0) {
           console.log(`[DB Params] [REDACTED] count=${params.length}`)
         }
-      } else if (duration > 2000) {
-        console.warn(`[DB Slow Query] ${duration}ms — ${text.substring(0, 80)}...`)
+      } else if (duration > 250) {
+        console.warn(`[DB Slow Query] ${duration}ms — ${queryText.substring(0, 80)}...`)
       }
 
       return result

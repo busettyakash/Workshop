@@ -3151,50 +3151,152 @@ button.attio-page-btn.active {
   border-radius: 0 !important;
 }
 
-/* Seamless Borderless Tables */
+/* Workshop Table Shape (Full-width merged grid with sticky primary column) */
+.ws-table-wrap,
+.attio-table-wrap {
+  overflow-x: auto !important;
+  -webkit-overflow-scrolling: touch;
+  position: relative;
+}
+
+.ws-table,
 .ws-table-styled,
 .attio-table {
-  border-collapse: collapse !important;
-  border: none !important;
+  border-collapse: separate !important;
+  border-spacing: 0 !important;
+  width: 100% !important;
+  border-top: 1px solid #e5e7eb !important;
+  border-bottom: 1px solid #e5e7eb !important;
+  border-left: none !important;
+  border-right: none !important;
 }
 
+.ws-table th,
 .ws-table-styled th,
 .attio-table th {
-  border-bottom: 1px solid #f1f5f9 !important;
+  border-bottom: 1px solid #e5e7eb !important;
+  border-right: 1px solid #eef0f3 !important;
   background: #ffffff !important;
   font-size: 0.7rem !important;
-  font-weight: 600 !important;
+  font-weight: 500 !important;
   color: #64748b !important;
-  letter-spacing: 0.03em;
-  padding: 6px 8px !important;
+  letter-spacing: 0.01em;
+  text-transform: none !important;
+  padding: 6px 10px !important;
+  white-space: nowrap;
 }
 
+.ws-table td,
 .ws-table-styled td,
 .attio-table td {
-  border-bottom: 1px solid #f8fafc !important;
+  border-bottom: 1px solid #eef0f3 !important;
+  border-right: 1px solid #eef0f3 !important;
   background: #ffffff !important;
-  padding: 6px 8px !important;
-  font-size: 0.8rem !important;
-  color: #334155 !important;
+  padding: 6px 10px !important;
+  font-size: 0.75rem !important;
+  line-height: 1.35 !important;
+  color: #1e293b !important;
+}
+
+.ws-table th:last-child,
+.ws-table td:last-child,
+.ws-table-styled th:last-child,
+.ws-table-styled td:last-child,
+.attio-table th:last-child,
+.attio-table td:last-child {
+  border-right: none !important;
 }
 
 .ws-people-table td {
-  padding: 11px 8px !important;
+  padding: 7px 10px !important;
 }
 
+.ws-table tr:hover td,
 .ws-table-styled tr:hover td,
 .attio-table tr:hover td {
   background: #f8fafc !important;
 }
 
+/* Sticky checkbox + primary column so scrolling columns slide neatly underneath */
+.ws-table th:first-child:has(.ws-table-checkbox, .attio-chk),
+.ws-table td:first-child:has(.ws-table-checkbox, .attio-chk),
 .ws-table-styled th:first-child:has(.ws-table-checkbox, .attio-chk),
 .attio-table th:first-child:has(.ws-table-checkbox, .attio-chk),
 .ws-table-styled td:first-child:has(.ws-table-checkbox, .attio-chk),
 .attio-table td:first-child:has(.ws-table-checkbox, .attio-chk) {
-  padding-left: 4px !important;
-  padding-right: 8px !important;
-  width: 28px !important;
-  text-align: left !important;
+  position: sticky !important;
+  left: 0 !important;
+  z-index: 3 !important;
+  padding-left: 10px !important;
+  padding-right: 6px !important;
+  width: 34px !important;
+  min-width: 34px !important;
+  max-width: 34px !important;
+  text-align: center !important;
+  border-right: none !important;
+}
+
+.ws-table tr:has(th:first-child .ws-table-checkbox, th:first-child .attio-chk) th:nth-child(2),
+.ws-table tr:has(td:first-child .ws-table-checkbox, td:first-child .attio-chk) td:nth-child(2),
+.ws-table-styled tr:has(th:first-child .ws-table-checkbox, th:first-child .attio-chk) th:nth-child(2),
+.ws-table-styled tr:has(td:first-child .ws-table-checkbox, td:first-child .attio-chk) td:nth-child(2),
+.attio-table tr:has(th:first-child .ws-table-checkbox, th:first-child .attio-chk) th:nth-child(2),
+.attio-table tr:has(td:first-child .ws-table-checkbox, td:first-child .attio-chk) td:nth-child(2) {
+  position: sticky !important;
+  left: 34px !important;
+  z-index: 2 !important;
+  width: clamp(170px, 22vw, 270px) !important;
+  min-width: clamp(170px, 22vw, 270px) !important;
+  max-width: clamp(170px, 22vw, 270px) !important;
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
+  white-space: nowrap !important;
+  border-right: 1px solid #e2e8f0 !important;
+  box-shadow: 4px 0 8px -4px rgba(15, 23, 42, 0.08) !important;
+}
+
+.ws-table tr:has(td:first-child .ws-table-checkbox, td:first-child .attio-chk) td:nth-child(2) span,
+.ws-table-styled tr:has(td:first-child .ws-table-checkbox, td:first-child .attio-chk) td:nth-child(2) span,
+.attio-table tr:has(td:first-child .ws-table-checkbox, td:first-child .attio-chk) td:nth-child(2) span,
+.ws-table tr:has(td:first-child .ws-table-checkbox, td:first-child .attio-chk) td:nth-child(2) button,
+.ws-table-styled tr:has(td:first-child .ws-table-checkbox, td:first-child .attio-chk) td:nth-child(2) button,
+.attio-table tr:has(td:first-child .ws-table-checkbox, td:first-child .attio-chk) td:nth-child(2) button {
+  font-size: 0.74rem !important;
+}
+
+.ws-table tr:has(td:first-child .ws-table-checkbox, td:first-child .attio-chk) td:nth-child(2) > *,
+.ws-table-styled tr:has(td:first-child .ws-table-checkbox, td:first-child .attio-chk) td:nth-child(2) > *,
+.attio-table tr:has(td:first-child .ws-table-checkbox, td:first-child .attio-chk) td:nth-child(2) > * {
+  max-width: 100% !important;
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
+  white-space: nowrap !important;
+}
+
+.ws-table tr:has(td:first-child .ws-table-checkbox, td:first-child .attio-chk) td:nth-child(2) span,
+.ws-table-styled tr:has(td:first-child .ws-table-checkbox, td:first-child .attio-chk) td:nth-child(2) span,
+.attio-table tr:has(td:first-child .ws-table-checkbox, td:first-child .attio-chk) td:nth-child(2) span {
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
+  white-space: nowrap !important;
+  min-width: 0 !important;
+}
+
+/* Flush horizontal edge-to-edge merge with .ws-dash-body (padding: 16px) */
+.ws-table-wrap,
+.attio-table-wrap {
+  margin-left: -16px !important;
+  margin-right: -16px !important;
+  width: calc(100% + 32px) !important;
+}
+
+@media (max-width: 768px) {
+  .ws-table-wrap,
+  .attio-table-wrap {
+    margin-left: -16px !important;
+    margin-right: -16px !important;
+    width: calc(100% + 32px) !important;
+  }
 }
 
 .attio-pagination,

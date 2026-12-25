@@ -467,8 +467,19 @@ When presenting data tables, format them cleanly with proper columns and values.
     }
   })
 
+  let chatIndexPromise
+  const ensureChatIndex = () => {
+    if (!chatIndexPromise) {
+      chatIndexPromise = query(
+        'CREATE INDEX IF NOT EXISTS idx_chat_sessions_user_updated ON chat_sessions (user_id, updated_at DESC)'
+      ).catch(() => { chatIndexPromise = null })
+    }
+    return chatIndexPromise
+  }
+
   /* GET /api/chat/sessions — list chat sessions for the user */
   router.get('/sessions', async (req, res) => {
+    void ensureChatIndex()
     const cacheKey = req.query._t ? null : `chat:sessions:${req.workspaceId}`
     try {
       if (cacheKey) {

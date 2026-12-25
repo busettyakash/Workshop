@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react'
+import React, { useState, useEffect, useMemo } from 'react'
 import Sidebar from '../../components/layout/Sidebar'
 import Topbar from '../../components/layout/Topbar'
 import { useAppDispatch, useAppSelector } from '../../redux/hooks'
@@ -13,6 +13,9 @@ import TablePagination from '../../components/ui/TablePagination'
 import ExpandableSearch from '../../components/ui/ExpandableSearch'
 import ViewSettingsButton from '../../components/ui/ViewSettingsButton'
 import ViewSettingsControls from '../../components/ui/ViewSettingsControls'
+import FilterRuleBar from '../../components/ui/FilterRuleBar'
+import NoFilterMatches from '../../components/ui/NoFilterMatches'
+import { applyFilterRules, buildInvoiceFilterFields, hasActiveFilterRules } from '../../components/ui/filterRuleUtils'
 import BillPreview from '../Billing/BillPreview'
 import { useNavigate } from 'react-router'
 import { getFirstAccessibleRoute, usePermissions } from '../../utils/permissionUtils'
@@ -51,14 +54,25 @@ export default function UnpaidBills() {
   const debouncedSearch = useDebouncedValue(search, 300)
   const [sort, setSort] = useState('') // '' (default), 'id_asc', 'id_desc', 'amount_asc', 'amount_desc'
   const [showFilterBar, setShowFilterBar] = useState(false)
+  const [filterRules, setFilterRules] = useState([])
+  const unpaidFilterFields = useMemo(
+    () => buildInvoiceFilterFields(bills, orderedUnpaidCols, { getStatus: (bill) => bill.status || 'Pending' }),
+    [bills, orderedUnpaidCols],
+  )
+  const isUnpaidFiltered = hasActiveFilterRules(filterRules, unpaidFilterFields)
+  const displayedBills = useMemo(
+    () => applyFilterRules(bills, filterRules, unpaidFilterFields),
+    [bills, filterRules, unpaidFilterFields],
+  )
   const [selectedIds, setSelectedIds] = useState([])
 
-  const isAllSelected = bills.length > 0 && selectedIds.length === bills.length
+  const isAllSelected = displayedBills.length > 0 && displayedBills.every(b => selectedIds.includes(b.id))
   const handleSelectAll = (e) => {
     if (e.target.checked) {
-      setSelectedIds(bills.map(b => b.id))
+      setSelectedIds(prev => Array.from(new Set([...prev, ...displayedBills.map(b => b.id)])))
     } else {
-      setSelectedIds([])
+      const visibleIds = new Set(displayedBills.map(b => b.id))
+      setSelectedIds(prev => prev.filter(id => !visibleIds.has(id)))
     }
   }
 
@@ -193,10 +207,14 @@ export default function UnpaidBills() {
 
             {/* Expandable Filter Box */}
             {showFilterBar && (
-              <div className="attio-filter-box">
-                <div style={{ fontSize: '0.8125rem', color: '#475467' }}>
-                  Filtering for <span style={{ fontWeight: 600, color: '#0f172a' }}>Unpaid</span> invoices only.
-                </div>
+              <div className="attio-filter-box" style={{ flexWrap: 'wrap', gap: 10 }}>
+                <FilterRuleBar
+                  fields={unpaidFilterFields}
+                  rules={filterRules}
+                  onChange={setFilterRules}
+                  searchPlaceholder="Search invoice fields..."
+                  valuePlaceholder="enter value..."
+                />
               </div>
             )}
 
@@ -212,7 +230,10 @@ export default function UnpaidBills() {
                     No pending/unpaid invoices found.
                   </div>
                 )}
-                {!loading && bills.length > 0 && (
+                {!loading && bills.length > 0 && isUnpaidFiltered && displayedBills.length === 0 && (
+                  <NoFilterMatches entity="unpaid invoices" onClear={() => setFilterRules([])} />
+                )}
+                {!loading && bills.length > 0 && (!isUnpaidFiltered || displayedBills.length > 0) && (
                   <table className="attio-table">
                     <thead>
                       <tr>
@@ -231,7 +252,7 @@ export default function UnpaidBills() {
                       </tr>
                     </thead>
                     <tbody>
-                      {bills.map(bill => {
+                      {displayedBills.map(bill => {
                         const name = bill.customer_name || 'General Customer'
                         const colors = getPillStyle('Pending')
                         const isRowSelected = selectedIds.includes(bill.id)

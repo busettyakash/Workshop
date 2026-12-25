@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react'
+import React, { useState, useEffect, useRef, useMemo } from 'react'
 import { useNavigate } from 'react-router'
 import Sidebar from '../../components/layout/Sidebar'
 import Topbar from '../../components/layout/Topbar'
@@ -11,6 +11,9 @@ import { getAvatarColor, getSingleLetter } from '../../utils/tableHelpers'
 import api from '../../api/client'
 import ExpandableSearch from '../../components/ui/ExpandableSearch'
 import ViewSettingsButton from '../../components/ui/ViewSettingsButton'
+import FilterRuleBar from '../../components/ui/FilterRuleBar'
+import NoFilterMatches from '../../components/ui/NoFilterMatches'
+import { applyFilterRules, deriveFilterFields, hasActiveFilterRules } from '../../components/ui/filterRuleUtils'
 
 function getPackageQuantity(item, fallback = 1) {
   const parsed = Number.parseFloat(item?.package_quantity ?? item?.packageQuantity)
@@ -1701,6 +1704,39 @@ export default function Quotes() {
   const debouncedSearch = useDebouncedValue(search, 300)
   const [filterStatus, setFilterStatus] = useState('')
   const [showFilterBar, setShowFilterBar] = useState(false)
+  const [filterRules, setFilterRules] = useState([])
+  const quotesFilterFields = useMemo(() => {
+    const getters = {
+      quote_id: (row) => row.quote_number || '',
+      quote_number: (row) => row.quote_number || '',
+      order_number: (row) => row.order_number || '',
+      shop_company: (row) => [row.shop_name, row.company_name, row.customer_company, row.customer_name].filter(Boolean).join(' '),
+      customer: (row) => row.customer_name || '',
+      customer_email: (row) => row.customer_email || '',
+      status: (row) => row.status || 'Draft',
+      total_amount: (row) => row.total_amount ?? row.total ?? '',
+      issue_date: (row) => (row.issue_date ? String(row.issue_date).split('T')[0] : ''),
+      valid_until: (row) => (row.valid_until ? String(row.valid_until).split('T')[0] : ''),
+      deal_closed: (row) => {
+        const isClosed = row.status === 'Accepted' || row.status === 'Declined' || row.status === 'Rejected'
+        return isClosed ? 'Closed' : 'Open'
+      },
+      created_by: (row) => row.created_by_name || 'Admin',
+    }
+    return deriveFilterFields(
+      quotes,
+      orderedQuoteCols.map(c => ({
+        key: c.key,
+        label: c.dragLabel || c.label,
+        getValue: getters[c.key],
+      })),
+    )
+  }, [quotes, orderedQuoteCols])
+  const isQuotesFiltered = hasActiveFilterRules(filterRules, quotesFilterFields)
+  const displayedQuotes = useMemo(
+    () => applyFilterRules(quotes, filterRules, quotesFilterFields),
+    [quotes, filterRules, quotesFilterFields],
+  )
   const fetchRequestRef = useRef(0)
 
   const totalPages = Math.ceil(total / limit) || 1
@@ -1847,16 +1883,16 @@ export default function Quotes() {
     return { bg: '#f1f5f9', text: '#475467', border: '#cbd5e1', label: 'Draft' }
   }
 
-  const allSelectedOnPage = quotes.length > 0 && quotes.every(q => selectedQuotes.some(sq => sq.id === q.id))
+  const allSelectedOnPage = displayedQuotes.length > 0 && displayedQuotes.every(q => selectedQuotes.some(sq => sq.id === q.id))
 
   const handleToggleSelectAll = () => {
     if (allSelectedOnPage) {
-      const pageIds = new Set(quotes.map(q => q.id))
+      const pageIds = new Set(displayedQuotes.map(q => q.id))
       setSelectedQuotes(prev => prev.filter(q => !pageIds.has(q.id)))
     } else {
       setSelectedQuotes(prev => {
         const map = new Map(prev.map(q => [q.id, q]))
-        quotes.forEach(q => map.set(q.id, q))
+        displayedQuotes.forEach(q => map.set(q.id, q))
         return Array.from(map.values())
       })
     }
@@ -1954,31 +1990,19 @@ export default function Quotes() {
 
                                 {/* Expandable Filter Box */}
                                 {showFilterBar && (
-                                  <div className="attio-filter-box">
-                                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.8125rem', color: '#475467' }}>
-                                      <span>Status:</span>
-                                      <select
-                                        className="attio-select"
-                                        value={filterStatus}
-                                        onChange={(e) => { setFilterStatus(e.target.value); setPage(1); }}
-                                      >
-                                        <option value="">All Statuses</option>
-                                        <option value="Draft">Draft</option>
-                                        <option value="Sent">Sent</option>
-                                        <option value="Send Failed">Send Failed</option>
-                                        <option value="Accepted">Accepted</option>
-                                        <option value="Declined">Declined</option>
-                                      </select>
-                                    </div>
-
-                                    {filterStatus && (
-                                      <button
-                                        onClick={() => { setFilterStatus(''); setPage(1); }}
-                                        style={{ marginLeft: 'auto', background: 'none', border: 'none', color: '#2563eb', fontSize: '0.8125rem', cursor: 'pointer', fontWeight: 500 }}
-                                      >
-                                        Reset Filters
-                                      </button>
-                                    )}
+                                  <div className="attio-filter-box" style={{ flexWrap: 'wrap', gap: 10 }}>
+                                    <FilterRuleBar
+                                      fields={quotesFilterFields}
+                                      rules={filterRules}
+                                      onChange={(next) => {
+                                        const sRule = Array.isArray(next) ? next.find(r => r?.field === 'status' && r.operator === 'is' && String(r.value ?? '').trim()) : null
+                                        const nextStatus = sRule ? String(sRule.value).trim() : ''
+                                        setFilterRules(next)
+                                        if (nextStatus !== filterStatus) { setFilterStatus(nextStatus); setPage(1) }
+                                      }}
+                                      searchPlaceholder="Search quote fields..."
+                                      valuePlaceholder="enter value..."
+                                    />
                                   </div>
                                 )}
 
@@ -1993,7 +2017,17 @@ export default function Quotes() {
                                         No quotes found. Click "+ Create Quote" to create your first quote.
                                       </div>
                                     )}
-                                    {!loading && quotes.length > 0 && (
+                                    {!loading && quotes.length > 0 && isQuotesFiltered && displayedQuotes.length === 0 && (
+                                      <NoFilterMatches
+                                        entity="quotes"
+                                        onClear={() => {
+                                          setFilterRules([])
+                                          if (filterStatus !== '') setFilterStatus('')
+                                          setPage(1)
+                                        }}
+                                      />
+                                    )}
+                                    {!loading && quotes.length > 0 && (!isQuotesFiltered || displayedQuotes.length > 0) && (
                                       <table className="attio-table">
                                         <thead>
                                           <tr>
@@ -2013,7 +2047,7 @@ export default function Quotes() {
                                           </tr>
                                         </thead>
                                         <tbody>
-                                          {quotes.map(row => {
+                                          {displayedQuotes.map(row => {
                                             const stBadge = getStatusBadge(row.status)
                                             const issueStr = row.issue_date ? String(row.issue_date).split('T')[0] : '—'
                                             const validStr = row.valid_until ? String(row.valid_until).split('T')[0] : '—'

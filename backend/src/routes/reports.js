@@ -383,9 +383,11 @@ function aggregateBarRowsByTime({ rows, buckets, groupBy, series, resolveSeriesK
   return buckets.map(b => barDataMap[b.key])
 }
 
-const BM_BILL_FILTER_FROM_WHERE = `FROM bills b
+function buildBillFilterFromWhere({ joinType = 'LEFT JOIN', paramOffset = 2, extraCondition = '' } = {}) {
+  const p = (n) => `$${paramOffset + n}`
+  return `FROM bills b
        JOIN bill_items bi ON bi.bill_id = b.id
-       LEFT JOIN products p ON bi.product_id = p.id
+       ${joinType} products p ON bi.product_id = p.id
        LEFT JOIN people c ON b.customer_id = c.id
        LEFT JOIN (
          SELECT bi2.bill_id, NULLIF(SUM(bi2.quantity * bi2.price), 0) AS subtotal
@@ -395,50 +397,30 @@ const BM_BILL_FILTER_FROM_WHERE = `FROM bills b
          GROUP BY bi2.bill_id
        ) bt ON bt.bill_id = b.id
        WHERE (b.user_id::text = $1::text OR b.user_id = 'default-user' OR $1 = 'default-user')
+         ${extraCondition}
          AND (
            CASE
-             WHEN $2::date IS NOT NULL AND $3::date IS NOT NULL
-               THEN (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date BETWEEN $2::date AND $3::date
-             WHEN $4::integer IS NOT NULL
-               THEN (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata') >= ((NOW() AT TIME ZONE 'Asia/Kolkata')::date - make_interval(days => COALESCE($4::integer, 0)))
-             WHEN $5::integer IS NOT NULL
-               THEN (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata') >= DATE_TRUNC('month', (NOW() AT TIME ZONE 'Asia/Kolkata') - make_interval(months => COALESCE($5::integer, 0)))
+             WHEN ${p(0)}::date IS NOT NULL AND ${p(1)}::date IS NOT NULL
+               THEN (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date BETWEEN ${p(0)}::date AND ${p(1)}::date
+             WHEN ${p(2)}::integer IS NOT NULL
+               THEN (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata') >= ((NOW() AT TIME ZONE 'Asia/Kolkata')::date - make_interval(days => COALESCE(${p(2)}::integer, 0)))
+             WHEN ${p(3)}::integer IS NOT NULL
+               THEN (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata') >= DATE_TRUNC('month', (NOW() AT TIME ZONE 'Asia/Kolkata') - make_interval(months => COALESCE(${p(3)}::integer, 0)))
              ELSE TRUE
            END
          )
-         AND ($6::boolean = false OR b.customer_id IS NULL OR c.name ILIKE '%walk%' OR c.name IS NULL)
-         AND ($7::text IS NULL OR c.name = $7 OR c.name ILIKE $7)
-         AND ($8::text IS NULL OR p.name = $8 OR p.name ILIKE $8)
-         AND ($9::text IS NULL OR b.status = $9)`
+         AND (${p(4)}::boolean = false OR b.customer_id IS NULL OR c.name ILIKE '%walk%' OR c.name IS NULL)
+         AND (${p(5)}::text IS NULL OR c.name = ${p(5)} OR c.name ILIKE ${p(5)})
+         AND (${p(6)}::text IS NULL OR p.name = ${p(6)} OR p.name ILIKE ${p(6)})
+         AND (${p(7)}::text IS NULL OR b.status = ${p(7)})`
+}
 
-const CAT_BILL_FILTER_FROM_WHERE = `FROM bills b
-       JOIN bill_items bi ON bi.bill_id = b.id
-       JOIN products p ON bi.product_id = p.id
-       LEFT JOIN people c ON b.customer_id = c.id
-       LEFT JOIN (
-         SELECT bi2.bill_id, NULLIF(SUM(bi2.quantity * bi2.price), 0) AS subtotal
-         FROM bill_items bi2
-         JOIN bills b2 ON b2.id = bi2.bill_id
-         WHERE (b2.user_id::text = $1::text OR b2.user_id = 'default-user' OR $1 = 'default-user')
-         GROUP BY bi2.bill_id
-       ) bt ON bt.bill_id = b.id
-       WHERE (b.user_id::text = $1::text OR b.user_id = 'default-user' OR $1 = 'default-user')
-         AND COALESCE(NULLIF(TRIM(p.category), ''), 'Others') ILIKE $2
-         AND (
-           CASE
-             WHEN $3::date IS NOT NULL AND $4::date IS NOT NULL
-               THEN (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date BETWEEN $3::date AND $4::date
-             WHEN $5::integer IS NOT NULL
-               THEN (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata') >= ((NOW() AT TIME ZONE 'Asia/Kolkata')::date - make_interval(days => COALESCE($5::integer, 0)))
-             WHEN $6::integer IS NOT NULL
-               THEN (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata') >= DATE_TRUNC('month', (NOW() AT TIME ZONE 'Asia/Kolkata') - make_interval(months => COALESCE($6::integer, 0)))
-             ELSE TRUE
-           END
-         )
-         AND ($7::boolean = false OR b.customer_id IS NULL OR c.name ILIKE '%walk%' OR c.name IS NULL)
-         AND ($8::text IS NULL OR c.name = $8 OR c.name ILIKE $8)
-         AND ($9::text IS NULL OR p.name = $9 OR p.name ILIKE $9)
-         AND ($10::text IS NULL OR b.status = $10)`
+const BM_BILL_FILTER_FROM_WHERE = buildBillFilterFromWhere({ joinType: 'LEFT JOIN', paramOffset: 2 })
+const CAT_BILL_FILTER_FROM_WHERE = buildBillFilterFromWhere({
+  joinType: 'JOIN',
+  paramOffset: 3,
+  extraCondition: `AND COALESCE(NULLIF(TRIM(p.category), ''), 'Others') ILIKE $2`
+})
 
 async function queryBarData({ timeConfig, series, params }) {
   const { buckets, groupBy } = timeConfig

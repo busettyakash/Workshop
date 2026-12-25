@@ -24,6 +24,9 @@ import PageLoader from '../../components/ui/PageLoader'
 import TablePagination from '../../components/ui/TablePagination'
 import ExpandableSearch from '../../components/ui/ExpandableSearch'
 import ViewSettingsButton from '../../components/ui/ViewSettingsButton'
+import FilterRuleBar from '../../components/ui/FilterRuleBar'
+import NoFilterMatches from '../../components/ui/NoFilterMatches'
+import { applyFilterRules, deriveFilterFields, hasActiveFilterRules } from '../../components/ui/filterRuleUtils'
 import ImportCalculatorButton from '../../components/ui/ImportCalculator'
 import { getFirstAccessibleRoute, usePermissions } from '../../utils/permissionUtils'
 import { useColumnReorder } from '../../hooks/useColumnReorder'
@@ -127,6 +130,7 @@ export default function PurchasePayments() {
   const [sort, setSort] = useState('') // '', 'name_asc', 'name_desc'
   const [paymentFilter, setPaymentFilter] = useState('all') // 'all', 'unpaid', 'partial', 'paid'
   const [showFilterBar, setShowFilterBar] = useState(false)
+  const [filterRules, setFilterRules] = useState([])
 
   const fetchPayments = useCallback(async (currentPage = page, searchQuery = debouncedSearch, signal = null) => {
     setLoading(true)
@@ -175,6 +179,34 @@ export default function PurchasePayments() {
     return enrichedRows
   }, [enrichedRows, paymentFilter])
 
+  const paymentFilterFields = useMemo(() => {
+    const getters = {
+      supplier: (r) => r.buyer_name?.trim() || 'Supplier Not Set',
+      product: (r) => r.name || '',
+      category: (r) => r.category || 'Unassigned',
+      batch_qty: (r) => r.fin?.batchQty ?? '',
+      buying_rate: (r) => r.buying_price ?? '',
+      total_cost: (r) => r.fin?.totalCost ?? '',
+      paid: (r) => r.fin?.paidAmount ?? '',
+      balance_due: (r) => r.fin?.balanceDue ?? '',
+      status: (r) => r.fin?.paymentStatus ?? '',
+    }
+    return deriveFilterFields(
+      filteredRows,
+      orderedCols.map(c => ({
+        key: c.key,
+        label: c.dragLabel || c.label,
+        getValue: getters[c.key],
+      })),
+    )
+  }, [filteredRows, orderedCols])
+
+  const isPaymentsFiltered = hasActiveFilterRules(filterRules, paymentFilterFields)
+  const displayedRows = useMemo(
+    () => applyFilterRules(filteredRows, filterRules, paymentFilterFields),
+    [filteredRows, filterRules, paymentFilterFields],
+  )
+
   const summaryRows = useMemo(() => {
     if (selectedIds.length > 0) {
       return enrichedRows.filter(r => selectedIds.includes(r.id))
@@ -219,8 +251,8 @@ export default function PurchasePayments() {
 
   const handleExportCSV = () => {
     const rowsToExport = selectedIds.length > 0
-      ? filteredRows.filter(r => selectedIds.includes(r.id))
-      : filteredRows
+      ? displayedRows.filter(r => selectedIds.includes(r.id))
+      : displayedRows
     const headers = ['ID', 'Supplier', 'Phone', 'Location', 'Product', 'SKU', 'Category', 'Purchased Qty', 'Unit', 'Buying Price', 'Total Cost', 'Paid Amount', 'Balance Due', 'Payment Status', 'Last Mode', 'Date']
     const csvRows = [headers.join(',')]
     for (const r of rowsToExport) {
@@ -324,15 +356,22 @@ export default function PurchasePayments() {
                   </div>
                 </ViewSettingsButton>
 
-                <button
-                  type="button"
-                  className="attio-btn"
-                  onClick={handleExportCSV}
-                  title={selectedIds.length > 0 ? 'Export selected payment records to CSV' : 'Export payment records to CSV'}
-                >
-                  <Download size={13} style={{ marginRight: '4px' }} />
-                  {selectedIds.length > 0 ? `Export (${selectedIds.length})` : 'Export CSV'}
-                </button>
+                {(() => {
+                  const visibleSelectedCount = displayedRows.filter(r => selectedIds.includes(r.id)).length
+                  const isSelectedExportMode = selectedIds.length > 0
+                  return (
+                    <button
+                      type="button"
+                      className="attio-btn"
+                      onClick={handleExportCSV}
+                      disabled={isSelectedExportMode && visibleSelectedCount === 0}
+                      title={isSelectedExportMode ? 'Export selected visible payment records to CSV' : 'Export payment records to CSV'}
+                    >
+                      <Download size={13} style={{ marginRight: '4px' }} />
+                      {isSelectedExportMode ? `Export (${visibleSelectedCount})` : 'Export CSV'}
+                    </button>
+                  )
+                })()}
 
                 <ImportCalculatorButton variant="toolbar" />
               </div>
@@ -385,32 +424,16 @@ export default function PurchasePayments() {
               ))}
             </div>
 
-            {/* Expandable Filter Box matching Import Stock */}
+            {/* Expandable Filter Box */}
             {showFilterBar && (
-              <div className="attio-filter-box">
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.8125rem', color: '#475467' }}>
-                  <span>Payment Status:</span>
-                  <select
-                    className="attio-select"
-                    value={paymentFilter}
-                    onChange={(e) => setPaymentFilter(e.target.value)}
-                  >
-                    <option value="all">All Statuses</option>
-                    <option value="unpaid">Unpaid & Partial</option>
-                    <option value="partial">Partial Paid</option>
-                    <option value="paid">Paid</option>
-                  </select>
-                </div>
-
-                {paymentFilter !== 'all' && (
-                  <button
-                    type="button"
-                    onClick={() => setPaymentFilter('all')}
-                    style={{ marginLeft: 'auto', background: 'none', border: 'none', color: '#2563eb', fontSize: '0.8125rem', cursor: 'pointer', fontWeight: 500 }}
-                  >
-                    Reset Filters
-                  </button>
-                )}
+              <div className="attio-filter-box" style={{ flexWrap: 'wrap', gap: 10 }}>
+                <FilterRuleBar
+                  fields={paymentFilterFields}
+                  rules={filterRules}
+                  onChange={setFilterRules}
+                  searchPlaceholder="Search payment fields..."
+                  valuePlaceholder="enter value..."
+                />
               </div>
             )}
 
@@ -425,7 +448,10 @@ export default function PurchasePayments() {
                     No purchase payment records found.
                   </div>
                 )}
-                {!loading && filteredRows.length > 0 && (
+                {!loading && filteredRows.length > 0 && isPaymentsFiltered && displayedRows.length === 0 && (
+                  <NoFilterMatches entity="payments" onClear={() => setFilterRules([])} />
+                )}
+                {!loading && filteredRows.length > 0 && (!isPaymentsFiltered || displayedRows.length > 0) && (
                   <table className="attio-table ws-payments-table">
                     <thead>
                       <tr>
@@ -434,13 +460,14 @@ export default function PurchasePayments() {
                             type="checkbox"
                             className="attio-chk"
                             aria-label="Select all payment orders"
-                            checked={filteredRows.length > 0 && filteredRows.every(r => selectedIds.includes(r.id))}
+                            checked={displayedRows.length > 0 && displayedRows.every(r => selectedIds.includes(r.id))}
                             onChange={() => {
-                              const allSelected = filteredRows.length > 0 && filteredRows.every(r => selectedIds.includes(r.id))
+                              const allSelected = displayedRows.length > 0 && displayedRows.every(r => selectedIds.includes(r.id))
                               if (allSelected) {
-                                setSelectedIds([])
+                                const visibleIds = new Set(displayedRows.map(r => r.id))
+                                setSelectedIds(prev => prev.filter(id => !visibleIds.has(id)))
                               } else {
-                                setSelectedIds(filteredRows.map(r => r.id))
+                                setSelectedIds(prev => Array.from(new Set([...prev, ...displayedRows.map(r => r.id)])))
                               }
                             }}
                           />
@@ -452,7 +479,7 @@ export default function PurchasePayments() {
                       </tr>
                     </thead>
                     <tbody>
-                      {filteredRows.map(row => {
+                      {displayedRows.map(row => {
                         const supplierName = row.buyer_name?.trim() || 'Supplier Not Set'
                         const locationStr = [row.buyer_city, row.buyer_state].filter(Boolean).join(', ')
                         const catStyle = getCategoryTagStyle(row.category)

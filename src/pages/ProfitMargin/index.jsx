@@ -12,6 +12,9 @@ import { getAvatarColor, getSingleLetter, getCategoryTagStyle } from '../../util
 import ExpandableSearch from '../../components/ui/ExpandableSearch'
 import ViewSettingsButton from '../../components/ui/ViewSettingsButton'
 import ViewSettingsControls from '../../components/ui/ViewSettingsControls'
+import FilterRuleBar from '../../components/ui/FilterRuleBar'
+import NoFilterMatches from '../../components/ui/NoFilterMatches'
+import { applyFilterRules, deriveFilterFields, hasActiveFilterRules } from '../../components/ui/filterRuleUtils'
 function getPackageQuantity(item, fallback = 1) {
   const parsed = Number.parseFloat(item?.package_quantity ?? item?.packageQuantity)
   return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback
@@ -75,6 +78,7 @@ export default function ProfitMargin() {
   const [filterTier, setFilterTier] = useState('all')
   const [sort, setSort] = useState('margin_desc')
   const [showFilterBar, setShowFilterBar] = useState(false)
+  const [filterRules, setFilterRules] = useState([])
 
   // Pagination
   const [page, setPage] = useState(1)
@@ -155,13 +159,68 @@ export default function ProfitMargin() {
     return list
   }, [products, search, filterCategory, filterTier, sort])
 
-  // Pagination slice
+  const marginColumns = useMemo(() => [
+    { key: 'name', label: 'PRODUCT NAME', dragLabel: 'Product Name' },
+    { key: 'category', label: 'CATEGORY', dragLabel: 'Category' },
+    { key: 'stock_bag', label: 'STOCK & BAG', dragLabel: 'Stock & Bag' },
+    { key: 'buyer_price', label: 'BUYER PRICE (COST)', dragLabel: 'Buyer Price (Cost)', headerStyle: { textAlign: 'right' } },
+    { key: 'seller_price', label: 'SELLER PRICE (RETAIL)', dragLabel: 'Seller Price (Retail)', headerStyle: { textAlign: 'right' } },
+    { key: 'profit_unit', label: 'PROFIT / UNIT', dragLabel: 'Profit / Unit', headerStyle: { textAlign: 'right' } },
+    { key: 'margin_pct', label: 'MARGIN (%)', dragLabel: 'Margin (%)', headerStyle: { textAlign: 'center' } },
+    { key: 'present_profit', label: 'PRESENT PROFIT', dragLabel: 'Present Profit', headerStyle: { textAlign: 'right' } },
+    { key: 'full_profit', label: 'FULL STOCK PROFIT', dragLabel: 'Full Stock Profit', headerStyle: { textAlign: 'right' } },
+    { key: 'supplier', label: 'SUPPLIER', dragLabel: 'Supplier' },
+  ], [])
+  const { orderedColumns: orderedMarginCols, getHeaderDragProps } = useColumnReorder('profit-margin', marginColumns)
+
+  const marginFilterFields = useMemo(() => {
+    const getters = {
+      name: (p) => p.name || '',
+      category: (p) => p.category || '',
+      stock_bag: (p) => formatStockDisplay(p.stock, getPackageQuantity(p, 1), p.unit, p.loose_kg, p.unit_name),
+      buyer_price: (p) => p.buyer_price ?? '',
+      seller_price: (p) => p.seller_price ?? '',
+      profit_unit: (p) => p.margin_per_unit ?? '',
+      margin_pct: (p) => p.margin_pct ?? '',
+      margin_tier: (p) => {
+        const m = Number(p.margin_pct)
+        if (!Number.isFinite(m)) return ''
+        if (m >= 20) return 'High'
+        if (m >= 10) return 'Healthy'
+        if (m >= 0) return 'Low'
+        return 'Loss'
+      },
+      present_profit: (p) => p.present_profit ?? p.total_potential_profit ?? '',
+      full_profit: (p) => p.full_stock_profit ?? p.total_potential_profit ?? '',
+      supplier: (p) => p.buyer_name || p.supplier_name || '',
+    }
+    const filterCols = [
+      ...orderedMarginCols,
+      { key: 'margin_tier', label: 'Margin Tier', dragLabel: 'Margin Tier' },
+    ]
+    return deriveFilterFields(
+      filteredProducts,
+      filterCols.map(c => ({
+        key: c.key,
+        label: c.dragLabel || c.label,
+        getValue: getters[c.key],
+      })),
+    )
+  }, [filteredProducts, orderedMarginCols])
+
+  const isMarginFiltered = hasActiveFilterRules(filterRules, marginFilterFields)
+  const ruleFilteredProducts = useMemo(
+    () => applyFilterRules(filteredProducts, filterRules, marginFilterFields),
+    [filteredProducts, filterRules, marginFilterFields],
+  )
+
+  // Pagination slice on rule-filtered result
   const paginatedProducts = useMemo(() => {
     const start = (page - 1) * limit
-    return filteredProducts.slice(start, start + limit)
-  }, [filteredProducts, page, limit])
+    return ruleFilteredProducts.slice(start, start + limit)
+  }, [ruleFilteredProducts, page, limit])
 
-  const totalPages = Math.ceil(filteredProducts.length / limit) || 1
+  const totalPages = Math.ceil(ruleFilteredProducts.length / limit) || 1
 
   const getPageNumbers = () => {
     const pages = []
@@ -177,19 +236,9 @@ export default function ProfitMargin() {
     return pages
   }
 
-  const marginColumns = useMemo(() => [
-    { key: 'name', label: 'PRODUCT NAME', dragLabel: 'Product Name' },
-    { key: 'category', label: 'CATEGORY', dragLabel: 'Category' },
-    { key: 'stock_bag', label: 'STOCK & BAG', dragLabel: 'Stock & Bag' },
-    { key: 'buyer_price', label: 'BUYER PRICE (COST)', dragLabel: 'Buyer Price (Cost)', headerStyle: { textAlign: 'right' } },
-    { key: 'seller_price', label: 'SELLER PRICE (RETAIL)', dragLabel: 'Seller Price (Retail)', headerStyle: { textAlign: 'right' } },
-    { key: 'profit_unit', label: 'PROFIT / UNIT', dragLabel: 'Profit / Unit', headerStyle: { textAlign: 'right' } },
-    { key: 'margin_pct', label: 'MARGIN (%)', dragLabel: 'Margin (%)', headerStyle: { textAlign: 'center' } },
-    { key: 'present_profit', label: 'PRESENT PROFIT', dragLabel: 'Present Profit', headerStyle: { textAlign: 'right' } },
-    { key: 'full_profit', label: 'FULL STOCK PROFIT', dragLabel: 'Full Stock Profit', headerStyle: { textAlign: 'right' } },
-    { key: 'supplier', label: 'SUPPLIER', dragLabel: 'Supplier' },
-  ], [])
-  const { orderedColumns: orderedMarginCols, getHeaderDragProps } = useColumnReorder('profit-margin', marginColumns)
+  useEffect(() => {
+    if (page > totalPages) setPage(1)
+  }, [page, totalPages])
 
   const getStockBadgeClass = (stock, looseKg = 0, bagWeight = 1) => {
     const s = Number.parseFloat(stock || 0)
@@ -315,48 +364,16 @@ export default function ProfitMargin() {
               </div>
             </div>
 
-            {/* Expandable Filter Box matching ImportStock / Products */}
+            {/* Expandable Filter Box */}
             {showFilterBar && (
-              <div className="attio-filter-box">
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.8125rem', color: '#475467' }}>
-                  <span>Category:</span>
-                  <select
-                    className="attio-select"
-                    value={filterCategory}
-                    onChange={(e) => { setFilterCategory(e.target.value); setPage(1) }}
-                  >
-                    {categories.map(cat => (
-                      <option key={cat} value={cat}>
-                        {cat === 'all' ? 'All Categories' : cat}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.8125rem', color: '#475467', marginLeft: 16 }}>
-                  <span>Margin Tier:</span>
-                  <select
-                    className="attio-select"
-                    value={filterTier}
-                    onChange={(e) => { setFilterTier(e.target.value); setPage(1) }}
-                  >
-                    <option value="all">All Margins</option>
-                    <option value="high">High Margin (&gt; 20%)</option>
-                    <option value="healthy">Healthy (10% - 20%)</option>
-                    <option value="low">Low Margin (0% - 10%)</option>
-                    <option value="loss">Loss / Negative (&lt; 0%)</option>
-                  </select>
-                </div>
-
-                {hasActiveFilters && (
-                  <button 
-                    type="button"
-                    onClick={() => { setFilterCategory('all'); setFilterTier('all'); setPage(1) }}
-                    style={{ marginLeft: 'auto', background: 'none', border: 'none', color: '#2563eb', fontSize: '0.8125rem', cursor: 'pointer', fontWeight: 500 }}
-                  >
-                    Reset Filters
-                  </button>
-                )}
+              <div className="attio-filter-box" style={{ flexWrap: 'wrap', gap: 10 }}>
+                <FilterRuleBar
+                  fields={marginFilterFields}
+                  rules={filterRules}
+                  onChange={(next) => { setFilterRules(next); setPage(1) }}
+                  searchPlaceholder="Search profit margin fields..."
+                  valuePlaceholder="enter value..."
+                />
               </div>
             )}
 
@@ -376,7 +393,10 @@ export default function ProfitMargin() {
                     No products found matching the criteria.
                   </div>
                 )}
-                {!loading && !error && filteredProducts.length > 0 && (
+                {!loading && !error && filteredProducts.length > 0 && isMarginFiltered && ruleFilteredProducts.length === 0 && (
+                  <NoFilterMatches entity="products" onClear={() => { setFilterRules([]); setPage(1) }} />
+                )}
+                {!loading && !error && filteredProducts.length > 0 && (!isMarginFiltered || ruleFilteredProducts.length > 0) && (
                   <table className="attio-table">
                     <thead>
                       <tr>
@@ -403,7 +423,7 @@ export default function ProfitMargin() {
                                       {getSingleLetter(p.name)}
                                     </div>
                                     <div style={{ display: 'flex', flexDirection: 'column' }}>
-                                      <span style={{ fontWeight: 535, fontSize: '0.89rem', color: '#1e293b' }}>
+                                      <span title={p.name} style={{ fontWeight: 535, fontSize: '0.74rem', color: '#1e293b', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                                         {p.name}
                                       </span>
                                       <span style={{ fontSize: '0.72rem', color: '#64748b', fontWeight: 500 }}>

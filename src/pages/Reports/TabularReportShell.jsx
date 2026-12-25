@@ -64,7 +64,7 @@ export default function TabularReportShell({
   const [statusFilter, setStatusFilter] = useState('All')
   const [categoryFilter, setCategoryFilter] = useState('All')
   const [accountFilter, setAccountFilter] = useState('All')
-  const [pageSize, setPageSize] = useState(25)
+  const [pageSize] = useState(10)
   const [page, setPage] = useState(1)
 
   const initialCacheKey = buildReportViewCacheKey(endpoint, 'Last 6 months', '', '')
@@ -453,19 +453,6 @@ export default function TabularReportShell({
                         className="ws-rep-search-input"
                       />
                     </div>
-                    <span style={{ fontSize: '0.73rem', color: '#64748b' }}>Show</span>
-                    <div className="ws-rep-show-group">
-                      {[10, 25, 50].map(sz => (
-                        <button
-                          key={sz}
-                          type="button"
-                          className={`ws-rep-show-btn ${pageSize === sz ? 'active' : ''}`}
-                          onClick={() => { setPageSize(sz); setPage(1) }}
-                        >
-                          {sz}
-                        </button>
-                      ))}
-                    </div>
                     <button
                       type="button"
                       className="ws-rep-mini-refresh"
@@ -527,7 +514,7 @@ export default function TabularReportShell({
                   </div>
                 </div>
 
-                <div className="ws-rep-table-scroll">
+                <div className="ws-rep-table-scroll" tabIndex={0} role="region" aria-label="Scrollable report table">
                   <table className="attio-table ws-rep-table">
                     <thead>
                       <tr>

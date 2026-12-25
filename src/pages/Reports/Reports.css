@@ -717,6 +717,9 @@
 .ws-rep-table-scroll {
   overflow-x: auto;
   background: #ffffff;
+  margin-left: -16px;
+  margin-right: -16px;
+  width: calc(100% + 32px);
 }
 
 .ws-rep-table {
@@ -727,30 +730,51 @@
 
 .ws-rep-table th {
   text-align: left;
-  padding: 6px 8px !important;
+  padding: 6px 10px !important;
   font-size: 0.7rem !important;
   font-weight: 600 !important;
   text-transform: uppercase !important;
   letter-spacing: 0.03em;
   color: #64748b !important;
   background: #ffffff !important;
-  border-bottom: 1px solid #f1f5f9 !important;
+  border-bottom: 1px solid #e5e7eb !important;
+  border-right: 1px solid #eef0f3 !important;
   white-space: nowrap;
 }
 
 .ws-rep-table td {
-  padding: 6px 8px !important;
-  border-bottom: 1px solid #f1f5f9 !important;
-  font-size: 0.8rem !important;
+  padding: 6px 10px !important;
+  border-bottom: 1px solid #eef0f3 !important;
+  border-right: 1px solid #eef0f3 !important;
+  font-size: 0.75rem !important;
   color: #334155 !important;
   vertical-align: middle;
 }
 
 .ws-rep-table th:first-child,
 .ws-rep-table td:first-child {
-  width: auto !important;
-  padding-left: 8px !important;
-  padding-right: 8px !important;
+  position: sticky;
+  left: 0;
+  z-index: 2;
+  background: #ffffff !important;
+  width: clamp(160px, 20vw, 240px) !important;
+  min-width: clamp(160px, 20vw, 240px) !important;
+  max-width: clamp(160px, 20vw, 240px) !important;
+  padding-left: 16px !important;
+  padding-right: 10px !important;
+  border-right: 1px solid #e2e8f0 !important;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.72rem !important;
+}
+
+.ws-rep-table th:first-child {
+  z-index: 3;
+}
+
+.ws-rep-table tbody tr:hover td:first-child {
+  background: #f8fafc !important;
 }
 
 .ws-rep-table tbody tr:hover td {

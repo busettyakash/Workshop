@@ -2,7 +2,7 @@ import { Router } from 'express'
 import { query } from '../lib/db.js'
 import { requireAuth } from '../middleware/auth.js'
 import { sendEmail } from '../lib/smtp.js'
-import { syncGmailInbox } from '../lib/imap.js'
+import { syncGmailInbox, gatherWorkshopMetadata, isEmailWorkshopRelated } from '../lib/imap.js'
 import redis from '../lib/redis.js'
 import { apiLimiter } from '../middleware/rateLimit.js'
 import { getCached, setCached, deleteCachedPattern, getMemoryCache, setMemoryCache, clearMemoryCachePrefix } from '../lib/fastCache.js'
@@ -38,77 +38,17 @@ router.use((_req, _res, next) => {
   next()
 })
 
-async function fetchWorkshopKnownEntities(userId) {
-  const workshopEmails = new Set()
-  const quoteNumbers = new Set()
-  const billNumbers = new Set()
-
-  const [peopleRes, quotesRes, billsRes] = await Promise.all([
-    query(`SELECT LOWER(email) as email FROM people WHERE user_id = $1 AND email IS NOT NULL AND email != ''`, [userId]).catch(() => ({ rows: [] })),
-    query(`SELECT LOWER(customer_email) as email, quote_number FROM quotes WHERE user_id = $1`, [userId]).catch(() => ({ rows: [] })),
-    query(`SELECT bill_number FROM bills WHERE user_id = $1`, [userId]).catch(() => ({ rows: [] })),
-  ])
-
-  peopleRes.rows.forEach(r => workshopEmails.add(r.email.trim()))
-  quotesRes.rows.forEach(r => {
-    if (r.email) workshopEmails.add(r.email.trim())
-    if (r.quote_number) quoteNumbers.add(r.quote_number.toLowerCase().trim())
-  })
-  billsRes.rows.forEach(r => {
-    if (r.bill_number) billNumbers.add(r.bill_number.toLowerCase().trim())
-  })
-
-  return { workshopEmails, quoteNumbers, billNumbers }
-}
-
-const IGNORED_SENDER_DOMAINS = [
-  'notifications@github.com',
-  'github.com',
-  'sonarcloud.io',
-  'sonarqube.org',
-  'vercel.com',
-  'insforge.app'
-]
-
-function isEmailWorkshopRelated(email, { workshopEmails, quoteNumbers, billNumbers }) {
-  const fromAddr = (email.from_email || '').trim().toLowerCase()
-  const subj = (email.subject || '').trim().toLowerCase()
-  const body = (email.body || '').trim().toLowerCase()
-
-  for (const domain of IGNORED_SENDER_DOMAINS) {
-    if (fromAddr.includes(domain)) return false
-  }
-
-  if (subj.includes('verification code') || subj.includes('otp')) {
-    return false
-  }
-
-  if (workshopEmails.has(fromAddr)) return true
-
-  for (const qNum of quoteNumbers) {
-    if (qNum && (subj.includes(qNum) || body.includes(qNum))) return true
-  }
-
-  for (const bNum of billNumbers) {
-    if (bNum && (subj.includes(bNum) || body.includes(bNum))) return true
-  }
-
-  const isWorkshopSubject = subj.includes('quotation') ||
-                           subj.includes('quote') ||
-                           subj.includes('inv-') ||
-                           subj.includes('qt-')
-
-  return isWorkshopSubject
-}
-
 /* Helper to purge non-Workshop emails from inbox (bounded scan, runs on sync/manual cleanup) */
 const cleanupInbox = async (userId) => {
   try {
     const [knownEntities, inboxRes] = await Promise.all([
-      fetchWorkshopKnownEntities(userId),
+      // Intentionally aligned with syncGmailInbox ({ includeExistingEmails: false }):
+      // cleanup and sync share the exact same acceptance policy so accepted messages are retained
+      // and previously emailed non-workshop senders are excluded consistently.
+      gatherWorkshopMetadata(userId, undefined, { includeExistingEmails: false }),
       query(
         `SELECT id, LOWER(from_email) as from_email, LOWER(subject) as subject,
-                LOWER(LEFT(COALESCE(body, preview, ''), 1200)) as body
+                LOWER(COALESCE(body, preview, '')) as body
          FROM emails
          WHERE user_id = $1 AND direction = 'inbox'
          ORDER BY created_at DESC
@@ -118,7 +58,12 @@ const cleanupInbox = async (userId) => {
     ])
 
     const idsToDelete = inboxRes.rows
-      .filter(email => !isEmailWorkshopRelated(email, knownEntities))
+      .filter(email => !isEmailWorkshopRelated({
+        fromAddress: (email.from_email || '').trim().toLowerCase(),
+        subjectClean: (email.subject || '').trim().toLowerCase(),
+        bodyClean: (email.body || '').trim().toLowerCase(),
+        ...knownEntities,
+      }))
       .map(email => email.id)
 
     if (idsToDelete.length > 0) {

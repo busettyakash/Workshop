@@ -7,8 +7,8 @@
 .ws-hero {
   position: relative;
   overflow-x: clip;
-  padding: 0 0 24px !important;
-  background: #ffffff !important;
+  padding: 0 0 24px;
+  background: #ffffff;
 }
 
 /* ── Clay-style Full-Bleed Illustrated Hero Banner (Blue & White) ── */

@@ -157,13 +157,8 @@ export default function HeroSection() {
   // Headline completes one cycle and settles cleanly on "faster."
   useEffect(() => {
     if (prefersReducedMotion) return undefined
-    let step = 0
     const wordTimer = window.setInterval(() => {
-      step += 1
-      setWordIdx(step % HERO_ROTATING_WORDS.length)
-      if (step >= HERO_ROTATING_WORDS.length) {
-        window.clearInterval(wordTimer)
-      }
+      setWordIdx((step) => (step + 1) % HERO_ROTATING_WORDS.length)
     }, 2200)
     return () => window.clearInterval(wordTimer)
   }, [prefersReducedMotion])

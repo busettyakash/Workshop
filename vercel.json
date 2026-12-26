@@ -97,6 +97,9 @@
       "dest": "/billing-new.html"
     },
     {
+      "handle": "filesystem"
+    },
+    {
       "src": "/(.*)",
       "dest": "/index.html"
     }

@@ -194,7 +194,7 @@ export default function HeroSection() {
             Build retail<br />
             systems that move{' '}
             <span className="ws-hero-rotate-wrap" aria-live="off">
-              <AnimatePresence mode="wait">
+              <AnimatePresence mode="wait" initial={false}>
                 <motion.span
                   key={HERO_ROTATING_WORDS[wordIdx]}
                   style={{ display: 'inline-block', color: '#bfdbfe' }}

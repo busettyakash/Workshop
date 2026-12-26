@@ -295,33 +295,28 @@ export default function FilterRuleBar({
   searchPlaceholder = 'Search attributes...',
   valuePlaceholder = 'enter text...',
   addLabel = 'Add filter',
-  defaultFirstRule = true,
   className = '',
+  firstRuleByDefault = true,
 }) {
   const addBtnRef = useRef(null)
   const triggerRefs = useRef(new Map())
-  const seededRef = useRef(false)
 
-  // Show one default rule pill when the filter bar opens instead of a lone "+" button
+  // Seed one empty rule when the filter bar first appears so the bar does not
+  // start as a lone "+" button. This runs only once and preserves an existing
+  // list if the caller already set it.
   useEffect(() => {
-    if (!defaultFirstRule || seededRef.current) return
-    if (Array.isArray(fields) && fields.length > 0 && (!rules || rules.length === 0)) {
-      seededRef.current = true
-      const id = `flt_${Date.now()}_${nextRuleSeq}`
-      nextRuleSeq += 1
-      const firstOps = Array.isArray(fields[0].operators) && fields[0].operators.length > 0 ? fields[0].operators : operators
-      onChange([
-        {
-          id,
-          field: fields[0].key,
-          operator: firstOps[0]?.value || 'contains',
-          value: '',
-        },
-      ])
-    } else if (rules && rules.length > 0) {
-      seededRef.current = true
-    }
-  }, [defaultFirstRule, fields, rules, operators, onChange])
+    if (!firstRuleByDefault) return
+    if (!Array.isArray(fields) || fields.length === 0 || Array.isArray(rules) && rules.length > 0) return
+    const firstOps = Array.isArray(fields[0].operators) && fields[0].operators.length > 0 ? fields[0].operators : operators
+    onChange([
+      {
+        id: `flt_${Date.now()}_${nextRuleSeq++}`,
+        field: fields[0].key,
+        operator: firstOps[0]?.value || 'contains',
+        value: '',
+      },
+    ])
+  }, [firstRuleByDefault, fields, rules, operators, onChange])
 
   const registerTrigger = (id, node) => {
     if (node) {

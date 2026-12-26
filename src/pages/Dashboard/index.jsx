@@ -7,10 +7,7 @@ import { useAuth } from '../../hooks/useAuth'
 import { useAppDispatch, useAppSelector } from '../../redux/hooks'
 import { addToast, setActiveNav, selectSidebarOpen } from '../../redux/slices/uiSlice'
 import { useLocation, useNavigate, Link } from 'react-router'
-import {
-  ArrowUp, Plus, Star, Clock, Trash2,
-  MoreVertical, GraduationCap
-} from 'lucide-react'
+import { ArrowUp, Plus, Star, Clock, Trash2, MoreVertical, GraduationCap } from 'lucide-react'
 import { getRandomString } from '../../utils/cryptoUtils'
 import { hasModulePermission, getFirstAccessibleRoute } from '../../utils/permissionUtils'
 import WelcomeModal from '../../components/ui/WelcomeModal'

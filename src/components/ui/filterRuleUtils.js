@@ -1,10 +1,8 @@
-// Universal text comparison operators supported by the filter bar UI.
-// Field names and values are never hardcoded here — they are derived per page.
 export const DEFAULT_FILTER_OPERATORS = [
-  { value: 'contains', label: 'contains', needsValue: true },
-  { value: 'not_contains', label: 'does not contain', needsValue: true },
-  { value: 'starts_with', label: 'starts with', needsValue: true },
-  { value: 'ends_with', label: 'ends with', needsValue: true },
+  { value: 'contains', label: 'contains' },
+  { value: 'not_contains', label: 'does not contain' },
+  { value: 'starts_with', label: 'starts with' },
+  { value: 'ends_with', label: 'ends with' },
 ]
 
 const HIDDEN_KEYS = new Set([

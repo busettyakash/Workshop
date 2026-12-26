@@ -55,11 +55,7 @@
       "dest": "/.well-known/ard.json"
     },
     {
-      "src": "/mcp",
-      "dest": "backend/src/index.js"
-    },
-    {
-      "src": "/api/(.*)",
+      "src": "/mcp|/api/(.*)",
       "dest": "backend/src/index.js"
     },
     {
@@ -73,28 +69,8 @@
       "continue": true
     },
     {
-      "src": "/login/?",
-      "dest": "/login.html"
-    },
-    {
-      "src": "/signup/?",
-      "dest": "/signup.html"
-    },
-    {
-      "src": "/forgot-password/?",
-      "dest": "/forgot-password.html"
-    },
-    {
-      "src": "/privacy/?",
-      "dest": "/privacy.html"
-    },
-    {
-      "src": "/terms/?",
-      "dest": "/terms.html"
-    },
-    {
-      "src": "/billing/new/?",
-      "dest": "/billing-new.html"
+      "src": "/(login|signup|forgot-password|privacy|terms|billing/new)/?",
+      "dest": "/$1.html"
     },
     {
       "handle": "filesystem"

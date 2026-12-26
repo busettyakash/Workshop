@@ -6,7 +6,6 @@
 /* ── Modern CRM Hero Header & Motions ── */
 .ws-hero {
   position: relative;
-  overflow-x: clip;
   padding: 0 0 24px;
   background: #ffffff;
 }
@@ -14,11 +13,11 @@
 /* ── Clay-style Full-Bleed Illustrated Hero Banner (Blue & White) ── */
 .ws-clay-hero {
   position: relative;
-  width: 100%;
+  width: 100vw;
   min-height: 560px;
   display: flex;
   align-items: flex-end;
-  margin: -60px auto 48px;
+  margin: -60px calc(50% - 50vw) 48px;
   padding: 120px 32px 54px;
   background:
     linear-gradient(180deg, rgba(224, 242, 254, 0.25) 0%, rgba(30, 58, 138, 0.12) 48%, rgba(15, 23, 42, 0.72) 100%),

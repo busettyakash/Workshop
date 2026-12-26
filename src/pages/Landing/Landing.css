@@ -53,6 +53,10 @@
   line-height: 1.5;
 }
 
+body:has(.ws-landing) {
+  overflow-x: clip;
+}
+
 /* ── Navbar (flush top bar with Clay-style curved bottom corners) ── */
 .ws-nav {
   position: sticky;

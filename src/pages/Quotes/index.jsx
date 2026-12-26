@@ -50,7 +50,7 @@ import '../Products/Products.css'
 import TablePagination from '../../components/ui/TablePagination'
 import ConfirmModal from '../../components/ui/ConfirmModal'
 import EditIconButton from '../../components/ui/EditIconButton'
-import PageLoader from '../../components/ui/PageLoader'
+import LogoLoader from '../../components/ui/LogoLoader'
 import QuotePreviewModal from './QuotePreviewModal'
 import { usePermissions, getFirstAccessibleRoute } from '../../utils/permissionUtils'
 import { useColumnReorder } from '../../hooks/useColumnReorder'
@@ -2010,7 +2010,7 @@ export default function Quotes() {
                                 <div className="attio-table-card">
                                   <div className="attio-table-wrap">
                                     {loading && (
-                                      <PageLoader label="Loading quotes..." />
+                                      <LogoLoader className="ws-logo-loader-section" size={36} label="Loading quotes..." showLabel />
                                     )}
                                     {!loading && quotes.length === 0 && (
                                       <div style={{ padding: 50, textAlign: 'center', color: '#9ca3af' }}>

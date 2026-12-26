@@ -43,7 +43,8 @@ import {
 // UI
 import ToastContainer from './components/ui/Toast'
 import ErrorBoundary from './components/ui/ErrorBoundary'
-import PageLoader from './components/ui/PageLoader'
+import LogoLoader from './components/ui/LogoLoader'
+import RouteMeta from './seo/RouteMeta'
 
 // Redux
 import { useAppSelector } from './redux/hooks'
@@ -83,7 +84,7 @@ function ScrollToTop() {
 
 function AppRoutes() {
   return (
-    <Suspense fallback={<PageLoader variant="page" label="Loading page..." />}>
+    <Suspense fallback={<LogoLoader className="ws-logo-loader-page" size={44} label="Loading page..." showLabel />}>
       <Routes>
         {/* Public */}
         <Route path="/"               element={<Landing />} />
@@ -147,6 +148,7 @@ export default function App() {
 
   return (
     <BrowserRouter>
+      <RouteMeta />
       <ScrollToTop />
       <ErrorBoundary>
         <ToastContainer />

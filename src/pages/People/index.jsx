@@ -11,7 +11,7 @@ import { getAvatarColor, getSingleLetter, getPillStyle } from '../../utils/table
 import { useNavigate, useLocation } from 'react-router'
 import ConfirmModal from '../../components/ui/ConfirmModal'
 import TablePagination from '../../components/ui/TablePagination'
-import PageLoader from '../../components/ui/PageLoader'
+import LogoLoader from '../../components/ui/LogoLoader'
 import EditIconButton from '../../components/ui/EditIconButton'
 import ExpandableSearch from '../../components/ui/ExpandableSearch'
 import ViewSettingsButton from '../../components/ui/ViewSettingsButton'
@@ -246,7 +246,7 @@ export default function People() {
               <div className="attio-table-card">
                 <div className="attio-table-wrap">
                   {loading && (
-                    <PageLoader label="Loading contacts..." />
+                    <LogoLoader className="ws-logo-loader-section" size={36} label="Loading contacts..." showLabel />
                   )}
                   {!loading && people.length === 0 && (
                     <div style={{ padding: '48px 20px', textAlign: 'center' }}>

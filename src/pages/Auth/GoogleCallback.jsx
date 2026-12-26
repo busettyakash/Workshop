@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { useNavigate } from 'react-router'
-import { Loader2 } from 'lucide-react'
+import LogoLoader from '../../components/ui/LogoLoader'
 import AuthLayout from '../../components/layout/AuthLayout'
 import { useAppDispatch } from '../../redux/hooks'
 import { googleLoginThunk } from '../../redux/slices/authSlice'
@@ -107,7 +107,9 @@ export default function GoogleCallback() {
   return (
     <AuthLayout>
       <div className="ws-auth-form-wrap" style={{ alignItems: 'center', textAlign: 'center', padding: '48px 16px' }}>
-        <Loader2 size={28} color="#2563eb" className="ws-auth-spin" style={{ marginBottom: 14 }} />
+        <div style={{ marginBottom: 14 }}>
+          <LogoLoader size={48} label="Loading Google sign-in" />
+        </div>
         <h1 className="ws-auth-step-title" style={{ textAlign: 'center', marginBottom: 6 }}>
           Completing Google Sign-In
         </h1>

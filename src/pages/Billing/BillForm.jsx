@@ -7,6 +7,7 @@ import { useAppDispatch, useAppSelector } from '../../redux/hooks'
 import { setActiveNav, selectSidebarOpen, addToast } from '../../redux/slices/uiSlice'
 import { ArrowLeft, Loader2, Plus, Minus, Trash2, Search, UserPlus, X, ChevronDown, ArrowRight, User } from 'lucide-react'
 import WorkflowJourneyHeader from '../../components/ui/WorkflowJourneyHeader'
+import LogoLoader from '../../components/ui/LogoLoader'
 import api from '../../api/client'
 import { getBillingPreferences, clearBillingViewCache, syncBillingPreferencesFromServer } from '../../utils/billingPreferences'
 import { clearCache } from '../../utils/apiCache'
@@ -795,6 +796,7 @@ export default function BillForm() {
           ]}
         />
         <main className="ws-dash-body">
+          <h1 className="ws-sr-only">Create a new bill</h1>
           <WorkflowJourneyHeader
             eyebrow="INVOICE · NEW BILL"
             title={billCustLabel}
@@ -953,7 +955,8 @@ export default function BillForm() {
                   <div style={{ padding: '12px 0', display: 'flex', flexDirection: 'column', gap: 10 }}>
                     {loadingCusts ? (
                       <div style={{ display: 'flex', alignItems: 'center', gap: 8, height: 36, color: '#9ca3af', fontSize: '0.8125rem' }}>
-                        <Loader2 size={14} className="ws-chat-loader-spin" /> Loading customers...
+                        <LogoLoader size={20} label="Loading customers..." />
+                        <span aria-hidden="true">Loading customers...</span>
                       </div>
                     ) : (
                       <>
@@ -1209,7 +1212,7 @@ export default function BillForm() {
                   <div style={{ overflowY: 'auto', flex: 1 }}>
                     {loadingProds && (
                       <div style={{ padding: '35px 16px', display: 'flex', justifyContent: 'center' }}>
-                        <Loader2 size={22} className="ws-chat-loader-spin" style={{ color: '#94a3b8' }} />
+                        <LogoLoader size={32} label="Loading products" />
                       </div>
                     )}
                     {!loadingProds && filteredProducts.length === 0 && (

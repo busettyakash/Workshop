@@ -9,7 +9,7 @@ import { ArrowLeft, Loader2, Info } from 'lucide-react'
 import api from '../../api/client'
 import '../Dashboard/Dashboard.css'
 import { canEditModule } from '../../utils/permissionUtils'
-import PageLoader from '../../components/ui/PageLoader'
+import LogoLoader from '../../components/ui/LogoLoader'
 
 const PERSONA_OPTIONS = ['Lead', 'Prospect', 'Customer', 'Partner', 'Vendor', 'Other']
 const STATUS_OPTIONS  = ['active', 'inactive']
@@ -178,7 +178,7 @@ export default function PersonForm() {
           </div>
 
           {loading ? (
-            <PageLoader label="Loading contact details..." rows={4} />
+            <LogoLoader className="ws-logo-loader-section" size={36} label="Loading contact details..." showLabel />
           ) : (
             <form onSubmit={handleSubmit} style={{ display: 'grid', gridTemplateColumns: '1fr 320px', gap: 20, alignItems: 'start' }}>
 

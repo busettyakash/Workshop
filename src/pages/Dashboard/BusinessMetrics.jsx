@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react'
 import { Filter, ChevronDown, RefreshCw } from 'lucide-react'
 import api from '../../api/client'
+import LogoLoader from '../../components/ui/LogoLoader'
 import './Dashboard.css'
 
 function buildDonutPaths(segments, cx, cy, r, gap = 2) {
@@ -286,9 +287,7 @@ export default function BusinessMetrics({
   if (loading && barData.length === 0 && !categoryBreakdown) {
     return (
       <div className="ws-bm-section" style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', padding: '100px 20px' }}>
-        <div style={{ color: '#3b82f6', fontSize: '0.95rem', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '8px' }}>
-          <RefreshCw className="ws-bm-spinner" size={16} /> Loading real-time records...
-        </div>
+        <LogoLoader size={44} label="Loading real-time records..." showLabel />
       </div>
     )
   }

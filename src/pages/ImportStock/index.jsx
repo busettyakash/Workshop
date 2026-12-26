@@ -42,7 +42,7 @@ function formatStockDisplay(stock, packageQuantity = 1, unit = '', looseKg = 0, 
 import '../Dashboard/Dashboard.css'
 import '../Products/Products.css'
 import ConfirmModal from '../../components/ui/ConfirmModal'
-import PageLoader from '../../components/ui/PageLoader'
+import LogoLoader from '../../components/ui/LogoLoader'
 import PricingPreviewModal from '../../components/ui/PricingPreviewModal'
 import TablePagination from '../../components/ui/TablePagination'
 import ImportCalculatorButton from '../../components/ui/ImportCalculator'
@@ -430,7 +430,7 @@ export default function ImportStock() {
             <div className="attio-table-card">
               <div className="attio-table-wrap">
                 {loading && (
-                  <PageLoader label="Loading import stock..." />
+                  <LogoLoader className="ws-logo-loader-section" size={36} label="Loading import stock..." showLabel />
                 )}
                 {!loading && products.length === 0 && (
                   <div style={{ padding: 40, textAlign: 'center', color: '#9ca3af' }}>

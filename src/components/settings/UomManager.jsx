@@ -7,6 +7,7 @@ import { useAppDispatch } from '../../redux/hooks'
 import { addToast } from '../../redux/slices/uiSlice'
 import { getCategoryTagStyle, getPillStyle } from '../../utils/tableHelpers'
 import EditIconButton from '../ui/EditIconButton'
+import LogoLoader from '../ui/LogoLoader'
 import '../../pages/Dashboard/Dashboard.css'
 import '../../pages/Products/Products.css'
 
@@ -211,7 +212,7 @@ export default function UomManager() {
         <div className="attio-table-wrap">
           {loading && (
             <div style={{ display: 'flex', justifyContent: 'center', padding: 50 }}>
-              <Loader2 size={24} style={{ color: '#2563eb', animation: 'spin 1s linear infinite' }} />
+              <LogoLoader size={36} label="Loading units" />
             </div>
           )}
           {!loading && filteredList.length === 0 && (

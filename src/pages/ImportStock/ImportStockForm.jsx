@@ -7,7 +7,7 @@ import { useAppDispatch, useAppSelector } from '../../redux/hooks'
 import { setActiveNav, selectSidebarOpen, addToast } from '../../redux/slices/uiSlice'
 import { ArrowRight } from 'lucide-react'
 import WorkflowJourneyHeader from '../../components/ui/WorkflowJourneyHeader'
-import PageLoader from '../../components/ui/PageLoader'
+import LogoLoader from '../../components/ui/LogoLoader'
 import ImportCalculatorButton from '../../components/ui/ImportCalculator'
 import api from '../../api/client'
 import { getRandomInt } from '../../utils/cryptoUtils'
@@ -580,7 +580,7 @@ Total Quantity (Base Units): ${(Number.parseFloat(form.stock || 0) * (isContaine
           />
 
           {loading ? (
-            <PageLoader label="Loading stock form..." rows={4} />
+            <LogoLoader className="ws-logo-loader-section" size={36} label="Loading stock form..." showLabel />
           ) : (
             <div>
 

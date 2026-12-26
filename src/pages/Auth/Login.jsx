@@ -269,7 +269,7 @@ export default function Login() {
       )}
 
       <div className="ws-auth-form-wrap">
-        <h1 className="ws-auth-step-title">Log in to Workshop</h1>
+        <h1 className="ws-auth-step-title">Log in to your Workshop account</h1>
         <p className="ws-auth-step-subtitle">
           {subtitleText}
         </p>

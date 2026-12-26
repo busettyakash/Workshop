@@ -2,6 +2,7 @@ import React, { useRef, useState, useEffect, useMemo } from 'react'
 import { X, Printer } from 'lucide-react'
 import api from '../../api/client'
 import { renderCustomBillTemplate } from '../../utils/billTemplateRenderer'
+import LogoLoader from '../../components/ui/LogoLoader'
 import { getBillingPreferences } from '../../utils/billingPreferences'
 import './BillPreview.css'
 
@@ -16,6 +17,19 @@ const fmtDate = (d) => {
   const valid = Number.isNaN(parsed.getTime()) ? new Date(d) : parsed
   return valid.toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'long', year: 'numeric' })
 }
+
+// One-page print fit for custom HTML templates. Mobile print engines often add a
+// second, nearly empty page when the template's blank fill row is 300px high.
+const CUSTOM_PRINT_FIT_STYLE = `
+  @media print {
+    @page { size: A4 portrait; margin: 6mm; }
+    html, body { width: 100% !important; max-width: none !important; height: auto !important; margin: 0 !important; padding: 0 !important; background: #ffffff !important; -webkit-text-size-adjust: 100% !important; text-size-adjust: 100% !important; }
+    .bill-preview-page { border: 0 !important; border-radius: 0 !important; max-width: 100% !important; margin: 0 !important; }
+    .ti { padding: 0 !important; }
+    .ti table, .ti tr, .ti .box, .ti .foot, .ti .top, .ti .sign { break-inside: avoid; page-break-inside: avoid; }
+    .ti .goods tr.fill td { height: 240px !important; }
+  }
+`
 
 function resolvePackDisplay(rawUnit, qty, packageQuantity, dbUnit, isQuoteFlow = false, customUnitName = '') {
   const bw = Number.parseFloat(packageQuantity || 1)
@@ -475,7 +489,7 @@ export default function BillPreview({ bill, quote, type, shopName, shopGstin, sh
 
     if (renderedCustomHtml) {
       const parsed = new DOMParser().parseFromString(renderedCustomHtml, 'text/html')
-      win.document.head.innerHTML = parsed.head?.innerHTML || ''
+      win.document.head.innerHTML = `${parsed.head?.innerHTML || ''}\n<style id="ws-print-fit">${CUSTOM_PRINT_FIT_STYLE}</style>`
       win.document.body.innerHTML = parsed.body?.innerHTML || renderedCustomHtml
       win.document.title = String(docId || 'Document')
       setTimeout(() => { win.focus(); win.print() }, 300)
@@ -486,7 +500,7 @@ export default function BillPreview({ bill, quote, type, shopName, shopGstin, sh
     const content = printRef.current.innerHTML
     win.document.documentElement.innerHTML = `<head><meta charset="UTF-8"/>
     <style>
-      @page { size: A4; margin: 10mm; }
+      @page { size: A4 portrait; margin: 8mm; }
       *{margin:0;padding:0;box-sizing:border-box;-webkit-print-color-adjust:exact!important;print-color-adjust:exact!important;color-adjust:exact!important}
       body{font-family:'Inter','Segoe UI',Arial,sans-serif;background:#fff;color:#0f172a;padding:16px;-webkit-print-color-adjust:exact!important;print-color-adjust:exact!important}
       .bill-preview-page{max-width:800px;margin:0 auto;border:1px solid #cbd5e1;border-radius:10px;overflow:hidden}
@@ -525,9 +539,10 @@ export default function BillPreview({ bill, quote, type, shopName, shopGstin, sh
       .barcode-wrapper svg{display:block;margin:0 auto}
       .bill-footer{border-top:1px solid #e2e8f0;padding-top:14px;text-align:center;font-size:11px;color:#94a3b8}
       @media print{
-        @page { size: A4; margin: 10mm; }
+        @page { size: A4 portrait; margin: 8mm; }
         body{padding:0;-webkit-print-color-adjust:exact!important;print-color-adjust:exact!important}
         .bill-preview-page{max-width:100%;border:1px solid #cbd5e1;border-radius:10px}
+        .bill-items-table tr,.address-card,.totals-summary-grid,.barcode-wrapper,.bill-footer{break-inside:avoid;page-break-inside:avoid}
         .bill-banner{background:#1e3a8a!important;background:linear-gradient(135deg,#1e3a8a 0%,#2563eb 60%,#3d68f5 100%)!important;color:#ffffff!important;-webkit-print-color-adjust:exact!important;print-color-adjust:exact!important}
         .totals-summary-grid .summary-cell:last-child{background:#0f172a!important;color:#ffffff!important;-webkit-print-color-adjust:exact!important}
       }
@@ -586,8 +601,8 @@ export default function BillPreview({ bill, quote, type, shopName, shopGstin, sh
         {/* Scrollable Container */}
         <div className="bp-scroll">
           {templateLoading && (
-            <div className="bill-preview-page" style={{ minHeight: 320, display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#64748b', fontSize: 13 }}>
-              Loading invoice preview...
+            <div className="bill-preview-page" style={{ minHeight: 320, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+              <LogoLoader size={44} label="Loading invoice preview..." showLabel />
             </div>
           )}
           {!templateLoading && renderedCustomHtml && (

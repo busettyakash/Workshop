@@ -25,6 +25,7 @@ import {
   Percent
 } from 'lucide-react'
 import { useAppDispatch } from '../../redux/hooks'
+import LogoLoader from '../ui/LogoLoader'
 import { addToast } from '../../redux/slices/uiSlice'
 import { authApi } from '../../services/authApi'
 import { getPillStyle } from '../../utils/tableHelpers'
@@ -648,7 +649,7 @@ export default function MembersManager() {
         <div className="attio-table-wrap">
           {loading && (
             <div style={{ display: 'flex', justifyContent: 'center', padding: 50 }}>
-              <Loader2 size={24} style={{ color: '#2563eb', animation: 'spin 1s linear infinite' }} />
+              <LogoLoader size={36} label="Loading team members" />
             </div>
           )}
           {!loading && filteredMembers.length === 0 && (

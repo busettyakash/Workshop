@@ -6,6 +6,7 @@ import { selectChatOpen, setChatOpen } from '../../redux/slices/uiSlice'
 import { selectUser } from '../../redux/slices/authSlice'
 import { streamChat } from '../../api/chatStream'
 import { isRequestCanceled } from '../../hooks/useDebouncedValue'
+import LogoLoader from '../ui/LogoLoader'
 import './AiChatDrawer.css'
 
 const SUGGESTIONS = [
@@ -419,7 +420,7 @@ export default function AiChatDrawer() {
 
           {loading && (
             <div className="ws-ai-thinking">
-              <Loader2 size={14} className="ws-chat-loader-spin" style={{ animation: 'spin 1s linear infinite' }} />
+              <LogoLoader size={20} label="Loading reply" />
               <span>Workshop AI is thinking</span>
               <div className="ws-ai-typing-dot" />
               <div className="ws-ai-typing-dot" />

@@ -6,7 +6,7 @@ import { useAppDispatch, useAppSelector } from '../../redux/hooks'
 import { setActiveNav, selectSidebarOpen, addToast } from '../../redux/slices/uiSlice'
 import {
   Plus, Receipt, TrendingUp, Clock, CheckCircle,
-  Trash2, Loader2, Check, Eye, Upload, Calendar,
+  Trash2, Check, Eye, Upload, Calendar,
   FileText, Star, X, ChevronLeft, ChevronRight, ArrowUpDown, Copy
 } from 'lucide-react'
 import { getAvatarColor, getSingleLetter, getPillStyle } from '../../utils/tableHelpers'
@@ -14,7 +14,7 @@ import api from '../../api/client'
 import '../Dashboard/Dashboard.css'
 import './BillPreview.css'
 import ConfirmModal from '../../components/ui/ConfirmModal'
-import PageLoader from '../../components/ui/PageLoader'
+import LogoLoader from '../../components/ui/LogoLoader'
 import TablePagination from '../../components/ui/TablePagination'
 import BillPreview from './BillPreview'
 import EditIconButton from '../../components/ui/EditIconButton'
@@ -567,7 +567,7 @@ function TemplateManagerModal({ onClose, previewBill = null, shopInfo = null }) 
               <div style={{ marginTop: 4, padding: 12, background: '#ffffff', border: '1px solid #cbd5e1', borderRadius: 8, display: 'flex', flexDirection: 'column', gap: 8 }}>
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
-                    <Loader2 size={16} className="ws-chat-loader-spin" color="#3d68f5" style={{ flexShrink: 0 }} />
+                    <LogoLoader size={20} label="Uploading HTML template" />
                     <span style={{ fontSize: '0.8125rem', fontWeight: 600, color: '#0f172a' }}>
                       Uploading HTML template...
                     </span>
@@ -638,7 +638,7 @@ function TemplateManagerModal({ onClose, previewBill = null, shopInfo = null }) 
             </div>
             {loading && (
               <div style={{ display: 'flex', justifyContent: 'center', padding: 20 }}>
-                <Loader2 size={20} className="ws-chat-loader-spin" />
+                <LogoLoader size={32} label="Loading saved templates" />
               </div>
             )}
             {!loading && (
@@ -1588,7 +1588,7 @@ export default function Billing() {
 
               <div className="attio-table-wrap" style={{ flex: 1 }}>
                 {loading && (
-                  <PageLoader label="Loading invoices..." />
+                  <LogoLoader className="ws-logo-loader-section" size={36} label="Loading invoices..." showLabel />
                 )}
                 {!loading && bills.length === 0 && (
                   <div style={{ padding: 40, textAlign: 'center', color: '#9ca3af' }}>

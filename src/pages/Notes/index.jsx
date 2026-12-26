@@ -7,7 +7,7 @@ import { setActiveNav, selectSidebarOpen, addToast } from '../../redux/slices/ui
 import { Plus, Search, Trash2, Loader2, Paperclip, X, ChevronLeft } from 'lucide-react'
 import api from '../../api/client'
 import { hasModulePermission, getFirstAccessibleRoute } from '../../utils/permissionUtils'
-import PageLoader from '../../components/ui/PageLoader'
+import LogoLoader from '../../components/ui/LogoLoader'
 import EditIconButton from '../../components/ui/EditIconButton'
 import { isRequestCanceled } from '../../hooks/useDebouncedValue'
 import '../Dashboard/Dashboard.css'
@@ -335,7 +335,7 @@ export default function Notes() {
             {/* List */}
             <div style={{ flex: 1, overflowY: 'auto' }}>
               {loading && (
-                <PageLoader label="Loading notes..." rows={4} />
+                <LogoLoader className="ws-logo-loader-section" size={36} label="Loading notes..." showLabel />
               )}
               {!loading && filtered.length === 0 && (
                 <div style={{ padding: 24, textAlign: 'center', color: '#9ca3af', fontSize: '0.82rem' }}>

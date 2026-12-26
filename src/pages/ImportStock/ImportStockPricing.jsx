@@ -8,7 +8,7 @@ import { setActiveNav, selectSidebarOpen, addToast } from '../../redux/slices/ui
 import WorkflowJourneyHeader from '../../components/ui/WorkflowJourneyHeader'
 import PriceHistoryLogTable from '../../components/ui/PriceHistoryLogTable'
 import { Edit3 } from 'lucide-react'
-import PageLoader from '../../components/ui/PageLoader'
+import LogoLoader from '../../components/ui/LogoLoader'
 import ImportCalculatorButton from '../../components/ui/ImportCalculator'
 import { getSingleLetter } from '../../utils/tableHelpers'
 import api from '../../api/client'
@@ -184,7 +184,7 @@ export default function ImportStockPricing() {
           ]}
         />
           <main className="ws-dash-body">
-            <PageLoader label="Loading pricing view..." rows={5} />
+            <LogoLoader className="ws-logo-loader-section" size={36} label="Loading pricing view..." showLabel />
           </main>
         </div>
       </div>
@@ -239,7 +239,7 @@ export default function ImportStockPricing() {
   const renderHistoryTable = () => {
     if (loadingHistory) {
       return (
-        <PageLoader label="Loading price history..." rows={4} />
+        <LogoLoader className="ws-logo-loader-section" size={36} label="Loading price history..." showLabel />
       )
     }
     if (history.length === 0) {

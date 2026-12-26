@@ -46,7 +46,7 @@ import '../Dashboard/Dashboard.css'
 import '../Products/Products.css'
 import TablePagination from '../../components/ui/TablePagination'
 import PriceHistoryLogTable from '../../components/ui/PriceHistoryLogTable'
-import PageLoader from '../../components/ui/PageLoader'
+import LogoLoader from '../../components/ui/LogoLoader'
 import { useColumnReorder } from '../../hooks/useColumnReorder'
 import { useDebouncedValue, isRequestCanceled } from '../../hooks/useDebouncedValue'
 
@@ -477,7 +477,7 @@ function ProductPriceHistoryDetail({ product }) {
 
               <div className="attio-table-wrap">
                 {loadingHistory && (
-                  <PageLoader label="Loading price history..." rows={4} />
+                  <LogoLoader className="ws-logo-loader-section" size={36} label="Loading price history..." showLabel />
                 )}
                 {!loadingHistory && history.length === 0 && (
                   <div style={{ padding: 50, textAlign: 'center', color: '#9ca3af' }}>
@@ -503,7 +503,7 @@ function ProductPriceHistoryDetail({ product }) {
 
             <div className="attio-table-wrap">
               {loadingStock && (
-                <PageLoader label="Loading stock movements..." rows={4} />
+                <LogoLoader className="ws-logo-loader-section" size={36} label="Loading stock movements..." showLabel />
               )}
               {!loadingStock && stockHistory.length === 0 && (
                 <div style={{ padding: 50, textAlign: 'center', color: '#9ca3af' }}>
@@ -852,7 +852,7 @@ export default function PriceHistory() {
             <div className="attio-table-card">
               <div className="attio-table-wrap">
                 {loading && (
-                  <PageLoader label="Loading product history..." />
+                  <LogoLoader className="ws-logo-loader-section" size={36} label="Loading product history..." showLabel />
                 )}
                 {!loading && products.length === 0 && (
                   <div style={{ padding: 50, textAlign: 'center', color: '#9ca3af' }}>

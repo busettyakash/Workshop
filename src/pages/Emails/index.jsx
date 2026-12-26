@@ -9,7 +9,7 @@ import DOMPurify from 'dompurify'
 import api from '../../api/client'
 import { useAuth } from '../../hooks/useAuth'
 import { hasModulePermission, getFirstAccessibleRoute } from '../../utils/permissionUtils'
-import PageLoader from '../../components/ui/PageLoader'
+import LogoLoader from '../../components/ui/LogoLoader'
 import { isRequestCanceled } from '../../hooks/useDebouncedValue'
 import '../Dashboard/Dashboard.css'
 
@@ -333,7 +333,7 @@ export default function Emails() {
             {/* Email list */}
             <div style={{ flex: 1, overflowY: 'auto' }}>
               {loading && (
-                <PageLoader label="Loading emails..." rows={4} />
+                <LogoLoader className="ws-logo-loader-section" size={36} label="Loading emails..." showLabel />
               )}
               {!loading && emails.length === 0 && (
                 <div style={{ padding: '48px 16px', textAlign: 'center', color: '#9ca3af' }}>

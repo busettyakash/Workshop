@@ -16,7 +16,7 @@ import { selectSidebarOpen, setActiveNav, addToast } from '../../redux/slices/ui
 import api from '../../api/client'
 import { getFirstAccessibleRoute, usePermissions } from '../../utils/permissionUtils'
 import { getAvatarColor } from '../../utils/tableHelpers'
-import PageLoader from '../../components/ui/PageLoader'
+import LogoLoader from '../../components/ui/LogoLoader'
 import BillPreview from '../Billing/BillPreview'
 import '../Billing/BillPreview.css'
 import './PersonOverview.css'
@@ -247,7 +247,7 @@ export default function PersonOverview() {
   if (loading) {
     bodyContent = (
       <div className="ws-po-loader-box">
-        <PageLoader label="Loading person overview..." />
+        <LogoLoader className="ws-logo-loader-section" size={36} label="Loading person overview..." showLabel />
       </div>
     )
   } else if (error || !person) {

@@ -6,7 +6,7 @@ import { useAppDispatch, useAppSelector } from '../../redux/hooks'
 import { setActiveNav, selectSidebarOpen, addToast } from '../../redux/slices/uiSlice'
 import { Loader2, Trash2, Check, IndianRupee, CheckCircle2, AlertTriangle, Clock, FileText } from 'lucide-react'
 import { PaymentsIcon } from '../../components/icons/SidebarIcons'
-import PageLoader from '../../components/ui/PageLoader'
+import LogoLoader from '../../components/ui/LogoLoader'
 import ImportCalculatorButton from '../../components/ui/ImportCalculator'
 import api from '../../api/client'
 function isContainerUomName(unitName) {
@@ -221,7 +221,7 @@ export default function PaymentDetails() {
         />
         <main className="ws-dash-body">
           {loading ? (
-            <PageLoader label="Loading supplier payment details..." rows={4} />
+            <LogoLoader className="ws-logo-loader-section" size={36} label="Loading supplier payment details..." showLabel />
           ) : (
             <div className="attio-products-container">
               {/* Unified Clean Header matching Payments & Products */}

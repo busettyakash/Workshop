@@ -19,7 +19,7 @@ import NoFilterMatches from '../../components/ui/NoFilterMatches'
 import { applyFilterRules, deriveFilterFields, hasActiveFilterRules } from '../../components/ui/filterRuleUtils'
 import './Workflows.css'
 import ConfirmModal from '../../components/ui/ConfirmModal'
-import PageLoader from '../../components/ui/PageLoader'
+import LogoLoader from '../../components/ui/LogoLoader'
 import { useAuth } from '../../hooks/useAuth'
 import { useColumnReorder } from '../../hooks/useColumnReorder'
 import { getRandomString } from '../../utils/cryptoUtils'
@@ -434,7 +434,7 @@ export default function Workflows() {
             <div className="attio-table-card">
               <div className="attio-table-wrap">
                 {loading && (
-                  <PageLoader label="Loading workflows..." />
+                  <LogoLoader className="ws-logo-loader-section" size={36} label="Loading workflows..." showLabel />
                 )}
                 {!loading && filteredWorkflows.length === 0 && (
                   <div style={{ padding: 50, textAlign: 'center', color: '#9ca3af' }}>
@@ -1023,7 +1023,7 @@ function WorkflowRunsView({ workflowId, currentWf, initialSelectedRun = null, wo
           <div className="attio-table-wrap ws-wfl-runs-wrap">
             {loading && runs.length === 0 && (
               <div style={{ padding: 60, display: 'flex', justifyContent: 'center', alignItems: 'center' }}>
-                <Loader2 size={24} style={{ color: '#2563eb', animation: 'spin 1s linear infinite' }} />
+                <LogoLoader size={36} label="Loading workflow runs" />
               </div>
             )}
             {!loading && filteredRuns.length === 0 && (

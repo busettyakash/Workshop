@@ -20,7 +20,7 @@ function getBulkUnitDetails(unit, unitName = '') {
 import api from '../../api/client'
 import '../Dashboard/Dashboard.css'
 import '../Products/Products.css'
-import PageLoader from '../../components/ui/PageLoader'
+import LogoLoader from '../../components/ui/LogoLoader'
 import TablePagination from '../../components/ui/TablePagination'
 import ExpandableSearch from '../../components/ui/ExpandableSearch'
 import ViewSettingsButton from '../../components/ui/ViewSettingsButton'
@@ -432,7 +432,7 @@ export default function PurchasePayments() {
             <div className="attio-table-card">
               <div className="attio-table-wrap">
                 {loading && (
-                  <PageLoader label="Loading purchase payments..." />
+                  <LogoLoader className="ws-logo-loader-section" size={36} label="Loading purchase payments..." showLabel />
                 )}
                 {!loading && filteredRows.length === 0 && (
                   <div style={{ padding: 40, textAlign: 'center', color: '#9ca3af' }}>

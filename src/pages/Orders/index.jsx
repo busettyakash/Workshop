@@ -8,7 +8,7 @@ import TablePagination from '../../components/ui/TablePagination'
 import ExpandableSearch from '../../components/ui/ExpandableSearch'
 import ViewSettingsButton from '../../components/ui/ViewSettingsButton'
 import ViewSettingsControls from '../../components/ui/ViewSettingsControls'
-import PageLoader from '../../components/ui/PageLoader'
+import LogoLoader from '../../components/ui/LogoLoader'
 import { Eye, ArrowLeftRight, X } from 'lucide-react'
 import { getAvatarColor, getSingleLetter } from '../../utils/tableHelpers'
 import { useNavigate } from 'react-router'
@@ -496,7 +496,7 @@ export default function Orders() {
             <div className="attio-table-card">
               <div className="attio-table-wrap">
                 {loading && (
-                  <PageLoader label="Loading orders..." />
+                  <LogoLoader className="ws-logo-loader-section" size={36} label="Loading orders..." showLabel />
                 )}
                 {!loading && sortedOrders.length === 0 && (
                   <div style={{ padding: 50, textAlign: 'center', color: '#9ca3af' }}>

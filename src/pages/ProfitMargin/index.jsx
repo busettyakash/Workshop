@@ -49,7 +49,7 @@ import api from '../../api/client'
 import '../Dashboard/Dashboard.css'
 import '../Products/Products.css'
 import TablePagination from '../../components/ui/TablePagination'
-import PageLoader from '../../components/ui/PageLoader'
+import LogoLoader from '../../components/ui/LogoLoader'
 import { useColumnReorder } from '../../hooks/useColumnReorder'
 
 const formatINR = (val) => {
@@ -355,7 +355,7 @@ export default function ProfitMargin() {
             <div className="attio-table-card">
               <div className="attio-table-wrap">
                 {loading && (
-                  <PageLoader label="Loading profit margins..." />
+                  <LogoLoader className="ws-logo-loader-section" size={36} label="Loading profit margins..." showLabel />
                 )}
                 {!loading && error && (
                   <div style={{ padding: 50, textAlign: 'center', color: '#dc2626' }}>

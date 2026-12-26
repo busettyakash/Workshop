@@ -8,12 +8,13 @@ import { useAppDispatch, useAppSelector } from '../../redux/hooks'
 import { addToast, setActiveNav, selectSidebarOpen } from '../../redux/slices/uiSlice'
 import { useLocation, useNavigate, Link } from 'react-router'
 import {
-  ChevronDown, ArrowUp, Plus, Bot, Loader2, Star, Clock, Trash2,
+  ChevronDown, ArrowUp, Plus, Bot, Star, Clock, Trash2,
   MoreVertical, GraduationCap
 } from 'lucide-react'
 import { getRandomString } from '../../utils/cryptoUtils'
 import { hasModulePermission, getFirstAccessibleRoute } from '../../utils/permissionUtils'
 import WelcomeModal from '../../components/ui/WelcomeModal'
+import LogoLoader from '../../components/ui/LogoLoader'
 import './Dashboard.css'
 
 const cleanChatTitle = (title) => {
@@ -692,7 +693,7 @@ export default function Dashboard() {
 
                     {notesLoading && (
                       <div style={{ display: 'flex', justifyContent: 'center', padding: '24px 0' }}>
-                        <Loader2 size={18} className="ws-chat-loader-spin" style={{ color: '#d1d5db' }} />
+                        <LogoLoader size={28} label="Loading notes" />
                       </div>
                     )}
                     {!notesLoading && recentNotes.length === 0 && (
@@ -735,7 +736,7 @@ export default function Dashboard() {
 
                     {emailsLoading && (
                       <div style={{ display: 'flex', justifyContent: 'center', padding: '24px 0' }}>
-                        <Loader2 size={18} className="ws-chat-loader-spin" style={{ color: '#d1d5db' }} />
+                        <LogoLoader size={28} label="Loading emails" />
                       </div>
                     )}
                     {!emailsLoading && recentEmails.length === 0 && (
@@ -925,8 +926,7 @@ export default function Dashboard() {
             <main style={{ flex: 1, overflowY: 'auto', padding: '20px 24px', display: 'flex', flexDirection: 'column' }}>
               {sessionLoading && (
                 <div style={{ width: '100%', flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 14 }}>
-                  <Loader2 size={32} className="ws-chat-loader-spin" style={{ color: '#2563eb' }} />
-                  <span style={{ fontSize: '0.88rem', fontWeight: 500, color: '#64748b' }}>Loading conversation...</span>
+                  <LogoLoader size={44} label="Loading conversation..." showLabel />
                 </div>
               )}
               {!sessionLoading && messages.length === 0 && (
@@ -1052,8 +1052,8 @@ export default function Dashboard() {
                     </div>
                   ))}
                   {isLoading && (
-                    <div style={{ display: 'flex', gap: 6, padding: '10px 14px', borderRadius: 12, background: '#f1f5f9', width: 'fit-content' }}>
-                      <Loader2 size={16} className="ws-chat-loader-spin" style={{ color: '#2563eb' }} />
+                    <div style={{ display: 'flex', gap: 6, alignItems: 'center', padding: '10px 14px', borderRadius: 12, background: '#f1f5f9', width: 'fit-content' }}>
+                      <LogoLoader size={20} label="Loading reply" />
                       <span style={{ fontSize: '0.8rem', color: '#64748b' }}>Thinking...</span>
                     </div>
                   )}

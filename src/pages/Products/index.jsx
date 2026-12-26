@@ -47,7 +47,7 @@ function formatStockDisplay(stock, packageQuantity = 1, unit = '', looseKg = 0, 
 import '../Dashboard/Dashboard.css'
 import './Products.css'
 import ConfirmModal from '../../components/ui/ConfirmModal'
-import PageLoader from '../../components/ui/PageLoader'
+import LogoLoader from '../../components/ui/LogoLoader'
 import PricingPreviewModal from '../../components/ui/PricingPreviewModal'
 import TablePagination from '../../components/ui/TablePagination'
 import { hasModulePermission, getFirstAccessibleRoute, usePermissions } from '../../utils/permissionUtils'
@@ -781,7 +781,7 @@ export default function Products() {
             <div className="attio-table-card">
               <div className="attio-table-wrap">
                 {loading && (
-                  <PageLoader label="Loading products..." />
+                  <LogoLoader className="ws-logo-loader-section" size={36} label="Loading products..." showLabel />
                 )}
                 {!loading && products.length === 0 && (
                   <div style={{ padding: 50, textAlign: 'center', color: '#9ca3af' }}>

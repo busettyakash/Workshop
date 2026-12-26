@@ -172,11 +172,11 @@ body:has(.ws-landing) {
 /* ── Hero ── */
 .ws-hero {
   text-align: center;
-  padding: 80px 32px 48px;
+  padding: 0 0 24px;
   display: flex;
   flex-direction: column;
   align-items: center;
-  background: linear-gradient(180deg, #f8fafc 0%, #ffffff 100%);
+  background: #ffffff;
 }
 
 .ws-hero-pill {

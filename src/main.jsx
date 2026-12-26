@@ -5,6 +5,13 @@ import { store } from './redux/store'
 import App from './App'
 import './index.css'
 
+if (typeof document !== 'undefined') {
+  const fontLink = document.getElementById('ws-google-fonts')
+  if (fontLink) {
+    fontLink.rel = 'stylesheet'
+  }
+}
+
 window.addEventListener('vite:preloadError', () => {
   try {
     const lastReload = Number(sessionStorage.getItem('ws_chunk_reload_ts') || 0)

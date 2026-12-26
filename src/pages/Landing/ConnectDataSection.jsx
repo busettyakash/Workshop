@@ -1,14 +1,14 @@
 import React from 'react'
 import { Link } from 'react-router'
+import { FileText, Mail } from 'lucide-react'
 import {
-  FileText,
-  Package,
-  Send,
-  Users,
-  TrendingUp,
-  Mail,
-  Boxes
-} from 'lucide-react'
+  BillingIcon,
+  ProductsIcon,
+  QuotesIcon,
+  PeopleIcon,
+  ProfitMarginIcon,
+  EmailsIcon,
+} from '../../components/icons/SidebarIcons'
 import WorkshopLogo from '../../components/WorkshopLogo'
 
 /* ── Customer-Facing Retail & Business Integrations ── */
@@ -80,12 +80,12 @@ const INTEGRATIONS = [
 ]
 
 const LABELS = [
-  { icon: <FileText size={15} style={{ color: '#2563eb' }} />, text: 'GST Tax Invoicing' },
-  { icon: <Package size={15} style={{ color: '#16a34a' }} />, text: 'Live Inventory & Stock Sync' },
-  { icon: <Send size={15} style={{ color: '#ea580c' }} />, text: 'Quotations & Estimations' },
-  { icon: <Users size={15} style={{ color: '#9333ea' }} />, text: 'Customer Ledgers & Balances' },
-  { icon: <TrendingUp size={15} style={{ color: '#0d9488' }} />, text: 'Profit Margins & Pricing' },
-  { icon: <Mail size={15} style={{ color: '#e11d48' }} />, text: 'Automated Invoice Dispatch' },
+  { icon: <BillingIcon size={18} />, text: 'GST Tax Invoicing' },
+  { icon: <ProductsIcon size={18} />, text: 'Live Inventory & Stock Sync' },
+  { icon: <QuotesIcon size={18} />, text: 'Quotations & Estimations' },
+  { icon: <PeopleIcon size={18} />, text: 'Customer Ledgers & Balances' },
+  { icon: <ProfitMarginIcon size={18} />, text: 'Profit Margins & Pricing' },
+  { icon: <EmailsIcon size={18} />, text: 'Automated Invoice Dispatch' },
 ]
 
 export default function ConnectDataSection() {
@@ -175,9 +175,7 @@ export default function ConnectDataSection() {
               zIndex: 4,
             }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '8px' }}>
-                <div style={{ width: 26, height: 26, borderRadius: 6, background: '#eff6ff', color: '#2563eb', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 800, fontSize: '0.82rem' }}>
-                  ₹
-                </div>
+                <BillingIcon size={24} />
                 <span style={{ fontSize: '0.88rem', fontWeight: 700, color: '#0f172a' }}>GST Invoices</span>
                 <span style={{
                   marginLeft: 'auto', fontSize: '0.65rem', color: '#15803d',
@@ -202,9 +200,7 @@ export default function ConnectDataSection() {
               zIndex: 4,
             }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '8px' }}>
-                <div style={{ width: 26, height: 26, borderRadius: 6, background: '#f0fdf4', color: '#16a34a', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                  <Boxes size={14} />
-                </div>
+                <ProductsIcon size={24} />
                 <span style={{ fontSize: '0.88rem', fontWeight: 700, color: '#0f172a' }}>Stock &amp; Items</span>
                 <span style={{
                   marginLeft: 'auto', fontSize: '0.65rem', color: '#2563eb',
@@ -230,9 +226,7 @@ export default function ConnectDataSection() {
               zIndex: 4,
             }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '8px' }}>
-                <div style={{ width: 26, height: 26, borderRadius: 6, background: '#faf5ff', color: '#9333ea', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                  <Users size={14} />
-                </div>
+                <PeopleIcon size={24} />
                 <span style={{ fontSize: '0.88rem', fontWeight: 700, color: '#0f172a' }}>Customer Ledgers</span>
                 <span style={{
                   marginLeft: 'auto', fontSize: '0.65rem', color: '#9333ea',

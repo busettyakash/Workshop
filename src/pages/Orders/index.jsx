@@ -508,9 +508,9 @@ export default function Orders() {
                     <thead>
                       <tr>
                         <th style={{ width: 28, textAlign: 'left', paddingLeft: 4 }}>
-                          <input 
-                            type="checkbox" 
-                            className="attio-chk" 
+                          <input
+                            type="checkbox"
+                            className="attio-chk"
                             checked={allSelectedOnPage}
                             onChange={handleToggleSelectAll}
                             title="Select all on this page"
@@ -633,9 +633,9 @@ export default function Orders() {
                         return (
                           <tr key={`${row.source}-${row.id}`} style={{ background: isSelected ? '#f0f5ff' : undefined }}>
                             <td style={{ textAlign: 'left', paddingLeft: 4 }}>
-                              <input 
-                                type="checkbox" 
-                                className="attio-chk" 
+                              <input
+                                type="checkbox"
+                                className="attio-chk"
                                 checked={isSelected}
                                 onChange={() => handleToggleSelectRow(row)}
                                 title="Select order"

@@ -496,7 +496,7 @@ export default function PurchasePayments() {
                                         className="ws-table-primary-text"
                                         onClick={() => navigate(`/payments/${row.id}`)}
                                         title={supplierName}
-                                        style={{ background: 'none', border: 'none', padding: 0, textAlign: 'left', fontWeight: 535, fontSize: '0.89rem', color: '#1e293b', cursor: 'pointer', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 112 }}
+                                        style={{ background: 'none', border: 'none', padding: 0, textAlign: 'left', fontWeight: 600, fontSize: '0.89rem', color: '#1e293b', cursor: 'pointer', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 112 }}
                                       >
                                         {supplierName}
                                       </button>
@@ -518,7 +518,7 @@ export default function PurchasePayments() {
                                       type="button"
                                       onClick={() => navigate(`/payments/${row.id}`)}
                                       title={row.name}
-                                      style={{ background: 'none', border: 'none', padding: 0, textAlign: 'left', fontWeight: 535, fontSize: '0.89rem', color: '#1e293b', cursor: 'pointer', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 136 }}
+                                      style={{ background: 'none', border: 'none', padding: 0, textAlign: 'left', fontWeight: 600, fontSize: '0.89rem', color: '#1e293b', cursor: 'pointer', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 136 }}
                                     >
                                       {row.name}
                                     </button>

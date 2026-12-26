@@ -302,9 +302,9 @@ export default function ReportingSection() {
   const [showFilterMenu, setShowFilterMenu] = useState(false)
 
   return (
-    <section className="ws-section ws-section--white ws-rpt-section" style={{ padding: '0 0 80px' }}>
+    <section id="resources" className="ws-section ws-section--white ws-rpt-section" style={{ padding: '0 0 80px', scrollMarginTop: 72 }}>
       <div className="cds-inner">
-        <div className="cds-unified-wrapper" style={{ padding: '26px 28px' }}>
+        <div style={{ padding: '26px 32px' }}>
           <ReportsDashboardView
             activeTab={activeTab}
             onTabChange={setActiveTab}

@@ -519,7 +519,7 @@ export default function ImportStock() {
                                     <span
                                       className="ws-table-primary-text"
                                       title={row.name}
-                                      style={{ fontWeight: 535, fontSize: '0.74rem', color: '#1e293b', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+                                      style={{ fontWeight: 600, fontSize: '0.74rem', color: '#1e293b', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
                                     >
                                       {row.name}
                                     </span>

@@ -8,7 +8,7 @@ import { useAppDispatch, useAppSelector } from '../../redux/hooks'
 import { addToast, setActiveNav, selectSidebarOpen } from '../../redux/slices/uiSlice'
 import { useLocation, useNavigate, Link } from 'react-router'
 import {
-  ChevronDown, ArrowUp, Plus, Bot, Star, Clock, Trash2,
+  ArrowUp, Plus, Star, Clock, Trash2,
   MoreVertical, GraduationCap
 } from 'lucide-react'
 import { getRandomString } from '../../utils/cryptoUtils'

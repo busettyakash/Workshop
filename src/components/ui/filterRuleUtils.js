@@ -5,10 +5,6 @@ export const DEFAULT_FILTER_OPERATORS = [
   { value: 'not_contains', label: 'does not contain', needsValue: true },
   { value: 'starts_with', label: 'starts with', needsValue: true },
   { value: 'ends_with', label: 'ends with', needsValue: true },
-  { value: 'is', label: 'is', needsValue: true },
-  { value: 'is_not', label: 'is not', needsValue: true },
-  { value: 'empty', label: 'empty', needsValue: false },
-  { value: 'not_empty', label: 'not empty', needsValue: false },
 ]
 
 const HIDDEN_KEYS = new Set([
@@ -81,9 +77,7 @@ export function deriveFilterFields(rows = [], columns = []) {
 }
 
 export function isRuleActive(rule) {
-  if (!rule) return false
-  if (rule.operator === 'empty' || rule.operator === 'not_empty') return true
-  return String(rule.value ?? '').trim().length > 0
+  return Boolean(rule) && String(rule.value ?? '').trim().length > 0
 }
 
 export function formatInvoiceDate(bill) {
@@ -153,14 +147,6 @@ export function applyFilterRules(rows, rules, fields) {
           return text.startsWith(needle)
         case 'ends_with':
           return text.endsWith(needle)
-        case 'is':
-          return text === needle
-        case 'is_not':
-          return text !== needle
-        case 'empty':
-          return text.length === 0
-        case 'not_empty':
-          return text.length > 0
         default:
           return true
       }

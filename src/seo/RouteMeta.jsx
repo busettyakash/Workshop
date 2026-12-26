@@ -40,13 +40,14 @@ export default function RouteMeta() {
     const cleanPath = normalizePathname(pathname)
     const canonical = `${SITE_URL}${cleanPath === '/' ? '/' : cleanPath}`
 
+    let robots = 'noindex, nofollow'
+    if (pageMeta) {
+      robots = pageMeta.indexable ? 'index, follow' : 'noindex, follow'
+    }
+
     document.title = meta.title
     setHeadMeta('name', 'description', meta.description)
-    setHeadMeta(
-      'name',
-      'robots',
-      pageMeta ? (pageMeta.indexable ? 'index, follow' : 'noindex, follow') : 'noindex, nofollow'
-    )
+    setHeadMeta('name', 'robots', robots)
     setHeadMeta('property', 'og:title', meta.title)
     setHeadMeta('property', 'og:description', meta.description)
     setHeadMeta('name', 'twitter:title', meta.title)

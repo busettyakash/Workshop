@@ -29,7 +29,7 @@ const HOME_PROMPTS = [
     dot: '#2563eb',
     prompt: 'Which GST invoices are overdue today, and what is pending?',
     resultTitle: '2 overdue invoices · ₹77,400 pending',
-    resultDesc: 'INV-2041 (Sri Lakshmi Traders · ₹42,800) overdue by 2 days. INV-2045 (Metro Mart · ₹34,600) follow-up scheduled.',
+    resultDesc: 'INV-2041 (Harborview Market · ₹42,800) overdue by 2 days. INV-2045 (Crestline Foods · ₹34,600) follow-up scheduled.',
     time: 'Updated just now',
   },
   {
@@ -38,7 +38,7 @@ const HOME_PROMPTS = [
     dot: '#10b981',
     prompt: 'List products below reorder level and suggest import quantity.',
     resultTitle: '3 SKUs below reorder level',
-    resultDesc: 'Toor Dal (8 bags left), Rice Bag - Life (12 bags), and Sunflower Oil (6 tins). Draft restock quote ready.',
+    resultDesc: 'Arabica Coffee (8 bags left), Organic Oat Flour (12 bags), and Sunflower Oil (6 tins). Draft restock quote ready.',
     time: 'Live stock ledger',
   },
   {
@@ -246,9 +246,8 @@ export default function HeroSection() {
               pointerEvents: homePointerEvents,
             }}
           >
-            <div
+            <section
               className="ws-home-preview-wrap"
-              role="group"
               aria-label="Workshop home workspace preview"
               onMouseEnter={() => setIsHovered(true)}
               onMouseLeave={() => setIsHovered(false)}
@@ -369,14 +368,14 @@ export default function HeroSection() {
                       <div className="ws-home-agenda-row" style={{ marginTop: 14 }}>
                         <span className="ws-home-agenda-left">
                           <span className="ws-home-agenda-dot" style={{ background: '#f59e0b' }} />
-                          Sri Lakshmi Traders · Payment follow-up
+                          {' '}Harborview Market · Payment follow-up
                         </span>
                         <span>10:00 – 10:30 AM</span>
                       </div>
                       <div className="ws-home-agenda-row">
                         <span className="ws-home-agenda-left">
                           <span className="ws-home-agenda-dot" style={{ background: '#94a3b8' }} />
-                          Supplier restock · Guru Traders
+                          {' '}Supplier restock · Oakridge Supply Co.
                         </span>
                         <span>11:15 – 11:45 AM</span>
                       </div>
@@ -384,7 +383,7 @@ export default function HeroSection() {
                   </div>
                 </div>
               </div>
-            </div>
+            </section>
           </motion.div>
 
           {/* 2. Multi-window Workshop platform showcase revealed as Home disappears */}
@@ -399,14 +398,14 @@ export default function HeroSection() {
               pointerEvents: showcasePointerEvents,
             }}
           >
-            <div className="ws-showcase-stage" role="group" aria-label="Workshop platform workspace preview">
+            <section className="ws-showcase-stage" aria-label="Workshop platform workspace preview">
               {/* Top-left floating team alert */}
               <div className="ws-float-card ws-float-alert" aria-hidden="true">
                 <div className="ws-float-alert-head"># billing-alerts</div>
                 <div className="ws-float-msg">
                   <span className="ws-float-avatar">R</span>
                   <div>
-                    <strong>Rajesh</strong> <span style={{ color: '#94a3b8' }}>10:24</span>
+                    <strong>Daniel</strong> <span style={{ color: '#94a3b8' }}>10:24</span>
                     <div>
                       <span className="ws-float-mention">@Workshop</span> which invoices need follow-up today?
                     </div>
@@ -454,7 +453,7 @@ export default function HeroSection() {
                       <span className="ws-win-subtabs-spacer" />
                       <span className="ws-win-live">
                         <span className="ws-win-live-dot" />
-                        Live
+                        {' '}Live
                       </span>
                     </div>
 
@@ -566,7 +565,7 @@ export default function HeroSection() {
                   <span style={{ fontSize: '0.62rem', color: '#64748b', fontWeight: 600 }}>INV-10482</span>
                 </div>
                 <div className="ws-float-quote-body">
-                  <div className="ws-float-quote-title">Sri Venkateswara</div>
+                  <div className="ws-float-quote-title">Northstar Retail</div>
                   <div className="ws-float-quote-sub">GST Tax Invoice · QT-8204</div>
                   <div className="ws-float-quote-row">
                     <span>Taxable Value</span>
@@ -586,7 +585,7 @@ export default function HeroSection() {
                   </div>
                 </div>
               </div>
-            </div>
+            </section>
           </motion.div>
         </div>
       </div>

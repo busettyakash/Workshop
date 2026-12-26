@@ -23,7 +23,7 @@ export default function AskWorkshopSection() {
     {
       icon: <Building2 size={11} />,
       label: "Business",
-      value: "Sri Venkateswara",
+      value: "Northstar Retail",
     },
     {
       icon: <Receipt size={11} />,
@@ -37,7 +37,7 @@ export default function AskWorkshopSection() {
     {
       icon: <MapPin size={11} />,
       label: "Location",
-      value: "Hyderabad, India",
+      value: "Austin, USA",
     },
     {
       icon: <Tag size={11} />,
@@ -175,11 +175,11 @@ export default function AskWorkshopSection() {
                 letterSpacing: "0.02em",
               }}
             >
-              SV
+              NR
             </div>
             <div>
               <span style={{ fontSize: "0.85rem", fontWeight: 700, color: "#0f172a", display: "block", lineHeight: 1.2 }}>
-                Sri Venkateswara
+                Northstar Retail
               </span>
               <span style={{ fontSize: "0.68rem", color: "#64748b" }}>
                 Wholesale Buyer

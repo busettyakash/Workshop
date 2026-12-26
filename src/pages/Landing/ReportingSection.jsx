@@ -94,10 +94,10 @@ const SHOWCASE_DATA = {
       ],
       columns: ['Bill', 'Category', 'Customer', 'Billed', 'Unpaid', 'Status', 'Discount', 'Date / Due'],
       rows: [
-        { id: 1, ref: 'INV-2041', secondary: 'Grains & Staples', account: 'Sri Lakshmi Traders', primaryValue: 42800, secondaryValue: 42800, status: 'Unpaid', extraMetric: 800, dateLabel: '2026-09-18' },
-        { id: 2, ref: 'INV-2045', secondary: 'Oils & Pulses', account: 'Metro Mart Retail', primaryValue: 34561, secondaryValue: 34561, status: 'Unpaid', extraMetric: 500, dateLabel: '2026-09-27' },
-        { id: 3, ref: 'INV-2039', secondary: 'Beverages', account: 'GreenValley Superstore', primaryValue: 61200, secondaryValue: 0, status: 'Paid', extraMetric: 1200, dateLabel: '2026-09-24' },
-        { id: 4, ref: 'INV-2034', secondary: 'Grains & Staples', account: 'Apex Foods Pvt Ltd', primaryValue: 28900, secondaryValue: 0, status: 'Paid', extraMetric: 0, dateLabel: '2026-09-21' }
+        { id: 1, ref: 'INV-2041', secondary: 'Grains & Staples', account: 'Harborview Market', primaryValue: 42800, secondaryValue: 42800, status: 'Unpaid', extraMetric: 800, dateLabel: '2026-09-18' },
+        { id: 2, ref: 'INV-2045', secondary: 'Oils & Pulses', account: 'Crestline Foods', primaryValue: 34561, secondaryValue: 34561, status: 'Unpaid', extraMetric: 500, dateLabel: '2026-09-27' },
+        { id: 3, ref: 'INV-2039', secondary: 'Beverages', account: 'Westgate Market', primaryValue: 61200, secondaryValue: 0, status: 'Paid', extraMetric: 1200, dateLabel: '2026-09-24' },
+        { id: 4, ref: 'INV-2034', secondary: 'Grains & Staples', account: 'Bluepine Foods Inc', primaryValue: 28900, secondaryValue: 0, status: 'Paid', extraMetric: 0, dateLabel: '2026-09-21' }
       ]
     }
   },
@@ -192,8 +192,8 @@ const SHOWCASE_DATA = {
       columns: ['Product', 'Category', 'SKU / HSN', 'Stock Value', 'Unit Price', 'Status', 'On Hand', 'Loose (kg)', 'Updated'],
       rows: [
         { id: 1, ref: 'Sunflower Oil 15L', secondary: 'Oils', account: 'SKU-OIL-015', primaryValue: 0, secondaryValue: 2150, status: 'Out of Stock', qtyLabel: '0 tins', extraMetric: 0, dateLabel: '2026-09-27' },
-        { id: 2, ref: 'Toor Dal Premium 25kg', secondary: 'Pulses', account: 'SKU-DAL-025', primaryValue: 26400, secondaryValue: 3300, status: 'Low Stock', qtyLabel: '8 bags', extraMetric: 12.5, dateLabel: '2026-09-26' },
-        { id: 3, ref: 'Sona Masoori Rice 25kg', secondary: 'Grains', account: 'SKU-RIC-025', primaryValue: 96000, secondaryValue: 1600, status: 'Healthy', qtyLabel: '60 bags', extraMetric: 18, dateLabel: '2026-09-25' },
+        { id: 2, ref: 'Arabica Coffee 25kg', secondary: 'Beverages', account: 'SKU-COF-025', primaryValue: 26400, secondaryValue: 3300, status: 'Low Stock', qtyLabel: '8 bags', extraMetric: 12.5, dateLabel: '2026-09-26' },
+        { id: 3, ref: 'Organic Oat Flour 25kg', secondary: 'Grains', account: 'SKU-OAT-025', primaryValue: 96000, secondaryValue: 1600, status: 'Healthy', qtyLabel: '60 bags', extraMetric: 18, dateLabel: '2026-09-25' },
         { id: 4, ref: 'Turmeric Powder 10kg', secondary: 'Spices', account: 'SKU-SPC-010', primaryValue: 44800, secondaryValue: 1400, status: 'Healthy', qtyLabel: '32 packs', extraMetric: 0, dateLabel: '2026-09-22' }
       ]
     }
@@ -287,10 +287,10 @@ const SHOWCASE_DATA = {
       ],
       columns: ['Quote', 'Order Ref', 'Customer', 'Total', 'Tax', 'Status', 'Subtotal', 'Valid Until'],
       rows: [
-        { id: 1, ref: 'QT-1089', secondary: 'ORD-1089', account: 'Balaji Distributors', primaryValue: 48500, secondaryValue: 7398, status: 'Pending', extraMetric: 41102, dateLabel: '2026-10-15' },
-        { id: 2, ref: 'QT-1087', secondary: 'Quotation', account: 'Metro Mart Retail', primaryValue: 30000, secondaryValue: 4576, status: 'Pending', extraMetric: 25424, dateLabel: '2026-10-12' },
-        { id: 3, ref: 'QT-1084', secondary: 'Quotation', account: 'Deccan Cash & Carry', primaryValue: 25000, secondaryValue: 3814, status: 'Declined', extraMetric: 21186, dateLabel: '2026-10-08' },
-        { id: 4, ref: 'QT-1081', secondary: 'ORD-1081', account: 'Sri Lakshmi Traders', primaryValue: 62400, secondaryValue: 9519, status: 'Accepted', extraMetric: 52881, dateLabel: '2026-10-20' }
+        { id: 1, ref: 'QT-1089', secondary: 'ORD-1089', account: 'Silverline Supply', primaryValue: 48500, secondaryValue: 7398, status: 'Pending', extraMetric: 41102, dateLabel: '2026-10-15' },
+        { id: 2, ref: 'QT-1087', secondary: 'Quotation', account: 'Crestline Foods', primaryValue: 30000, secondaryValue: 4576, status: 'Pending', extraMetric: 25424, dateLabel: '2026-10-12' },
+        { id: 3, ref: 'QT-1084', secondary: 'Quotation', account: 'Redwood Wholesale', primaryValue: 25000, secondaryValue: 3814, status: 'Declined', extraMetric: 21186, dateLabel: '2026-10-08' },
+        { id: 4, ref: 'QT-1081', secondary: 'ORD-1081', account: 'Harborview Market', primaryValue: 62400, secondaryValue: 9519, status: 'Accepted', extraMetric: 52881, dateLabel: '2026-10-20' }
       ]
     }
   }

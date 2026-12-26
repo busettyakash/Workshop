@@ -90,7 +90,7 @@ function installWindowShim(route) {
   }
 }
 
-async function findLandingCssLinks() {
+async function buildLandingHeadInjections() {
   const assetsDir = path.join(distDir, 'assets')
   const files = await fs.readdir(assetsDir)
   const landingCss = files.filter((file) => /^Landing-.*\.css$/i.test(file))
@@ -99,19 +99,21 @@ async function findLandingCssLinks() {
   for (const file of landingCss) {
     const content = await fs.readFile(path.join(assetsDir, file), 'utf8')
     const isHeroOverride = content.includes('.ws-clay-hero')
-    ordered.push({ file, isHeroOverride })
+    ordered.push({ content, isHeroOverride })
   }
 
   // Ensure base Landing.css loads before HeroShowcase.css overrides.
   ordered.sort((a, b) => Number(a.isHeroOverride) - Number(b.isHeroOverride))
-  return ordered
-    .map(({ file }) => `  <link rel="stylesheet" crossorigin href="/assets/${file}" />`)
+  const inlineStyles = ordered
+    .map(({ content }) => `  <style>${content}</style>`)
     .join('\n')
+  const heroPreload = '  <link rel="preload" as="image" href="/hero-banner.webp" type="image/webp" fetchpriority="high" />'
+  return [heroPreload, inlineStyles].filter(Boolean).join('\n')
 }
 
 async function main() {
   const baseHtml = await fs.readFile(path.join(distDir, 'index.html'), 'utf8')
-  const landingCssLinks = await findLandingCssLinks()
+  const landingHeadInjections = await buildLandingHeadInjections()
 
   // Some page code reads browser storage during render. Give the build process
   // empty storage so pre-rendering can render those pages without a browser.
@@ -145,8 +147,8 @@ async function main() {
 
       let html = applyMeta(baseHtml, route, meta)
         .replace('<div id="root"></div>', `<div id="root">${rendered}</div>`)
-      if (route === '/' && landingCssLinks) {
-        html = html.replace('</head>', `${landingCssLinks}\n</head>`)
+      if (route === '/' && landingHeadInjections) {
+        html = html.replace('</head>', `${landingHeadInjections}\n</head>`)
       }
       await fs.writeFile(path.join(distDir, meta.file), html, 'utf8')
       console.log(`[prerender] ${route} -> dist/${meta.file}`)

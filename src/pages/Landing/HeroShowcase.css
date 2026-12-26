@@ -22,7 +22,7 @@
   padding: 120px 32px 54px;
   background:
     linear-gradient(180deg, rgba(224, 242, 254, 0.25) 0%, rgba(30, 58, 138, 0.12) 48%, rgba(15, 23, 42, 0.72) 100%),
-    url('/hero-banner.jpg') center 38% / cover no-repeat,
+    image-set(url('/hero-banner.webp') type('image/webp'), url('/hero-banner.jpg') type('image/jpeg')) center 38% / cover no-repeat,
     linear-gradient(135deg, #dbeafe 0%, #3b82f6 55%, #1e3a8a 100%);
   box-sizing: border-box;
   overflow: hidden;

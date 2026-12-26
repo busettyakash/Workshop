@@ -42,9 +42,9 @@ export default function BuildFastSection() {
           {/* Left — Business / Customer Info */}
           <div className="ws-build-contact">
             <div className="ws-build-contact-top">
-              <div className="ws-build-avatar" style={{ background: '#2563eb', color: '#ffffff' }}>SV</div>
+              <div className="ws-build-avatar" style={{ background: '#2563eb', color: '#ffffff' }}>NR</div>
               <div>
-                <div className="ws-build-name">Sri Venkateswara Traders</div>
+                <div className="ws-build-name">Northstar Retail Group</div>
                 <div className="ws-build-role">Wholesale &amp; Retail Partner · GST Registered</div>
               </div>
             </div>
@@ -57,7 +57,7 @@ export default function BuildFastSection() {
               <div className="ws-build-detail-label">▾ Customer Details</div>
               <div className="ws-build-detail-row">
                 <span>Contact Person</span>
-                <span style={{ fontWeight: 500, color: 'var(--color-text-primary)' }}>Rajesh Kumar</span>
+                <span style={{ fontWeight: 500, color: 'var(--color-text-primary)' }}>Daniel Carter</span>
               </div>
               <div className="ws-build-detail-row">
                 <span>GSTIN</span>
@@ -65,11 +65,11 @@ export default function BuildFastSection() {
               </div>
               <div className="ws-build-detail-row">
                 <span>Phone</span>
-                <span style={{ color: 'var(--color-text-primary)' }}>+91 98490 12345</span>
+                <span style={{ color: 'var(--color-text-primary)' }}>+1 (512) 555-0148</span>
               </div>
               <div className="ws-build-detail-row">
                 <span>Location</span>
-                <span>Hyderabad, Telangana</span>
+                <span>Austin, Texas</span>
               </div>
               <div className="ws-build-detail-row">
                 <span>Account Status</span>
@@ -95,7 +95,7 @@ export default function BuildFastSection() {
                 Summary
               </div>
               <p className="ws-build-highlight-card-body" style={{ margin: 0, fontSize: '0.8125rem', lineHeight: 1.5 }}>
-                Active wholesale buyer with 24 GST Tax Invoices. Quotation <strong>QT-8204</strong> for 100 Bags (Sona Masoori Rice &amp; Wheat) was emailed with a secure HMAC token, confirmed by the customer, and converted to <strong>INV-10482</strong> with automatic inventory deduction.
+                Active wholesale buyer with 24 GST Tax Invoices. Quotation <strong>QT-8204</strong> for 100 Bags (Organic Coffee &amp; Whole Grains) was emailed with a secure HMAC token, confirmed by the customer, and converted to <strong>INV-10482</strong> with automatic inventory deduction.
               </p>
             </div>
 

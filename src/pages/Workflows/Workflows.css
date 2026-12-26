@@ -171,14 +171,17 @@
 
 /* ── Table ── */
 .ws-wfl-table-wrap {
-  padding: 0 20px 40px;
+  padding: 0 0 40px;
 }
 
 .ws-wfl-table {
   width: 100%;
   border-collapse: collapse;
-  border: 1px solid #f3f4f6;
-  border-radius: 10px;
+  border-top: 1px solid #e2e8f0;
+  border-bottom: 1px solid #e2e8f0;
+  border-left: none;
+  border-right: none;
+  border-radius: 0;
   overflow: hidden;
 }
 

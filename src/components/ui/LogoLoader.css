@@ -27,7 +27,7 @@
   align-items: center;
   justify-content: center;
   transform-origin: center;
-  animation: wsLogoLoaderPulse 1.4s ease-in-out infinite;
+  animation: wsLogoLoaderPulse 2.6s ease-in-out infinite;
   will-change: transform, opacity;
 }
 
@@ -53,11 +53,11 @@
 
 @keyframes wsLogoLoaderPulse {
   0%, 100% {
-    transform: scale(0.92);
-    opacity: 0.72;
+    transform: scale(0.94);
+    opacity: 0.65;
   }
   50% {
-    transform: scale(1);
+    transform: scale(1.02);
     opacity: 1;
   }
 }

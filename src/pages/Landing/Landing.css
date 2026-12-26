@@ -527,7 +527,7 @@
   padding: 80px 0;
 }
 
-.ws-section > .ws-section-inner > .ws-big-headline {
+.ws-section>.ws-section-inner>.ws-big-headline {
   padding: 0 32px;
 }
 

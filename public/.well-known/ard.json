@@ -1,0 +1,30 @@
+{
+  "specVersion": "0.91",
+  "host": {
+    "displayName": "Workshop"
+  },
+  "entries": [
+    {
+      "identifier": "urn:air:workshop-workspace:tools:mcp-server",
+      "displayName": "Workshop MCP Server",
+      "type": "application/vnd.mcp+json",
+      "url": "https://workshop-workspace.vercel.app/mcp",
+      "description": "Authenticated Model Context Protocol endpoint for Workshop workspace operations.",
+      "representativeQueries": [
+        "List products and stock levels in Workshop",
+        "Create a customer quotation or check unpaid bills in Workshop"
+      ]
+    },
+    {
+      "identifier": "urn:air:workshop-workspace:docs:llms-txt",
+      "displayName": "Workshop Documentation (llms.txt)",
+      "type": "text/markdown; profile=\"urn:air:agent-skills\"",
+      "url": "https://workshop-workspace.vercel.app/llms.txt",
+      "description": "Markdown summary of Workshop platform features and public routes.",
+      "representativeQueries": [
+        "What features does Workshop provide?",
+        "How does Workshop handle GST billing and inventory?"
+      ]
+    }
+  ]
+}

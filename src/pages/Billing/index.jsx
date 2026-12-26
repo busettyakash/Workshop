@@ -1,36 +1,298 @@
-import React, { useState, useEffect, useRef } from 'react'
+import React, { useState, useEffect, useRef, useMemo } from 'react'
 import Sidebar from '../../components/layout/Sidebar'
 import Topbar from '../../components/layout/Topbar'
+import { BillingIcon } from '../../components/icons/SidebarIcons'
 import { useAppDispatch, useAppSelector } from '../../redux/hooks'
 import { setActiveNav, selectSidebarOpen, addToast } from '../../redux/slices/uiSlice'
 import {
   Plus, Receipt, TrendingUp, Clock, CheckCircle,
-  Trash2, Loader2, Check, Eye, Download, Upload,
-  FileText, Star, X, ChevronDown, Search, Filter, ArrowUpDown
+  Trash2, Check, Eye, Upload, Calendar,
+  FileText, Star, X, ChevronLeft, ChevronRight, ArrowUpDown, Copy
 } from 'lucide-react'
 import { getAvatarColor, getSingleLetter, getPillStyle } from '../../utils/tableHelpers'
 import api from '../../api/client'
 import '../Dashboard/Dashboard.css'
+import './BillPreview.css'
 import ConfirmModal from '../../components/ui/ConfirmModal'
+import LogoLoader from '../../components/ui/LogoLoader'
+import TablePagination from '../../components/ui/TablePagination'
 import BillPreview from './BillPreview'
-import { useNavigate } from 'react-router-dom'
+import EditIconButton from '../../components/ui/EditIconButton'
+import ExpandableSearch from '../../components/ui/ExpandableSearch'
+import DOMPurify from 'dompurify'
+import { renderCustomBillTemplate, getManualTemplateFields } from '../../utils/billTemplateRenderer'
+import { useNavigate } from 'react-router'
+import { usePermissions, getFirstAccessibleRoute } from '../../utils/permissionUtils'
+import { useColumnReorder } from '../../hooks/useColumnReorder'
+import { useDebouncedValue, isRequestCanceled } from '../../hooks/useDebouncedValue'
+import { getBillingPreferences, getCachedBillingView, setCachedBillingView } from '../../utils/billingPreferences'
 
 const STATUS_MAP = {
-  paid:      { bg: '#dcfce7', text: '#166534', label: 'Paid' },
-  unpaid:    { bg: '#fef3c7', text: '#92400e', label: 'Pending' },
+  paid: { bg: '#dcfce7', text: '#166534', label: 'Paid' },
+  unpaid: { bg: '#fef3c7', text: '#92400e', label: 'Pending' },
   cancelled: { bg: '#fee2e2', text: '#991b1b', label: 'Cancelled' },
 }
 
+const NEXT_SORT = {
+  '': 'id_asc',
+  id_asc: 'id_desc',
+  id_desc: 'amount_asc',
+  amount_asc: 'amount_desc',
+  amount_desc: ''
+}
+
+const SORT_LABELS = {
+  id_asc: 'ID Asc',
+  id_desc: 'ID Desc',
+  amount_asc: 'Min Amt',
+  amount_desc: 'Max Amt'
+}
+
+function formatLocalYmd(d) {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
+
+function getTodayYmd() {
+  return formatLocalYmd(new Date())
+}
+
+function getOffsetYmd(daysAgo) {
+  const d = new Date()
+  d.setDate(d.getDate() - daysAgo)
+  return formatLocalYmd(d)
+}
+
+function getActiveDatePreset({ filterDate, filterStartDate, filterEndDate, todayStr, last7Start, thisMonthStart }) {
+  if (filterDate === todayStr && !filterStartDate && !filterEndDate) return 'today'
+  if (!filterDate && filterStartDate === last7Start && filterEndDate === todayStr) return '7d'
+  if (!filterDate && filterStartDate === thisMonthStart && filterEndDate === todayStr) return 'month'
+  if (!filterDate && !filterStartDate && !filterEndDate) return 'all'
+  if (filterStartDate || filterEndDate) return 'custom'
+  return 'other'
+}
+
+function prettifyField(key) {
+  return String(key)
+    .replace(/[_-]+/g, ' ')
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .replace(/\b\w/g, c => c.toUpperCase())
+}
+
+function getBillGstInfo(bill) {
+  const rate = Number.parseFloat(bill.effective_tax_rate ?? bill.tax_rate ?? 0) || 0
+  const amt = Number.parseFloat(bill.effective_tax_amount ?? bill.tax_amount ?? 0) || 0
+  const isGst = Boolean(bill.is_gst_bill) || rate > 0 || amt > 0
+  let label = 'Non-GST'
+  if (isGst) {
+    label = rate > 0 ? `GST ${rate}%` : 'GST'
+  }
+  return { isGst, label }
+}
+
+function getBillingPeriodBadgeLabel({ filterDate, filterStartDate, filterEndDate, todayStr, formatDate }) {
+  if (filterStartDate && filterEndDate) {
+    return `${formatDate(filterStartDate)} – ${formatDate(filterEndDate)}`
+  }
+  if (filterStartDate) {
+    return `From ${formatDate(filterStartDate)}`
+  }
+  if (filterEndDate) {
+    return `Until ${formatDate(filterEndDate)}`
+  }
+  if (filterDate) {
+    return filterDate === todayStr ? 'Today' : formatDate(filterDate)
+  }
+  return 'All Dates'
+}
+
+function getGstFilterBadgeLabel(filterGstType) {
+  if (filterGstType === 'gst') return 'GST Bills'
+  if (filterGstType === 'non_gst') return 'Non-GST Bills'
+  return ''
+}
+
+function renderSourceBadge(orderMatch, quoteMatch) {
+  if (orderMatch) {
+    return (
+      <span style={{ color: '#2563eb', fontWeight: 700, fontSize: '0.78rem', fontFamily: 'monospace' }}>
+        {orderMatch}
+      </span>
+    )
+  }
+  if (quoteMatch) {
+    return (
+      <span style={{ color: '#475569', fontWeight: 600, fontSize: '0.78rem', fontFamily: 'monospace' }}>
+        {quoteMatch}
+      </span>
+    )
+  }
+  return (
+    <span style={{ color: '#94a3b8', fontSize: '0.78rem', fontWeight: 500 }}>
+      Direct Bill
+    </span>
+  )
+}
+
+function buildRealPreviewData(bill, shopInfo) {
+  if (!bill) return null
+  const billingPrefs = getBillingPreferences()
+  const fmtCurrency = (v) => `${billingPrefs.currencyGlyph}${Number(v || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+  let parsedItems = []
+  try {
+    const raw = bill.line_items || bill.items || []
+    parsedItems = typeof raw === 'string' ? JSON.parse(raw) : (raw || [])
+    if (!Array.isArray(parsedItems)) parsedItems = []
+  } catch {
+    parsedItems = []
+  }
+  const totalNum = Number(bill.amount || 0)
+  const taxNum = Number(bill.effective_tax_amount ?? bill.tax_amount ?? 0)
+  const discountNum = Number(bill.discount || 0)
+  const subtotalNum = Math.max(0, totalNum - taxNum)
+
+  return {
+    shopName: shopInfo?.shopName || bill.shop_name || '',
+    shopGstin: shopInfo?.gstin || bill.shop_gstin || '',
+    shopPhone: shopInfo?.phone || bill.shop_phone || '',
+    shopEmail: shopInfo?.email || bill.shop_email || '',
+    shopAddress: shopInfo?.address || bill.shop_address || '',
+    invoiceId: bill.bill_number || `INV-${String(bill.id || '').padStart(5, '0')}`,
+    orderNumber: bill.order_number || '',
+    date: bill.created_at ? new Date(bill.created_at).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'long', year: 'numeric' }) : '',
+    dueDate: bill.due_date ? new Date(bill.due_date).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'long', year: 'numeric' }) : '',
+    terms: bill.due_date ? `Due ${new Date(bill.due_date).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata' })}` : (billingPrefs.paymentTerms || ''),
+    paymentTerms: bill.payment_terms || billingPrefs.paymentTerms || '',
+    status: String(bill.status || 'issued').toUpperCase(),
+    customerId: bill.customer_id ? String(bill.customer_id) : '',
+    customerName: bill.customer_name || '',
+    customerCompany: bill.customer_company || '',
+    customerPhone: bill.customer_phone || '',
+    customerEmail: bill.customer_email || '',
+    customerAddress: bill.customer_address || '',
+    customerCity: bill.customer_city || '',
+    customerState: bill.customer_state || '',
+    customerPincode: bill.customer_pincode || '',
+    customerGstin: bill.customer_gstin || '',
+    subtotal: fmtCurrency(subtotalNum),
+    grossSubtotal: fmtCurrency(subtotalNum + discountNum),
+    discount: fmtCurrency(discountNum),
+    otherAmount: discountNum > 0.01 ? `- ${fmtCurrency(discountNum)}` : fmtCurrency(0),
+    taxRate: `${Number(bill.effective_tax_rate ?? bill.tax_rate ?? 0)}%`,
+    cgst: fmtCurrency(taxNum / 2),
+    sgst: fmtCurrency(taxNum / 2),
+    igst: fmtCurrency(0),
+    taxAmount: fmtCurrency(taxNum),
+    total: fmtCurrency(totalNum),
+    notes: bill.notes || billingPrefs.footerNote || '',
+    customFields: (() => {
+      const raw = bill.template_fields
+      if (!raw) return {}
+      if (typeof raw === 'string') {
+        try { return JSON.parse(raw) || {} } catch { return {} }
+      }
+      return (typeof raw === 'object' && !Array.isArray(raw)) ? raw : {}
+    })(),
+    items: parsedItems.map(li => {
+      const qty = Number(li.qty || li.quantity || 1)
+      const price = Number(li.price || li.rate || 0)
+      const lineTotal = Math.max(0, qty * price - Number(li.discount || 0))
+      return {
+        hsn: li.hsn_code || li.hsn || li.sku || '',
+        name: li.name || li.product_name || '',
+        description: li.name || li.product_name || '',
+        qty,
+        unit: li.unit || '',
+        qtyDisplay: `${qty} ${li.unit || ''}`.trim(),
+        rateFormatted: fmtCurrency(price),
+        unitPrice: fmtCurrency(price),
+        discountFormatted: Number(li.discount || 0) > 0 ? fmtCurrency(li.discount) : '—',
+        totalFormatted: fmtCurrency(lineTotal),
+        lineTotal: fmtCurrency(lineTotal),
+      }
+    }),
+  }
+}
+
+const AI_BILL_TEMPLATE_PROMPT = `I've attached a photo of my bill. Create an HTML bill template that copies
+its layout, for use in my billing app.
+
+Rules
+- Return one complete HTML file with all CSS inside it. No JavaScript.
+- Start with <!DOCTYPE html>. Match the page size and orientation of my
+  bill (A4 portrait if unclear).
+- Remove all real details from the photo and use placeholders.
+- Copy the layout, boxes, headings and alignment. Don't cut off or hide
+  long text.
+
+Use these placeholders where they apply
+Shop: {{shopName}} {{shopAddress}} {{shopPhone}} {{shopGstin}}
+Customer: {{customerName}} {{customerAddress}} {{customerPhone}}
+{{customerGstin}}
+Bill: {{invoiceId}} {{date}} {{orderNumber}} {{paymentTerms}}
+Totals: {{subtotal}} {{halfTaxRate}} {{cgst}} {{sgst}} {{taxAmount}}
+{{total}} {{totalQuantity}} {{amountInWords}} {{taxAmountInWords}}
+Bank: {{bankName}} {{accountNo}} {{branchName}} {{ifscCode}}
+
+Item rows must be written like this
+{{#each items}}
+  {{index}} {{name}} {{subtext}} {{hsn}} {{qtyDisplay}} {{unit}}
+  {{price}} {{lineTotal}}
+{{/each}}
+
+For any other blank on my bill, create a clearly named placeholder such as
+{{vehicleNumber}}. Don't invent any values. After the file, list the
+placeholders you used.`
+
 /* ── Template Manager Modal ──────────────────────────────── */
-function TemplateManagerModal({ onClose }) {
+function TemplateManagerModal({ onClose, previewBill = null, shopInfo = null }) {
   const dispatch = useAppDispatch()
   const fileRef = useRef(null)
+  const uploadAbortRef = useRef(null)
   const [templates, setTemplates] = useState([])
   const [loading, setLoading] = useState(true)
   const [uploading, setUploading] = useState(false)
+  const [uploadProgress, setUploadProgress] = useState(0)
+  const [uploadError, setUploadError] = useState('')
+  const [previewTemplate, setPreviewTemplate] = useState(null)
+  const [previewLoadingId, setPreviewLoadingId] = useState(null)
   const [templateName, setTemplateName] = useState('')
+  const [setAsDefaultOnUpload, setSetAsDefaultOnUpload] = useState(false)
+  const [promptCopied, setPromptCopied] = useState(false)
 
-  useEffect(() => { fetchTemplates() }, [])
+  const handleCopyPrompt = async () => {
+    try {
+      await navigator.clipboard.writeText(AI_BILL_TEMPLATE_PROMPT)
+      setPromptCopied(true)
+      dispatch(addToast({ message: 'AI prompt copied! Paste it with your bill photo in Claude or any AI tool.', type: 'success' }))
+      setTimeout(() => setPromptCopied(false), 2000)
+    } catch {
+      dispatch(addToast({ message: 'Could not copy automatically. Please select and copy the prompt text.', type: 'error' }))
+    }
+  }
+
+  useEffect(() => {
+    void fetchTemplates()
+    return () => {
+      uploadAbortRef.current?.abort()
+    }
+  }, [])
+
+  const handleCancelUpload = () => {
+    uploadAbortRef.current?.abort()
+    uploadAbortRef.current = null
+    setUploading(false)
+    setUploadProgress(0)
+    setUploadError('')
+    if (fileRef.current) fileRef.current.value = ''
+    dispatch(addToast({ message: 'Template upload cancelled', type: 'info' }))
+  }
+
+  const handleCloseModal = () => {
+    if (uploading) {
+      uploadAbortRef.current?.abort()
+    }
+    onClose()
+  }
 
   const fetchTemplates = async () => {
     setLoading(true)
@@ -45,98 +307,373 @@ function TemplateManagerModal({ onClose }) {
   }
 
   const handleFileUpload = async (e) => {
-    const file = e.target.files[0]
+    const file = e.target.files?.[0]
     if (!file) return
-    if (!file.name.endsWith('.html') && !file.name.endsWith('.htm')) {
-      dispatch(addToast({ message: 'Only HTML files are supported', type: 'warning' }))
+    if (!/\.(html|htm|hbs)$/i.test(file.name || '')) {
+      dispatch(addToast({ message: 'Only HTML or HBS files are supported', type: 'warning' }))
       return
     }
-    const name = templateName.trim() || file.name.replace(/\.(html|htm)$/, '')
+
+    const name = templateName.trim() || file.name.replace(/\.(html|htm|hbs)$/i, '')
+    const controller = new AbortController()
+    uploadAbortRef.current = controller
+
+    setUploadError('')
     setUploading(true)
+    setUploadProgress(25)
+
     try {
       const html = await file.text()
-      await api.post('/bill-templates', { name, html, is_default: templates.length === 0 })
-      dispatch(addToast({ message: `Template "${name}" saved!`, type: 'success' }))
+      if (controller.signal.aborted) return
+
+      setUploadProgress(40)
+      const res = await api.post(
+        '/bill-templates',
+        { name, html, is_default: setAsDefaultOnUpload },
+        {
+          timeout: 30000,
+          signal: controller.signal,
+          onUploadProgress: (evt) => {
+            const total = evt.total || html.length || 1
+            const mapped = 40 + Math.round(Math.min(1, (evt.loaded || 0) / total) * 55)
+            setUploadProgress(prev => Math.max(prev, mapped))
+          },
+        }
+      )
+      setUploadProgress(100)
+      dispatch(addToast({
+        message: setAsDefaultOnUpload ? `Template "${name}" saved & set as default!` : `Template "${name}" saved!`,
+        type: 'success',
+      }))
+      setPreviewTemplate(res.data)
       setTemplateName('')
-      fetchTemplates()
-    } catch {
-      dispatch(addToast({ message: 'Failed to upload template', type: 'error' }))
+      setSetAsDefaultOnUpload(false)
+      void fetchTemplates()
+    } catch (err) {
+      if (controller.signal.aborted || isRequestCanceled(err)) {
+        return
+      }
+      const msg = err?.response?.data?.error || err?.message || 'Failed to upload template'
+      setUploadError(msg)
+      dispatch(addToast({ message: msg, type: 'error' }))
     } finally {
+      uploadAbortRef.current = null
       setUploading(false)
-      e.target.value = ''
+      setUploadProgress(0)
+      if (fileRef.current) fileRef.current.value = ''
+    }
+  }
+
+
+  const handlePreviewSaved = async (tpl) => {
+    if (tpl?.html) {
+      setPreviewTemplate(tpl)
+      return
+    }
+    setPreviewLoadingId(tpl.id)
+    try {
+      const res = await api.get(`/bill-templates/${tpl.id}`)
+      setPreviewTemplate(res.data)
+    } catch {
+      dispatch(addToast({ message: 'Failed to load template preview', type: 'error' }))
+    } finally {
+      setPreviewLoadingId(null)
     }
   }
 
   const handleSetDefault = async (id) => {
+    const prevTemplates = templates
+    setTemplates(prev => prev.map(t => ({ ...t, is_default: t.id === id })))
     try {
       await api.patch(`/bill-templates/${id}/set-default`)
       dispatch(addToast({ message: 'Default template updated!', type: 'success' }))
-      fetchTemplates()
+      void fetchTemplates()
     } catch {
+      setTemplates(prevTemplates)
       dispatch(addToast({ message: 'Failed to set default', type: 'error' }))
+    }
+  }
+
+  const handleUsePlatformDefault = async () => {
+    const prevTemplates = templates
+    setTemplates(prev => prev.map(t => ({ ...t, is_default: false })))
+    try {
+      await api.patch('/bill-templates/use-platform-default')
+      dispatch(addToast({ message: 'Switched back to Workshop Platform Default!', type: 'success' }))
+      void fetchTemplates()
+    } catch {
+      setTemplates(prevTemplates)
+      dispatch(addToast({ message: 'Failed to switch to platform default', type: 'error' }))
     }
   }
 
   const handleDelete = async (id, name) => {
     try {
       await api.delete(`/bill-templates/${id}`)
+      if (previewTemplate?.id === id) setPreviewTemplate(null)
       dispatch(addToast({ message: `Template "${name}" deleted`, type: 'info' }))
-      fetchTemplates()
+      void fetchTemplates()
     } catch {
       dispatch(addToast({ message: 'Failed to delete template', type: 'error' }))
     }
   }
 
+  const isPlatformDefault = !templates.some(t => t.is_default)
+  const realPreviewData = buildRealPreviewData(previewBill, shopInfo)
+  let previewHtml = ''
+  if (previewTemplate?.html) {
+    if (realPreviewData) {
+      previewHtml = renderCustomBillTemplate(previewTemplate.html, realPreviewData)
+    } else {
+      const isWholeDoc = /<html[\s>]/i.test(previewTemplate.html)
+      previewHtml = DOMPurify.sanitize(previewTemplate.html, {
+        WHOLE_DOCUMENT: isWholeDoc,
+        FORCE_BODY: !isWholeDoc,
+        FORBID_TAGS: ['script', 'iframe', 'object', 'embed', 'form'],
+        FORBID_ATTR: ['onerror', 'onload', 'onclick', 'onmouseover', 'onfocus'],
+      })
+    }
+  }
+
   return (
-    <div className="ws-modal-backdrop" onClick={onClose} style={{ zIndex: 1100 }}>
-      <div className="ws-modal-card" style={{ maxWidth: 560 }} onClick={e => e.stopPropagation()}>
+    <div className="ws-modal-backdrop" aria-hidden="true" onClick={handleCloseModal} style={{ zIndex: 1100 }}>
+      <div className="ws-modal-card" style={{ maxWidth: previewTemplate ? 860 : 600 }} onClick={e => e.stopPropagation()} onKeyDown={e => e.stopPropagation()}>
         <div className="ws-modal-header">
           <h3 className="ws-modal-title">Bill Templates</h3>
-          <button className="ws-modal-close-x" onClick={onClose}><X size={16} /></button>
+          <button className="ws-modal-close-x" onClick={handleCloseModal}><X size={16} /></button>
         </div>
 
         <div className="ws-modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+          {/* AI Prompt Helper section */}
+          <div style={{ background: '#eff6ff', border: '1px solid #bfdbfe', borderRadius: 10, padding: 14 }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginBottom: 8, flexWrap: 'wrap' }}>
+              <div>
+                <div style={{ fontWeight: 700, fontSize: '0.85rem', color: '#1e3a8a' }}>
+                  Generate HTML Template from a Bill Photo
+                </div>
+                <div style={{ fontSize: '0.76rem', color: '#3b82f6', marginTop: 2 }}>
+                  Copy this prompt, attach your bill photo in Claude or any AI tool, then upload the returned HTML file below.
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={handleCopyPrompt}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 6,
+                  padding: '6px 12px',
+                  borderRadius: 7,
+                  border: promptCopied ? '1px solid #86efac' : '1px solid #93c5fd',
+                  background: promptCopied ? '#dcfce7' : '#ffffff',
+                  color: promptCopied ? '#15803d' : '#1d4ed8',
+                  fontSize: '0.78rem',
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                  fontFamily: 'inherit',
+                  flexShrink: 0,
+                }}
+              >
+                {promptCopied ? <Check size={13} /> : <Copy size={13} />}
+                {promptCopied ? 'Copied!' : 'Copy Prompt'}
+              </button>
+            </div>
+            <pre
+              style={{
+                margin: 0,
+                padding: '10px 12px',
+                background: '#ffffff',
+                border: '1px solid #dbeafe',
+                borderRadius: 8,
+                fontSize: '0.74rem',
+                lineHeight: 1.5,
+                color: '#334155',
+                whiteSpace: 'pre-wrap',
+                wordBreak: 'break-word',
+                maxHeight: 165,
+                overflowY: 'auto',
+                fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
+              }}
+            >
+              {AI_BILL_TEMPLATE_PROMPT}
+            </pre>
+          </div>
+
           {/* Upload section */}
-          <div style={{ background: '#f8fafc', border: '1px dashed #d1d5db', borderRadius: 10, padding: 18 }}>
-            <div style={{ fontWeight: 600, fontSize: '0.875rem', color: '#111827', marginBottom: 8 }}>
-              Upload Custom Template
+          <div style={{ background: '#f8fafc', border: '1px dashed #cbd5e1', borderRadius: 10, padding: 18 }}>
+            <div style={{ fontWeight: 600, fontSize: '0.875rem', color: '#111827', marginBottom: 6 }}>
+              Upload Custom HTML Template
             </div>
             <p style={{ fontSize: '0.8rem', color: '#6b7280', marginBottom: 12, lineHeight: 1.5 }}>
-              Upload an HTML file as your custom invoice template. Use variables like <code style={{ background: '#f3f4f6', padding: '1px 4px', borderRadius: 3 }}>{'{{shopName}}'}</code>, <code style={{ background: '#f3f4f6', padding: '1px 4px', borderRadius: 3 }}>{'{{invoiceId}}'}</code>, <code style={{ background: '#f3f4f6', padding: '1px 4px', borderRadius: 3 }}>{'{{customerName}}'}</code>, <code style={{ background: '#f3f4f6', padding: '1px 4px', borderRadius: 3 }}>{'{{total}}'}</code>.
+              Upload an HTML/HBS file as your custom invoice layout. Supported placeholders:{' '}
+              <code style={{ background: '#f3f4f6', padding: '1px 4px', borderRadius: 3 }}>{'{{shopName}}'}</code>,{' '}
+              <code style={{ background: '#f3f4f6', padding: '1px 4px', borderRadius: 3 }}>{'{{invoiceId}}'}</code>,{' '}
+              <code style={{ background: '#f3f4f6', padding: '1px 4px', borderRadius: 3 }}>{'{{date}}'}</code>,{' '}
+              <code style={{ background: '#f3f4f6', padding: '1px 4px', borderRadius: 3 }}>{'{{customerName}}'}</code>,{' '}
+              <code style={{ background: '#f3f4f6', padding: '1px 4px', borderRadius: 3 }}>{'{{{itemsRows}}}'}</code>,{' '}
+              <code style={{ background: '#f3f4f6', padding: '1px 4px', borderRadius: 3 }}>{'{{#each items}}...{{/each}}'}</code>,{' '}
+              <code style={{ background: '#f3f4f6', padding: '1px 4px', borderRadius: 3 }}>{'{{subtotal}}'}</code>,{' '}
+              <code style={{ background: '#f3f4f6', padding: '1px 4px', borderRadius: 3 }}>{'{{taxAmount}}'}</code>,{' '}
+              <code style={{ background: '#f3f4f6', padding: '1px 4px', borderRadius: 3 }}>{'{{total}}'}</code>,{' '}
+              <code style={{ background: '#f3f4f6', padding: '1px 4px', borderRadius: 3 }}>{'{{amountInWords}}'}</code>.
+              Each placeholder shows only if it is in your template.
+            </p>
+            <p style={{ fontSize: '0.8rem', color: '#6b7280', marginBottom: 12, lineHeight: 1.5 }}>
+              Need more fields? Add your own placeholders in the template, like{' '}
+              <code style={{ background: '#f3f4f6', padding: '1px 4px', borderRadius: 3 }}>{'{{vehicleNumber}}'}</code>,{' '}
+              <code style={{ background: '#f3f4f6', padding: '1px 4px', borderRadius: 3 }}>{'{{bankName}}'}</code>,{' '}
+              <code style={{ background: '#f3f4f6', padding: '1px 4px', borderRadius: 3 }}>{'{{accountNo}}'}</code>,{' '}
+              <code style={{ background: '#f3f4f6', padding: '1px 4px', borderRadius: 3 }}>{'{{ifscCode}}'}</code>,{' '}
+              <code style={{ background: '#f3f4f6', padding: '1px 4px', borderRadius: 3 }}>{'{{branchName}}'}</code>.
+              Then open a bill preview and click <b>Fill Template Fields</b>. You fill only the fields of the active template for that bill.
             </p>
             <input
               type="text"
               placeholder="Template name (optional)"
               value={templateName}
+              disabled={uploading}
               onChange={e => setTemplateName(e.target.value)}
               style={{ width: '100%', height: 38, padding: '0 12px', border: '1px solid #d1d5db', borderRadius: 8, fontSize: '0.875rem', fontFamily: 'inherit', outline: 'none', marginBottom: 10, boxSizing: 'border-box' }}
             />
-            <input ref={fileRef} type="file" accept=".html,.htm" onChange={handleFileUpload} style={{ display: 'none' }} />
-            <button
-              onClick={() => fileRef.current?.click()}
-              disabled={uploading}
-              style={{ display: 'flex', alignItems: 'center', gap: 7, padding: '8px 16px', background: '#3d68f5', color: '#fff', border: 'none', borderRadius: 8, fontSize: '0.8125rem', fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit' }}
-            >
-              <Upload size={14} />
-              {uploading ? 'Uploading…' : 'Choose HTML File & Upload'}
-            </button>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.8rem', color: '#475569', marginBottom: 12, cursor: uploading ? 'not-allowed' : 'pointer', userSelect: 'none' }}>
+              <input
+                type="checkbox"
+                checked={setAsDefaultOnUpload}
+                disabled={uploading}
+                onChange={e => setSetAsDefaultOnUpload(e.target.checked)}
+                style={{ cursor: 'pointer' }}
+              />
+              {' '}Set this template as active default immediately
+            </label>
+            <input
+              ref={fileRef}
+              type="file"
+              accept=".html,.htm,.hbs,text/html"
+              onChange={handleFileUpload}
+              style={{ display: 'none' }}
+            />
+            {!uploading && (
+              <button
+                type="button"
+                onClick={() => fileRef.current?.click()}
+                style={{ display: 'flex', alignItems: 'center', gap: 7, padding: '8px 16px', background: '#3d68f5', color: '#fff', border: 'none', borderRadius: 8, fontSize: '0.8125rem', fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit' }}
+              >
+                <Upload size={14} />
+                Choose HTML File &amp; Upload
+              </button>
+            )}
+
+            {uploading && (
+              <div style={{ marginTop: 4, padding: 12, background: '#ffffff', border: '1px solid #cbd5e1', borderRadius: 8, display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+                    <LogoLoader size={20} label="Uploading HTML template" />
+                    <span style={{ fontSize: '0.8125rem', fontWeight: 600, color: '#0f172a' }}>
+                      Uploading HTML template...
+                    </span>
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+                    <span style={{ fontSize: '0.78rem', fontWeight: 700, color: '#2563eb', fontVariantNumeric: 'tabular-nums' }}>
+                      {uploadProgress}%
+                    </span>
+                    <button
+                      type="button"
+                      onClick={handleCancelUpload}
+                      style={{ display: 'inline-flex', alignItems: 'center', gap: 4, padding: '4px 10px', border: '1px solid #fecaca', borderRadius: 6, background: '#fef2f2', color: '#dc2626', fontSize: '0.75rem', fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit' }}
+                    >
+                      <X size={12} /> Cancel
+                    </button>
+                  </div>
+                </div>
+                <div style={{ width: '100%', height: 6, background: '#e2e8f0', borderRadius: 999, overflow: 'hidden' }}>
+                  <div style={{ width: `${uploadProgress}%`, height: '100%', background: '#3d68f5', borderRadius: 999, transition: 'width 0.25s ease' }} />
+                </div>
+              </div>
+            )}
+
+            {uploadError && !uploading && (
+              <div style={{ marginTop: 10, padding: '9px 12px', background: '#fef2f2', border: '1px solid #fecaca', borderRadius: 8, display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 10 }}>
+                <span style={{ fontSize: '0.78rem', color: '#b91c1c', lineHeight: 1.45 }}>{uploadError}</span>
+                <button
+                  type="button"
+                  onClick={() => setUploadError('')}
+                  style={{ border: 'none', background: 'transparent', color: '#b91c1c', cursor: 'pointer', padding: 2, flexShrink: 0 }}
+                  title="Dismiss"
+                >
+                  <X size={13} />
+                </button>
+              </div>
+            )}
           </div>
+
+          {previewTemplate && previewHtml && (
+            <div style={{ border: '1px solid #cbd5e1', borderRadius: 10, overflow: 'hidden', background: '#fff' }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '10px 14px', background: '#f1f5f9', borderBottom: '1px solid #cbd5e1' }}>
+                <div style={{ fontSize: '0.8125rem', fontWeight: 700, color: '#0f172a' }}>
+                  Template Preview — {previewTemplate.name}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setPreviewTemplate(null)}
+                  style={{ padding: '4px 10px', border: '1px solid #cbd5e1', borderRadius: 6, background: '#fff', fontSize: '0.75rem', fontWeight: 600, color: '#475569', cursor: 'pointer' }}
+                >
+                  Hide Preview
+                </button>
+              </div>
+              <div style={{ padding: 12, background: '#f8fafc' }}>
+                <iframe
+                  title={`Preview ${previewTemplate.name}`}
+                  sandbox="allow-same-origin"
+                  srcDoc={previewHtml}
+                  style={{ width: '100%', height: 420, border: '1px solid #cbd5e1', borderRadius: 6, background: '#fff' }}
+                />
+              </div>
+            </div>
+          )}
 
           {/* Templates list */}
           <div>
             <div style={{ fontWeight: 600, fontSize: '0.875rem', color: '#111827', marginBottom: 8 }}>
               Saved Templates ({templates.length})
             </div>
-            {loading ? (
+            {loading && (
               <div style={{ display: 'flex', justifyContent: 'center', padding: 20 }}>
-                <Loader2 size={20} className="ws-chat-loader-spin" />
+                <LogoLoader size={32} label="Loading saved templates" />
               </div>
-            ) : templates.length === 0 ? (
-              <div style={{ padding: '16px', textAlign: 'center', color: '#9ca3af', fontSize: '0.8125rem', background: '#f9fafb', borderRadius: 8 }}>
-                No custom templates yet. The built-in default will be used.
-              </div>
-            ) : (
+            )}
+            {!loading && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                {/* Platform built-in default card */}
+                <div style={{
+                  display: 'flex', alignItems: 'center', gap: 10,
+                  padding: '10px 14px', border: `1px solid ${isPlatformDefault ? '#bfdbfe' : '#e5e7eb'}`,
+                  background: isPlatformDefault ? '#eff6ff' : '#fff', borderRadius: 8
+                }}>
+                  <FileText size={16} color={isPlatformDefault ? '#3d68f5' : '#9ca3af'} />
+                  <div style={{ flex: 1 }}>
+                    <div style={{ fontSize: '0.875rem', fontWeight: 600, color: '#111827' }}>Workshop Default (Built-in Platform)</div>
+                    <div style={{ fontSize: '0.75rem', color: '#9ca3af' }}>
+                      Standard platform invoice design
+                      {isPlatformDefault && <span style={{ marginLeft: 6, color: '#2563eb', fontWeight: 700 }}>· Active Default</span>}
+                    </div>
+                  </div>
+                  {!isPlatformDefault && (
+                    <button
+                      onClick={handleUsePlatformDefault}
+                      style={{ display: 'flex', alignItems: 'center', gap: 4, padding: '5px 10px', border: '1px solid #d1d5db', borderRadius: 6, background: '#fff', fontSize: '0.75rem', fontWeight: 600, color: '#6b7280', cursor: 'pointer', fontFamily: 'inherit' }}
+                      title="Use platform default template"
+                    >
+                      <Star size={12} /> Set Default
+                    </button>
+                  )}
+                </div>
+
+                {templates.length === 0 && (
+                  <div style={{ padding: '14px', textAlign: 'center', color: '#9ca3af', fontSize: '0.8125rem', background: '#f9fafb', borderRadius: 8 }}>
+                    No custom templates uploaded yet.
+                  </div>
+                )}
+
                 {templates.map(t => (
                   <div key={t.id} style={{
                     display: 'flex', alignItems: 'center', gap: 10,
@@ -147,10 +684,18 @@ function TemplateManagerModal({ onClose }) {
                     <div style={{ flex: 1 }}>
                       <div style={{ fontSize: '0.875rem', fontWeight: 600, color: '#111827' }}>{t.name}</div>
                       <div style={{ fontSize: '0.75rem', color: '#9ca3af' }}>
-                        {new Date(t.created_at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}
-                        {t.is_default && <span style={{ marginLeft: 6, color: '#2563eb', fontWeight: 700 }}>· Default</span>}
+                        {new Date(t.created_at).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', year: 'numeric' })}
+                        {t.is_default && <span style={{ marginLeft: 6, color: '#2563eb', fontWeight: 700 }}>· Active Default</span>}
                       </div>
                     </div>
+                    <button
+                      onClick={() => handlePreviewSaved(t)}
+                      disabled={previewLoadingId === t.id}
+                      style={{ display: 'flex', alignItems: 'center', gap: 4, padding: '5px 9px', border: '1px solid #d1d5db', borderRadius: 6, background: '#fff', fontSize: '0.75rem', fontWeight: 600, color: '#475569', cursor: 'pointer', fontFamily: 'inherit' }}
+                      title="Preview template"
+                    >
+                      <Eye size={12} /> {previewLoadingId === t.id ? '...' : 'Preview'}
+                    </button>
                     {!t.is_default && (
                       <button
                         onClick={() => handleSetDefault(t.id)}
@@ -175,7 +720,7 @@ function TemplateManagerModal({ onClose }) {
         </div>
 
         <div className="ws-modal-footer">
-          <button className="ws-modal-btn ws-modal-btn--primary" onClick={onClose}>Done</button>
+          <button className="ws-modal-btn ws-modal-btn--primary" onClick={handleCloseModal}>Done</button>
         </div>
       </div>
     </div>
@@ -188,22 +733,146 @@ export default function Billing() {
   const sidebarOpen = useAppSelector(selectSidebarOpen)
   const navigate = useNavigate()
 
-  const [bills, setBills] = useState([])
-  const [summary, setSummary] = useState({ revenue: 0, count: 0, pending: 0, paid: 0 })
-  const [loading, setLoading] = useState(true)
+  const { canRead, canCreate, canEdit, canDelete } = usePermissions('billing')
+
+  const billingColumns = React.useMemo(() => [
+    { key: 'invoice_id', label: 'INVOICE ID', dragLabel: 'Invoice ID' },
+    { key: 'source', label: 'QUOTE / ORDER #', dragLabel: 'Quote / Order #' },
+    { key: 'customer', label: 'CUSTOMER', dragLabel: 'Customer' },
+    { key: 'created_by', label: 'CREATED BY', dragLabel: 'Created By' },
+    { key: 'total', label: 'TOTAL', dragLabel: 'Total' },
+    { key: 'invoice_date', label: 'INVOICE DATE', dragLabel: 'Invoice Date' },
+    { key: 'due_date', label: 'DUE DATE', dragLabel: 'Due Date' },
+    { key: 'status', label: 'STATUS', dragLabel: 'Status' },
+  ], [])
+  const { orderedColumns: orderedBillingCols, getHeaderDragProps } = useColumnReorder('billing', billingColumns)
+
+  const initialCached = getCachedBillingView()
+  const cachedView = initialCached?.date === getTodayYmd() ? initialCached : null
+  const [bills, setBills] = useState(() => cachedView?.bills || [])
+  const [summary, setSummary] = useState(() => cachedView?.summary || {
+    revenue: 0,
+    unpaidAmount: 0,
+    gstAmount: 0,
+    nonGstAmount: 0,
+    count: 0,
+    pending: 0,
+    paid: 0,
+    gstCount: 0,
+    nonGstCount: 0
+  })
+  const [loading, setLoading] = useState(() => !cachedView)
   const [confirmDelete, setConfirmDelete] = useState({ isOpen: false, id: null, displayId: '' })
   const [previewBill, setPreviewBill] = useState(null)
+  const [previewDetailReady, setPreviewDetailReady] = useState(false)
+  const [previewDetailError, setPreviewDetailError] = useState('')
+  const previewRequestSeqRef = useRef(0)
+  const [templateFieldsBill, setTemplateFieldsBill] = useState(null)
+  const [templateFieldsTemplate, setTemplateFieldsTemplate] = useState(null)
+  const [templateFieldsValues, setTemplateFieldsValues] = useState({})
+  const [templateFieldsSaving, setTemplateFieldsSaving] = useState(false)
+  const [templateFieldsError, setTemplateFieldsError] = useState('')
+  const [templateFieldsZoom, setTemplateFieldsZoom] = useState(null)
+  const [templateFieldsFitScale, setTemplateFieldsFitScale] = useState(0.6)
+  const templateFieldsPreviewRef = useRef(null)
   const [showTemplates, setShowTemplates] = useState(false)
   const [shopInfo, setShopInfo] = useState({ shopName: '', gstin: '', phone: '', address: '' })
 
   const [page, setPage] = useState(1)
   const [limit] = useState(20) // fixed limit to remove dropdown
-  const [total, setTotal] = useState(0)
+  const [total, setTotal] = useState(() => cachedView?.total || 0)
+
+  const todayStr = getTodayYmd()
+  const last7Start = getOffsetYmd(6)
+  const thisMonthStart = `${todayStr.slice(0, 8)}01`
 
   const [search, setSearch] = useState('')
+  const debouncedSearch = useDebouncedValue(search, 300)
   const [sort, setSort] = useState('') // '' (default), 'id_asc', 'id_desc', 'amount_asc', 'amount_desc'
   const [filterStatus, setFilterStatus] = useState('all') // default all
-  const [showFilterBar, setShowFilterBar] = useState(false)
+  const [filterGstType, setFilterGstType] = useState('all') // 'all' | 'gst' | 'non_gst'
+  const [filterDate, setFilterDate] = useState(todayStr) // default to today
+  const [filterStartDate, setFilterStartDate] = useState('')
+  const [filterEndDate, setFilterEndDate] = useState('')
+  const [selectedIds, setSelectedIds] = useState([])
+  const fetchRequestRef = useRef(0)
+  const abortControllerRef = useRef(null)
+
+  const handlePrevDay = () => {
+    const baseDateStr = filterDate || todayStr
+    const [y, m, d] = baseDateStr.split('-').map(Number)
+    const dt = new Date(y, m - 1, d)
+    dt.setDate(dt.getDate() - 1)
+    const ny = dt.getFullYear()
+    const nm = String(dt.getMonth() + 1).padStart(2, '0')
+    const nd = String(dt.getDate()).padStart(2, '0')
+    setFilterStartDate('')
+    setFilterEndDate('')
+    setFilterDate(`${ny}-${nm}-${nd}`)
+    setPage(1)
+  }
+
+  const handleNextDay = () => {
+    const baseDateStr = filterDate || todayStr
+    const [y, m, d] = baseDateStr.split('-').map(Number)
+    const dt = new Date(y, m - 1, d)
+    dt.setDate(dt.getDate() + 1)
+    const ny = dt.getFullYear()
+    const nm = String(dt.getMonth() + 1).padStart(2, '0')
+    const nd = String(dt.getDate()).padStart(2, '0')
+    setFilterStartDate('')
+    setFilterEndDate('')
+    setFilterDate(`${ny}-${nm}-${nd}`)
+    setPage(1)
+  }
+
+  const handleSelectToday = () => {
+    setFilterStartDate('')
+    setFilterEndDate('')
+    setFilterDate(todayStr)
+    setPage(1)
+  }
+
+  const handleStartDateChange = (val) => {
+    setFilterStartDate(val)
+    setFilterDate('')
+    setPage(1)
+  }
+
+  const handleEndDateChange = (val) => {
+    setFilterEndDate(val)
+    setFilterDate('')
+    setPage(1)
+  }
+
+  const getDateNavLabel = () => {
+    if (filterStartDate || filterEndDate) return 'Custom Range'
+    if (!filterDate) return 'All Dates'
+    if (filterDate === todayStr) return 'Today'
+    try {
+      const [y, m, d] = filterDate.split('-').map(Number)
+      const dt = new Date(y, m - 1, d)
+      const isToday = filterDate === todayStr
+      return isToday ? 'Today' : dt.toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', year: 'numeric' })
+    } catch {
+      return filterDate
+    }
+  }
+
+  const isAllSelected = bills.length > 0 && selectedIds.length === bills.length
+  const handleSelectAll = (e) => {
+    if (e.target.checked) {
+      setSelectedIds(bills.map(b => b.id))
+    } else {
+      setSelectedIds([])
+    }
+  }
+
+  const handleSelectRow = (id) => {
+    setSelectedIds(prev =>
+      prev.includes(id) ? prev.filter(item => item !== id) : [...prev, id]
+    )
+  }
 
   const totalPages = Math.ceil(total / limit) || 1
   const getPageNumbers = () => {
@@ -223,79 +892,312 @@ export default function Billing() {
   }
 
   useEffect(() => {
+    if (!canRead) {
+      navigate(getFirstAccessibleRoute(), { replace: true })
+      return
+    }
     dispatch(setActiveNav('Billing'))
-    fetchData(page)
-    // Load shop info from sessionStorage
-    try {
-      const u = JSON.parse(sessionStorage.getItem('ws_user') || '{}')
-      setShopInfo({ shopName: u.shopName || '', gstin: u.gstin || '', phone: u.phone || '', address: u.address || '' })
-    } catch {}
-  }, [dispatch, page, search, sort, filterStatus])
+    const controller = new AbortController()
+    abortControllerRef.current?.abort()
+    abortControllerRef.current = controller
+    void fetchData(page, controller.signal)
+    // Load shop info from sessionStorage + live profile fallback
+    const syncShopInfo = () => {
+      try {
+        const u = JSON.parse(sessionStorage.getItem('ws_user') || '{}')
+        const ws = JSON.parse(localStorage.getItem('ws_workspace_settings') || '{}')
+        const merged = {
+          shopName: u.shopName || ws.shopName || '',
+          gstin: u.gstin || ws.gstin || '',
+          phone: u.phone || ws.phone || '',
+          address: u.address || ws.address || ''
+        }
+        setShopInfo(merged)
+        return merged
+      } catch {
+        return { shopName: '', gstin: '', phone: '', address: '' }
+      }
+    }
+    const localShop = syncShopInfo()
+    if (!localShop.address || !localShop.shopName || !localShop.gstin) {
+      api.get('/auth/profile', { signal: controller.signal })
+        .then(res => {
+          if (res.data) {
+            setShopInfo(prev => ({
+              shopName: res.data.shopName || prev.shopName || '',
+              gstin: res.data.gstin || prev.gstin || '',
+              phone: res.data.phone || prev.phone || '',
+              address: res.data.address || prev.address || ''
+            }))
+          }
+        })
+        .catch(() => { })
+    }
+    const onWorkspaceUpdate = () => { syncShopInfo() }
+    window.addEventListener('workspace_updated', onWorkspaceUpdate)
+    return () => {
+      controller.abort()
+      window.removeEventListener('workspace_updated', onWorkspaceUpdate)
+    }
+  }, [dispatch, page, debouncedSearch, sort, filterStatus, filterGstType, filterDate, filterStartDate, filterEndDate, canRead])
 
-  const fetchData = async (currentPage = page) => {
-    setLoading(true)
+  const fetchData = async (currentPage = page, signal = null) => {
+    const requestId = fetchRequestRef.current + 1
+    fetchRequestRef.current = requestId
+    setLoading(bills.length === 0)
     try {
       const statusParam = filterStatus === 'all' ? '' : filterStatus
+      const gstParam = filterGstType === 'all' ? '' : filterGstType
+      const queryParams = new URLSearchParams()
+      queryParams.set('page', currentPage)
+      queryParams.set('limit', limit)
+      if (statusParam) queryParams.set('status', statusParam)
+      if (gstParam) queryParams.set('gstType', gstParam)
+      if (debouncedSearch.trim()) queryParams.set('search', debouncedSearch.trim())
+      if (sort) queryParams.set('sort', sort)
+      if (filterDate) {
+        queryParams.set('date', filterDate)
+      } else {
+        if (filterStartDate) queryParams.set('startDate', filterStartDate)
+        if (filterEndDate) queryParams.set('endDate', filterEndDate)
+      }
+
+      const summaryParams = new URLSearchParams()
+      if (gstParam) summaryParams.set('gstType', gstParam)
+      if (filterDate) {
+        summaryParams.set('date', filterDate)
+      } else {
+        if (filterStartDate) summaryParams.set('startDate', filterStartDate)
+        if (filterEndDate) summaryParams.set('endDate', filterEndDate)
+      }
+      if (debouncedSearch.trim()) summaryParams.set('search', debouncedSearch.trim())
+
       const [billsRes, summaryRes] = await Promise.all([
-        api.get(`/billing?page=${currentPage}&limit=${limit}&search=${encodeURIComponent(search)}&sort=${sort}&status=${statusParam}`),
-        api.get('/billing/summary')
+        api.get(`/billing?${queryParams.toString()}`, { signal }),
+        api.get(`/billing/summary?${summaryParams.toString()}`, { signal })
       ])
-      setBills(billsRes.data?.data || [])
-      setTotal(billsRes.data?.total || 0)
-      let rev = 0, totalCount = 0, pendingCount = 0, paidCount = 0
+      if (requestId !== fetchRequestRef.current) return
+      const nextBills = billsRes.data?.data || []
+      const nextTotal = billsRes.data?.total || 0
+      setBills(nextBills)
+      setTotal(nextTotal)
+      let rev = 0, unpaidAmt = 0, gstAmt = 0, nonGstAmt = 0
+      let totalCount = 0, pendingCount = 0, paidCount = 0, gstCnt = 0, nonGstCnt = 0
       summaryRes.data?.forEach(s => {
-        const val = parseFloat(s.total) || 0
-        const cnt = parseInt(s.count) || 0
+        const val = Number.parseFloat(s.total) || 0
+        const cnt = Number.parseInt(s.count, 10) || 0
+        gstAmt += Number.parseFloat(s.gst_total) || 0
+        nonGstAmt += Number.parseFloat(s.non_gst_total) || 0
+        gstCnt += Number.parseInt(s.gst_count, 10) || 0
+        nonGstCnt += Number.parseInt(s.non_gst_count, 10) || 0
         totalCount += cnt
-        if (s.status === 'paid') { rev = val; paidCount = cnt }
-        else if (s.status === 'unpaid') { pendingCount = cnt }
+        if (s.status === 'paid') { rev += val; paidCount += cnt }
+        else if (s.status === 'unpaid') { unpaidAmt += val; pendingCount += cnt }
       })
-      setSummary({ revenue: rev, count: totalCount, pending: pendingCount, paid: paidCount })
-    } catch {
+      const nextSummary = {
+        revenue: rev,
+        unpaidAmount: unpaidAmt,
+        gstAmount: gstAmt,
+        nonGstAmount: nonGstAmt,
+        count: totalCount,
+        pending: pendingCount,
+        paid: paidCount,
+        gstCount: gstCnt,
+        nonGstCount: nonGstCnt
+      }
+      setSummary(nextSummary)
+
+      const isDefaultView = currentPage === 1 && !debouncedSearch.trim() && !sort &&
+        filterStatus === 'all' && filterGstType === 'all' &&
+        !filterStartDate && !filterEndDate && filterDate === getTodayYmd()
+      if (isDefaultView) {
+        setCachedBillingView({ date: filterDate, bills: nextBills, total: nextTotal, summary: nextSummary })
+      }
+    } catch (err) {
+      if (requestId !== fetchRequestRef.current || isRequestCanceled(err)) return
       dispatch(addToast({ message: 'Failed to load billing details', type: 'error' }))
     } finally {
-      setLoading(false)
+      if (requestId === fetchRequestRef.current) setLoading(false)
     }
   }
 
   const handleMarkPaid = async (id) => {
+    const prevBills = bills
+    const prevSummary = summary
+    const targetBill = bills.find(b => b.id === id)
+    setBills(prev => (
+      filterStatus === 'unpaid'
+        ? prev.filter(b => b.id !== id)
+        : prev.map(b => b.id === id ? { ...b, status: 'paid' } : b)
+    ))
+    if (targetBill && targetBill.status !== 'paid') {
+      const amt = Number.parseFloat(targetBill.amount || 0)
+      setSummary(prev => ({
+        ...prev,
+        revenue: (prev.revenue || 0) + amt,
+        unpaidAmount: Math.max(0, (prev.unpaidAmount || 0) - amt),
+        paid: (prev.paid || 0) + 1,
+        pending: Math.max(0, (prev.pending || 0) - 1),
+      }))
+    }
     try {
       await api.patch(`/billing/${id}/pay`)
       dispatch(addToast({ message: 'Bill marked as Paid', type: 'success' }))
-      fetchData()
+      void fetchData()
     } catch {
+      setBills(prevBills)
+      setSummary(prevSummary)
       dispatch(addToast({ message: 'Failed to update bill', type: 'error' }))
     }
   }
 
   const handlePreview = async (bill) => {
+    const requestId = previewRequestSeqRef.current + 1
+    previewRequestSeqRef.current = requestId
+    // Open preview immediately with row data so the UI responds on click;
+    // keep printing disabled until full bill details hydrate successfully.
+    setPreviewDetailReady(false)
+    setPreviewDetailError('')
+    setPreviewBill(bill)
+    if (!bill?.id) return
     try {
       const res = await api.get(`/billing/${bill.id}`)
-      setPreviewBill(res.data)
+      if (requestId !== previewRequestSeqRef.current) return
+      if (res?.data) {
+        setPreviewBill(res.data)
+        setPreviewDetailReady(true)
+        setPreviewDetailError('')
+      } else {
+        setPreviewDetailError('Unable to load full bill details.')
+      }
     } catch {
-      setPreviewBill(bill)
+      if (requestId !== previewRequestSeqRef.current) return
+      setPreviewDetailError('Failed to load full bill details. Please retry.')
+    }
+  }
+
+  const handleClosePreview = () => {
+    previewRequestSeqRef.current += 1
+    setPreviewBill(null)
+    setPreviewDetailReady(false)
+    setPreviewDetailError('')
+  }
+
+  const handleOpenTemplateFields = async (bill) => {
+    try {
+      const res = await api.get('/bill-templates/default/active')
+      const tpl = res.data
+      if (!tpl?.html) {
+        dispatch(addToast({ message: 'Set a default template first in Template Manager', type: 'warning' }))
+        return
+      }
+      const previewData = buildRealPreviewData(bill, shopInfo)
+      const fields = getManualTemplateFields(tpl.html, previewData)
+      if (!fields.length) {
+        dispatch(addToast({ message: 'This template has no fields that need input. All fields are already filled from bill, customer, shop or calculations.', type: 'info' }))
+        return
+      }
+      setTemplateFieldsTemplate(tpl?.html || null)
+      const raw = bill.template_fields
+      let existing = {}
+      if (typeof raw === 'string') {
+        try { existing = JSON.parse(raw) || {} } catch { existing = {} }
+      } else if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+        existing = raw
+      }
+      const values = {}
+      for (const f of fields) values[f] = existing[f] ?? ''
+      setTemplateFieldsBill(bill)
+      setTemplateFieldsValues(values)
+      setTemplateFieldsZoom(null)
+    } catch {
+      dispatch(addToast({ message: 'Failed to load template', type: 'error' }))
+    }
+  }
+
+  const handleSaveTemplateFields = async () => {
+    if (!templateFieldsBill) return
+    setTemplateFieldsSaving(true)
+    setTemplateFieldsError('')
+    try {
+      await api.patch(`/billing/${templateFieldsBill.id}/template-fields`, { template_fields: templateFieldsValues })
+      setBills(prev => prev.map(b => b.id === templateFieldsBill.id ? { ...b, template_fields: templateFieldsValues } : b))
+      setTemplateFieldsBill(null)
+      setTemplateFieldsTemplate(null)
+      dispatch(addToast({ message: 'Template fields saved', type: 'success' }))
+    } catch {
+      setTemplateFieldsError('Failed to save template fields')
+    } finally {
+      setTemplateFieldsSaving(false)
     }
   }
 
   const handleConfirmDelete = async () => {
-    const { id } = confirmDelete
+    const { id, displayId } = confirmDelete
     setConfirmDelete({ isOpen: false, id: null, displayId: '' })
     try {
-      await api.delete(`/billing/${id}`)
-      dispatch(addToast({ message: 'Bill deleted', type: 'success' }))
-      fetchData()
+      const res = await api.delete(`/billing/${id}`)
+      const deletedNum = res.data?.bill_number || displayId || `INV-${String(id).padStart(5, '0')}`
+      dispatch(addToast({ message: `Invoice ${deletedNum} deleted successfully`, type: 'success' }))
+      void fetchData()
     } catch {
       dispatch(addToast({ message: 'Failed to delete bill', type: 'error' }))
     }
   }
 
   const formatCurrency = (val) =>
-    new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(val)
+    new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(Number.parseFloat(val) || 0)
 
   const formatDate = (d) => {
     if (!d) return '—'
-    return new Date(d).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })
+    let s = String(d).trim()
+    if (!s.endsWith('Z') && !/[+-]\d{2}(:?\d{2})?$/.test(s) && /^\d{4}-\d{2}-\d{2}/.test(s)) {
+      s = s.replace(' ', 'T') + 'Z'
+    }
+    const parsed = new Date(s)
+    const validDate = Number.isNaN(parsed.getTime()) ? new Date(d) : parsed
+    return validDate.toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', year: 'numeric' })
   }
+
+  const periodBadgeLabel = getBillingPeriodBadgeLabel({ filterDate, filterStartDate, filterEndDate, todayStr, formatDate })
+  const gstBadgeText = getGstFilterBadgeLabel(filterGstType)
+  const activePreset = getActiveDatePreset({ filterDate, filterStartDate, filterEndDate, todayStr, last7Start, thisMonthStart })
+
+  const debouncedTemplateFieldsValues = useDebouncedValue(templateFieldsValues, 300)
+  const templateFieldsPreviewData = useMemo(
+    () => (templateFieldsBill ? buildRealPreviewData(templateFieldsBill, shopInfo) : null),
+    [templateFieldsBill, shopInfo]
+  )
+  const templateFieldsPreviewHtml = useMemo(
+    () => ((templateFieldsTemplate && templateFieldsPreviewData)
+      ? renderCustomBillTemplate(templateFieldsTemplate, { ...templateFieldsPreviewData, customFields: debouncedTemplateFieldsValues })
+      : ''),
+    [templateFieldsTemplate, templateFieldsPreviewData, debouncedTemplateFieldsValues]
+  )
+  const templateFieldKeysStr = Object.keys(templateFieldsValues).join('\0')
+  const templateFieldItems = useMemo(
+    () => (templateFieldKeysStr ? templateFieldKeysStr.split('\0') : []).map(key => ({
+      key,
+      label: prettifyField(key),
+      type: /date/i.test(key) ? 'date' : 'text',
+    })),
+    [templateFieldKeysStr]
+  )
+
+  useEffect(() => {
+    if (!templateFieldsBill) return
+    const el = templateFieldsPreviewRef.current
+    if (!el) return
+    const update = () => {
+      const w = el.clientWidth || 1
+      const scale = Math.min(1, Math.max(0.3, (w - 40) / 794))
+      setTemplateFieldsFitScale(scale)
+    }
+    update()
+    const ro = new ResizeObserver(update)
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [templateFieldsBill])
 
   return (
     <div className="ws-dash-layout">
@@ -303,308 +1205,570 @@ export default function Billing() {
       <div className={`ws-dash-content ${sidebarOpen ? 'sidebar-open' : 'sidebar-closed'}`}>
         <Topbar />
         <main className="ws-dash-body">
-          <div className="ws-dash-greeting">Billing</div>
-
-          {/* Stats */}
-          <div className="ws-stats-grid" style={{ marginBottom: 28 }}>
-            {[
-              { label: 'Total Revenue',  value: formatCurrency(summary.revenue), icon: <TrendingUp size={16} color="#059669" />, change: 'Paid' },
-              { label: 'Bills Generated', value: String(summary.count),          icon: <Receipt size={16} color="#3d68f5" />,    change: 'Invoices' },
-              { label: 'Pending Bills',   value: String(summary.pending),        icon: <Clock size={16} color="#d97706" />,      change: 'Action needed' },
-              { label: 'Paid Bills',      value: String(summary.paid),           icon: <CheckCircle size={16} color="#059669" />,change: 'Completed' },
-            ].map(s => (
-              <div className="ws-stat-card" key={s.label}>
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
-                  <div className="ws-stat-card-label">{s.label}</div>
-                  {s.icon}
-                </div>
-                <div className="ws-stat-card-value">{s.value}</div>
-                <div className="ws-stat-card-change up">{s.change}</div>
+          <div className="attio-products-container">
+            {/* Top Toolbar */}
+            <div className="ws-unified-page-header">
+              <div className="ws-unified-header-left" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <span className="ws-unified-header-title">Billing</span>
+                <span className="ws-unified-header-badge">{total} invoices</span>
+                <span className="attio-badge attio-badge-blue" style={{ fontSize: '0.72rem', padding: '2px 8px' }}>
+                  {periodBadgeLabel}
+                </span>
+                {gstBadgeText && (
+                  <span className="attio-badge" style={{ fontSize: '0.72rem', padding: '2px 8px', background: '#f1f5f9', color: '#334155', border: '1px solid #cbd5e1' }}>
+                    {gstBadgeText}
+                  </span>
+                )}
               </div>
-            ))}
-          </div>
+              <div className="ws-unified-header-actions">
+                <ExpandableSearch
+                  placeholder="Search bills..."
+                  value={search}
+                  onChange={(e) => { setSearch(e.target.value); setPage(1); }}
+                />
 
-          {/* Bills Table */}
-          <div className="ws-table-section" style={{ minHeight: 'calc(100vh - 240px)', display: 'flex', flexDirection: 'column' }}>
-            <div className="ws-table-header" style={{ display: 'flex', flexDirection: 'column', gap: 12, alignItems: 'stretch' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <div>
-                  <h2 className="ws-table-title">Recent Bills</h2>
-                  <p className="ws-table-sub">GST-compliant invoices</p>
-                </div>
-                <div className="ws-table-actions" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                  {/* Search box */}
-                  <div style={{ position: 'relative' }}>
-                    <Search size={14} style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)', color: '#9ca3af' }} />
-                    <input
-                      type="text"
-                      placeholder="Search bills..."
-                      value={search}
-                      onChange={(e) => { setSearch(e.target.value); setPage(1); }}
-                      style={{
-                        padding: '8px 12px 8px 30px',
-                        border: '1px solid #d1d5db',
-                        borderRadius: '8px',
-                        fontSize: '0.8125rem',
-                        outline: 'none',
-                        width: '180px',
-                        background: '#fff',
-                        color: '#374151'
-                      }}
-                    />
-                  </div>
-
-                  {/* Sort button */}
-                  <button 
-                    className="ws-table-btn" 
-                    onClick={() => {
-                      setSort(prev => prev === 'id_asc' ? 'id_desc' : prev === 'id_desc' ? 'amount_asc' : prev === 'amount_asc' ? 'amount_desc' : prev === 'amount_desc' ? '' : 'id_asc');
-                      setPage(1);
-                    }}
-                    style={{ 
-                      display: 'flex', 
-                      alignItems: 'center', 
-                      gap: 6, 
-                      borderColor: sort ? '#111827' : '#d1d5db',
-                      background: sort ? '#f3f4f6' : '#fff',
-                      fontWeight: sort ? 600 : 500
-                    }}
-                  >
-                    <ArrowUpDown size={13} /> 
-                    Sort {sort === 'id_asc' ? 'ID Asc' : sort === 'id_desc' ? 'ID Desc' : sort === 'amount_asc' ? 'Min Amt' : sort === 'amount_desc' ? 'Max Amt' : ''}
-                  </button>
-
-                  {/* Filter button */}
-                  <button 
-                    className="ws-table-btn" 
-                    onClick={() => setShowFilterBar(prev => !prev)}
-                    style={{ 
-                      display: 'flex', 
-                      alignItems: 'center', 
-                      gap: 6, 
-                      borderColor: showFilterBar || filterStatus !== 'all' ? '#111827' : '#d1d5db',
-                      background: showFilterBar || filterStatus !== 'all' ? '#f3f4f6' : '#fff',
-                      fontWeight: showFilterBar || filterStatus !== 'all' ? 600 : 500
-                    }}
-                  >
-                    <Filter size={13} /> Filter
-                  </button>
-
+                {/* < Today / Date > Date Navigator */}
+                <div style={{ display: 'inline-flex', alignItems: 'center', background: '#ffffff', border: '1px solid #cbd5e1', borderRadius: 6, padding: '2px', gap: 2 }}>
                   <button
-                    className="ws-table-btn"
-                    onClick={() => setShowTemplates(true)}
-                    title="Manage bill templates"
-                    style={{ display: 'flex', alignItems: 'center', gap: 6 }}
+                    type="button"
+                    className="attio-btn"
+                    onClick={handlePrevDay}
+                    title="Previous Day"
+                    style={{ height: 26, width: 26, padding: 0, border: 'none', background: 'transparent', justifyContent: 'center', cursor: 'pointer' }}
                   >
-                    <FileText size={13} /> Templates
+                    <ChevronLeft size={14} />
                   </button>
-                  <button className="ws-table-btn ws-table-btn--primary" onClick={() => navigate('/billing/add')}>
-                    <Plus size={13} /> New Bill
+                  <button
+                    type="button"
+                    className="attio-btn"
+                    onClick={handleSelectToday}
+                    title="Click to reset to Today"
+                    style={{
+                      height: 26,
+                      padding: '0 10px',
+                      border: 'none',
+                      background: (filterDate === todayStr || !filterDate) ? '#eff6ff' : '#f8fafc',
+                      color: (filterDate === todayStr || !filterDate) ? '#2563eb' : '#0f172a',
+                      fontWeight: 700,
+                      fontSize: '0.78rem',
+                      cursor: 'pointer',
+                      whiteSpace: 'nowrap'
+                    }}
+                  >
+                    {getDateNavLabel()}
                   </button>
-                </div>
-              </div>
-
-              {/* Expandable Filter Bar */}
-              {showFilterBar && (
-                <div style={{ display: 'flex', gap: 12, padding: '12px', background: '#f9fafb', borderRadius: '8px', border: '1px solid #e5e7eb', alignItems: 'center' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: '0.8125rem', color: '#4b5563' }}>
-                    <span>Status:</span>
-                    <select
-                      value={filterStatus}
-                      onChange={(e) => { setFilterStatus(e.target.value); setPage(1); }}
-                      style={{ padding: '6px 10px', border: '1px solid #d1d5db', borderRadius: '6px', outline: 'none', background: '#fff', fontSize: '0.8125rem', cursor: 'pointer' }}
+                  <button
+                    type="button"
+                    className="attio-btn"
+                    onClick={handleNextDay}
+                    title="Next Day"
+                    style={{ height: 26, width: 26, padding: 0, border: 'none', background: 'transparent', justifyContent: 'center', cursor: 'pointer' }}
+                  >
+                    <ChevronRight size={14} />
+                  </button>
+                  {filterDate && filterDate !== todayStr && (
+                    <button
+                      type="button"
+                      onClick={handleSelectToday}
+                      title="Reset to Today"
+                      style={{
+                        height: 22,
+                        padding: '0 6px',
+                        border: '1px solid #bfdbfe',
+                        borderRadius: 4,
+                        background: '#eff6ff',
+                        color: '#2563eb',
+                        fontSize: '0.7rem',
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                        marginLeft: 2
+                      }}
                     >
-                      <option value="all">All Invoices</option>
-                      <option value="paid">Paid</option>
-                      <option value="unpaid">Pending</option>
-                      <option value="cancelled">Cancelled</option>
-                    </select>
-                  </div>
-
-                  {filterStatus !== 'all' && (
-                    <button 
-                      onClick={() => { setFilterStatus('all'); setPage(1); }}
-                      style={{ marginLeft: 'auto', background: 'none', border: 'none', color: '#3d68f5', fontSize: '0.8125rem', cursor: 'pointer', fontWeight: 500 }}
-                    >
-                      Reset Filters
+                      Today
                     </button>
                   )}
                 </div>
-              )}
-            </div>
 
-            <div className="ws-table-wrap" style={{ flex: 1 }}>
-              {loading ? (
-                <div style={{ display: 'flex', justifyContent: 'center', padding: 40 }}>
-                  <Loader2 size={24} className="ws-chat-loader-spin" />
-                </div>
-              ) : bills.length === 0 ? (
-                <div style={{ padding: 40, textAlign: 'center', color: '#9ca3af' }}>
-                  No bills generated yet. Click "New Bill" to create one.
-                </div>
-              ) : (
-                <table className="ws-table-styled">
-                  <thead>
-                    <tr>
-                      <th style={{ width: 40 }}><input type="checkbox" className="ws-table-checkbox" readOnly /></th>
-                      <th>Invoice ID</th>
-                      <th>Customer</th>
-                      <th>Total</th>
-                      <th>Due Date</th>
-                      <th>Status</th>
-                      <th style={{ textAlign: 'right' }}>Actions</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {bills.map(bill => {
-                      const name = bill.customer_name || 'General Customer'
-                      const colors = getPillStyle(bill.status === 'paid' ? 'Paid' : 'Pending')
-                      return (
-                        <tr key={bill.id}>
-                          <td><input type="checkbox" className="ws-table-checkbox" readOnly /></td>
-                          <td className="ws-td-mono">INV-{String(bill.id).padStart(3, '0')}</td>
-                          <td>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                              <div className="ws-table-avatar" style={{ background: getAvatarColor(name) }}>
-                                {getSingleLetter(name)}
-                              </div>
-                              <span className="ws-table-name-text">{name}</span>
-                            </div>
-                          </td>
-                          <td className="ws-td-price">{formatCurrency(bill.amount)}</td>
-                          <td style={{ color: 'var(--color-text-secondary)', fontSize: '0.8rem' }}>{formatDate(bill.due_date)}</td>
-                          <td>
-                            <span className="ws-pill-topic" style={{ background: colors.bg, color: colors.text, borderColor: colors.border }}>
-                              {bill.status === 'paid' ? 'Paid' : 'Pending'}
-                            </span>
-                          </td>
-                          <td>
-                            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 6 }}>
-                              {/* Preview */}
-                              <button
-                                className="ws-chat-history-delete-btn"
-                                style={{ color: '#3d68f5', padding: 6, backgroundColor: '#eff6ff' }}
-                                onClick={() => handlePreview(bill)}
-                                title="Preview Invoice"
-                              >
-                                <Eye size={13} />
-                              </button>
-                              {/* Mark Paid */}
-                              {bill.status === 'unpaid' && (
-                                <button
-                                  className="ws-chat-history-delete-btn"
-                                  style={{ color: '#10b981', padding: 6, backgroundColor: '#ecfdf5' }}
-                                  onClick={() => handleMarkPaid(bill.id)}
-                                  title="Mark as Paid"
-                                >
-                                  <Check size={13} />
-                                </button>
-                              )}
-                              {/* Delete */}
-                              <button
-                                className="ws-chat-history-delete-btn"
-                                style={{ padding: 6 }}
-                                onClick={() => setConfirmDelete({ isOpen: true, id: bill.id, displayId: 'INV-' + String(bill.id).padStart(3, '0') })}
-                                title="Delete Bill"
-                              >
-                                <Trash2 size={13} />
-                              </button>
-                            </div>
-                          </td>
-                        </tr>
-                      )
-                    })}
-                  </tbody>
-                </table>
-              )}
-            </div>
-
-            {/* Pagination component outside ws-table-wrap at bottom of card */}
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '16px 20px', borderTop: '1px solid #f3f4f6', background: '#fff', borderBottomLeftRadius: '12px', borderBottomRightRadius: '12px', marginTop: 'auto' }}>
-              <div style={{ fontSize: '0.8125rem', color: '#6b7280' }}>
-                Showing <span style={{ fontWeight: 600, color: '#111827' }}>{total === 0 ? 0 : (page - 1) * limit + 1}</span> to{' '}
-                <span style={{ fontWeight: 600, color: '#111827' }}>{Math.min(page * limit, total)}</span> of{' '}
-                <span style={{ fontWeight: 600, color: '#111827' }}>{total}</span> entries
-              </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                {/* Sort button */}
                 <button
-                  type="button"
-                  disabled={page <= 1}
-                  onClick={() => setPage(page - 1)}
+                  className="attio-btn"
+                  onClick={() => {
+                    setSort(prev => NEXT_SORT[prev] || 'id_asc');
+                    setPage(1);
+                  }}
                   style={{
-                    width: '32px',
-                    height: '32px',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    fontSize: '0.875rem',
-                    fontWeight: 600,
-                    background: '#fff',
-                    color: page <= 1 ? '#d1d5db' : '#374151',
-                    border: '1px solid #e5e7eb',
-                    borderRadius: '8px',
-                    cursor: page <= 1 ? 'not-allowed' : 'pointer',
-                    transition: 'all 0.15s'
+                    background: sort ? '#f1f5f9' : '#ffffff',
+                    borderColor: sort ? '#0f172a' : '#cbd5e1',
+                    fontWeight: sort ? 600 : 500
                   }}
                 >
-                  &lt;
+                  <ArrowUpDown size={13} />
+                  Sort{SORT_LABELS[sort] ? ` ${SORT_LABELS[sort]}` : ''}
                 </button>
-                {getPageNumbers().map((p, idx) => {
-                  if (p === '...') {
+
+                <button
+                  className="attio-btn"
+                  onClick={() => setShowTemplates(true)}
+                  title="Manage bill templates"
+                >
+                  <FileText size={13} /> Templates
+                </button>
+
+                {canCreate && (
+                  <button className="attio-btn attio-btn-primary" onClick={() => navigate('/billing/new')}>
+                    <Plus size={13} style={{ marginRight: '4px' }} /> New Bill
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* Stats */}
+            <div className="ws-stats-grid ws-bill-stats" style={{ marginBottom: 20 }}>
+              {[
+                { label: 'Paid Amount', value: formatCurrency(summary.revenue), icon: <CheckCircle size={16} color="#059669" />, change: `${summary.paid} paid ${summary.paid === 1 ? 'bill' : 'bills'}` },
+                { label: 'Unpaid Amount', value: formatCurrency(summary.unpaidAmount), icon: <Clock size={16} color="#d97706" />, change: `${summary.pending} unpaid ${summary.pending === 1 ? 'bill' : 'bills'}` },
+                { label: 'GST Amount', value: formatCurrency(summary.gstAmount), icon: <TrendingUp size={16} color="#2563eb" />, change: `${summary.gstCount} GST ${summary.gstCount === 1 ? 'bill' : 'bills'}` },
+                { label: 'Non-GST Amount', value: formatCurrency(summary.nonGstAmount), icon: <Receipt size={16} color="#64748b" />, change: `${summary.nonGstCount} Non-GST ${summary.nonGstCount === 1 ? 'bill' : 'bills'}` },
+              ].map(s => (
+                <div className="ws-stat-card" key={s.label}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
+                    <div className="ws-stat-card-label">{s.label}</div>
+                    {s.icon}
+                  </div>
+                  <div className="ws-stat-card-value">{s.value}</div>
+                  <div className="ws-stat-card-change up">{s.change}</div>
+                </div>
+              ))}
+            </div>
+
+            {/* Bill Type (GST / Non-GST) + Custom Dates Quick Bar */}
+            <div style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              flexWrap: 'wrap',
+              gap: 10,
+              marginBottom: 12
+            }}>
+              {/* GST Bill / Non-GST Bill Switcher + Status */}
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                <div style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  background: '#f8fafc',
+                  border: '1px solid #e2e8f0',
+                  borderRadius: 8,
+                  padding: 3,
+                  gap: 2
+                }}>
+                  {[
+                    { key: 'all', label: 'All Bills' },
+                    { key: 'gst', label: 'GST Bill' },
+                    { key: 'non_gst', label: 'Non-GST Bill' }
+                  ].map(tab => {
+                    const isActive = filterGstType === tab.key
                     return (
-                      <span key={`dots-${idx}`} style={{ color: '#9ca3af', padding: '0 8px', fontSize: '0.875rem' }}>
-                        ...
-                      </span>
+                      <button
+                        key={tab.key}
+                        type="button"
+                        onClick={() => { setFilterGstType(tab.key); setPage(1); }}
+                        style={{
+                          height: 28,
+                          padding: '0 12px',
+                          borderRadius: 6,
+                          border: isActive ? '1px solid #bfdbfe' : '1px solid transparent',
+                          background: isActive ? '#ffffff' : 'transparent',
+                          color: isActive ? '#1d4ed8' : '#475569',
+                          fontSize: '0.78rem',
+                          fontWeight: isActive ? 600 : 500,
+                          cursor: 'pointer',
+                          boxShadow: isActive ? '0 1px 2px rgba(15, 23, 42, 0.06)' : 'none',
+                          transition: 'all 0.15s ease'
+                        }}
+                      >
+                        {tab.label}
+                      </button>
                     )
-                  }
-                  return (
-                    <button
-                      key={p}
-                      type="button"
-                      onClick={() => setPage(p)}
+                  })}
+                </div>
+
+                <select
+                  aria-label="Filter by bill status"
+                  className="attio-select"
+                  value={filterStatus}
+                  onChange={(e) => { setFilterStatus(e.target.value); setPage(1); }}
+                  style={{
+                    height: 34,
+                    fontSize: '0.78rem',
+                    fontWeight: filterStatus === 'all' ? 500 : 600,
+                    borderRadius: 8,
+                    border: `1px solid ${filterStatus === 'all' ? '#e2e8f0' : '#bfdbfe'}`,
+                    background: filterStatus === 'all' ? '#ffffff' : '#eff6ff',
+                    color: filterStatus === 'all' ? '#475569' : '#1d4ed8',
+                    padding: '0 10px'
+                  }}
+                >
+                  <option value="all">All Status</option>
+                  <option value="paid">Paid</option>
+                  <option value="unpaid">Pending</option>
+                  <option value="cancelled">Cancelled</option>
+                </select>
+              </div>
+
+              {/* Quick Date Presets + Custom Dates Range */}
+              <div style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 8,
+                flexWrap: 'wrap'
+              }}>
+                {/* Quick Period Switcher */}
+                <div style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  background: '#f8fafc',
+                  border: '1px solid #e2e8f0',
+                  borderRadius: 8,
+                  padding: 3,
+                  gap: 2
+                }}>
+                  {[
+                    {
+                      key: 'today',
+                      label: 'Today',
+                      onSelect: handleSelectToday
+                    },
+                    {
+                      key: '7d',
+                      label: 'Last 7 Days',
+                      onSelect: () => {
+                        setFilterDate('')
+                        setFilterStartDate(last7Start)
+                        setFilterEndDate(todayStr)
+                        setPage(1)
+                      }
+                    },
+                    {
+                      key: 'month',
+                      label: 'This Month',
+                      onSelect: () => {
+                        setFilterDate('')
+                        setFilterStartDate(thisMonthStart)
+                        setFilterEndDate(todayStr)
+                        setPage(1)
+                      }
+                    },
+                    {
+                      key: 'all',
+                      label: 'All Dates',
+                      onSelect: () => {
+                        setFilterDate('')
+                        setFilterStartDate('')
+                        setFilterEndDate('')
+                        setPage(1)
+                      }
+                    }
+                  ].map(preset => {
+                    const isActive = activePreset === preset.key
+                    return (
+                      <button
+                        key={preset.key}
+                        type="button"
+                        onClick={preset.onSelect}
+                        style={{
+                          height: 28,
+                          padding: '0 10px',
+                          borderRadius: 6,
+                          border: isActive ? '1px solid #bfdbfe' : '1px solid transparent',
+                          background: isActive ? '#ffffff' : 'transparent',
+                          color: isActive ? '#1d4ed8' : '#475569',
+                          fontSize: '0.76rem',
+                          fontWeight: isActive ? 600 : 500,
+                          cursor: 'pointer',
+                          whiteSpace: 'nowrap',
+                          boxShadow: isActive ? '0 1px 2px rgba(15, 23, 42, 0.06)' : 'none',
+                          transition: 'all 0.15s ease'
+                        }}
+                      >
+                        {preset.label}
+                      </button>
+                    )
+                  })}
+                </div>
+
+                {/* Clean Single-Surface Custom Date Range */}
+                <div style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 6,
+                  height: 34,
+                  padding: '0 10px',
+                  background: activePreset === 'custom' ? '#eff6ff' : '#ffffff',
+                  border: `1px solid ${activePreset === 'custom' ? '#bfdbfe' : '#e2e8f0'}`,
+                  borderRadius: 8,
+                  boxShadow: '0 1px 2px rgba(15, 23, 42, 0.03)'
+                }}>
+                  <Calendar size={13} color={activePreset === 'custom' ? '#2563eb' : '#64748b'} style={{ flexShrink: 0 }} />
+                  <label htmlFor="billing-custom-start" style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: '0.75rem', color: '#64748b', margin: 0 }}>
+                    <span>From</span>
+                    <input
+                      id="billing-custom-start"
+                      type="date"
+                      aria-label="Custom start date"
+                      value={filterStartDate}
+                      max={filterEndDate || undefined}
+                      onChange={e => handleStartDateChange(e.target.value)}
                       style={{
-                        width: '32px',
-                        height: '32px',
-                        display: 'flex',
+                        height: 26,
+                        padding: '0 2px',
+                        fontSize: '0.76rem',
+                        fontWeight: filterStartDate ? 600 : 400,
+                        border: 'none',
+                        background: 'transparent',
+                        color: filterStartDate ? '#0f172a' : '#64748b',
+                        fontFamily: 'inherit',
+                        outline: 'none',
+                        cursor: 'pointer'
+                      }}
+                    />
+                  </label>
+                  <span style={{ color: '#cbd5e1', fontSize: '0.8rem', userSelect: 'none' }}>|</span>
+                  <label htmlFor="billing-custom-end" style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: '0.75rem', color: '#64748b', margin: 0 }}>
+                    <span>To</span>
+                    <input
+                      id="billing-custom-end"
+                      type="date"
+                      aria-label="Custom end date"
+                      value={filterEndDate}
+                      min={filterStartDate || undefined}
+                      onChange={e => handleEndDateChange(e.target.value)}
+                      style={{
+                        height: 26,
+                        padding: '0 2px',
+                        fontSize: '0.76rem',
+                        fontWeight: filterEndDate ? 600 : 400,
+                        border: 'none',
+                        background: 'transparent',
+                        color: filterEndDate ? '#0f172a' : '#64748b',
+                        fontFamily: 'inherit',
+                        outline: 'none',
+                        cursor: 'pointer'
+                      }}
+                    />
+                  </label>
+                  {(filterStartDate || filterEndDate) && (
+                    <button
+                      type="button"
+                      onClick={handleSelectToday}
+                      title="Reset to Today"
+                      style={{
+                        width: 20,
+                        height: 20,
+                        display: 'inline-flex',
                         alignItems: 'center',
                         justifyContent: 'center',
-                        fontSize: '0.875rem',
-                        fontWeight: 600,
-                        background: page === p ? '#111827' : '#fff',
-                        color: page === p ? '#fff' : '#374151',
-                        border: page === p ? '1px solid #111827' : '1px solid #e5e7eb',
-                        borderRadius: '8px',
+                        border: 'none',
+                        borderRadius: '50%',
+                        background: activePreset === 'custom' ? '#dbeafe' : '#f1f5f9',
+                        color: activePreset === 'custom' ? '#1d4ed8' : '#64748b',
                         cursor: 'pointer',
-                        transition: 'all 0.15s'
+                        padding: 0,
+                        flexShrink: 0
                       }}
                     >
-                      {p}
+                      <X size={11} />
                     </button>
-                  )
-                })}
-                <button
-                  type="button"
-                  disabled={page >= totalPages}
-                  onClick={() => setPage(page + 1)}
-                  style={{
-                    width: '32px',
-                    height: '32px',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    fontSize: '0.875rem',
-                    fontWeight: 600,
-                    background: '#fff',
-                    color: page >= totalPages ? '#d1d5db' : '#374151',
-                    border: '1px solid #e5e7eb',
-                    borderRadius: '8px',
-                    cursor: page >= totalPages ? 'not-allowed' : 'pointer',
-                    transition: 'all 0.15s'
-                  }}
-                >
-                  &gt;
-                </button>
+                  )}
+                </div>
               </div>
+            </div>
+
+            {/* Table Card Shell */}
+            <div className="attio-table-card">
+
+              <div className="attio-table-wrap" style={{ flex: 1 }}>
+                {loading && (
+                  <LogoLoader className="ws-logo-loader-section" size={36} label="Loading invoices..." showLabel />
+                )}
+                {!loading && bills.length === 0 && (
+                  <div style={{ padding: 40, textAlign: 'center', color: '#9ca3af' }}>
+                    No bills generated yet. Click "New Bill" to create one.
+                  </div>
+                )}
+                {!loading && bills.length > 0 && (
+                  <table className="attio-table">
+                    <thead>
+                      <tr>
+                        <th style={{ width: 28, textAlign: 'left', paddingLeft: 4 }}>
+                          <input
+                            type="checkbox"
+                            className="attio-chk"
+                            checked={isAllSelected}
+                            onChange={handleSelectAll}
+                          />
+                        </th>
+                        {orderedBillingCols.map(col => (
+                          <th key={col.key} {...getHeaderDragProps(col)}>{col.label}</th>
+                        ))}
+                        <th style={{ textAlign: 'right' }}>ACTIONS</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {bills.map(bill => {
+                        const name = bill.customer_name || 'General Customer'
+                        const colors = getPillStyle(bill.status === 'paid' ? 'Paid' : 'Pending')
+                        const isRowSelected = selectedIds.includes(bill.id)
+                        const invNum = bill.bill_number || (bill.id ? `INV-${String(bill.id).padStart(5, '0')}` : '—')
+
+                        const orderMatch = bill.order_number || bill.notes?.match(/ORD-\w+/i)?.[0]
+                        const quoteMatch = bill.notes?.match(/QT-\w+/i)?.[0]
+
+                        const gstInfo = getBillGstInfo(bill)
+
+                        const renderBillCell = (colKey) => {
+                          switch (colKey) {
+                            case 'invoice_id':
+                              return (
+                                <td key={colKey} style={{ fontWeight: 600, color: '#0f172a', fontVariantNumeric: 'tabular-nums' }}>
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'nowrap' }}>
+                                    <span>{invNum}</span>
+                                    <span style={{
+                                      fontSize: '0.65rem',
+                                      fontWeight: 600,
+                                      padding: '1px 6px',
+                                      borderRadius: 999,
+                                      whiteSpace: 'nowrap',
+                                      background: gstInfo.isGst ? '#eff6ff' : '#f1f5f9',
+                                      color: gstInfo.isGst ? '#1d4ed8' : '#475569',
+                                      border: `1px solid ${gstInfo.isGst ? '#bfdbfe' : '#e2e8f0'}`
+                                    }}>
+                                      {gstInfo.label}
+                                    </span>
+                                  </div>
+                                </td>
+                              )
+                            case 'source':
+                              return (
+                                <td key={colKey}>
+                                  {renderSourceBadge(orderMatch, quoteMatch)}
+                                </td>
+                              )
+                            case 'customer':
+                              return (
+                                <td key={colKey}>
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                                    <div className="attio-avatar" style={{ background: getAvatarColor(name) }}>
+                                      {getSingleLetter(name)}
+                                    </div>
+                                    <span className="ws-table-name-text">{name}</span>
+                                  </div>
+                                </td>
+                              )
+                            case 'created_by':
+                              return (
+                                <td key={colKey}>
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, whiteSpace: 'nowrap' }}>
+                                    <span style={{ fontWeight: 600, fontSize: '0.80rem', color: '#1e293b' }}>
+                                      {bill.created_by_name || 'Admin'}
+                                    </span>
+                                    {(bill.created_by_name || 'Admin').toLowerCase().trim() !== (bill.created_by_role || 'Admin').toLowerCase().trim() && (
+                                      <span style={{
+                                        fontSize: '0.70rem',
+                                        fontWeight: 500,
+                                        color: (bill.created_by_role || '').toLowerCase() === 'member' ? '#2563eb' : '#64748b'
+                                      }}>
+                                        ({(bill.created_by_role || '').toLowerCase() === 'member' ? 'Member' : 'Admin'})
+                                      </span>
+                                    )}
+                                  </div>
+                                </td>
+                              )
+                            case 'total':
+                              return <td key={colKey} className="ws-td-price">{formatCurrency(bill.amount)}</td>
+                            case 'invoice_date':
+                              return <td key={colKey} style={{ color: 'var(--color-text-secondary)', fontSize: '0.8rem' }}>{formatDate(bill.created_at)}</td>
+                            case 'due_date':
+                              return <td key={colKey} style={{ color: 'var(--color-text-secondary)', fontSize: '0.8rem' }}>{formatDate(bill.due_date)}</td>
+                            case 'status':
+                              return (
+                                <td key={colKey}>
+                                  <span className="ws-pill-topic" style={{ background: colors.bg, color: colors.text, borderColor: colors.border }}>
+                                    {bill.status === 'paid' ? 'Paid' : 'Pending'}
+                                  </span>
+                                </td>
+                              )
+                            default:
+                              return null
+                          }
+                        }
+
+                        return (
+                          <tr key={bill.id} style={{ background: isRowSelected ? '#f0f5ff' : undefined }}>
+                            <td style={{ textAlign: 'left', paddingLeft: 4 }}>
+                              <input
+                                type="checkbox"
+                                className="attio-chk"
+                                checked={isRowSelected}
+                                onChange={() => handleSelectRow(bill.id)}
+                              />
+                            </td>
+                            {orderedBillingCols.map(col => renderBillCell(col.key))}
+                            <td>
+                              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 6 }}>
+                                {/* Preview */}
+                                <button
+                                  className="ws-chat-history-delete-btn"
+                                  style={{ color: '#3d68f5', padding: 6, backgroundColor: '#eff6ff' }}
+                                  onClick={() => handlePreview(bill)}
+                                  title="Preview Invoice"
+                                >
+                                  <Eye size={13} />
+                                </button>
+                                {/* Fill Template Fields */}
+                                <EditIconButton
+                                  onClick={() => handleOpenTemplateFields(bill)}
+                                  title="Fill Template Fields"
+                                />
+                                {/* Mark Paid */}
+                                {canEdit && bill.status === 'unpaid' && (
+                                  <button
+                                    className="ws-chat-history-delete-btn"
+                                    style={{ color: '#10b981', padding: 6, backgroundColor: '#ecfdf5' }}
+                                    onClick={() => handleMarkPaid(bill.id)}
+                                    title="Mark as Paid"
+                                  >
+                                    <Check size={13} />
+                                  </button>
+                                )}
+                                {/* Delete */}
+                                {canDelete && (
+                                  <button
+                                    className="ws-chat-history-delete-btn"
+                                    style={{ padding: 6 }}
+                                    onClick={() => setConfirmDelete({ isOpen: true, id: bill.id, displayId: bill.bill_number || `INV-${String(bill.id).padStart(5, '0')}` })}
+                                    title="Delete Bill"
+                                  >
+                                    <Trash2 size={13} />
+                                  </button>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                        )
+                      })}
+                    </tbody>
+                  </table>
+                )}
+              </div>
+
+              <TablePagination
+                page={page}
+                setPage={setPage}
+                total={total}
+                limit={limit}
+                getPageNumbers={getPageNumbers}
+                totalPages={totalPages}
+              />
             </div>
           </div>
         </main>
@@ -614,16 +1778,121 @@ export default function Billing() {
       {previewBill && (
         <BillPreview
           bill={previewBill}
+          detailReady={previewDetailReady}
+          detailError={previewDetailError}
+          onRetryDetail={() => handlePreview(previewBill)}
+          type="invoice"
           shopName={shopInfo.shopName}
           shopGstin={shopInfo.gstin}
           shopPhone={shopInfo.phone}
           shopAddress={shopInfo.address}
-          onClose={() => setPreviewBill(null)}
+          onClose={handleClosePreview}
         />
       )}
 
+      {/* Template Fields Full Page */}
+      {templateFieldsBill && (
+        <div className="ws-dash-layout" style={{ position: 'fixed', inset: 0, zIndex: 2000, background: '#f8fafc', overflow: 'hidden' }}>
+          <Sidebar />
+          <div className={`ws-dash-content ${sidebarOpen ? 'sidebar-open' : 'sidebar-closed'}`} style={{ height: '100vh', display: 'flex', flexDirection: 'column', minHeight: 0 }}>
+            <Topbar
+              breadcrumbs={[
+                { label: 'Billing', icon: <BillingIcon size={15} />, onClick: () => { setTemplateFieldsBill(null); setTemplateFieldsTemplate(null) } },
+                { label: templateFieldsBill.bill_number || `INV-${String(templateFieldsBill.id).padStart(5, '0')}` },
+              ]}
+            />
+            <main className="ws-dash-body" style={{ flex: 1, display: 'flex', flexDirection: 'column', minHeight: 0, overflow: 'hidden', paddingBottom: 16 }}>
+              {/* Standard Workshop Page Header */}
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 14, marginBottom: 16, flexShrink: 0 }}>
+                <h1 style={{ fontSize: '1.25rem', fontWeight: 700, color: '#111827', letterSpacing: '-0.02em', margin: 0 }}>
+                  Template Fields
+                </h1>
+              </div>
+
+              {/* Left: Input Box Card | Right: Live Preview Card */}
+              <div style={{ flex: 1, display: 'flex', gap: 20, minHeight: 0, alignItems: 'stretch' }}>
+                {/* Left: fields */}
+                <div style={{ flex: '0 1 440px', maxWidth: '100%', display: 'flex', flexDirection: 'column', background: '#fff', border: '1px solid #e5e7eb', borderRadius: 12, overflow: 'hidden', minHeight: 0 }}>
+                  <div style={{ padding: '14px 20px', borderBottom: '1px solid #f3f4f6' }}>
+                    <p style={{ fontWeight: 600, color: '#111827', fontSize: '0.9375rem', margin: 0 }}>Bill Template Details</p>
+                    <p style={{ fontSize: 12.5, color: '#64748b', margin: '2px 0 0' }}>
+                      These fields come from your default template and apply to this bill only.
+                    </p>
+                  </div>
+                  <div style={{ flex: 1, overflowY: 'scroll', scrollbarGutter: 'stable', padding: '16px 20px' }}>
+                    <div className="tf-fields-grid" style={{ display: 'grid', gap: 12 }}>
+                      {templateFieldItems.map(item => (
+                        <label key={item.key} style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 13, fontWeight: 600, color: '#334155' }}>
+                          {item.label}
+                          <input
+                            type={item.type === 'date' ? 'date' : 'text'}
+                            value={templateFieldsValues[item.key] ?? ''}
+                            onChange={(e) => setTemplateFieldsValues(prev => ({ ...prev, [item.key]: e.target.value }))}
+                            placeholder={`Enter ${item.label.toLowerCase()}`}
+                            style={{ height: 36, padding: '0 10px', border: '1px solid #cbd5e1', borderRadius: 8, fontSize: 14, fontFamily: 'inherit', outline: 'none', width: '100%', boxSizing: 'border-box' }}
+                          />
+                        </label>
+                      ))}
+                    </div>
+                    {Object.keys(templateFieldsValues).length === 0 && (
+                      <div style={{ color: '#94a3b8', fontSize: 13 }}>No fields need input.</div>
+                    )}
+                    {templateFieldsError && <div style={{ color: '#dc2626', fontSize: 13, marginTop: 12 }}>{templateFieldsError}</div>}
+                  </div>
+                  <div style={{ padding: '12px 20px', borderTop: '1px solid #e5e7eb', display: 'flex', justifyContent: 'flex-end', gap: 10, background: '#fff' }}>
+                    <button type="button" onClick={() => { setTemplateFieldsBill(null); setTemplateFieldsTemplate(null) }} style={{ padding: '9px 18px', borderRadius: 8, border: '1px solid #cbd5e1', background: '#fff', color: '#334155', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}>
+                      Cancel
+                    </button>
+                    <button type="button" onClick={handleSaveTemplateFields} disabled={templateFieldsSaving} style={{ padding: '9px 18px', borderRadius: 8, border: 'none', background: '#3d68f5', color: '#fff', fontSize: 13, fontWeight: 600, cursor: templateFieldsSaving ? 'not-allowed' : 'pointer', opacity: templateFieldsSaving ? 0.7 : 1 }}>
+                      {templateFieldsSaving ? 'Saving...' : 'Save'}
+                    </button>
+                  </div>
+                </div>
+
+                {/* Right: preview */}
+                <div ref={templateFieldsPreviewRef} style={{ flex: 1, padding: '14px 20px 20px', background: '#fff', border: '1px solid #e5e7eb', borderRadius: 12, overflow: 'hidden', display: 'flex', flexDirection: 'column', minHeight: 0, minWidth: 0 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10, paddingBottom: 10, borderBottom: '1px solid #f3f4f6' }}>
+                    <div style={{ fontSize: '0.9375rem', fontWeight: 600, color: '#111827' }}>Preview</div>
+                    <div style={{ display: 'flex', gap: 6 }}>
+                      <button type="button" onClick={() => setTemplateFieldsZoom(z => Math.max(0.3, +((z ?? templateFieldsFitScale) - 0.1).toFixed(2)))} style={{ padding: '4px 8px', borderRadius: 6, border: '1px solid #cbd5e1', background: '#fff', cursor: 'pointer', fontSize: 12 }}>Zoom out</button>
+                      <button type="button" onClick={() => setTemplateFieldsZoom(z => Math.min(2, +((z ?? templateFieldsFitScale) + 0.1).toFixed(2)))} style={{ padding: '4px 8px', borderRadius: 6, border: '1px solid #cbd5e1', background: '#fff', cursor: 'pointer', fontSize: 12 }}>Zoom in</button>
+                      <button type="button" onClick={() => setTemplateFieldsZoom(templateFieldsFitScale)} style={{ padding: '4px 8px', borderRadius: 6, border: '1px solid #cbd5e1', background: '#fff', cursor: 'pointer', fontSize: 12 }}>Fit page</button>
+                    </div>
+                  </div>
+                  <div style={{ flex: 1, overflow: 'auto', scrollbarGutter: 'stable', display: 'flex', alignItems: 'flex-start', justifyContent: 'center', background: '#f8fafc', borderRadius: 8, padding: 12 }}>
+                    {templateFieldsPreviewHtml ? (() => {
+                      const scale = templateFieldsZoom ?? templateFieldsFitScale
+                      return (
+                        <div style={{ width: Math.round(794 * scale), height: Math.round(1123 * scale), position: 'relative', flexShrink: 0, overflow: 'hidden' }}>
+                          <div style={{ width: 794, height: 1123, transform: `scale(${scale})`, transformOrigin: 'top left', position: 'absolute', top: 0, left: 0 }}>
+                            <iframe
+                              title="Template Fields Preview"
+                              sandbox="allow-same-origin"
+                              srcDoc={templateFieldsPreviewHtml}
+                              style={{ width: '100%', height: '100%', border: '1px solid #cbd5e1', borderRadius: 8, background: '#fff' }}
+                            />
+                          </div>
+                        </div>
+                      )
+                    })() : (
+                      <div style={{ color: '#94a3b8', fontSize: 13, alignSelf: 'center' }}>No preview available.</div>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </main>
+          </div>
+        </div>
+      )}
+
       {/* Template Manager Modal */}
-      {showTemplates && <TemplateManagerModal onClose={() => setShowTemplates(false)} />}
+      {showTemplates && (
+        <TemplateManagerModal
+          onClose={() => setShowTemplates(false)}
+          previewBill={bills[0] || null}
+          shopInfo={shopInfo}
+        />
+      )}
 
       {/* Confirm Delete */}
       <ConfirmModal

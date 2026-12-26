@@ -1,5 +1,9 @@
 {
   "version": 2,
+  "regions": ["sin1"],
+  "env": {
+    "NODE_OPTIONS": "--max-old-space-size=512"
+  },
   "builds": [
     {
       "src": "backend/src/index.js",
@@ -15,12 +19,82 @@
   ],
   "routes": [
     {
+      "src": "/(.*)",
+      "headers": {
+        "Strict-Transport-Security": "max-age=63072000; includeSubDomains; preload",
+        "Content-Security-Policy": "default-src 'self'; script-src 'self' https://accounts.google.com https://www.gstatic.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://accounts.google.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https:; connect-src 'self' https:; frame-src 'self' blob: https://accounts.google.com; frame-ancestors 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; upgrade-insecure-requests",
+        "X-Frame-Options": "SAMEORIGIN",
+        "X-Content-Type-Options": "nosniff",
+        "Referrer-Policy": "strict-origin-when-cross-origin",
+        "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+        "Cross-Origin-Opener-Policy": "same-origin-allow-popups"
+      },
+      "continue": true
+    },
+    {
+      "src": "/assets/(.*)",
+      "headers": {
+        "Cache-Control": "public, max-age=31536000, immutable"
+      },
+      "dest": "/assets/$1"
+    },
+    {
+      "src": "/(favicon\\.svg|icons\\.svg|robots\\.txt|sitemap\\.xml|llms\\.txt)",
+      "headers": {
+        "Cache-Control": "public, max-age=86400"
+      },
+      "dest": "/$1"
+    },
+    {
+      "src": "/\\.well-known/(ard\\.json|ai-catalog\\.json)",
+      "headers": {
+        "Cache-Control": "public, max-age=86400",
+        "Content-Type": "application/json; charset=utf-8",
+        "Access-Control-Allow-Origin": "*"
+      },
+      "dest": "/.well-known/ard.json"
+    },
+    {
+      "src": "/mcp",
+      "dest": "backend/src/index.js"
+    },
+    {
       "src": "/api/(.*)",
       "dest": "backend/src/index.js"
     },
     {
-      "src": "/assets/(.*)",
-      "dest": "/assets/$1"
+      "src": "/(.*)",
+      "headers": {
+        "Cache-Control": "no-cache, no-store, must-revalidate",
+        "Pragma": "no-cache",
+        "Expires": "0",
+        "Vercel-CDN-Cache-Control": "no-store"
+      },
+      "continue": true
+    },
+    {
+      "src": "/login/?",
+      "dest": "/login.html"
+    },
+    {
+      "src": "/signup/?",
+      "dest": "/signup.html"
+    },
+    {
+      "src": "/forgot-password/?",
+      "dest": "/forgot-password.html"
+    },
+    {
+      "src": "/privacy/?",
+      "dest": "/privacy.html"
+    },
+    {
+      "src": "/terms/?",
+      "dest": "/terms.html"
+    },
+    {
+      "src": "/billing/new/?",
+      "dest": "/billing-new.html"
     },
     {
       "src": "/(.*)",

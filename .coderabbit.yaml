@@ -1,0 +1,33 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+
+language: "en-US"
+early_access: false
+
+reviews:
+  profile: "chill"
+  request_changes_workflow: false
+  high_level_summary: true
+  poem: false
+
+  path_filters:
+    - "!**/node_modules/**"
+    - "!**/dist/**"
+    - "!**/package-lock.json"
+    - "src/**"
+    - "backend/**"
+
+  path_instructions:
+    - path: "backend/src/routes/**"
+      instructions: >
+        Verify workspace isolation via req.workspaceId and auth middleware,
+        parameterized SQL queries ($1, $2), schema guard checks before DDL,
+        and proper cache invalidation on mutations.
+    - path: "src/**"
+      instructions: >
+        Check React hook dependencies, accessible interactive controls,
+        and avoid duplicate helper logic or hardcoded API URLs.
+
+  auto_review:
+    enabled: true
+    auto_incremental_review: true
+    drafts: false

@@ -1,16 +1,17 @@
 .ws-auth-layout {
   min-height: 100vh;
-  background: #f9fafb;
+  background: #fff;
   display: flex;
   flex-direction: column;
-  overflow: hidden;
 }
 
 .ws-auth-topbar {
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 24px 24px 0;
+  padding: 16px 32px;
+  border-bottom: 1px solid var(--color-border);
+  background: #fff;
   flex-shrink: 0;
 }
 
@@ -31,48 +32,37 @@
 .ws-auth-main {
   flex: 1;
   display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 16px 24px;
+  align-items: stretch;
+  justify-content: stretch;
+  padding: 0;
+  min-height: 0;
 }
 
 .ws-auth-card {
   width: 100%;
-  max-width: 980px;
-  border: 1px solid var(--color-border);
-  border-radius: 16px;
-  box-shadow: 0 4px 24px rgba(0, 0, 0, 0.06);
+  max-width: none;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
   display: flex;
-  overflow: hidden;
+  flex: 1;
   background: #fff;
-  animation: ws-auth-card-in 0.3s cubic-bezier(0.16, 1, 0.3, 1);
-}
-
-@keyframes ws-auth-card-in {
-  from {
-    opacity: 0;
-    transform: translateY(12px) scale(0.99);
-  }
-
-  to {
-    opacity: 1;
-    transform: translateY(0) scale(1);
-  }
 }
 
 .ws-auth-left {
   flex: 1;
-  padding: 52px;
+  padding: 36px 56px;
   display: flex;
   flex-direction: column;
   justify-content: center;
   border-right: 1px solid var(--color-border);
+  background: #fff;
   min-width: 0;
 }
 
 .ws-auth-form-wrap {
   width: 100%;
-  max-width: 340px;
+  max-width: 440px;
   margin: 0 auto;
   display: flex;
   flex-direction: column;
@@ -80,16 +70,16 @@
 
 .ws-auth-right {
   flex: 1;
-  padding: 40px;
+  padding: 40px 64px;
   display: flex;
   flex-direction: column;
   justify-content: center;
-  background: #fff;
+  background: #fafafa;
   text-align: left;
 }
 
 .ws-auth-right-title {
-  font-size: 1.5rem;
+  font-size: 1.6rem;
   font-weight: 700;
   color: var(--color-text-primary);
   margin-bottom: 16px;
@@ -97,9 +87,9 @@
 }
 
 .ws-auth-right-body {
-  font-size: 0.9375rem;
+  font-size: 0.96875rem;
   color: var(--color-text-secondary);
-  line-height: 1.6;
+  line-height: 1.65;
 }
 
 .ws-auth-footer {
@@ -108,7 +98,9 @@
   align-items: center;
   justify-content: center;
   gap: 20px;
-  padding: 16px 24px 24px;
+  padding: 12px 32px;
+  border-top: 1px solid var(--color-border);
+  background: #fff;
   font-size: 0.8125rem;
   color: var(--color-text-tertiary);
 }
@@ -710,8 +702,58 @@
   text-decoration: underline;
 }
 
-@media (max-width: 768px) {
+@media (max-width: 900px) {
   .ws-preview-window {
     display: none;
+  }
+
+  /* One column on phones: form only, no side panel. */
+  .ws-auth-main {
+    padding: 16px;
+    align-items: flex-start;
+    justify-content: center;
+  }
+
+  .ws-auth-card {
+    flex-direction: column;
+    max-width: 440px;
+  }
+
+  .ws-auth-left {
+    padding: 32px 22px;
+    border-right: none;
+  }
+
+  .ws-auth-right {
+    display: none !important;
+  }
+
+  .ws-auth-topbar {
+    padding: 12px 16px;
+  }
+
+  .ws-auth-footer {
+    flex-wrap: wrap;
+    gap: 6px 12px;
+    padding: 12px 16px;
+    font-size: 0.75rem;
+    text-align: center;
+  }
+
+  /* 16px stops iOS Safari from zooming in when a field gets focus. */
+  .ws-auth-layout .ws-auth-input,
+  .ws-auth-layout .ws-input,
+  .ws-auth-layout .ws-otp-box,
+  .ws-auth-layout .ws-handle-input,
+  .ws-auth-layout .ws-styled-select,
+  .ws-auth-layout .ws-styled-textarea {
+    font-size: 16px;
+  }
+}
+
+@media (max-width: 360px) {
+  .ws-auth-footer {
+    gap: 4px 10px;
+    font-size: 0.6875rem;
   }
 }

@@ -15,6 +15,12 @@ html {
   -webkit-text-size-adjust: 100%;
 }
 
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+}
+
 body {
   font-family: var(--font-body);
   background-color: var(--color-bg);
@@ -47,6 +53,18 @@ input, textarea, select {
   outline: none;
 }
 
+/* Hide native number input spinners (up/down arrows) */
+input[type="number"]::-webkit-outer-spin-button,
+input[type="number"]::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+input[type="number"] {
+  -moz-appearance: textfield;
+  appearance: textfield;
+}
+
 /* Lists */
 ul, ol { list-style: none; }
 
@@ -64,3 +82,54 @@ table { border-collapse: collapse; }
   border-radius: var(--radius-pill);
 }
 ::-webkit-scrollbar-thumb:hover { background: var(--color-gray-400); }
+
+/* Hide horizontal scrollbars on table and panel scroll areas. Scrolling still works. */
+.ws-table-wrap,
+.attio-table-wrap,
+.ws-rep-table-scroll,
+.ws-wjh-track-wrap,
+.ws-erd-canvas,
+.ws-hscroll-hidden {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.ws-table-wrap::-webkit-scrollbar:horizontal,
+.attio-table-wrap::-webkit-scrollbar:horizontal,
+.ws-rep-table-scroll::-webkit-scrollbar:horizontal,
+.ws-wjh-track-wrap::-webkit-scrollbar:horizontal,
+.ws-erd-canvas::-webkit-scrollbar:horizontal,
+.ws-hscroll-hidden::-webkit-scrollbar:horizontal {
+  display: none;
+  height: 0;
+}
+
+/* ─── Global Blue Primary Button ─────────────────────────────────────────── */
+.btn-blue {
+  background: #2563eb !important;
+  color: #ffffff !important;
+  border: none !important;
+  border-radius: 6px !important;
+  padding: 6px 16px !important;
+  font-size: 0.8125rem !important;
+  font-weight: 600 !important;
+  cursor: pointer !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: 6px !important;
+  box-shadow: 0 2px 4px rgba(37, 99, 235, 0.2) !important;
+  font-family: inherit !important;
+  text-transform: none !important;
+  letter-spacing: normal !important;
+  line-height: 1.4 !important;
+  transition: none !important;
+}
+
+.btn-blue:hover,
+.btn-blue:active,
+.btn-blue:focus {
+  background: #2563eb !important;
+  color: #ffffff !important;
+  border: none !important;
+  box-shadow: 0 2px 4px rgba(37, 99, 235, 0.2) !important;
+  outline: none !important;
+}

@@ -1,0 +1,76 @@
+.ws-logo-loader {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  color: #475569;
+}
+
+.ws-logo-loader-section {
+  display: flex;
+  width: 100%;
+  padding: 40px 16px;
+  box-sizing: border-box;
+}
+
+.ws-logo-loader-page {
+  display: flex;
+  width: 100%;
+  min-height: 100vh;
+  background: #ffffff;
+  box-sizing: border-box;
+}
+
+.ws-logo-loader-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transform-origin: center;
+  animation: wsLogoLoaderPulse 1.4s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.ws-logo-loader-label {
+  font-family: var(--font-body, 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif);
+  font-size: 0.84rem;
+  font-weight: 500;
+  line-height: 1.4;
+  text-align: center;
+}
+
+.ws-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+@keyframes wsLogoLoaderPulse {
+  0%, 100% {
+    transform: scale(0.92);
+    opacity: 0.72;
+  }
+  50% {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ws-logo-loader-mark {
+    animation: none;
+    transform: none;
+    opacity: 1;
+  }
+}
+
+[data-theme="dark"] .ws-logo-loader,
+.dark .ws-logo-loader {
+  color: #cbd5e1;
+}

@@ -1,12 +1,15 @@
 import React, { useState, useEffect } from 'react'
-import { useNavigate, useParams } from 'react-router-dom'
+import { useNavigate, useParams, useSearchParams } from 'react-router'
 import Sidebar from '../../components/layout/Sidebar'
 import Topbar from '../../components/layout/Topbar'
+import { PeopleIcon } from '../../components/icons/SidebarIcons'
 import { useAppDispatch, useAppSelector } from '../../redux/hooks'
 import { setActiveNav, selectSidebarOpen, addToast } from '../../redux/slices/uiSlice'
 import { ArrowLeft, Loader2, Info } from 'lucide-react'
 import api from '../../api/client'
 import '../Dashboard/Dashboard.css'
+import { canEditModule } from '../../utils/permissionUtils'
+import LogoLoader from '../../components/ui/LogoLoader'
 
 const PERSONA_OPTIONS = ['Lead', 'Prospect', 'Customer', 'Partner', 'Vendor', 'Other']
 const STATUS_OPTIONS  = ['active', 'inactive']
@@ -52,9 +55,14 @@ const S = {
 
 export default function PersonForm() {
   const { id } = useParams()
+  const [searchParams] = useSearchParams()
+  const returnUrl = searchParams.get('returnUrl')
+  const defaultPersona = searchParams.get('persona') || 'Lead'
   const dispatch = useAppDispatch()
   const navigate = useNavigate()
   const sidebarOpen = useAppSelector(selectSidebarOpen)
+
+  const canEdit = canEditModule('people')
 
   const [loading, setLoading] = useState(!!id)
   const [saving, setSaving] = useState(false)
@@ -62,13 +70,19 @@ export default function PersonForm() {
   const [focus, setFocus] = useState(null)
 
   const [form, setForm] = useState({
-    name: '', email: '', phone: '', persona: 'Lead', status: 'active', notes: ''
+    name: '', company: '', email: '', phone: '', address: '', persona: defaultPersona, status: 'active', notes: ''
   })
+  const isCustomerOrVendor = ['customer', 'vendor'].includes(String(form.persona || '').toLowerCase())
 
   useEffect(() => {
+    if (!canEdit) {
+      dispatch(addToast({ message: 'You do not have permission to create or edit people', type: 'error' }))
+      navigate('/people', { replace: true })
+      return
+    }
     dispatch(setActiveNav('People'))
     if (id) fetchPerson()
-  }, [id, dispatch])
+  }, [id, dispatch, canEdit])
 
   const fetchPerson = async () => {
     try {
@@ -77,8 +91,10 @@ export default function PersonForm() {
       if (item) {
         setForm({
           name: item.name || '',
+          company: item.company || item.company_name || '',
           email: item.email || '',
           phone: item.phone || '',
+          address: item.address || '',
           persona: item.persona || 'Lead',
           status: item.status || 'active',
           notes: item.notes || ''
@@ -98,26 +114,38 @@ export default function PersonForm() {
     const { name, value } = e.target
     setForm(prev => ({ ...prev, [name]: value }))
     if (errors[name]) setErrors(prev => ({ ...prev, [name]: '' }))
+    if (name === 'persona' && !['customer', 'vendor'].includes(String(value || '').toLowerCase()) && errors.address) {
+      setErrors(prev => ({ ...prev, address: '' }))
+    }
   }
 
   const handleSubmit = async (e) => {
     e.preventDefault()
     const err = {}
     if (!form.name.trim()) err.name = 'Full name is required'
+    if (isCustomerOrVendor && !form.address.trim()) err.address = 'Address is required'
     if (Object.keys(err).length) { setErrors(err); return }
 
     setSaving(true)
     try {
+      const payload = { ...form, company_name: form.company, address: isCustomerOrVendor ? form.address.trim() : '' }
       if (id) {
-        await api.put(`/people/${id}`, form)
+        await api.put(`/people/${id}`, payload)
         dispatch(addToast({ message: 'Person updated successfully!', type: 'success' }))
+        navigate(returnUrl || '/people')
       } else {
-        await api.post('/people', form)
+        const res = await api.post('/people', payload)
+        const newPerson = res.data?.data || res.data
         dispatch(addToast({ message: 'Person added successfully!', type: 'success' }))
+        if (returnUrl) {
+          const sep = returnUrl.includes('?') ? '&' : '?'
+          navigate(newPerson?.id ? `${returnUrl}${sep}createdPersonId=${newPerson.id}` : returnUrl)
+        } else {
+          navigate('/people')
+        }
       }
-      navigate('/people')
-    } catch {
-      dispatch(addToast({ message: 'Failed to save person details', type: 'error' }))
+    } catch (err) {
+      dispatch(addToast({ message: err?.response?.data?.error || 'Failed to save person details', type: 'error' }))
     } finally {
       setSaving(false)
     }
@@ -133,33 +161,24 @@ export default function PersonForm() {
     <div className="ws-dash-layout">
       <Sidebar />
       <div className={`ws-dash-content ${sidebarOpen ? 'sidebar-open' : 'sidebar-closed'}`}>
-        <Topbar />
+        <Topbar
+          breadcrumbs={[
+            { label: 'People', icon: <PeopleIcon size={15} />, to: '/people' },
+            ...(id && form.name ? [{ label: form.name, to: `/people/${id}` }] : []),
+            { label: id ? 'Edit' : 'Add Person' },
+          ]}
+        />
         <main className="ws-dash-body">
 
           {/* Header */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: 14, marginBottom: 28 }}>
-            <button
-              onClick={() => navigate('/people')}
-              style={{ background: '#f3f4f6', border: 'none', borderRadius: '8px', width: 34, height: 34, display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', color: '#6b7280', flexShrink: 0 }}
-              onMouseEnter={e => e.currentTarget.style.background = '#e5e7eb'}
-              onMouseLeave={e => e.currentTarget.style.background = '#f3f4f6'}
-            >
-              <ArrowLeft size={15} />
-            </button>
-            <div>
-              <h1 style={{ fontSize: '1.25rem', fontWeight: 700, color: '#111827', letterSpacing: '-0.02em', margin: 0 }}>
-                {id ? 'Edit Person' : 'Add Person'}
-              </h1>
-              <p style={{ fontSize: '0.8125rem', color: '#6b7280', margin: '1px 0 0' }}>
-                People / {id ? 'Edit' : 'Add'}
-              </p>
-            </div>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 14, marginBottom: 24 }}>
+            <h1 style={{ fontSize: '1.25rem', fontWeight: 700, color: '#111827', letterSpacing: '-0.02em', margin: 0 }}>
+              {id ? 'Edit Person' : 'Add Person'}
+            </h1>
           </div>
 
           {loading ? (
-            <div style={{ display: 'flex', justifyContent: 'center', padding: '80px 0' }}>
-              <Loader2 size={28} className="ws-chat-loader-spin" style={{ color: '#9ca3af' }} />
-            </div>
+            <LogoLoader className="ws-logo-loader-section" size={36} label="Loading contact details..." showLabel />
           ) : (
             <form onSubmit={handleSubmit} style={{ display: 'grid', gridTemplateColumns: '1fr 320px', gap: 20, alignItems: 'start' }}>
 
@@ -172,22 +191,48 @@ export default function PersonForm() {
                     <p style={{ fontWeight: 600, color: '#111827', fontSize: '0.9375rem', margin: 0 }}>Contact Information</p>
                   </div>
                   <div style={{ padding: '20px' }}>
-                    <div style={S.field}>
-                      <label style={S.label}>Full Name <span style={{ color: '#dc2626' }}>*</span></label>
-                      <input name="name" value={form.name} onChange={handleChange} placeholder="e.g. Akash Busetty" style={inp('name')} onFocus={() => setFocus('name')} onBlur={() => setFocus(null)} />
-                      {errors.name && <span style={S.error}>{errors.name}</span>}
+                    <div style={{ display: 'grid', gridTemplateColumns: isCustomerOrVendor ? '1fr 1fr' : '1fr', gap: 16, marginBottom: 20 }}>
+                      <div>
+                        <label style={S.label}>Full Name <span style={{ color: '#dc2626' }}>*</span></label>
+                        <input name="name" value={form.name} onChange={handleChange} placeholder="Full Name" style={inp('name')} onFocus={() => setFocus('name')} onBlur={() => setFocus(null)} />
+                        {errors.name && <span style={S.error}>{errors.name}</span>}
+                      </div>
+
+                      {isCustomerOrVendor && (
+                        <div>
+                          <label style={S.label}>Company / Shop Name</label>
+                          <input name="company" value={form.company} onChange={handleChange} placeholder="Company / Shop Name" style={inp('company')} onFocus={() => setFocus('company')} onBlur={() => setFocus(null)} />
+                        </div>
+                      )}
                     </div>
                     
                     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16, marginBottom: 20 }}>
                       <div>
                         <label style={S.label}>Email Address</label>
-                        <input name="email" type="email" value={form.email} onChange={handleChange} placeholder="email@example.com" style={inp('email')} onFocus={() => setFocus('email')} onBlur={() => setFocus(null)} />
+                        <input name="email" type="email" value={form.email} onChange={handleChange} placeholder="Email Address" style={inp('email')} onFocus={() => setFocus('email')} onBlur={() => setFocus(null)} />
                       </div>
                       <div>
                         <label style={S.label}>Phone Number</label>
-                        <input name="phone" type="tel" value={form.phone} onChange={handleChange} placeholder="+91 98765 43210" style={inp('phone')} onFocus={() => setFocus('phone')} onBlur={() => setFocus(null)} />
+                        <input name="phone" type="tel" value={form.phone} onChange={handleChange} placeholder="Phone Number" style={inp('phone')} onFocus={() => setFocus('phone')} onBlur={() => setFocus(null)} />
                       </div>
                     </div>
+
+                    {isCustomerOrVendor && (
+                      <div style={{ marginBottom: 20 }}>
+                        <label style={S.label}>Address <span style={{ color: '#dc2626' }}>*</span></label>
+                        <textarea
+                          name="address"
+                          value={form.address}
+                          onChange={handleChange}
+                          placeholder="Street, City, State, Pincode"
+                          rows={3}
+                          style={{ ...inp('address'), height: 'auto', padding: '10px 12px', resize: 'vertical' }}
+                          onFocus={() => setFocus('address')}
+                          onBlur={() => setFocus(null)}
+                        />
+                        {errors.address && <span style={S.error}>{errors.address}</span>}
+                      </div>
+                    )}
 
                     <div>
                       <label style={S.label}>Notes</label>
@@ -245,14 +290,15 @@ export default function PersonForm() {
                   <button
                     type="submit"
                     disabled={saving}
-                    style={{ width: '100%', height: 40, border: 'none', borderRadius: '8px', background: saving ? '#9ca3af' : '#111827', color: '#fff', fontSize: '0.875rem', fontWeight: 600, cursor: saving ? 'not-allowed' : 'pointer', fontFamily: 'inherit', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}
+                    className="btn-blue"
+                    style={{ width: '100%', justifyContent: 'center', background: saving ? '#9ca3af' : undefined, cursor: saving ? 'not-allowed' : 'pointer' }}
                   >
                     {saving && <Loader2 size={14} className="ws-chat-loader-spin" />}
                     {saving ? 'Saving...' : id ? 'Update Person' : 'Save Person'}
                   </button>
                   <button
                     type="button"
-                    onClick={() => navigate('/people')}
+                    onClick={() => navigate(returnUrl || '/people')}
                     style={{ width: '100%', height: 38, border: '1px solid #e5e7eb', borderRadius: '8px', background: '#fff', color: '#6b7280', fontSize: '0.875rem', fontWeight: 500, cursor: 'pointer', fontFamily: 'inherit' }}
                     onMouseEnter={e => e.currentTarget.style.background = '#f9fafb'}
                     onMouseLeave={e => e.currentTarget.style.background = '#fff'}

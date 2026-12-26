@@ -295,7 +295,7 @@ export default function People() {
                                       <button
                                         type="button"
                                         className="ws-table-primary-text"
-                                        style={{ background: 'none', border: 'none', padding: 0, textAlign: 'left', fontWeight: 535, fontSize: '0.74rem', color: '#1e293b', cursor: 'pointer', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+                                        style={{ background: 'none', border: 'none', padding: 0, textAlign: 'left', fontWeight: 600, fontSize: '0.74rem', color: '#1e293b', cursor: 'pointer', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
                                         title={row.name}
                                         onClick={(e) => {
                                           e.stopPropagation()

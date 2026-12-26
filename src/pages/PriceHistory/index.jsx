@@ -894,7 +894,7 @@ export default function PriceHistory() {
                                     <span
                                       title={row.name}
                                       style={{
-                                        fontWeight: 535,
+                                        fontWeight: 600,
                                         fontSize: '0.74rem',
                                         color: '#2563eb',
                                         transition: 'color 0.15s ease',

@@ -1481,10 +1481,17 @@ async function handleQuoteUpdateAccepted(updatedQuote, userId, precomputedBillNu
   }
 
   // Re-check after stock deduction in case a concurrent acceptance created or removed the bill.
-  const recheckBillRes = await query(
-    'SELECT id FROM bills WHERE (notes ILIKE $1 OR order_number = $2) AND (user_id::text = $3::text OR user_id = \'default-user\') LIMIT 1',
-    [`%Quotation #${updatedQuote.quote_number}%`, orderNum, userId]
-  ).catch(() => ({ rows: [] }))
+  // Only allow matching legacy 'default-user' bills when the quote itself is a legacy 'default-user' quote.
+  const isLegacyDefaultQuote = updatedQuote.user_id === 'default-user'
+  const recheckBillRes = isLegacyDefaultQuote
+    ? await query(
+      'SELECT id FROM bills WHERE (notes ILIKE $1 OR order_number = $2) AND (user_id::text = $3::text OR user_id = \'default-user\') LIMIT 1',
+      [`%Quotation #${updatedQuote.quote_number}%`, orderNum, userId]
+    ).catch(() => ({ rows: [] }))
+    : await query(
+      'SELECT id FROM bills WHERE (notes ILIKE $1 OR order_number = $2) AND user_id::text = $3::text LIMIT 1',
+      [`%Quotation #${updatedQuote.quote_number}%`, orderNum, userId]
+    ).catch(() => ({ rows: [] }))
 
   if (recheckBillRes.rows.length === 0) {
     const quoteTotal = Number.parseFloat(updatedQuote.total_amount || 0)

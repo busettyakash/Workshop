@@ -49,6 +49,58 @@
         "url": "https://workshop-workspace.vercel.app/",
         "inLanguage": "en",
         "publisher": { "@id": "https://workshop-workspace.vercel.app/#organization" }
+      },
+      {
+        "@type": "SoftwareApplication",
+        "@id": "https://workshop-workspace.vercel.app/#software",
+        "name": "Workshop",
+        "applicationCategory": "BusinessApplication",
+        "operatingSystem": "Web",
+        "url": "https://workshop-workspace.vercel.app/",
+        "description": "Retail operations platform for GST billing, custom invoice templates, quotations, multi-UOM inventory, customer ledgers, automated workflows, and Model Context Protocol (MCP) AI integration.",
+        "offers": {
+          "@type": "Offer",
+          "price": "0",
+          "priceCurrency": "INR"
+        },
+        "featureList": [
+          "GST-compliant billing and custom HTML invoice templates",
+          "Quotation builder with customer acceptance workflows",
+          "Multi-UOM inventory and stock import tracking",
+          "Sales, purchase, and profit-margin reporting",
+          "Automated Quote-to-Invoice workflows",
+          "Native workshop-mcp server for AI clients"
+        ]
+      },
+      {
+        "@type": "FAQPage",
+        "@id": "https://workshop-workspace.vercel.app/#faq",
+        "mainEntity": [
+          {
+            "@type": "Question",
+            "name": "What is Workshop?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Workshop is a web-based retail operations platform that unifies GST billing, quotations, inventory management, supplier records, automated workflows, and retail analytics."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Does Workshop support Model Context Protocol (MCP)?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Yes. Workshop includes a native workshop-mcp server exposing workspace-scoped tools such as get_workspace_info, list_uoms, create_uom, and queryBusinessData so compatible AI clients can query live retail data safely."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Is there a free plan for Workshop?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Yes. You can create a free Workshop workspace at no upfront cost with no credit card required."
+            }
+          }
+        ]
       }
     ]
   }

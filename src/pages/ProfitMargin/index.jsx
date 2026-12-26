@@ -397,7 +397,7 @@ export default function ProfitMargin() {
                                       {getSingleLetter(p.name)}
                                     </div>
                                     <div style={{ display: 'flex', flexDirection: 'column' }}>
-                                      <span title={p.name} style={{ fontWeight: 535, fontSize: '0.74rem', color: '#1e293b', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                      <span title={p.name} style={{ fontWeight: 600, fontSize: '0.74rem', color: '#1e293b', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                                         {p.name}
                                       </span>
                                       <span style={{ fontSize: '0.72rem', color: '#64748b', fontWeight: 500 }}>

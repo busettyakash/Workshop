@@ -13,7 +13,7 @@ import {
  */
 export default function BuildFastSection() {
   return (
-    <section className="ws-section">
+    <section id="customers" className="ws-section" style={{ scrollMarginTop: 72 }}>
       <div className="ws-section-inner">
 
         {/* ── Big headline ── */}

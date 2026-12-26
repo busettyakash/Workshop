@@ -3,6 +3,18 @@
    ═══════════════════════════════════════ */
 
 /* ── 1. Navbar Mobile Responsiveness ── */
+.ws-scroll-progress {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 2px;
+  background: linear-gradient(90deg, #2563eb 0%, #6366f1 50%, #3b82f6 100%);
+  transform-origin: 0% 50%;
+  z-index: 1000;
+  pointer-events: none;
+}
+
 @media (max-width: 768px) {
   /* Keep the sign in and sign up buttons visible on phones. */
   .ws-nav-links { display: none !important; }

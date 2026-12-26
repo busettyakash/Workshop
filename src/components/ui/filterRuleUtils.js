@@ -148,7 +148,7 @@ export function applyFilterRules(rows, rules, fields) {
         case 'ends_with':
           return text.endsWith(needle)
         default:
-          return true
+          return false
       }
     }),
   )

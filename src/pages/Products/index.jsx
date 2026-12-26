@@ -825,7 +825,7 @@ export default function Products() {
                                     <div className="attio-avatar" style={{ background: getAvatarColor(row.name) }}>
                                       {getSingleLetter(row.name)}
                                     </div>
-                                    <span title={row.name} style={{ fontWeight: 535, fontSize: '0.74rem', color: '#1e293b', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                    <span title={row.name} style={{ fontWeight: 600, fontSize: '0.74rem', color: '#1e293b', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                                       {row.name}
                                     </span>
                                   </div>

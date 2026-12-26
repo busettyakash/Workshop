@@ -32,7 +32,7 @@ const ITEM_SUMMARY_COLUMNS = [
           {getSingleLetter(r.productName)}
         </div>
         <div style={{ display: 'flex', flexDirection: 'column' }}>
-          <span className="ws-table-primary-text" title={r.productName} style={{ fontWeight: 535, fontSize: '0.74rem', color: '#1e293b', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+          <span className="ws-table-primary-text" title={r.productName} style={{ fontWeight: 600, fontSize: '0.74rem', color: '#1e293b', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
             {r.productName}
           </span>
           <span style={{ fontSize: '0.72rem', color: '#64748b', fontWeight: 500 }}>
@@ -159,7 +159,7 @@ const PURCHASE_ENTRY_COLUMNS = [
           {getSingleLetter(r.productName)}
         </div>
         <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
-          <span className="ws-rep-ref-cell" title={r.productName} style={{ fontSize: '0.74rem', fontWeight: 535, color: '#1e293b', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+          <span className="ws-rep-ref-cell" title={r.productName} style={{ fontSize: '0.74rem', fontWeight: 600, color: '#1e293b', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
             {r.productName}
           </span>
           <span className="ws-rep-subtext">

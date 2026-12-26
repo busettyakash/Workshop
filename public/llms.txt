@@ -14,4 +14,15 @@
 - Quotation builder with customer email acceptance workflows
 - Multi-UOM inventory and stock import tracking
 - Sales, purchase, and profit-margin analytics
-- Model Context Protocol (MCP) server endpoint at `/mcp`
+- Automated Quote-to-Invoice workflows with email PDF dispatch
+- Model Context Protocol (MCP) server (`workshop-mcp` v1.0) at `/mcp`
+
+## MCP Tools & Prompts
+- `get_workspace_info`: Inspect active workspace configuration and metadata
+- `list_uoms`: List configured units of measure
+- `create_uom`: Create a new unit of measure in the workspace
+- `queryBusinessData`: Query live workspace billing, stock, and sales data
+- `add-new-stock`: Guided prompt workflow for importing new inventory stock
+
+## Pricing
+- Free workspace setup with no credit card required. Sign up at https://workshop-workspace.vercel.app/signup.

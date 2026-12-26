@@ -74,15 +74,6 @@ img, svg { display: block; }
 /* Tables */
 table { border-collapse: collapse; }
 
-/* Scrollbar */
-::-webkit-scrollbar { width: 6px; height: 6px; }
-::-webkit-scrollbar-track { background: transparent; }
-::-webkit-scrollbar-thumb {
-  background: var(--color-gray-300);
-  border-radius: var(--radius-pill);
-}
-::-webkit-scrollbar-thumb:hover { background: var(--color-gray-400); }
-
 /* Hide horizontal scrollbars on table and panel scroll areas. Scrolling still works. */
 .ws-table-wrap,
 .attio-table-wrap,

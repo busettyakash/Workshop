@@ -10,56 +10,21 @@
   background: #ffffff;
 }
 
-/* ── Clay-style Illustrated Hero Banner (Blue & White) ── */
+/* ── Clay-style Full-Bleed Illustrated Hero Banner (Blue & White) ── */
 .ws-clay-hero {
   position: relative;
-  isolation: isolate;
-  width: calc(100% - 32px);
-  max-width: 1888px;
+  width: 100%;
   min-height: 560px;
   display: flex;
   align-items: flex-end;
-  margin: 10px auto 48px;
-  padding: 100px 32px 54px;
-  border-radius: 24px;
-  background: linear-gradient(135deg, #dbeafe 0%, #3b82f6 55%, #1e3a8a 100%);
+  margin: -60px auto 48px;
+  padding: 120px 32px 54px;
+  background:
+    linear-gradient(180deg, rgba(224, 242, 254, 0.25) 0%, rgba(30, 58, 138, 0.12) 48%, rgba(15, 23, 42, 0.72) 100%),
+    image-set(url('/hero-banner.webp') type('image/webp'), url('/hero-banner.jpg') type('image/jpeg')) center 38% / cover no-repeat,
+    linear-gradient(135deg, #dbeafe 0%, #3b82f6 55%, #1e3a8a 100%);
   box-sizing: border-box;
   overflow: hidden;
-}
-
-/* Banner image sits on its own layer so it can drift slowly behind the text. */
-.ws-clay-hero::before {
-  content: '';
-  position: absolute;
-  inset: -6%;
-  z-index: 0;
-  background: image-set(url('/hero-banner.webp') type('image/webp'), url('/hero-banner.jpg') type('image/jpeg')) center 38% / cover no-repeat;
-  transform-origin: 55% 45%;
-  animation: ws-clay-hero-drift 22s ease-in-out infinite alternate;
-  will-change: transform;
-}
-
-.ws-clay-hero::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  z-index: 1;
-  pointer-events: none;
-  background: linear-gradient(180deg, rgba(224, 242, 254, 0.25) 0%, rgba(30, 58, 138, 0.12) 48%, rgba(15, 23, 42, 0.72) 100%);
-}
-
-@keyframes ws-clay-hero-drift {
-  0% {
-    transform: scale(1.06) translate3d(0, 0, 0);
-  }
-
-  50% {
-    transform: scale(1.12) translate3d(-1.4%, -1%, 0);
-  }
-
-  100% {
-    transform: scale(1.08) translate3d(1.4%, 0.8%, 0);
-  }
 }
 
 .ws-clay-hero-inner {
@@ -156,17 +121,14 @@
 
 @media (max-width: 860px) {
   .ws-clay-hero {
-    width: calc(100% - 24px);
-    min-height: 420px;
-    margin: 8px auto 32px;
-    padding: 44px 20px 32px;
-    border-radius: 20px;
+    min-height: 460px;
+    padding: 104px 20px 38px;
   }
 
   .ws-clay-hero-inner {
     flex-direction: column;
     align-items: flex-start;
-    gap: 18px;
+    gap: 20px;
   }
 }
 
@@ -1372,11 +1334,6 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .ws-clay-hero::before {
-    animation: none;
-    transform: none;
-  }
-
   .ws-clay-hero-cta,
   .ws-hero-btn-arrow,
   .ws-hero-btn-primary--modern,

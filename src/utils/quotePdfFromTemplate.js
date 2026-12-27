@@ -1,5 +1,5 @@
 import api from '../api/client'
-import { renderCustomBillTemplate } from './billTemplateRenderer'
+import { applyAutoDiscountRow, renderCustomBillTemplate } from './billTemplateRenderer'
 
 const A4_WIDTH_PX = 794
 const JPEG_QUALITY = 0.72
@@ -139,6 +139,7 @@ function buildQuoteTemplateData(quote, productsMap, shopProfile) {
   }
   const customerAddress = quote?.customer_address || cityState
 
+  let itemDiscountTotal = 0
   const resolvedItems = items
     .map((li) => {
       if (!li) return null
@@ -181,7 +182,14 @@ function buildQuoteTemplateData(quote, productsMap, shopProfile) {
         rateVal = rawP
       }
       const lineTotalGross = qty * price
-      const itemDisc = Number.parseFloat(li.discount ?? li.discount_amount ?? li.discountAmount ?? li.disc ?? 0) || 0
+      const explicitItemDisc = Number.parseFloat(li.discount ?? li.discount_amount ?? li.discountAmount ?? li.disc ?? 0) || 0
+      let itemDisc = explicitItemDisc
+      if (explicitItemDisc <= 0.01 && lineDiscounts === 0 && totalDiscount > 0) {
+        itemDisc = items.length === 1
+          ? totalDiscount
+          : Math.round(((lineTotalGross / (grossSubtotal || 1)) * totalDiscount) * 100) / 100
+      }
+      itemDiscountTotal += itemDisc
       const finalTotal = Math.max(0, lineTotalGross - itemDisc)
 
       const rawHsn = li.hsn_code || li.hsn || li.sku || dbProd?.hsn_code || dbProd?.hsn || dbProd?.sku || ''
@@ -197,19 +205,21 @@ function buildQuoteTemplateData(quote, productsMap, shopProfile) {
         qtyDisplay: `${qty} ${displayUnit}`.trim(),
         rateFormatted: INR(rateVal),
         unitPrice: INR(rateVal),
-        discountFormatted: itemDisc > 0.01 ? `- ${INR(itemDisc)}` : '—',
+        grossAmount: INR(lineTotalGross),
+        discountFormatted: itemDisc > 0.01 ? INR(itemDisc) : '',
         totalFormatted: INR(finalTotal),
         lineTotal: INR(finalTotal),
         price,
         rate: INR(rateVal),
         amount: INR(finalTotal),
-        discount: itemDisc > 0.01 ? `- ${INR(itemDisc)}` : '—',
+        discount: itemDisc > 0.01 ? INR(itemDisc) : '',
       }
     })
     .filter(Boolean)
 
   return {
     quoteNumber,
+    totalDiscount,
     data: {
       shopName: quote?.shop_name || shopProfile?.shopName || storedUser.shopName || 'Workshop',
       shopGstin: quote?.shop_gstin || shopProfile?.gstin || storedUser.gstin || '',
@@ -236,6 +246,7 @@ function buildQuoteTemplateData(quote, productsMap, shopProfile) {
       subtotal: INR(subtotal),
       grossSubtotal: INR(grossSubtotal),
       discount: totalDiscount > 0.01 ? INR(totalDiscount) : INR(0),
+      totalDiscount: itemDiscountTotal > 0.01 ? INR(itemDiscountTotal) : '',
       otherAmount: totalDiscount > 0.01 ? `- ${INR(totalDiscount)}` : INR(0),
       taxRate: `${effectiveTaxRate}%`,
       halfTaxRate: `${halfTaxRate}%`,
@@ -372,8 +383,12 @@ export async function generateQuoteTemplatePdfBase64({ quote, products = [] }) {
       fetchedProds = Array.isArray(prodsRes.data) ? prodsRes.data : (prodsRes.data.data || [])
     }
     const productsMap = buildProductsMap(fetchedProds.length > 0 ? fetchedProds : products)
-    const { quoteNumber, data } = buildQuoteTemplateData(quote, productsMap, profRes?.data || null)
-    const renderedHtml = renderCustomBillTemplate(activeTemplateHtml, data)
+    const { quoteNumber, totalDiscount, data } = buildQuoteTemplateData(quote, productsMap, profRes?.data || null)
+    const renderedHtml = applyAutoDiscountRow(
+      renderCustomBillTemplate(activeTemplateHtml, data),
+      activeTemplateHtml,
+      totalDiscount > 0.01 ? `- ${INR(totalDiscount)}` : '',
+    )
     if (!renderedHtml) return null
 
     const pdfBase64 = await renderHtmlToPdfBase64(renderedHtml)

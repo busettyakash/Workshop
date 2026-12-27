@@ -1,7 +1,7 @@
 import React, { useRef, useState, useEffect, useMemo } from 'react'
 import { X, Printer } from 'lucide-react'
 import api from '../../api/client'
-import { renderCustomBillTemplate } from '../../utils/billTemplateRenderer'
+import { applyAutoDiscountRow, renderCustomBillTemplate } from '../../utils/billTemplateRenderer'
 import LogoLoader from '../../components/ui/LogoLoader'
 import { getBillingPreferences } from '../../utils/billingPreferences'
 import { downloadPdfBlob, isMobileDownloadDevice, renderHtmlToA4PdfBlob } from '../../utils/htmlPdfDownload'
@@ -54,17 +54,41 @@ function resolvePackDisplay(rawUnit, qty, packageQuantity, dbUnit, isQuoteFlow =
 
 const CUSTOM_PREVIEW_WIDTH = 800
 
+// The preview frame is sized to its full content, so it must not show its own
+// scrollbar. On Windows a 1px overflow makes the frame grow a second scrollbar
+// beside the modal scrollbar. Hide the frame scrollbars in the frame document.
+function hideFrameScrollbars(iframe) {
+  try {
+    const doc = iframe?.contentDocument
+    if (!doc) return
+    if (doc.getElementById('ws-preview-no-scroll')) return
+    const style = doc.createElement('style')
+    style.id = 'ws-preview-no-scroll'
+    style.textContent = 'html,body{overflow:hidden!important;scrollbar-width:none!important;-ms-overflow-style:none!important}html::-webkit-scrollbar,body::-webkit-scrollbar{display:none!important;width:0!important;height:0!important}'
+    ;(doc.head || doc.documentElement).appendChild(style)
+  } catch {
+    // The frame can be unreadable while it loads.
+  }
+}
+
 // Keep the custom template at its desktop width (800px) and scale it to fit
 // the preview box, so phones show the whole invoice instead of squeezed columns.
 function syncCustomFrameLayout(iframe, wrap, setFrame) {
   if (!iframe || !wrap) return
+  hideFrameScrollbars(iframe)
   let contentHeight = 0
   try {
-    contentHeight = iframe.contentDocument?.body?.scrollHeight || 0
+    const doc = iframe.contentDocument
+    contentHeight = Math.max(
+      doc?.documentElement?.scrollHeight || 0,
+      doc?.body?.scrollHeight || 0,
+      doc?.body?.offsetHeight || 0,
+    )
   } catch {
     // The frame can be unreadable while it loads.
   }
   if (!contentHeight) return
+  contentHeight = Math.ceil(contentHeight)
   const scale = Math.min(1, (wrap.clientWidth || CUSTOM_PREVIEW_WIDTH) / CUSTOM_PREVIEW_WIDTH)
   setFrame((prev) => (
     prev.contentHeight === contentHeight && Math.abs(prev.scale - scale) < 0.001
@@ -444,11 +468,12 @@ export default function BillPreview({ bill, quote, type, shopName, shopGstin, sh
     .filter(Boolean)
 
   const resolvedItems = resolveBillItems()
+  const itemDiscountTotal = resolvedItems.reduce((sum, it) => sum + (Number(it.itemDisc) || 0), 0)
 
   const billingPrefs = getBillingPreferences()
   const useCustomTemplate = Boolean(activeTemplate?.html)
 
-  const renderedCustomHtml = useCustomTemplate
+  const renderedCustomHtmlRaw = useCustomTemplate
     ? renderCustomBillTemplate(activeTemplate.html, {
       shopName: companyName,
       shopGstin: companyGstin,
@@ -476,6 +501,7 @@ export default function BillPreview({ bill, quote, type, shopName, shopGstin, sh
       subtotal: INR(subtotal),
       grossSubtotal: INR(grossSubtotal),
       discount: totalDiscount > 0.01 ? INR(totalDiscount) : INR(0),
+      totalDiscount: itemDiscountTotal > 0.01 ? INR(itemDiscountTotal) : '',
       otherAmount: totalDiscount > 0.01 ? `- ${INR(totalDiscount)}` : INR(0),
       taxRate: `${effectiveTaxRate}%`,
       halfTaxRate: `${halfTaxRate}%`,
@@ -499,16 +525,22 @@ export default function BillPreview({ bill, quote, type, shopName, shopGstin, sh
         qtyDisplay: `${it.displayQty} ${it.displayUnit}`,
         rateFormatted: INR(it.hasBenchmark ? it.benchmarkRate : it.price),
         unitPrice: INR(it.hasBenchmark ? it.benchmarkRate : it.price),
-        discountFormatted: it.itemDisc > 0.01 ? `- ${INR(it.itemDisc)}` : '—',
+        grossAmount: INR(it.lineTotalGross),
+        discountFormatted: it.itemDisc > 0.01 ? INR(it.itemDisc) : '',
         totalFormatted: INR(Math.max(0, it.lineTotalGross - it.itemDisc)),
         lineTotal: INR(Math.max(0, it.lineTotalGross - it.itemDisc)),
         price: it.price,
         rate: INR(it.hasBenchmark ? it.benchmarkRate : it.price),
         amount: INR(Math.max(0, it.lineTotalGross - it.itemDisc)),
-        discount: it.itemDisc > 0.01 ? `- ${INR(it.itemDisc)}` : '—',
+        discount: it.itemDisc > 0.01 ? INR(it.itemDisc) : '',
       })),
     })
     : ''
+  const renderedCustomHtml = applyAutoDiscountRow(
+    renderedCustomHtmlRaw,
+    activeTemplate?.html,
+    totalDiscount > 0.01 ? `- ${INR(totalDiscount)}` : '',
+  )
 
   // GET /products only requires requireAuth (no separate products permission), so billing readers
   // can fetch product metadata; keep productsReady in canPrint until all required loads settle.
@@ -686,7 +718,17 @@ export default function BillPreview({ bill, quote, type, shopName, shopGstin, sh
                     opacity: customFrame.contentHeight ? 1 : 0,
                   }}
                   onLoad={() => {
-                    window.setTimeout(() => syncCustomFrameLayout(customFrameRef.current, customWrapRef.current, setCustomFrame), 50)
+                    const iframe = customFrameRef.current
+                    const wrap = customWrapRef.current
+                    const sync = () => syncCustomFrameLayout(iframe, wrap, setCustomFrame)
+                    sync()
+                    window.setTimeout(sync, 50)
+                    window.setTimeout(sync, 300)
+                    try {
+                      iframe?.contentDocument?.fonts?.ready?.then(sync).catch(() => {})
+                    } catch {
+                      // The frame can be unreadable while it loads.
+                    }
                   }}
                 />
               </div>

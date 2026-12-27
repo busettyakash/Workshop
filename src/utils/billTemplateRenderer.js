@@ -1,4 +1,10 @@
 import DOMPurify from 'dompurify'
+import { getBillingPreferences } from './billingPreferences'
+
+function formatINR(value) {
+  const glyph = getBillingPreferences().currencyGlyph || '₹'
+  return `${glyph}${Number(value || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+}
 
 function escapeHtml(val) {
   return String(val ?? '')
@@ -219,9 +225,27 @@ function renderEachItemsBlocks(html, items) {
     return items
       .map((item, index) => {
         const lineTotalVal = item.totalFormatted || item.amount || ''
+        const qtyNum = Number.parseFloat(item.quantity ?? item.qty ?? 0)
+        const priceNum = Number.parseFloat(item.price ?? 0)
+        const rawGross = item.grossAmount ?? item.gross_amount
+        const grossAmountVal = rawGross !== undefined && rawGross !== ''
+          ? rawGross
+          : ((Number.isFinite(qtyNum) && Number.isFinite(priceNum)) ? formatINR(qtyNum * priceNum) : lineTotalVal)
+        const rawDiscount = item.discount || item.discountFormatted || ''
+        let discountVal = rawDiscount
+        if (typeof rawDiscount === 'number') {
+          discountVal = rawDiscount > 0.01 ? formatINR(rawDiscount) : ''
+        } else if (typeof rawDiscount === 'string') {
+          discountVal = rawDiscount.replace(/^\s*-\s*/, '').trim()
+          if (/^[^\d]*$/.test(discountVal) || /^[^\d]*0+(?:\.0+)?$/.test(discountVal)) discountVal = ''
+        }
         const itemScope = {
           index: index + 1,
           ...item,
+          grossAmount: grossAmountVal,
+          gross_amount: grossAmountVal,
+          discount: discountVal,
+          discountFormatted: discountVal,
           product_name: item.product_name || item.name || item.description,
           productName: item.productName || item.name || item.description,
           description: item.description || item.name,
@@ -257,6 +281,14 @@ export function buildTokenMap(data) {
   const amountInWords = data?.amountInWords || formatAmountInWords(data?.total)
   const taxAmountInWords = data?.taxAmountInWords || formatAmountInWords(data?.taxAmount)
   const totalQuantity = data?.totalQuantity || buildTotalQuantity(items)
+  let rawTotalDiscount = data?.totalDiscount
+  if (typeof rawTotalDiscount === 'number') {
+    rawTotalDiscount = rawTotalDiscount > 0.01 ? formatINR(rawTotalDiscount) : ''
+  }
+  if (rawTotalDiscount === undefined) rawTotalDiscount = data?.discount
+  const totalDiscountVal = rawTotalDiscount && !/^[^\d]*0+(?:\.0+)?$/.test(String(rawTotalDiscount))
+    ? rawTotalDiscount
+    : ''
   const supplierAddr = parseAddressParts(data?.shopAddress, data?.shopGstin, data?.shopCity, data?.shopState, data?.shopPincode)
   const buyerAddr = parseAddressParts(data?.customerAddress, data?.customerGstin, data?.customerCity, data?.customerState, data?.customerPincode)
 
@@ -335,6 +367,8 @@ export function buildTokenMap(data) {
     totalTaxableAmount: data?.subtotal,
     grossSubtotal: data?.grossSubtotal,
     discount: data?.discount,
+    totalDiscount: totalDiscountVal,
+    total_discount: totalDiscountVal,
     taxRate: data?.taxRate,
     tax_rate: data?.taxRate,
     halfTaxRate: data?.halfTaxRate,
@@ -378,6 +412,62 @@ export function getManualTemplateFields(templateHtml, data) {
   const tokenMap = buildTokenMap(data || {})
   const systemKeys = new Set(Object.keys(tokenMap).map(k => k.toLowerCase()))
   return candidates.filter(key => !systemKeys.has(String(key).toLowerCase()))
+}
+
+// Some custom templates have no discount column or placeholder. When such a
+// template is used for a bill or quote that has a discount, add one discount
+// row so the discount is visible. When there is no discount, leave it as is.
+function templateShowsDiscount(html) {
+  const tokens = String(html || '').match(/\{\{[^{}]*\}\}/g) || []
+  return tokens.some((token) => /discount|other_?amount/i.test(token))
+}
+
+function addDiscountRowToCustomHtml(html, discountText) {
+  try {
+    const doc = new DOMParser().parseFromString(html, 'text/html')
+    const tables = Array.from(doc.querySelectorAll('table'))
+    const table = doc.querySelector('table.goods')
+      || tables.find((t) => /amount/i.test(t.querySelector('thead')?.textContent || '') && t.querySelectorAll('tbody tr').length > 0)
+      || tables.find((t) => t.querySelectorAll('tbody tr').length > 0)
+    const tbody = table?.querySelector('tbody')
+    if (!tbody) return html
+
+    const headerRow = table.querySelector('thead tr')
+    const columnCount = headerRow
+      ? Array.from(headerRow.children).reduce((sum, cell) => sum + (Number.parseInt(cell.getAttribute('colspan'), 10) || 1), 0)
+      : 1
+    const row = doc.createElement('tr')
+    row.className = 'ws-auto-discount'
+    const labelCell = doc.createElement('td')
+    if (columnCount > 1) labelCell.setAttribute('colspan', String(columnCount - 1))
+    labelCell.setAttribute('style', 'text-align:right;font-weight:700')
+    labelCell.textContent = 'Discount'
+    const valueCell = doc.createElement('td')
+    valueCell.setAttribute('style', 'text-align:right;font-weight:700')
+    valueCell.textContent = discountText
+    row.appendChild(labelCell)
+    row.appendChild(valueCell)
+
+    const anchor = Array.from(tbody.querySelectorAll('tr')).find((tr) => /\b(total|fill)\b/.test(tr.className || ''))
+    if (anchor) {
+      tbody.insertBefore(row, anchor)
+    } else {
+      tbody.appendChild(row)
+    }
+    return `<!DOCTYPE html>\n${doc.documentElement.outerHTML}`
+  } catch {
+    return html
+  }
+}
+
+/**
+ * Adds a discount row to rendered custom-template HTML when the template has no
+ * discount placeholder. Pass an empty discountText when there is no discount.
+ */
+export function applyAutoDiscountRow(renderedHtml, templateHtml, discountText) {
+  if (!renderedHtml || !discountText) return renderedHtml
+  if (templateShowsDiscount(templateHtml)) return renderedHtml
+  return addDiscountRowToCustomHtml(renderedHtml, discountText)
 }
 
 /**

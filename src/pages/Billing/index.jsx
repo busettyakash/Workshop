@@ -148,6 +148,8 @@ function buildRealPreviewData(bill, shopInfo) {
   const totalNum = Number(bill.amount || 0)
   const taxNum = Number(bill.effective_tax_amount ?? bill.tax_amount ?? 0)
   const discountNum = Number(bill.discount || 0)
+  const itemDiscountNum = parsedItems.reduce((sum, li) => sum + (Number(li?.discount) || 0), 0)
+  const totalDiscountNum = Math.max(discountNum, itemDiscountNum)
   const subtotalNum = Math.max(0, totalNum - taxNum)
 
   return {
@@ -176,6 +178,7 @@ function buildRealPreviewData(bill, shopInfo) {
     subtotal: fmtCurrency(subtotalNum),
     grossSubtotal: fmtCurrency(subtotalNum + discountNum),
     discount: fmtCurrency(discountNum),
+    totalDiscount: totalDiscountNum > 0.01 ? fmtCurrency(totalDiscountNum) : '',
     otherAmount: discountNum > 0.01 ? `- ${fmtCurrency(discountNum)}` : fmtCurrency(0),
     taxRate: `${Number(bill.effective_tax_rate ?? bill.tax_rate ?? 0)}%`,
     cgst: fmtCurrency(taxNum / 2),
@@ -205,7 +208,8 @@ function buildRealPreviewData(bill, shopInfo) {
         qtyDisplay: `${qty} ${li.unit || ''}`.trim(),
         rateFormatted: fmtCurrency(price),
         unitPrice: fmtCurrency(price),
-        discountFormatted: Number(li.discount || 0) > 0 ? fmtCurrency(li.discount) : '—',
+        grossAmount: fmtCurrency(qty * price),
+        discountFormatted: Number(li.discount || 0) > 0 ? fmtCurrency(li.discount) : '',
         totalFormatted: fmtCurrency(lineTotal),
         lineTotal: fmtCurrency(lineTotal),
       }
@@ -229,14 +233,14 @@ Shop: {{shopName}} {{shopAddress}} {{shopPhone}} {{shopGstin}}
 Customer: {{customerName}} {{customerAddress}} {{customerPhone}}
 {{customerGstin}}
 Bill: {{invoiceId}} {{date}} {{orderNumber}} {{paymentTerms}}
-Totals: {{subtotal}} {{halfTaxRate}} {{cgst}} {{sgst}} {{taxAmount}}
+Totals: {{grossSubtotal}} {{discount}} {{totalDiscount}} {{otherAmount}} {{subtotal}} {{halfTaxRate}} {{cgst}} {{sgst}} {{taxAmount}}
 {{total}} {{totalQuantity}} {{amountInWords}} {{taxAmountInWords}}
 Bank: {{bankName}} {{accountNo}} {{branchName}} {{ifscCode}}
 
-Item rows must be written like this
+Item rows must be written like this. Add a Discount column when the bill has discounts.
 {{#each items}}
   {{index}} {{name}} {{subtext}} {{hsn}} {{qtyDisplay}} {{unit}}
-  {{price}} {{lineTotal}}
+  {{price}} {{grossAmount}} {{discountFormatted}} {{lineTotal}}
 {{/each}}
 
 For any other blank on my bill, create a clearly named placeholder such as

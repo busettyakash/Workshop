@@ -71,6 +71,10 @@ export default function Login() {
     try {
       const resultAction = await dispatch(loginThunk({ email, password }))
       if (loginThunk.fulfilled.match(resultAction)) {
+        if (resultAction.payload?.observabilityOnly) {
+          navigate('/observability', { replace: true })
+          return
+        }
         completeAuthNavigation(resultAction.payload, 'Welcome back! Login successful.')
       } else {
         showError(resultAction.payload || 'Invalid email or password. Please try again.')

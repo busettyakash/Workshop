@@ -37,6 +37,7 @@ import {
   Notes,
   Emails,
   Settings,
+  Observability,
   scheduleWorkspacePrefetch,
 } from './routes/routeLoaders'
 
@@ -95,6 +96,7 @@ function AppRoutes() {
         <Route path="/auth/google/callback" element={<GoogleCallback />} />
         <Route path="/complete-profile" element={<CompleteProfile />} />
         <Route path="/forgot-password"  element={<ForgotPassword />} />
+        <Route path="/observability"    element={<Observability />} />
 
         {/* Private App Routes */}
         <Route path="/dashboard"   element={<PrivateRoute><Dashboard /></PrivateRoute>} />

@@ -1,19 +1,6 @@
 import { query as defaultQuery } from './db.js'
 import { resolvePackageQuantity, resolveContainerUnitLabel, isContainerUomName } from './packageQuantity.js'
 
-let ensureStockHistoryColPromise = null
-
-async function ensureStockHistoryColumn(dbQuery) {
-  if (!ensureStockHistoryColPromise) {
-    ensureStockHistoryColPromise = dbQuery(
-      `ALTER TABLE product_stock_history ADD COLUMN IF NOT EXISTS loose_kg_after NUMERIC(10, 2)`
-    ).catch(() => {
-      ensureStockHistoryColPromise = null
-    })
-  }
-  await ensureStockHistoryColPromise
-}
-
 function isBaseUnitItem(itemUnitStr, prodUnitStr) {
   const unit = itemUnitStr || prodUnitStr
   return unit ? !isContainerUomName(unit) : true
@@ -167,7 +154,6 @@ export async function deductStockForItemsBatch({
   )
 
   if (historyRows.length > 0) {
-    await ensureStockHistoryColumn(dbQuery)
     await dbQuery(
       `INSERT INTO product_stock_history
          (product_id, user_id, change_type, qty_change, stock_before, stock_after, loose_kg_after, source, source_ref, notes, created_at)

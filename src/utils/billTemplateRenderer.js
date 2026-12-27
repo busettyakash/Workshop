@@ -219,7 +219,8 @@ function parseAddressParts(rawAddress, gstin = '', explicitCity = '', explicitSt
   }
 }
 
-function renderEachItemsBlocks(html, items) {
+function renderEachItemsBlocks(html, items, options = {}) {
+  const { preferGrossTaxable = false } = options
   const expandItems = (_match, block) => {
     if (!Array.isArray(items) || items.length === 0) return ''
     return items
@@ -228,9 +229,12 @@ function renderEachItemsBlocks(html, items) {
         const qtyNum = Number.parseFloat(item.quantity ?? item.qty ?? 0)
         const priceNum = Number.parseFloat(item.price ?? 0)
         const rawGross = item.grossAmount ?? item.gross_amount
-        const grossAmountVal = rawGross !== undefined && rawGross !== ''
-          ? rawGross
-          : ((Number.isFinite(qtyNum) && Number.isFinite(priceNum)) ? formatINR(qtyNum * priceNum) : lineTotalVal)
+        let grossAmountVal = lineTotalVal
+        if (rawGross !== undefined && rawGross !== '') {
+          grossAmountVal = rawGross
+        } else if (Number.isFinite(qtyNum) && Number.isFinite(priceNum)) {
+          grossAmountVal = formatINR(qtyNum * priceNum)
+        }
         const rawDiscount = item.discount || item.discountFormatted || ''
         let discountVal = rawDiscount
         if (typeof rawDiscount === 'number') {
@@ -254,8 +258,8 @@ function renderEachItemsBlocks(html, items) {
           unitPrice: item.unitPrice || item.rateFormatted,
           unit_price: item.unit_price || item.rateFormatted,
           lineTotal: item.lineTotal || lineTotalVal,
-          taxable_amount: item.taxable_amount || lineTotalVal,
-          taxableAmount: item.taxableAmount || lineTotalVal,
+          taxable_amount: preferGrossTaxable ? grossAmountVal : (item.taxable_amount || lineTotalVal),
+          taxableAmount: preferGrossTaxable ? grossAmountVal : (item.taxableAmount || lineTotalVal),
         }
         const withConditionals = renderIfBlocks(block, itemScope)
         return withConditionals.replace(/\{\{\s*(\w+)\s*\}\}/g, (m, key) => {
@@ -380,6 +384,7 @@ export function buildTokenMap(data) {
     cess_amount: data?.cess || '₹0.00',
     cess_non_advol_amount: data?.cessNonAdvol || '₹0.00',
     other_amount: data?.otherAmount || '₹0.00',
+    otherAmount: data?.otherAmount || '₹0.00',
     tax: data?.taxAmount,
     taxAmount: data?.taxAmount,
     tax_amount: data?.taxAmount,
@@ -450,7 +455,7 @@ function addDiscountRowToCustomHtml(html, discountText) {
 
     const anchor = Array.from(tbody.querySelectorAll('tr')).find((tr) => /\b(total|fill)\b/.test(tr.className || ''))
     if (anchor) {
-      tbody.insertBefore(row, anchor)
+      anchor.before(row)
     } else {
       tbody.appendChild(row)
     }
@@ -480,6 +485,13 @@ export function renderCustomBillTemplate(templateHtml, data) {
   const items = Array.isArray(data.items) ? data.items : []
   const itemsRowsHtml = buildItemRowsHtml(items)
   const tokenMap = buildTokenMap(data)
+  const usesOtherAmount = /\{\{\s*other_?amount\s*\}\}/i.test(rawHtml)
+  // Templates that subtract discount via {{other_amount}} must show gross amount
+  // in Taxable Amount / Tot. Tax'ble Amt so (gross - discount = total).
+  if (usesOtherAmount && data?.grossSubtotal) {
+    tokenMap.total_taxable_amount = data.grossSubtotal
+    tokenMap.totalTaxableAmount = data.grossSubtotal
+  }
   const existingKeysLower = new Set(Object.keys(tokenMap).map(k => k.toLowerCase()))
 
   // Values typed by the user for placeholders that are specific to this template.
@@ -493,7 +505,7 @@ export function renderCustomBillTemplate(templateHtml, data) {
     }
   }
 
-  let output = renderEachItemsBlocks(rawHtml, items)
+  let output = renderEachItemsBlocks(rawHtml, items, { preferGrossTaxable: usesOtherAmount })
   output = renderIfBlocks(output, tokenMap)
 
   // Replace raw HTML table rows token without escaping HTML tags

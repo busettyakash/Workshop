@@ -233,14 +233,24 @@ Shop: {{shopName}} {{shopAddress}} {{shopPhone}} {{shopGstin}}
 Customer: {{customerName}} {{customerAddress}} {{customerPhone}}
 {{customerGstin}}
 Bill: {{invoiceId}} {{date}} {{orderNumber}} {{paymentTerms}}
-Totals: {{grossSubtotal}} {{discount}} {{totalDiscount}} {{otherAmount}} {{subtotal}} {{halfTaxRate}} {{cgst}} {{sgst}} {{taxAmount}}
+Totals: {{grossSubtotal}} {{discount}} {{totalDiscount}} {{other_amount}} {{otherAmount}} {{subtotal}} {{total_taxable_amount}} {{halfTaxRate}} {{cgst}} {{sgst}} {{taxAmount}}
 {{total}} {{totalQuantity}} {{amountInWords}} {{taxAmountInWords}}
 Bank: {{bankName}} {{accountNo}} {{branchName}} {{ifscCode}}
+
+Discount & taxable math rules
+- Use {{grossSubtotal}} for the pre-discount goods amount (qty × rate).
+- Use {{subtotal}} for the net amount after discount.
+- If the template has a separate Discount / Other Amt column or row that
+  subtracts discount (e.g., {{other_amount}} / {{otherAmount}}), use
+  {{grossSubtotal}} or {{total_taxable_amount}} for the Taxable Amount
+  so the math reads clearly as: Gross − Discount = Total.
+- Wrap optional discount rows or values cleanly with {{#if discount}}...{{/if}}
+  if you want them hidden when there is no discount.
 
 Item rows must be written like this. Add a Discount column when the bill has discounts.
 {{#each items}}
   {{index}} {{name}} {{subtext}} {{hsn}} {{qtyDisplay}} {{unit}}
-  {{price}} {{grossAmount}} {{discountFormatted}} {{lineTotal}}
+  {{price}} {{grossAmount}} {{discountFormatted}} {{taxable_amount}} {{lineTotal}}
 {{/each}}
 
 For any other blank on my bill, create a clearly named placeholder such as
@@ -302,19 +312,25 @@ function TemplateManagerModal({ onClose, previewBill = null, shopInfo = null }) 
     setLoading(true)
     try {
       const res = await api.get('/bill-templates')
-      setTemplates(res.data?.data || [])
+      const list = res.data?.data || []
+      setTemplates(list)
+      return list
     } catch {
       dispatch(addToast({ message: 'Failed to load templates', type: 'error' }))
+      return null
     } finally {
       setLoading(false)
     }
   }
+
+  const MAX_SAVED_TEMPLATES = 10
 
   const handleFileUpload = async (e) => {
     const file = e.target.files?.[0]
     if (!file) return
     if (!/\.(html|htm|hbs)$/i.test(file.name || '')) {
       dispatch(addToast({ message: 'Only HTML or HBS files are supported', type: 'warning' }))
+      if (fileRef.current) fileRef.current.value = ''
       return
     }
 
@@ -324,9 +340,22 @@ function TemplateManagerModal({ onClose, previewBill = null, shopInfo = null }) 
 
     setUploadError('')
     setUploading(true)
-    setUploadProgress(25)
+    setUploadProgress(15)
 
     try {
+      if (templates.length >= MAX_SAVED_TEMPLATES) {
+        const refreshed = await fetchTemplates()
+        if (controller.signal.aborted) return
+        const latestCount = Array.isArray(refreshed) ? refreshed.length : templates.length
+        if (latestCount >= MAX_SAVED_TEMPLATES) {
+          const msg = `Maximum ${MAX_SAVED_TEMPLATES} saved templates allowed. Delete an existing template first.`
+          setUploadError(msg)
+          dispatch(addToast({ message: msg, type: 'warning' }))
+          return
+        }
+      }
+
+      setUploadProgress(25)
       const html = await file.text()
       if (controller.signal.aborted) return
 
@@ -638,7 +667,7 @@ function TemplateManagerModal({ onClose, previewBill = null, shopInfo = null }) 
           {/* Templates list */}
           <div>
             <div style={{ fontWeight: 600, fontSize: '0.875rem', color: '#111827', marginBottom: 8 }}>
-              Saved Templates ({templates.length})
+              Saved Templates ({templates.length} / {MAX_SAVED_TEMPLATES})
             </div>
             {loading && (
               <div style={{ display: 'flex', justifyContent: 'center', padding: 20 }}>

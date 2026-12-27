@@ -2,6 +2,7 @@ import crypto from 'node:crypto'
 import insforge from '../lib/insforge.js'
 import jwt from 'jsonwebtoken'
 import { query, dbLocalStorage } from '../lib/db.js'
+import { setRequestUser } from '../lib/requestContext.js'
 import redis from '../lib/redis.js'
 import { getCached, setCached, getMemoryCache, setMemoryCache, withTimeout } from '../lib/fastCache.js'
 
@@ -32,13 +33,13 @@ function resolveLocalJwt(token) {
     const decoded = jwt.verify(token, LOCAL_JWT_SECRET)
     if (decoded?.iss === 'workshop-local' && decoded?.email) {
       return {
-        id:        decoded.sub || decoded.email,
-        email:     decoded.email,
-        shopName:  decoded.shopName,
+        id: decoded.sub || decoded.email,
+        email: decoded.email,
+        shopName: decoded.shopName,
         firstName: decoded.firstName || '',
-        lastName:  decoded.lastName  || '',
+        lastName: decoded.lastName || '',
         first_name: decoded.firstName || '',
-        last_name:  decoded.lastName  || '',
+        last_name: decoded.lastName || '',
       }
     }
   } catch {
@@ -240,8 +241,8 @@ async function resolveWorkspaceMembership(req, res, requestedWorkspaceId, user) 
     const cached = memCached || await getCached(redis, cacheKey, 350)
     if (cached) {
       if (cached.granted) {
-        req.workspaceId       = cached.resolvedOwnerId
-        req.memberRole        = cached.role || 'Member'
+        req.workspaceId = cached.resolvedOwnerId
+        req.memberRole = cached.role || 'Member'
         req.memberPermissions = cached.permissions || {}
         return { granted: true, resolvedOwnerId: cached.resolvedOwnerId }
       }
@@ -263,8 +264,8 @@ async function resolveWorkspaceMembership(req, res, requestedWorkspaceId, user) 
     if (rows.length > 0) {
       const resolvedOwnerId =
         rows[0].owner_user_id || rows[0].workspace_owner_id || requestedWorkspaceId
-      req.workspaceId       = resolvedOwnerId
-      req.memberRole        = rows[0].role || 'Member'
+      req.workspaceId = resolvedOwnerId
+      req.memberRole = rows[0].role || 'Member'
       req.memberPermissions = rows[0].permissions || {}
       const membershipPayload = {
         granted: true,
@@ -298,7 +299,7 @@ async function resolveUserFromToken(token) {
     return { user: insforgeUser }
   } catch (err) {
     const status = err.statusCode || 500
-    const msg    = status === 401 ? 'Unauthorized' : 'Token validation failed'
+    const msg = status === 401 ? 'Unauthorized' : 'Token validation failed'
     console.error('[Auth Middleware] Exception:', err.message)
     return { error: msg, status }
   }
@@ -359,8 +360,9 @@ export async function requireAuth(req, res, next) {
     if (process.env.NODE_ENV === 'production' || process.env.VERCEL) {
       return res.status(401).json({ error: 'Development identity is not valid in production' })
     }
-    req.user        = MOCK_DEV_USER
+    req.user = MOCK_DEV_USER
     req.workspaceId = MOCK_DEV_USER.id
+    setRequestUser(req.user)
     return dbLocalStorage.run(MOCK_DEV_USER.id, () => next())
   }
 
@@ -379,6 +381,7 @@ export async function requireAuth(req, res, next) {
   if (revokeReason) {
     return res.status(401).json({ error: revokeReason })
   }
+  setRequestUser(req.user)
 
   // ── Workspace isolation ──
   const requestedWorkspaceId = req.headers['x-workspace-id']

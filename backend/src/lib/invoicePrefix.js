@@ -63,6 +63,8 @@ export function clearInvoicePrefixCache(userId) {
   return deleteCached(redis, `invoice_prefix:${wsId}`)
 }
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
 export async function getWorkspaceInvoicePrefix(userId, dbQuery = query) {
   const wsId = String(userId || '').trim()
   if (!wsId) return ''
@@ -77,14 +79,25 @@ export async function getWorkspaceInvoicePrefix(userId, dbQuery = query) {
   await ensureBillingPreferencesColumn()
 
   const genBefore = prefixCacheGen.get(wsId) || 0
-  const res = await dbQuery(
-    `SELECT billing_preferences->>'invoicePrefix' AS invoice_prefix
-     FROM shop_profiles
-     WHERE user_id::text = $1::text
-        OR ($1::text LIKE '%@%' AND LOWER(email) = LOWER($1::text))
-     LIMIT 1`,
-    [wsId]
-  )
+  const isEmailKey = wsId.includes('@')
+  if (!isEmailKey && !UUID_RE.test(wsId)) {
+    return ''
+  }
+  const res = isEmailKey
+    ? await dbQuery(
+        `SELECT billing_preferences->>'invoicePrefix' AS invoice_prefix
+         FROM shop_profiles
+         WHERE LOWER(email) = LOWER($1)
+         LIMIT 1`,
+        [wsId]
+      )
+    : await dbQuery(
+        `SELECT billing_preferences->>'invoicePrefix' AS invoice_prefix
+         FROM shop_profiles
+         WHERE user_id = $1
+         LIMIT 1`,
+        [wsId]
+      )
   const prefix = normalizeInvoicePrefix(res?.rows?.[0]?.invoice_prefix)
   if ((prefixCacheGen.get(wsId) || 0) === genBefore) {
     if (process.env.VERCEL) {

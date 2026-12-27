@@ -51,6 +51,14 @@ export const loginThunk = createAsyncThunk(
     try {
       clearCache()
       const data = await authApi.login({ email, password })
+      if (data?.observabilityOnly && data?.token) {
+        try {
+          sessionStorage.setItem('ws_obs_token', data.token)
+        } catch {
+          return rejectWithValue('Unable to save observability session in browser storage.')
+        }
+        return { observabilityOnly: true, token: data.token }
+      }
       const userObj = buildStoredUser(data.user)
       persistSessionData(data, userObj)
       return { ...data, userObj, successMessage: 'Welcome back! Login successful.' }
@@ -202,6 +210,7 @@ const authSlice = createSlice({
       sessionStorage.removeItem('ws_favorites')
       sessionStorage.removeItem('ws_active_workspace_logo')
       sessionStorage.removeItem('ws_show_welcome_banner')
+      sessionStorage.removeItem('ws_obs_token')
       // Wipe in-memory API cache so no data leaks to the next user/workspace
       clearCache()
       try {
@@ -230,6 +239,7 @@ const authSlice = createSlice({
     builder
       .addCase(loginThunk.fulfilled, (state, action) => {
         state.status = 'succeeded'
+        if (action.payload?.observabilityOnly) return
         state.user = action.payload.userObj || buildStoredUser(action.payload.user)
         state.token = action.payload.token
       })

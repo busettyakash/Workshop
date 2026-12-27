@@ -1,5 +1,6 @@
+import { createHash } from 'node:crypto'
 import { Router } from 'express'
-import { query } from '../lib/db.js'
+import pool, { query } from '../lib/db.js'
 import { requireAuth } from '../middleware/auth.js'
 import { apiLimiter } from '../middleware/rateLimit.js'
 import redis from '../lib/redis.js'
@@ -279,7 +280,7 @@ async function ensureBillTemplatesTable() {
     );
     CREATE INDEX IF NOT EXISTS idx_bill_templates_user_created ON bill_templates (user_id, created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_bill_templates_user_default ON bill_templates (user_id) WHERE is_default = true;
-  `).catch(() => {})
+  `).catch(() => { })
 
   setMemoryCache(schemaKey, '1', 3600)
   void setCached(redis, schemaKey, '1', 86400)
@@ -304,18 +305,30 @@ async function clearBillTemplatesCache(userId, itemId = null) {
   if (itemId) {
     keys.push(`bill_templates:${userId}:item:${itemId}`)
   }
-  await withTimeout(redis.del(...keys).catch(() => {}), 200)
+  await withTimeout(redis.del(...keys).catch(() => { }), 200)
 }
 
+const MEM_CACHE_NULL = '__WS_CACHE_NULL__'
+
 async function getOrSetSharedTemplateCache(cacheKey, loadFn, { cacheNull = false, bypassCache = false } = {}) {
+  const memTtl = process.env.VERCEL ? 3 : 60
   if (!bypassCache) {
+    const memCached = getMemoryCache(cacheKey)
+    if (memCached !== null) {
+      if (memCached === MEM_CACHE_NULL) return null
+      return memCached
+    }
+
     const rawCached = await withTimeout(redis.get(cacheKey).catch(() => null), 200)
     if (rawCached !== null && rawCached !== undefined) {
       const parsed = typeof rawCached === 'string'
         ? (() => { try { return JSON.parse(rawCached) } catch { return undefined } })()
         : rawCached
       const hit = cacheNull ? parsed !== undefined : Boolean(parsed)
-      if (hit) return parsed
+      if (hit) {
+        setMemoryCache(cacheKey, parsed === null ? MEM_CACHE_NULL : parsed, memTtl)
+        return parsed
+      }
     }
   }
 
@@ -325,6 +338,9 @@ async function getOrSetSharedTemplateCache(cacheKey, loadFn, { cacheNull = false
       await withTimeout(setCached(redis, cacheKey, value, 300), 200)
     } else {
       void setCached(redis, cacheKey, value, 300)
+    }
+    if (value === null && cacheNull) {
+      setMemoryCache(cacheKey, MEM_CACHE_NULL, memTtl)
     }
   }
   return value
@@ -410,6 +426,13 @@ router.get('/:id', async (req, res) => {
   }
 })
 
+const MAX_BILL_TEMPLATES = 10
+
+function getTemplateLockKeys(userId) {
+  const digest = createHash('sha256').update(`bill_templates:${userId}`).digest()
+  return [digest.readInt32BE(0), digest.readInt32BE(4)]
+}
+
 /* POST /api/bill-templates */
 router.post('/', async (req, res) => {
   const userId = req.workspaceId
@@ -417,19 +440,47 @@ router.post('/', async (req, res) => {
   const cleanHtml = sanitizeHtmlTemplate(html)
   if (!name || !cleanHtml) return res.status(400).json({ error: 'name and html are required' })
   const makeDefault = Boolean(is_default)
+  const [lockKeyA, lockKeyB] = getTemplateLockKeys(userId)
 
+  let client
+  let hasError = false
   try {
-    const { rows } = await query(
-      `WITH unset_prev AS (
+    client = await pool.connect()
+    // Acquire the workspace advisory lock in the same round-trip as BEGIN so
+    // the subsequent statement takes a fresh READ COMMITTED snapshot after the lock.
+    await client.query(`BEGIN; SELECT pg_advisory_xact_lock(${lockKeyA}, ${lockKeyB});`)
+
+    const { rows } = await client.query(
+      `WITH existing AS (
+         SELECT COUNT(*)::int AS cnt FROM bill_templates WHERE user_id = $1
+       ),
+       unset_prev AS (
          UPDATE bill_templates
          SET is_default = false, updated_at = NOW()
-         WHERE user_id = $1 AND $4::boolean = true AND is_default = true
+         WHERE user_id = $1
+           AND $4::boolean = true
+           AND is_default = true
+           AND (SELECT cnt FROM existing) < $5::int
+       ),
+       inserted AS (
+         INSERT INTO bill_templates (user_id, name, html, is_default, created_at, updated_at)
+         SELECT $1, $2, $3, $4::boolean, NOW(), NOW()
+         FROM existing
+         WHERE existing.cnt < $5::int
+         RETURNING id, name, html, is_default, created_at
        )
-       INSERT INTO bill_templates (user_id, name, html, is_default, created_at, updated_at)
-       VALUES ($1, $2, $3, $4::boolean, NOW(), NOW())
-       RETURNING id, name, html, is_default, created_at`,
-      [userId, name, cleanHtml, makeDefault]
+       SELECT * FROM inserted`,
+      [userId, name, cleanHtml, makeDefault, MAX_BILL_TEMPLATES]
     )
+
+    if (!rows.length) {
+      await client.query('ROLLBACK')
+      return res.status(400).json({
+        error: `Maximum ${MAX_BILL_TEMPLATES} saved templates allowed. Please delete an existing template before uploading a new one.`,
+      })
+    }
+
+    await client.query('COMMIT')
     if (process.env.VERCEL) {
       await clearBillTemplatesCache(userId)
     } else {
@@ -437,7 +488,13 @@ router.post('/', async (req, res) => {
     }
     return res.status(201).json(rows[0])
   } catch (err) {
+    hasError = true
+    if (client) {
+      await client.query('ROLLBACK').catch(() => { })
+    }
     return res.status(500).json({ error: err.message })
+  } finally {
+    client?.release(hasError)
   }
 })
 

@@ -103,6 +103,7 @@ const ROUTE_IMPORTERS = {
   '/people/form': () => import('../pages/People/PersonForm'),
   '/people/overview': () => import('../pages/People/PersonOverview'),
   '/chat-drawer': () => import('../components/chat/AiChatDrawer'),
+  '/observability': () => import('../pages/Observability/index'),
   '/404': () => import('../pages/NotFound/index'),
 }
 
@@ -141,6 +142,7 @@ export const Orders             = lazyWithRetry('/orders', ROUTE_IMPORTERS['/ord
 export const Notes              = lazyWithRetry('/notes', ROUTE_IMPORTERS['/notes'])
 export const Emails             = lazyWithRetry('/emails', ROUTE_IMPORTERS['/emails'])
 export const Settings           = lazyWithRetry('/settings', ROUTE_IMPORTERS['/settings'])
+export const Observability      = lazyWithRetry('/observability', ROUTE_IMPORTERS['/observability'])
 
 function resolveImporterKey(path) {
   if (!path) return null

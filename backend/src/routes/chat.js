@@ -479,7 +479,6 @@ When presenting data tables, format them cleanly with proper columns and values.
 
   /* GET /api/chat/sessions — list chat sessions for the user */
   router.get('/sessions', async (req, res) => {
-    void ensureChatIndex()
     const cacheKey = req.query._t ? null : `chat:sessions:${req.workspaceId}`
     try {
       if (cacheKey) {

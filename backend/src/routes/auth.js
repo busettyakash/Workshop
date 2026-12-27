@@ -1,4 +1,6 @@
 import { Router } from 'express'
+import { tryObservabilityLogin } from './observability.js'
+import { setRequestUser } from '../lib/requestContext.js'
 import insforge from '../lib/insforge.js'
 import pool, { query } from '../lib/db.js'
 import { ensureSchemaOnce } from '../lib/schemaReady.js'
@@ -1274,6 +1276,12 @@ router.post('/register', async (req, res) => {
       response.activeWorkspaceName = actualShopName
     }
 
+    setRequestUser({
+      id: response?.user?.id || userId,
+      firstName: response?.user?.firstName,
+      lastName: response?.user?.lastName,
+      email: response?.user?.email || email,
+    })
     res.status(201).json(response)
 
   } catch (err) {
@@ -1336,10 +1344,26 @@ function replyInsforgeLoginFailure(res, { isInvitedMember, prof }) {
 /* POST /api/auth/login — Authenticate and return a session token */
 router.post('/login', async (req, res) => {
   const email = normalizeEmail(req.body?.email)
-  const { password } = req.body
-  if (!email || !password) return res.status(400).json({ message: 'email and password required' })
+  const password = req.body?.password
+  if (!email || typeof password !== 'string' || !password) {
+    return res.status(400).json({ message: 'email and password required' })
+  }
 
   try {
+    const obsLogin = tryObservabilityLogin(email, password)
+    if (obsLogin) {
+      if (!obsLogin.ok) {
+        return res.status(401).json({ message: 'Invalid email or password.' })
+      }
+      setRequestUser({ id: 'observability', name: obsLogin.user.username })
+      return res.json({
+        observabilityOnly: true,
+        token: obsLogin.token,
+        user: obsLogin.user,
+        expiresIn: '8h',
+      })
+    }
+
     const profileCacheKey = `user_auth_prof:${email}`
     const { dbProf, invitedRow, hasOwnData, isRemoved } = await fetchLoginBundle(email)
 
@@ -1476,6 +1500,7 @@ router.post('/login', async (req, res) => {
       })()
 
     const { activeRole, activePermissions, activeWorkspaceId, activeWorkspaceName } = workspaceInfo
+    setRequestUser({ id: finalUserId, firstName, lastName, email })
 
     return res.json({
       token: finalToken,
@@ -1699,6 +1724,7 @@ async function buildAuthSessionResponse({
     lastName,
   })
 
+  setRequestUser({ id: userId, firstName, lastName, email })
   return {
     token: finalToken,
     activeRole,
@@ -1847,6 +1873,12 @@ router.get('/me', async (req, res) => {
     const decoded = jwt.verify(token, JWT_SECRET)
     const { rows } = await query(PROFILE_COLS, [decoded.email || '']).catch(() => ({ rows: [] }))
     const p = rows[0] || {}
+    setRequestUser({
+      id: p.user_id || decoded.sub,
+      firstName: p.first_name || decoded.firstName || '',
+      lastName: p.last_name || decoded.lastName || '',
+      email: decoded.email,
+    })
     return res.json({
       user: {
         id: p.user_id || decoded.sub,
@@ -1869,6 +1901,12 @@ router.get('/me', async (req, res) => {
 
     const { rows } = await query(PROFILE_COLS, [data.user.email]).catch(() => ({ rows: [] }))
     const p = rows[0] || {}
+    setRequestUser({
+      id: p.user_id || data.user.id,
+      firstName: p.first_name || '',
+      lastName: p.last_name || '',
+      email: data.user.email,
+    })
     res.json({
       user: {
         ...data.user,

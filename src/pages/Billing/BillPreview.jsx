@@ -626,18 +626,47 @@ export default function BillPreview({ bill, quote, type, shopName, shopGstin, sh
       }
     }
 
-    const printHtml = renderedCustomHtml
-      ? buildCustomPrintHtml()
-      : (printRef.current ? buildDefaultPrintHtml(printRef.current.innerHTML) : '')
+    let printHtml = ''
+    if (renderedCustomHtml) {
+      printHtml = buildCustomPrintHtml()
+    } else if (printRef.current) {
+      printHtml = buildDefaultPrintHtml(printRef.current.innerHTML)
+    }
     if (!printHtml) return
 
-    const win = window.open('', '_blank', 'width=850,height=950')
-    if (!win) return
-    win.document.open()
-    win.document.write(printHtml)
-    win.document.close()
-    win.document.title = title
-    setTimeout(() => { win.focus(); win.print() }, 300)
+    const safeTitle = String(title || 'Print Preview').replace(/[<>&"]/g, (ch) => (
+      ch === '<' ? '&lt;' : ch === '>' ? '&gt;' : ch === '&' ? '&amp;' : '&quot;'
+    ))
+    let docHtml = /^\s*<!doctype\s+html/i.test(printHtml) ? printHtml : `<!DOCTYPE html>\n${printHtml}`
+    if (!/<title[\s>]/i.test(docHtml)) {
+      docHtml = docHtml.replace(/<head[^>]*>/i, (m) => `${m}<title>${safeTitle}</title>`)
+    }
+    const blob = new Blob([docHtml], { type: 'text/html;charset=utf-8' })
+    const blobUrl = URL.createObjectURL(blob)
+    const win = window.open(blobUrl, '_blank', 'width=850,height=950')
+    if (!win) {
+      URL.revokeObjectURL(blobUrl)
+      return
+    }
+    const onLoad = () => {
+      try {
+        win.document.title = title
+        win.focus()
+        win.print()
+      } catch {
+        // Ignore cross-origin or closed-window errors
+      } finally {
+        setTimeout(() => URL.revokeObjectURL(blobUrl), 60000)
+      }
+    }
+    win.addEventListener('load', onLoad, { once: true })
+  }
+
+  let printButtonTitle = 'Print / Save PDF'
+  if (pdfBusy) {
+    printButtonTitle = 'Preparing PDF...'
+  } else if (!canPrint) {
+    printButtonTitle = detailError || profileError || productsError || 'Loading full bill details...'
   }
 
   return (
@@ -656,13 +685,7 @@ export default function BillPreview({ bill, quote, type, shopName, shopGstin, sh
               className="bp-btn"
               onClick={handlePrint}
               disabled={!canPrint || pdfBusy}
-              title={
-                pdfBusy
-                  ? 'Preparing PDF...'
-                  : (canPrint
-                    ? 'Print / Save PDF'
-                    : (detailError || profileError || productsError || 'Loading full bill details...'))
-              }
+              title={printButtonTitle}
               style={(!canPrint || pdfBusy) ? { opacity: 0.55, cursor: 'not-allowed' } : undefined}
             >
               <Printer size={15} /> {pdfBusy ? 'Preparing PDF...' : 'Print / Save PDF'}

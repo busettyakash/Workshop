@@ -1,4 +1,7 @@
 import './env.js'
+import crypto from 'node:crypto'
+import { runWithRequestContext, getRequestContext } from './lib/requestContext.js'
+import { recordEndpointLatency, recordRequestTrace, getEndpointMetricsSummary } from './lib/metrics.js'
 // Workshop Backend Server
 import dns from 'node:dns'
 const isDevelopment = process.env.NODE_ENV === 'development' && !process.env.VERCEL
@@ -54,6 +57,7 @@ import quotesRoutes from './routes/quotes.js'
 import orderRoutes from './routes/orders.js'
 import profitMarginRoutes from './routes/profitMargin.js'
 import mcpRoutes from './routes/mcp.js'
+import observabilityRoutes from './routes/observability.js'
 
 const app = express()
 app.disable('x-powered-by')
@@ -74,32 +78,102 @@ function sanitizeLogInput(input) {
   return typeof input === 'string' ? input.replace(/[\r\n]/g, '') : String(input || '').replace(/[\r\n]/g, '')
 }
 
-/* ── Server-Timing & Request Logger Middleware ── */
+/* ── Server-Timing, Request ID, Metrics & Structured JSON Logger Middleware ── */
 if (process.env.NODE_ENV !== 'test') {
   app.use((req, res, next) => {
-    const startNs = process.hrtime.bigint()
-    const origWriteHead = res.writeHead.bind(res)
-    res.writeHead = (...args) => {
-      if (!res.headersSent) {
-        const durMs = Number(process.hrtime.bigint() - startNs) / 1e6
-        res.setHeader('Server-Timing', `app;dur=${durMs.toFixed(1)}`)
+    const incomingId = req.headers['x-request-id']
+    const requestId = typeof incomingId === 'string' && incomingId.trim()
+      ? sanitizeLogInput(incomingId.trim()).slice(0, 64)
+      : crypto.randomUUID()
+    req.requestId = requestId
+    res.setHeader('x-request-id', requestId)
+    // Capture the full query-free original path before mounted routers rewrite req.path
+    const rawOriginalUrl = String(req.originalUrl || req.url || req.path || '')
+    const queryIdx = rawOriginalUrl.indexOf('?')
+    const rawPathPart = queryIdx === -1 ? rawOriginalUrl : rawOriginalUrl.slice(0, queryIdx)
+    const rawQueryPart = queryIdx === -1 ? '' : rawOriginalUrl.slice(queryIdx + 1)
+    const originalPath = sanitizeLogInput(rawPathPart)
+    let displayPath = originalPath
+    if (rawQueryPart) {
+      const safeParams = new URLSearchParams(rawQueryPart)
+      for (const k of Array.from(safeParams.keys())) {
+        if (/(token|passw(or)?d|secret|api[-_]?key|private[-_]?key|access[-_]?key|(^|[-_])key($|[-_])|auth|cookie|session|otp|code|sig(nature)?|nonce|credential)/i.test(k)) {
+          safeParams.set(k, '[REDACTED]')
+        }
       }
-      return origWriteHead(...args)
+      const qs = safeParams.toString()
+      if (qs) displayPath = sanitizeLogInput(`${originalPath}?${qs}`).slice(0, 500)
     }
-    res.on('finish', () => {
-      const duration = Math.round(Number(process.hrtime.bigint() - startNs) / 1e6)
-      const safeMethod = sanitizeLogInput(req.method)
-      const safeUrl = sanitizeLogInput(req.path)
-      if (!process.env.VERCEL) {
-        const safeWorkspace = sanitizeLogInput(req.headers['x-workspace-id'] || 'None')
-        const hasAuth = req.headers.authorization ? 'Yes' : 'No'
-        console.log(`[Request] ${safeMethod} ${safeUrl} - Status: ${res.statusCode} (${duration}ms) - Auth: ${hasAuth} - Workspace: ${safeWorkspace}`)
+
+    const startNs = process.hrtime.bigint()
+    runWithRequestContext(requestId, () => {
+      const origWriteHead = res.writeHead.bind(res)
+      res.writeHead = (...args) => {
+        if (!res.headersSent) {
+          const durMs = Number(process.hrtime.bigint() - startNs) / 1e6
+          const ctx = getRequestContext()
+          const dbQueries = ctx?.dbQueryCount || 0
+          const dbDurMs = ctx?.dbDurationMs || 0
+          res.setHeader(
+            'Server-Timing',
+            `app;dur=${durMs.toFixed(1)}, db;dur=${dbDurMs.toFixed(1)};desc="${dbQueries} queries"`
+          )
+          res.setHeader('X-DB-Queries', String(dbQueries))
+        }
+        return origWriteHead(...args)
       }
-      if (duration > 500) {
-        console.warn(`[Slow Request] ${safeMethod} ${safeUrl} - ${duration}ms (status=${res.statusCode})`)
-      }
+      res.on('finish', () => {
+        const duration = Math.round(Number(process.hrtime.bigint() - startNs) / 1e6)
+        const safeMethod = sanitizeLogInput(req.method)
+        const ctx = getRequestContext()
+        const dbQueries = ctx?.dbQueryCount || 0
+        const dbDurationMs = Math.round(ctx?.dbDurationMs || 0)
+
+        const routePattern = req.route?.path
+          ? `${req.baseUrl || ''}${Array.isArray(req.route.path) ? req.route.path[0] : String(req.route.path)}`
+          : '__unmatched__'
+        const safeRoute = sanitizeLogInput(routePattern)
+        const isInternalObs = originalPath === '/api/observability' || originalPath.startsWith('/api/observability/') || originalPath === '/api/metrics'
+        if (!isInternalObs) {
+          recordEndpointLatency(safeMethod, safeRoute, duration, res.statusCode, dbQueries)
+          recordRequestTrace({
+            requestId,
+            timestamp: new Date().toISOString(),
+            userId: ctx?.userId || req.user?.id || null,
+            userName: ctx?.userName || req.user?.name || req.user?.email || null,
+            method: safeMethod,
+            route: safeRoute,
+            path: displayPath,
+            status: res.statusCode,
+            durationMs: duration,
+            dbQueries,
+            dbDurationMs,
+            queries: ctx?.queries || [],
+          })
+        }
+
+        if (!process.env.VERCEL || duration > 500 || res.statusCode >= 500) {
+          const logEntry = {
+            level: res.statusCode >= 500 ? 'error' : duration > 500 ? 'warn' : 'info',
+            timestamp: new Date().toISOString(),
+            requestId,
+            method: safeMethod,
+            path: originalPath,
+            status: res.statusCode,
+            durationMs: duration,
+            dbQueries,
+            dbDurationMs,
+            hasAuth: Boolean(req.headers.authorization),
+            userId: ctx?.userId || null,
+            workspaceId: req.headers['x-workspace-id'] ? sanitizeLogInput(req.headers['x-workspace-id']) : null,
+          }
+          if (logEntry.level === 'error') console.error(JSON.stringify(logEntry))
+          else if (logEntry.level === 'warn') console.warn(JSON.stringify(logEntry))
+          else console.log(JSON.stringify(logEntry))
+        }
+      })
+      next()
     })
-    next()
   })
 }
 
@@ -242,7 +316,8 @@ app.get('/api/metrics', (_req, res) => {
       totalCount: globalThis.__workshopPgPool?.totalCount || 0,
       idleCount: globalThis.__workshopPgPool?.idleCount || 0,
       waitingCount: globalThis.__workshopPgPool?.waitingCount || 0,
-    }
+    },
+    endpoints: getEndpointMetricsSummary(),
   })
 })
 
@@ -264,6 +339,7 @@ app.use('/api/orders', orderRoutes)
 app.use('/api/profit-margin', profitMarginRoutes)
 app.use('/api/reports/profit-margins', profitMarginRoutes)
 app.use(['/mcp', '/api/mcp'], mcpRoutes)
+app.use('/api/observability', observabilityRoutes)
 
 /* ── 404 Handler ── */
 app.use((_req, res) => {

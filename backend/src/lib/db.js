@@ -9,6 +9,7 @@ if (fs.existsSync('.env.local')) {
 
 import dns from 'node:dns'
 import pg from 'pg'
+import { recordDbQuery } from './requestContext.js'
 
 const isDevelopment = process.env.NODE_ENV !== 'production' && !process.env.VERCEL
 
@@ -133,8 +134,69 @@ const activateDirectPrismaPool = async () => {
   return true
 }
 
+const RAW_CLIENT_QUERY = Symbol('rawClientQuery')
+const CLIENT_INSTRUMENTED = Symbol('dbTelemetryInstrumented')
+
+const instrumentClient = (client) => {
+  if (!client || client[CLIENT_INSTRUMENTED] || typeof client.query !== 'function') {
+    return client
+  }
+  const rawQuery = client.query.bind(client)
+  Object.defineProperty(client, RAW_CLIENT_QUERY, { value: rawQuery, enumerable: false })
+  Object.defineProperty(client, CLIENT_INSTRUMENTED, { value: true, enumerable: false })
+
+  client.query = (...args) => {
+    const sqlArg = args[0]
+    const lastIdx = args.length - 1
+    const hasCallback = lastIdx >= 0 && typeof args[lastIdx] === 'function'
+    const start = Date.now()
+
+    if (hasCallback) {
+      const origCb = args[lastIdx]
+      args[lastIdx] = (err, res) => {
+        recordDbQuery(Date.now() - start, sqlArg, !err)
+        return origCb(err, res)
+      }
+      return rawQuery(...args)
+    }
+
+    try {
+      const result = rawQuery(...args)
+      if (result && typeof result.then === 'function') {
+        return result.then(
+          (res) => {
+            recordDbQuery(Date.now() - start, sqlArg, true)
+            return res
+          },
+          (err) => {
+            recordDbQuery(Date.now() - start, sqlArg, false)
+            throw err
+          }
+        )
+      }
+      recordDbQuery(Date.now() - start, sqlArg, true)
+      return result
+    } catch (err) {
+      recordDbQuery(Date.now() - start, sqlArg, false)
+      throw err
+    }
+  }
+  return client
+}
+
 const pool = new Proxy({}, {
   get(_target, prop) {
+    if (prop === 'connect') {
+      return (...args) => {
+        const lastIdx = args.length - 1
+        if (lastIdx >= 0 && typeof args[lastIdx] === 'function') {
+          const origCb = args[lastIdx]
+          args[lastIdx] = (err, client, done) => origCb(err, client ? instrumentClient(client) : client, done)
+          return activePool.connect(...args)
+        }
+        return activePool.connect(...args).then(instrumentClient)
+      }
+    }
     const value = activePool[prop]
     return typeof value === 'function' ? value.bind(activePool) : value
   }
@@ -235,21 +297,23 @@ export const query = async (text, params) => {
     const client = await pool.connect()
     let hasError = false
     try {
+      const rawQuery = client[RAW_CLIENT_QUERY] || client.query.bind(client)
       const targetUserId = store || null
       const targetBypass = !store
 
       if (client.currentUserId !== targetUserId || client.bypassRls !== targetBypass) {
         if (store) {
-          await client.query(`SELECT set_config('app.current_user_id', $1, false), set_config('app.bypass_rls', 'off', false)`, [store])
+          await rawQuery(`SELECT set_config('app.current_user_id', $1, false), set_config('app.bypass_rls', 'off', false)`, [store])
         } else {
-          await client.query(`SELECT set_config('app.current_user_id', '', false), set_config('app.bypass_rls', 'on', false)`)
+          await rawQuery(`SELECT set_config('app.current_user_id', '', false), set_config('app.bypass_rls', 'on', false)`)
         }
         client.currentUserId = targetUserId
         client.bypassRls = targetBypass
       }
 
-      const result = await client.query(text, params)
+      const result = await rawQuery(text, params)
       const duration = Date.now() - start
+      recordDbQuery(duration, text, true)
 
       const queryText = typeof text === 'string' ? text : (text?.text || '')
       if (isDevelopment) {
@@ -266,6 +330,7 @@ export const query = async (text, params) => {
     } catch (err) {
       hasError = true
       const duration = Date.now() - start
+      recordDbQuery(duration, text, false)
       console.error(`[DB Query Error] (${duration}ms) ${err.message}`)
       throw err
     } finally {
@@ -301,14 +366,15 @@ export const querySerial = async (queries) => {
     let hasError = false
     const results = []
     try {
+      const rawQuery = client[RAW_CLIENT_QUERY] || client.query.bind(client)
       const targetUserId = store || null
       const targetBypass = !store
 
       if (client.currentUserId !== targetUserId || client.bypassRls !== targetBypass) {
         if (store) {
-          await client.query(`SELECT set_config('app.current_user_id', $1, false), set_config('app.bypass_rls', 'off', false)`, [store])
+          await rawQuery(`SELECT set_config('app.current_user_id', $1, false), set_config('app.bypass_rls', 'off', false)`, [store])
         } else {
-          await client.query(`SELECT set_config('app.current_user_id', '', false), set_config('app.bypass_rls', 'on', false)`)
+          await rawQuery(`SELECT set_config('app.current_user_id', '', false), set_config('app.bypass_rls', 'on', false)`)
         }
         client.currentUserId = targetUserId
         client.bypassRls = targetBypass
@@ -317,13 +383,20 @@ export const querySerial = async (queries) => {
       await queries.reduce(
         (chain, { text, params: p }) => chain.then(async () => {
           const start = Date.now()
-          const result = await client.query(text, p)
-          const duration = Date.now() - start
-          if (isDevelopment) {
-            const displayQuery = text.replace(/\s+/g, ' ').trim()
-            console.log(`[DB Serial] (${duration}ms) ${displayQuery.substring(0, 120)}${displayQuery.length > 120 ? '...' : ''}`)
+          try {
+            const result = await rawQuery(text, p)
+            const duration = Date.now() - start
+            recordDbQuery(duration, text, true)
+            if (isDevelopment) {
+              const displayQuery = text.replace(/\s+/g, ' ').trim()
+              console.log(`[DB Serial] (${duration}ms) ${displayQuery.substring(0, 120)}${displayQuery.length > 120 ? '...' : ''}`)
+            }
+            results.push(result)
+          } catch (err) {
+            const duration = Date.now() - start
+            recordDbQuery(duration, text, false)
+            throw err
           }
-          results.push(result)
         }),
         Promise.resolve()
       )

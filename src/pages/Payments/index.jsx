@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react'
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react'
 import { useNavigate, useLocation } from 'react-router'
 import Sidebar from '../../components/layout/Sidebar'
 import Topbar from '../../components/layout/Topbar'
@@ -130,6 +130,7 @@ export default function PurchasePayments() {
   const [sort, setSort] = useState('') // '', 'name_asc', 'name_desc'
   const [showFilterBar, setShowFilterBar] = useState(false)
   const [filterRules, setFilterRules] = useState([])
+  const viewSettingsRef = useRef(null)
 
   const fetchPayments = useCallback(async (currentPage = page, searchQuery = debouncedSearch, signal = null) => {
     setLoading(true)
@@ -313,7 +314,7 @@ export default function PurchasePayments() {
                   onChange={(e) => { setSearch(e.target.value); setPage(1) }}
                 />
 
-                <ViewSettingsButton active={Boolean(sort || showFilterBar)}>
+                <ViewSettingsButton ref={viewSettingsRef} active={Boolean(sort || showFilterBar)}>
                   <div className="ws-vs-title">View settings</div>
                   <div className="ws-vs-row">
                     <span className="ws-vs-label">Sort</span>
@@ -422,6 +423,7 @@ export default function PurchasePayments() {
                   fields={paymentFilterFields}
                   rules={filterRules}
                   onChange={setFilterRules}
+                  onLastDelete={() => { setShowFilterBar(false); viewSettingsRef.current?.open() }}
                   searchPlaceholder="Search payment fields..."
                   valuePlaceholder="enter value..."
                 />

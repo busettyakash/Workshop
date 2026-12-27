@@ -297,16 +297,20 @@ export default function FilterRuleBar({
   addLabel = 'Add filter',
   className = '',
   firstRuleByDefault = true,
+  onLastDelete,
 }) {
   const addBtnRef = useRef(null)
   const triggerRefs = useRef(new Map())
+  const seededRef = useRef(false)
 
   // Seed one empty rule when the filter bar first appears so the bar does not
-  // start as a lone "+" button. This runs only once and preserves an existing
-  // list if the caller already set it.
+  // start as a lone "+" button. This runs only once per mounted bar, so
+  // deleting every rule does not bring the empty rule back.
   useEffect(() => {
-    if (!firstRuleByDefault) return
-    if (!Array.isArray(fields) || fields.length === 0 || Array.isArray(rules) && rules.length > 0) return
+    if (!firstRuleByDefault || seededRef.current) return
+    if (!Array.isArray(fields) || fields.length === 0) return
+    seededRef.current = true
+    if (Array.isArray(rules) && rules.length > 0) return
     const firstOps = Array.isArray(fields[0].operators) && fields[0].operators.length > 0 ? fields[0].operators : operators
     onChange([
       {
@@ -350,14 +354,20 @@ export default function FilterRuleBar({
     const idx = current.findIndex((r) => r.id === id)
     const remaining = current.filter((r) => r.id !== id)
     onChange(remaining)
+    if (remaining.length === 0) {
+      if (typeof onLastDelete === 'function') {
+        onLastDelete()
+        return
+      }
+      requestAnimationFrame(() => addBtnRef.current?.focus())
+      return
+    }
     requestAnimationFrame(() => {
-      if (remaining.length > 0) {
-        const fallback = remaining[Math.min(idx, remaining.length - 1)]
-        const node = triggerRefs.current.get(fallback.id)
-        if (node) {
-          node.focus()
-          return
-        }
+      const fallback = remaining[Math.min(idx, remaining.length - 1)]
+      const node = triggerRefs.current.get(fallback.id)
+      if (node) {
+        node.focus()
+        return
       }
       addBtnRef.current?.focus()
     })

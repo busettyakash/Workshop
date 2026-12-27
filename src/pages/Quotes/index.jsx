@@ -1705,6 +1705,7 @@ export default function Quotes() {
   const [filterStatus, setFilterStatus] = useState('')
   const [showFilterBar, setShowFilterBar] = useState(false)
   const [filterRules, setFilterRules] = useState([])
+  const viewSettingsRef = useRef(null)
   const quotesFilterFields = useMemo(() => {
     const getters = {
       quote_id: (row) => row.quote_number || '',
@@ -1961,7 +1962,7 @@ export default function Quotes() {
                                       onChange={(e) => { setSearch(e.target.value); setPage(1); }}
                                     />
 
-                                    <ViewSettingsButton active={Boolean(showFilterBar || filterStatus)}>
+                                    <ViewSettingsButton ref={viewSettingsRef} active={Boolean(showFilterBar || filterStatus)}>
                                       <div className="ws-vs-title">View settings</div>
                                       <div className="ws-vs-row">
                                         <span className="ws-vs-label">Filters</span>
@@ -1994,6 +1995,7 @@ export default function Quotes() {
                                     <FilterRuleBar
                                       fields={quotesFilterFields}
                                       rules={filterRules}
+                                      onLastDelete={() => { setShowFilterBar(false); viewSettingsRef.current?.open() }}
                                       onChange={(next) => {
                                         const sRule = Array.isArray(next) ? next.find(r => r?.field === 'status' && r.operator === 'is' && String(r.value ?? '').trim()) : null
                                         const nextStatus = sRule ? String(sRule.value).trim() : ''

@@ -56,6 +56,7 @@ export default function People() {
   const [filterStatus, setFilterStatus] = useState('all')
   const [showFilterBar, setShowFilterBar] = useState(false)
   const [filterRules, setFilterRules] = useState([])
+  const viewSettingsRef = useRef(null)
   const peopleFilterFields = useMemo(() => {
     const getters = {
       name: (row) => row.name || '',
@@ -178,7 +179,7 @@ export default function People() {
                     onChange={(e) => { setSearch(e.target.value); setPage(1); }}
                   />
 
-                  <ViewSettingsButton active={Boolean(sort || showFilterBar || filterPersona !== 'all' || filterStatus !== 'all')}>
+                  <ViewSettingsButton ref={viewSettingsRef} active={Boolean(sort || showFilterBar || filterPersona !== 'all' || filterStatus !== 'all')}>
                     <div className="ws-vs-title">View settings</div>
                     <div className="ws-vs-row">
                       <span className="ws-vs-label">Sort</span>
@@ -227,6 +228,7 @@ export default function People() {
                   <FilterRuleBar
                     fields={peopleFilterFields}
                     rules={filterRules}
+                    onLastDelete={() => { setShowFilterBar(false); viewSettingsRef.current?.open() }}
                     onChange={(next) => {
                       const pRule = Array.isArray(next) ? next.find(r => r?.field === 'persona' && r.operator === 'is' && String(r.value ?? '').trim()) : null
                       const sRule = Array.isArray(next) ? next.find(r => r?.field === 'status' && r.operator === 'is' && String(r.value ?? '').trim()) : null

@@ -528,6 +528,7 @@ export default function Products() {
   const [filterStatus, setFilterStatus] = useState('active') // default active
   const [showFilterBar, setShowFilterBar] = useState(false)
   const [filterRules, setFilterRules] = useState([])
+  const viewSettingsRef = useRef(null)
   const fetchRequestRef = useRef(0)
 
   const totalPages = Math.ceil(total / limit) || 1
@@ -741,7 +742,7 @@ export default function Products() {
                   onChange={(e) => { setSearch(e.target.value); setPage(1); }}
                 />
 
-                <ViewSettingsButton active={Boolean(sort || showFilterBar || filterCategory || filterStatus !== 'active')}>
+                <ViewSettingsButton ref={viewSettingsRef} active={Boolean(sort || showFilterBar || filterCategory || filterStatus !== 'active')}>
                   <ViewSettingsControls
                     sortLabel={({ name_asc: 'A-Z', name_desc: 'Z-A' })[sort] || 'Default'}
                     onCycleSort={() => {
@@ -770,6 +771,7 @@ export default function Products() {
                     fields={productFilterFields}
                     rules={filterRules}
                     onChange={handleFilterRulesChange}
+                    onLastDelete={() => { setShowFilterBar(false); viewSettingsRef.current?.open() }}
                     searchPlaceholder="Search product fields..."
                     valuePlaceholder="enter value..."
                   />

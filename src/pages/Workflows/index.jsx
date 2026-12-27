@@ -91,6 +91,7 @@ export default function Workflows() {
   const [search, setSearch] = useState('')
   const [showFilterBar, setShowFilterBar] = useState(false)
   const [filterRules, setFilterRules] = useState([])
+  const filterBtnRef = useRef(null)
 
   // Editor state
   const [wfName, setWfName] = useState('Untitled Workflow')
@@ -396,6 +397,7 @@ export default function Workflows() {
 
                 {/* Filter button */}
                 <button
+                  ref={filterBtnRef}
                   className="attio-btn"
                   onClick={() => setShowFilterBar(prev => !prev)}
                   style={{
@@ -424,6 +426,7 @@ export default function Workflows() {
                   fields={workflowFilterFields}
                   rules={filterRules}
                   onChange={setFilterRules}
+                  onLastDelete={() => { setShowFilterBar(false); requestAnimationFrame(() => filterBtnRef.current?.focus()) }}
                   searchPlaceholder="Search workflow fields..."
                   valuePlaceholder="enter value..."
                 />

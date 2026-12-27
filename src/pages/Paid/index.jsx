@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react'
+import React, { useState, useEffect, useMemo, useRef } from 'react'
 import Sidebar from '../../components/layout/Sidebar'
 import Topbar from '../../components/layout/Topbar'
 import { useAppDispatch, useAppSelector } from '../../redux/hooks'
@@ -55,6 +55,7 @@ export default function PaidBills() {
   const [sort, setSort] = useState('') // '' (default), 'id_asc', 'id_desc', 'amount_asc', 'amount_desc'
   const [showFilterBar, setShowFilterBar] = useState(false)
   const [filterRules, setFilterRules] = useState([])
+  const viewSettingsRef = useRef(null)
   const paidFilterFields = useMemo(
     () => buildInvoiceFilterFields(bills, orderedPaidCols, { getStatus: () => 'Paid', includePaymentMode: true }),
     [bills, orderedPaidCols],
@@ -176,7 +177,7 @@ export default function PaidBills() {
                     onChange={(e) => { setSearch(e.target.value); setPage(1); }}
                   />
 
-                  <ViewSettingsButton active={Boolean(sort || showFilterBar)}>
+                  <ViewSettingsButton ref={viewSettingsRef} active={Boolean(sort || showFilterBar)}>
                     <ViewSettingsControls
                       sortLabel={({ id_asc: 'ID Asc', id_desc: 'ID Desc', amount_asc: 'Min Amt', amount_desc: 'Max Amt' })[sort] || 'Default'}
                       onCycleSort={() => {
@@ -198,6 +199,7 @@ export default function PaidBills() {
                     fields={paidFilterFields}
                     rules={filterRules}
                     onChange={setFilterRules}
+                    onLastDelete={() => { setShowFilterBar(false); viewSettingsRef.current?.open() }}
                     searchPlaceholder="Search invoice fields..."
                     valuePlaceholder="enter value..."
                   />

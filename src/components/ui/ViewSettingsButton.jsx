@@ -1,16 +1,26 @@
-import React, { useEffect, useRef, useState } from 'react'
+import React, { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react'
 import { SlidersHorizontal } from 'lucide-react'
 import './ToolbarControls.css'
 
-export default function ViewSettingsButton({
+const ViewSettingsButton = forwardRef(function ViewSettingsButton({
   label = 'View settings',
   active = false,
   onClick,
   children,
-}) {
+}, ref) {
   const [open, setOpen] = useState(false)
   const wrapRef = useRef(null)
   const triggerRef = useRef(null)
+
+  useImperativeHandle(ref, () => ({
+    open() {
+      if (children) setOpen(true)
+      requestAnimationFrame(() => triggerRef.current?.focus())
+    },
+    focus() {
+      triggerRef.current?.focus()
+    },
+  }), [children])
 
   useEffect(() => {
     if (!open) return undefined
@@ -64,4 +74,6 @@ export default function ViewSettingsButton({
       )}
     </div>
   )
-}
+})
+
+export default ViewSettingsButton

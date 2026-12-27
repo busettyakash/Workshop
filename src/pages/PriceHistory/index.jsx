@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react'
+import React, { useState, useEffect, useMemo, useRef } from 'react'
 import { useNavigate } from 'react-router'
 import Sidebar from '../../components/layout/Sidebar'
 import Topbar from '../../components/layout/Topbar'
@@ -645,6 +645,7 @@ export default function PriceHistory() {
   const [filterStatus, setFilterStatus] = useState('active')
   const [showFilterBar, setShowFilterBar] = useState(false)
   const [filterRules, setFilterRules] = useState([])
+  const viewSettingsRef = useRef(null)
   const priceHistoryFilterFields = useMemo(() => {
     const getters = {
       name: (row) => row.name || '',
@@ -777,7 +778,7 @@ export default function PriceHistory() {
                       onChange={(e) => { setSearch(e.target.value); setPage(1); }}
                     />
 
-                    <ViewSettingsButton active={Boolean(sort || showFilterBar || filterStatus !== 'active')}>
+                    <ViewSettingsButton ref={viewSettingsRef} active={Boolean(sort || showFilterBar || filterStatus !== 'active')}>
                       <div className="ws-vs-title">View settings</div>
                       <div className="ws-vs-row">
                         <span className="ws-vs-label">Sort</span>
@@ -828,6 +829,7 @@ export default function PriceHistory() {
                   fields={priceHistoryFilterFields}
                   rules={filterRules}
                   onChange={setFilterRules}
+                  onLastDelete={() => { setShowFilterBar(false); viewSettingsRef.current?.open() }}
                   searchPlaceholder="Search price history fields..."
                   valuePlaceholder="enter value..."
                 />

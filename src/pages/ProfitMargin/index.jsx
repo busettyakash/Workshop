@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react'
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react'
 import { useNavigate } from 'react-router'
 import Sidebar from '../../components/layout/Sidebar'
 import Topbar from '../../components/layout/Topbar'
@@ -77,6 +77,7 @@ export default function ProfitMargin() {
   const [sort, setSort] = useState('margin_desc')
   const [showFilterBar, setShowFilterBar] = useState(false)
   const [filterRules, setFilterRules] = useState([])
+  const viewSettingsRef = useRef(null)
 
   // Pagination
   const [page, setPage] = useState(1)
@@ -305,7 +306,7 @@ export default function ProfitMargin() {
                   onChange={(e) => { setSearch(e.target.value); setPage(1) }}
                 />
 
-                <ViewSettingsButton active={Boolean(sort !== 'margin_desc' || showFilterBar || isMarginFiltered)}>
+                <ViewSettingsButton ref={viewSettingsRef} active={Boolean(sort !== 'margin_desc' || showFilterBar || isMarginFiltered)}>
                   <ViewSettingsControls
                     sortLabel={{
                       margin_desc: 'Margin High-Low',
@@ -345,6 +346,7 @@ export default function ProfitMargin() {
                   fields={marginFilterFields}
                   rules={filterRules}
                   onChange={(next) => { setFilterRules(next); setPage(1) }}
+                  onLastDelete={() => { setShowFilterBar(false); viewSettingsRef.current?.open() }}
                   searchPlaceholder="Search profit margin fields..."
                   valuePlaceholder="enter value..."
                 />

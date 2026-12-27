@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react'
+import React, { useState, useEffect, useMemo, useRef } from 'react'
 import { useNavigate, useLocation } from 'react-router'
 import Sidebar from '../../components/layout/Sidebar'
 import Topbar from '../../components/layout/Topbar'
@@ -122,6 +122,7 @@ export default function ImportStock() {
   const [filterStatus, setFilterStatus] = useState('all') // default all
   const [showFilterBar, setShowFilterBar] = useState(false)
   const [filterRules, setFilterRules] = useState([])
+  const viewSettingsRef = useRef(null)
   const importStockFilterFields = useMemo(() => {
     const getters = {
       name: (row) => row.name || '',
@@ -376,7 +377,7 @@ export default function ImportStock() {
                   onChange={(e) => { setSearch(e.target.value); setPage(1); }}
                 />
 
-                <ViewSettingsButton active={Boolean(sort || showFilterBar || filterStatus !== 'all')}>
+                <ViewSettingsButton ref={viewSettingsRef} active={Boolean(sort || showFilterBar || filterStatus !== 'all')}>
                   <ViewSettingsControls
                     sortLabel={({ name_asc: 'A-Z', name_desc: 'Z-A' })[sort] || 'Default'}
                     onCycleSort={() => {
@@ -414,6 +415,7 @@ export default function ImportStock() {
                 <FilterRuleBar
                   fields={importStockFilterFields}
                   rules={filterRules}
+                  onLastDelete={() => { setShowFilterBar(false); viewSettingsRef.current?.open() }}
                   onChange={(next) => {
                     const sRule = Array.isArray(next) ? next.find(r => r?.field === 'status' && r.operator === 'is' && String(r.value ?? '').trim()) : null
                     const nextStatus = sRule ? String(sRule.value).trim().toLowerCase() : 'all'

@@ -634,9 +634,8 @@ export default function BillPreview({ bill, quote, type, shopName, shopGstin, sh
     }
     if (!printHtml) return
 
-    const safeTitle = String(title || 'Print Preview').replace(/[<>&"]/g, (ch) => (
-      ch === '<' ? '&lt;' : ch === '>' ? '&gt;' : ch === '&' ? '&amp;' : '&quot;'
-    ))
+    const htmlEscMap = { '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' }
+    const safeTitle = String(title || 'Print Preview').replace(/[<>&"]/g, (ch) => htmlEscMap[ch])
     let docHtml = /^\s*<!doctype\s+html/i.test(printHtml) ? printHtml : `<!DOCTYPE html>\n${printHtml}`
     if (!/<title[\s>]/i.test(docHtml)) {
       docHtml = docHtml.replace(/<head[^>]*>/i, (m) => `${m}<title>${safeTitle}</title>`)

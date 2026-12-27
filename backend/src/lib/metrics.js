@@ -118,7 +118,7 @@ export function getEndpointMetricsSummary() {
       errors: entry.errors,
       p50Ms: computePercentile(sorted, 50),
       p95Ms: computePercentile(sorted, 95),
-      maxMs: sorted.length ? Math.round(sorted[sorted.length - 1]) : 0,
+      maxMs: sorted.length ? Math.round(sorted.at(-1)) : 0,
       avgDbQueries: entry.count ? Number((entry.totalDbQueries / entry.count).toFixed(1)) : 0,
     })
   }

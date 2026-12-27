@@ -78,6 +78,20 @@ function sanitizeLogInput(input) {
   return typeof input === 'string' ? input.replace(/[\r\n]/g, '') : String(input || '').replace(/[\r\n]/g, '')
 }
 
+const SENSITIVE_PARAM_PARTS = [
+  'token', 'password', 'passwd', 'secret', 'auth', 'cookie',
+  'session', 'otp', 'code', 'signature', 'sig', 'nonce', 'credential',
+  'apikey', 'privatekey', 'accesskey',
+]
+function isSensitiveQueryParam(key) {
+  const lower = String(key || '').toLowerCase()
+  if (lower.split(/[-_]/).includes('key')) {
+    return true
+  }
+  const compact = lower.replaceAll('-', '').replaceAll('_', '')
+  return SENSITIVE_PARAM_PARTS.some((part) => compact.includes(part))
+}
+
 /* ── Server-Timing, Request ID, Metrics & Structured JSON Logger Middleware ── */
 if (process.env.NODE_ENV !== 'test') {
   app.use((req, res, next) => {
@@ -97,7 +111,7 @@ if (process.env.NODE_ENV !== 'test') {
     if (rawQueryPart) {
       const safeParams = new URLSearchParams(rawQueryPart)
       for (const k of Array.from(safeParams.keys())) {
-        if (/(token|passw(or)?d|secret|api[-_]?key|private[-_]?key|access[-_]?key|(^|[-_])key($|[-_])|auth|cookie|session|otp|code|sig(nature)?|nonce|credential)/i.test(k)) {
+        if (isSensitiveQueryParam(k)) {
           safeParams.set(k, '[REDACTED]')
         }
       }
@@ -129,9 +143,11 @@ if (process.env.NODE_ENV !== 'test') {
         const dbQueries = ctx?.dbQueryCount || 0
         const dbDurationMs = Math.round(ctx?.dbDurationMs || 0)
 
-        const routePattern = req.route?.path
-          ? `${req.baseUrl || ''}${Array.isArray(req.route.path) ? req.route.path[0] : String(req.route.path)}`
-          : '__unmatched__'
+        let routePattern = '__unmatched__'
+        if (req.route?.path) {
+          const matchedPath = Array.isArray(req.route.path) ? req.route.path[0] : String(req.route.path)
+          routePattern = `${req.baseUrl || ''}${matchedPath}`
+        }
         const safeRoute = sanitizeLogInput(routePattern)
         const isInternalObs = originalPath === '/api/observability' || originalPath.startsWith('/api/observability/') || originalPath === '/api/metrics'
         if (!isInternalObs) {
@@ -153,8 +169,11 @@ if (process.env.NODE_ENV !== 'test') {
         }
 
         if (!process.env.VERCEL || duration > 500 || res.statusCode >= 500) {
+          let level = 'info'
+          if (res.statusCode >= 500) level = 'error'
+          else if (duration > 500) level = 'warn'
           const logEntry = {
-            level: res.statusCode >= 500 ? 'error' : duration > 500 ? 'warn' : 'info',
+            level,
             timestamp: new Date().toISOString(),
             requestId,
             method: safeMethod,

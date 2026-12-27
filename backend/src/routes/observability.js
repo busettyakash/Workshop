@@ -7,9 +7,14 @@ import { getObservabilitySummary, getRecentRequests } from '../lib/metrics.js'
 const router = Router()
 
 function safeEquals(a, b) {
-  const hashA = crypto.createHash('sha256').update(String(a)).digest()
-  const hashB = crypto.createHash('sha256').update(String(b)).digest()
-  return crypto.timingSafeEqual(hashA, hashB)
+  const left = Buffer.from(String(a), 'utf8')
+  const right = Buffer.from(String(b), 'utf8')
+  if (left.length !== right.length) {
+    const padded = Buffer.alloc(left.length)
+    crypto.timingSafeEqual(left, padded)
+    return false
+  }
+  return crypto.timingSafeEqual(left, right)
 }
 
 function getObservabilityJwtSecret() {

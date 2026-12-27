@@ -8,8 +8,8 @@ export function sanitizeSqlForMetrics(sql) {
   if (!sql) return ''
   const text = typeof sql === 'string' ? sql : (sql?.text || '')
   return text
-    .replace(/\$([a-zA-Z_][a-zA-Z0-9_]*)?\$[\s\S]*?\$\1\$/g, '$?$')
-    .replace(/(?<![a-zA-Z0-9_])[eE]'(?:\\.|''|[^'\\])*'/g, "E'?'")
+    .replace(/\$([a-zA-Z_]\w*)?\$[\s\S]*?\$\1\$/g, '$?$')
+    .replace(/(?<!\w)[eE]'(?:\\.|''|[^'\\])*'/g, "E'?'")
     .replace(/'(?:\\.|''|[^'\\])*'/g, "'?'")
     .replace(/\s+/g, ' ')
     .trim()

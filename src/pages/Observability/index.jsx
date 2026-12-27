@@ -31,14 +31,19 @@ function formatUptime(seconds) {
 function formatQueriesForCopy(items) {
   return items
     .map((reqItem) => {
-      const user = reqItem.userName || reqItem.userId
-        ? `${reqItem.userName || 'User'}${reqItem.userId ? ` (${reqItem.userId})` : ''}`
-        : 'Anonymous'
+      let user = 'Anonymous'
+      if (reqItem.userName || reqItem.userId) {
+        const displayName = reqItem.userName || 'User'
+        const idSuffix = reqItem.userId ? ` (${reqItem.userId})` : ''
+        user = `${displayName}${idSuffix}`
+      }
       const safeReqId = reqItem.requestId || '—'
       const header = `[${reqItem.timestamp}] ${reqItem.method} ${reqItem.path || reqItem.route} | status=${reqItem.status} | total=${reqItem.durationMs}ms | db=${reqItem.dbQueries} queries (${reqItem.dbDurationMs}ms) | user=${user} | reqId=${safeReqId}`
-      const qs = (reqItem.queries || []).map((q, idx) =>
-        `  ${idx + 1}. [${q.ok ? `${q.durationMs}ms` : `ERR ${q.durationMs}ms`}] ${q.sql || '(query text unavailable)'}`
-      )
+      const qs = (reqItem.queries || []).map((q, idx) => {
+        const timing = q.ok ? `${q.durationMs}ms` : `ERR ${q.durationMs}ms`
+        const sqlText = q.sql || '(query text unavailable)'
+        return `  ${idx + 1}. [${timing}] ${sqlText}`
+      })
       return qs.length ? `${header}\n${qs.join('\n')}` : `${header}\n  (no SQL queries)`
     })
     .join('\n\n')
@@ -85,7 +90,7 @@ export default function ObservabilityPage() {
       } catch {
         copied = false
       } finally {
-        document.body.removeChild(ta)
+        ta.remove()
       }
     }
     if (!copied) {
@@ -99,7 +104,9 @@ export default function ObservabilityPage() {
 
   useEffect(() => () => window.clearTimeout(copyTimerRef.current), [])
 
-  sessionTokenRef.current = token
+  useEffect(() => {
+    sessionTokenRef.current = token
+  }, [token])
 
   const signOut = useCallback(() => {
     activeAbortRef.current?.abort()
@@ -277,6 +284,7 @@ export default function ObservabilityPage() {
             <div
               className="ws-obs-tabs"
               role="tablist"
+              tabIndex={-1}
               aria-label="Observability views"
               onKeyDown={(e) => {
                 if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return
@@ -352,9 +360,10 @@ export default function ObservabilityPage() {
             )}
           </div>
 
-          {loading && !data ? (
+          {loading && !data && (
             <div className="ws-obs-empty">Loading observability data...</div>
-          ) : tab === 'endpoints' ? (
+          )}
+          {!(loading && !data) && tab === 'endpoints' && (
             <div id="ws-obs-panel-endpoints" role="tabpanel" aria-labelledby="ws-obs-tab-endpoints">
             {endpoints.length === 0 ? (
               <div className="ws-obs-empty">
@@ -396,7 +405,8 @@ export default function ObservabilityPage() {
               </div>
             )}
             </div>
-          ) : (
+          )}
+          {!(loading && !data) && tab !== 'endpoints' && (
             <div id="ws-obs-panel-requests" role="tabpanel" aria-labelledby="ws-obs-tab-requests">
             {recentRequests.length === 0 ? (
               <div className="ws-obs-empty">No matching requests recorded yet.</div>
@@ -508,7 +518,7 @@ export default function ObservabilityPage() {
                                 </div>
                               ) : (
                                 queries.map((q, idx) => (
-                                  <div key={idx} className="ws-obs-query-item">
+                                  <div key={`${rowId}-q-${q.durationMs}-${q.ok ? '1' : '0'}-${idx}-${(q.sql || '').slice(0, 20)}`} className="ws-obs-query-item">
                                     <span className="ws-obs-query-sql">{q.sql || '(query text unavailable)'}</span>
                                     <span className={q.ok ? getDurationClass(q.durationMs) : 'ws-obs-pill ws-obs-pill-err'}>
                                       {q.ok ? `${q.durationMs}ms` : `ERR · ${q.durationMs}ms`}

@@ -186,12 +186,17 @@ table.bill-items-table td, table.goods-table td {
   overflow-wrap: anywhere;
 }
 
-.bill-custom-frame {
+.bill-custom-frame-wrap {
+  position: relative;
   width: 100%;
-  min-height: 540px;
+  overflow: hidden;
+}
+
+.bill-custom-frame {
   border: none;
   display: block;
   background: #ffffff;
+  transform-origin: top left;
 }
 
 .totals-summary-grid { display: flex; width: 100%; border: 1px solid #cbd5e1; background: #f8fafc; margin-bottom: 20px; text-align: center; }

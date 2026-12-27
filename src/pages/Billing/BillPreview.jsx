@@ -4,6 +4,7 @@ import api from '../../api/client'
 import { renderCustomBillTemplate } from '../../utils/billTemplateRenderer'
 import LogoLoader from '../../components/ui/LogoLoader'
 import { getBillingPreferences } from '../../utils/billingPreferences'
+import { downloadPdfBlob, isMobileDownloadDevice, renderHtmlToA4PdfBlob } from '../../utils/htmlPdfDownload'
 import './BillPreview.css'
 
 const INR = (v) => getBillingPreferences().currencyGlyph + Number(v || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
@@ -51,8 +52,39 @@ function resolvePackDisplay(rawUnit, qty, packageQuantity, dbUnit, isQuoteFlow =
   return { displayQty: qty, displayUnit, subtext: sub }
 }
 
+const CUSTOM_PREVIEW_WIDTH = 800
+
+// Keep the custom template at its desktop width (800px) and scale it to fit
+// the preview box, so phones show the whole invoice instead of squeezed columns.
+function syncCustomFrameLayout(iframe, wrap, setFrame) {
+  if (!iframe || !wrap) return
+  let contentHeight = 0
+  try {
+    contentHeight = iframe.contentDocument?.body?.scrollHeight || 0
+  } catch {
+    // The frame can be unreadable while it loads.
+  }
+  if (!contentHeight) return
+  const scale = Math.min(1, (wrap.clientWidth || CUSTOM_PREVIEW_WIDTH) / CUSTOM_PREVIEW_WIDTH)
+  setFrame((prev) => (
+    prev.contentHeight === contentHeight && Math.abs(prev.scale - scale) < 0.001
+      ? prev
+      : { contentHeight, scale }
+  ))
+}
+
 export default function BillPreview({ bill, quote, type, shopName, shopGstin, shopPhone, shopAddress, detailReady = true, detailError = '', onRetryDetail, onClose }) {
   const printRef = useRef(null)
+  const customFrameRef = useRef(null)
+  const customWrapRef = useRef(null)
+  const [pdfBusy, setPdfBusy] = useState(false)
+  const [customFrame, setCustomFrame] = useState({ contentHeight: 0, scale: 1 })
+
+  useEffect(() => {
+    const onResize = () => syncCustomFrameLayout(customFrameRef.current, customWrapRef.current, setCustomFrame)
+    window.addEventListener('resize', onResize)
+    return () => window.removeEventListener('resize', onResize)
+  }, [])
 
   const doc = bill || quote || {}
   const notesStr = String(doc.notes || bill?.notes || quote?.notes || '')
@@ -482,23 +514,13 @@ export default function BillPreview({ bill, quote, type, shopName, shopGstin, sh
   // can fetch product metadata; keep productsReady in canPrint until all required loads settle.
   const canPrint = Boolean(!templateLoading && detailReady && profileReady && productsReady)
 
-  const handlePrint = () => {
-    if (!canPrint) return
-    const win = window.open('', '_blank', 'width=850,height=950')
-    if (!win) return
+  const buildCustomPrintHtml = () => {
+    const parsed = new DOMParser().parseFromString(renderedCustomHtml, 'text/html')
+    const head = `${parsed.head?.innerHTML || ''}\n<style id="ws-print-fit">${CUSTOM_PRINT_FIT_STYLE}</style>`
+    return `<!doctype html><html><head>${head}</head><body>${parsed.body?.innerHTML || renderedCustomHtml}</body></html>`
+  }
 
-    if (renderedCustomHtml) {
-      const parsed = new DOMParser().parseFromString(renderedCustomHtml, 'text/html')
-      win.document.head.innerHTML = `${parsed.head?.innerHTML || ''}\n<style id="ws-print-fit">${CUSTOM_PRINT_FIT_STYLE}</style>`
-      win.document.body.innerHTML = parsed.body?.innerHTML || renderedCustomHtml
-      win.document.title = String(docId || 'Document')
-      setTimeout(() => { win.focus(); win.print() }, 300)
-      return
-    }
-
-    if (!printRef.current) return
-    const content = printRef.current.innerHTML
-    win.document.documentElement.innerHTML = `<head><meta charset="UTF-8"/>
+  const buildDefaultPrintHtml = (content) => `<!doctype html><html><head><meta charset="UTF-8"/>
     <style>
       @page { size: A4 portrait; margin: 8mm; }
       *{margin:0;padding:0;box-sizing:border-box;-webkit-print-color-adjust:exact!important;print-color-adjust:exact!important;color-adjust:exact!important}
@@ -546,8 +568,43 @@ export default function BillPreview({ bill, quote, type, shopName, shopGstin, sh
         .bill-banner{background:#1e3a8a!important;background:linear-gradient(135deg,#1e3a8a 0%,#2563eb 60%,#3d68f5 100%)!important;color:#ffffff!important;-webkit-print-color-adjust:exact!important;print-color-adjust:exact!important}
         .totals-summary-grid .summary-cell:last-child{background:#0f172a!important;color:#ffffff!important;-webkit-print-color-adjust:exact!important}
       }
-    </style></head><body><div class="bill-preview-page">${content}</div></body>`
-    win.document.title = String(docId || 'Document')
+    </style></head><body><div class="bill-preview-page">${content}</div></body></html>`
+
+  const handlePrint = async () => {
+    if (!canPrint || pdfBusy) return
+
+    const title = String(docId || 'Document')
+
+    // Phones lay the print page out at phone width and ignore the A4 page setting,
+    // so the saved PDF comes out small on a landscape sheet. Build a real A4
+    // portrait PDF and download it directly instead.
+    if (isMobileDownloadDevice()) {
+      const pdfHtml = renderedCustomHtml || (printRef.current ? buildDefaultPrintHtml(printRef.current.innerHTML) : '')
+      if (!pdfHtml) return
+      setPdfBusy(true)
+      try {
+        const blob = await renderHtmlToA4PdfBlob(pdfHtml)
+        if (!blob) throw new Error('PDF is empty')
+        downloadPdfBlob(blob, `${title.replace(/[^a-zA-Z0-9_-]/g, '_')}.pdf`)
+        return
+      } catch (err) {
+        console.warn('[Mobile PDF Download Failed]', err?.message || err)
+      } finally {
+        setPdfBusy(false)
+      }
+    }
+
+    const printHtml = renderedCustomHtml
+      ? buildCustomPrintHtml()
+      : (printRef.current ? buildDefaultPrintHtml(printRef.current.innerHTML) : '')
+    if (!printHtml) return
+
+    const win = window.open('', '_blank', 'width=850,height=950')
+    if (!win) return
+    win.document.open()
+    win.document.write(printHtml)
+    win.document.close()
+    win.document.title = title
     setTimeout(() => { win.focus(); win.print() }, 300)
   }
 
@@ -566,15 +623,17 @@ export default function BillPreview({ bill, quote, type, shopName, shopGstin, sh
               type="button"
               className="bp-btn"
               onClick={handlePrint}
-              disabled={!canPrint}
+              disabled={!canPrint || pdfBusy}
               title={
-                canPrint
-                  ? 'Print / Save PDF'
-                  : (detailError || profileError || productsError || 'Loading full bill details...')
+                pdfBusy
+                  ? 'Preparing PDF...'
+                  : (canPrint
+                    ? 'Print / Save PDF'
+                    : (detailError || profileError || productsError || 'Loading full bill details...'))
               }
-              style={!canPrint ? { opacity: 0.55, cursor: 'not-allowed' } : undefined}
+              style={(!canPrint || pdfBusy) ? { opacity: 0.55, cursor: 'not-allowed' } : undefined}
             >
-              <Printer size={15} /> Print / Save PDF
+              <Printer size={15} /> {pdfBusy ? 'Preparing PDF...' : 'Print / Save PDF'}
             </button>
             <button type="button" className="bp-close" onClick={onClose} title="Close Preview">
               <X size={16} />
@@ -607,22 +666,30 @@ export default function BillPreview({ bill, quote, type, shopName, shopGstin, sh
           )}
           {!templateLoading && renderedCustomHtml && (
             <div className="bill-preview-page">
-              <iframe
-                title="Custom Invoice Template Preview"
-                sandbox="allow-same-origin"
-                srcDoc={renderedCustomHtml}
-                className="bill-custom-frame"
-                onLoad={(e) => {
-                  try {
-                    const docEl = e.currentTarget.contentDocument?.documentElement
-                    if (docEl?.scrollHeight) {
-                      e.currentTarget.style.height = `${Math.max(docEl.scrollHeight + 24, 540)}px`
-                    }
-                  } catch {
-                    // ignore sizing error
-                  }
-                }}
-              />
+              <div
+                ref={customWrapRef}
+                className="bill-custom-frame-wrap"
+                style={customFrame.contentHeight
+                  ? { height: `${Math.ceil(customFrame.contentHeight * customFrame.scale)}px` }
+                  : { minHeight: 540 }}
+              >
+                <iframe
+                  ref={customFrameRef}
+                  title="Custom Invoice Template Preview"
+                  sandbox="allow-same-origin"
+                  srcDoc={renderedCustomHtml}
+                  className="bill-custom-frame"
+                  style={{
+                    width: `${CUSTOM_PREVIEW_WIDTH}px`,
+                    height: customFrame.contentHeight ? `${customFrame.contentHeight}px` : '900px',
+                    transform: `scale(${customFrame.scale})`,
+                    opacity: customFrame.contentHeight ? 1 : 0,
+                  }}
+                  onLoad={() => {
+                    window.setTimeout(() => syncCustomFrameLayout(customFrameRef.current, customWrapRef.current, setCustomFrame), 50)
+                  }}
+                />
+              </div>
             </div>
           )}
           {!templateLoading && !renderedCustomHtml && (

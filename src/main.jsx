@@ -6,11 +6,10 @@ import App from './App'
 import './index.css'
 
 if (typeof document !== 'undefined') {
-  const fontLink = document.createElement('link')
-  fontLink.rel = 'stylesheet'
-  fontLink.href =
-    'https://fonts.googleapis.com/css2?family=Inter+Tight:wght@500;600;700&family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600;700&display=swap'
-  document.head.appendChild(fontLink)
+  const fontLink = document.getElementById('ws-google-fonts')
+  if (fontLink) {
+    fontLink.rel = 'stylesheet'
+  }
 }
 
 window.addEventListener('vite:preloadError', () => {

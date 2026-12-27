@@ -54,6 +54,10 @@
   line-height: 1.5;
 }
 
+body:has(.ws-landing) {
+  overflow-x: clip;
+}
+
 /* ── Navbar (flush top bar with Clay-style curved bottom corners) ── */
 .ws-nav {
   position: sticky;
@@ -169,11 +173,11 @@
 /* ── Hero ── */
 .ws-hero {
   text-align: center;
-  padding: 80px 32px 48px;
+  padding: 0 0 24px;
   display: flex;
   flex-direction: column;
   align-items: center;
-  background: linear-gradient(180deg, #f8fafc 0%, #ffffff 100%);
+  background: #ffffff;
 }
 
 .ws-hero-pill {

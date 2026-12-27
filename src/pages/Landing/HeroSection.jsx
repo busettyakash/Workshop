@@ -112,7 +112,6 @@ export default function HeroSection() {
   const [promptIdx, setPromptIdx] = useState(0)
   const [liveAnnouncement, setLiveAnnouncement] = useState('')
   const [wordIdx, setWordIdx] = useState(0)
-  const [isHovered, setIsHovered] = useState(false)
   const [isFocusWithin, setIsFocusWithin] = useState(false)
   const [isDesktop, setIsDesktop] = useState(
     () => (typeof window === 'undefined' ? true : window.matchMedia('(min-width: 861px)').matches)
@@ -126,7 +125,7 @@ export default function HeroSection() {
     offset: ['start 18%', 'end end'],
   })
 
-  const isPromptPaused = isHovered || isFocusWithin
+  const isPromptPaused = isFocusWithin
 
   useEffect(() => {
     if (typeof window === 'undefined') return undefined
@@ -150,7 +149,7 @@ export default function HeroSection() {
     if (isPromptPaused || prefersReducedMotion) return undefined
     const timer = window.setInterval(() => {
       setPromptIdx((p) => (p + 1) % HOME_PROMPTS.length)
-    }, 2200)
+    }, 950)
     return () => window.clearInterval(timer)
   }, [isPromptPaused, prefersReducedMotion])
 
@@ -194,7 +193,7 @@ export default function HeroSection() {
             Build retail<br />
             systems that move{' '}
             <span className="ws-hero-rotate-wrap" aria-live="off">
-              <AnimatePresence mode="wait">
+              <AnimatePresence mode="wait" initial={false}>
                 <motion.span
                   key={HERO_ROTATING_WORDS[wordIdx]}
                   style={{ display: 'inline-block', color: '#bfdbfe' }}
@@ -244,8 +243,6 @@ export default function HeroSection() {
             <section
               className="ws-home-preview-wrap"
               aria-label="Workshop home workspace preview"
-              onMouseEnter={() => setIsHovered(true)}
-              onMouseLeave={() => setIsHovered(false)}
               onFocus={() => setIsFocusWithin(true)}
               onBlur={(e) => {
                 if (!e.currentTarget.contains(e.relatedTarget)) {

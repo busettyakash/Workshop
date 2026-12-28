@@ -66,3 +66,4 @@ User-agent: Lumenario
 Allow: /
 
 Sitemap: https://www.appworkshop.duckdns.org/sitemap.xml
+Sitemap: https://www.appworkshopstage.duckdns.org/sitemap.xml

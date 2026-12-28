@@ -340,7 +340,7 @@ export default function BillForm() {
     status: 'unpaid',
     due_date: '',
     discount: 0,
-    tax_rate: billingPrefs.defaultGstNumber,
+    tax_rate: 0,
     notes: billingPrefs.footerNote
   }))
   const [lineItems, setLineItems] = useState([])
@@ -395,7 +395,6 @@ export default function BillForm() {
       if (active && prefs) {
         setForm(prev => ({
           ...prev,
-          tax_rate: editedPrefFieldsRef.current.tax_rate ? prev.tax_rate : prefs.defaultGstNumber,
           notes: editedPrefFieldsRef.current.notes ? prev.notes : prefs.footerNote
         }))
       }

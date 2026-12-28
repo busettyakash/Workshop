@@ -170,6 +170,10 @@
 .ws-ctx-list {
   display: flex;
   flex-direction: column;
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
 }
 
 .ws-ctx-list-item {
@@ -356,7 +360,7 @@
   width: 28px;
   height: 28px;
   border-radius: 50%;
-  background: rgba(255, 255, 255, 0.08);
+  background: #1e293b;
   color: #e2e8f0;
 }
 
@@ -432,8 +436,8 @@
 .ws-dev-pill-ok {
   padding: 2px 9px;
   border-radius: 999px;
-  background: rgba(16, 185, 129, 0.18);
-  color: #6ee7b7;
+  background: #064e3b;
+  color: #a7f3d0;
   font-size: 0.7rem;
   font-weight: 700;
 }

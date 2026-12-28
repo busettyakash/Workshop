@@ -127,9 +127,8 @@ export default function CustomerStoriesSection() {
             </span>
           </div>
 
-          <div
+          <fieldset
             className="ws-cs-controls"
-            role="group"
             aria-label="Customer stories navigation"
             onMouseEnter={() => setIsHoverPaused(true)}
             onMouseLeave={() => setIsHoverPaused(false)}
@@ -156,7 +155,7 @@ export default function CustomerStoriesSection() {
             >
               <ArrowRight size={20} strokeWidth={2} aria-hidden="true" />
             </button>
-          </div>
+          </fieldset>
         </div>
       </div>
     </section>

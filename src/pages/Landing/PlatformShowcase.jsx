@@ -154,6 +154,7 @@ export default function PlatformShowcase() {
   const globeTrackRef = useRef(null)
   const lastLedgerChapterRef = useRef(0)
   const ledgerTablistFocusedRef = useRef(false)
+  const ledgerHoveredRef = useRef(false)
   const reportKeys = Object.keys(REPORT_TABS)
 
   useEffect(() => {
@@ -222,12 +223,32 @@ export default function PlatformShowcase() {
 
   useMotionValueEvent(ledgerScroll, 'change', (latest) => {
     if (!useScrollCards || ledgerTablistFocusedRef.current) return
-    const chapter = latest < 0.34 ? 0 : latest < 0.67 ? 1 : 2
+    let chapter = 2
+    if (latest < 0.34) {
+      chapter = 0
+    } else if (latest < 0.67) {
+      chapter = 1
+    }
     if (chapter === lastLedgerChapterRef.current) return
     lastLedgerChapterRef.current = chapter
     const chapterKeys = ['gst', 'stock', 'quotes']
     setLedgerTab(chapterKeys[chapter])
   })
+
+  // Auto-cycle the 3 ledger tabs so they advance smoothly even without clicking or deep scrolling
+  useEffect(() => {
+    if (prefersReducedMotion) return undefined
+    const chapterKeys = ['gst', 'stock', 'quotes']
+    const timer = window.setInterval(() => {
+      if (ledgerHoveredRef.current || ledgerTablistFocusedRef.current) return
+      setLedgerTab((prev) => {
+        const nextIdx = (chapterKeys.indexOf(prev) + 1) % chapterKeys.length
+        lastLedgerChapterRef.current = nextIdx
+        return chapterKeys[nextIdx]
+      })
+    }, 3400)
+    return () => window.clearInterval(timer)
+  }, [prefersReducedMotion, ledgerTab])
 
   const movieScale = useTransform(ledgerScroll, [0, 0.25], [0.96, 1])
   const movieY = useTransform(ledgerScroll, [0, 0.25], [24, 0])
@@ -357,14 +378,17 @@ export default function PlatformShowcase() {
                         {item.chipContent}
                       </div>
                       <div className="ws-ps-mini-list">
-                        {item.rows.map((row) => (
-                          <div key={row.label} className="ws-ps-mini-row">
-                            <span>{row.label}</span>
-                            <span className={`ws-ps-pill ${row.tone ? `ws-ps-pill--${row.tone}` : ''}`}>
-                              {row.pill}
-                            </span>
-                          </div>
-                        ))}
+                        {item.rows.map((row) => {
+                          const pillClass = row.tone ? `ws-ps-pill ws-ps-pill--${row.tone}` : 'ws-ps-pill'
+                          return (
+                            <div key={row.label} className="ws-ps-mini-row">
+                              <span>{row.label}</span>
+                              <span className={pillClass}>
+                                {row.pill}
+                              </span>
+                            </div>
+                          )
+                        })}
                       </div>
                     </motion.article>
                   )
@@ -457,6 +481,8 @@ export default function PlatformShowcase() {
 
           <motion.div
             className="ws-ps-ledger-window"
+            onMouseEnter={() => { ledgerHoveredRef.current = true }}
+            onMouseLeave={() => { ledgerHoveredRef.current = false }}
             onFocus={() => { ledgerTablistFocusedRef.current = true }}
             onBlur={(e) => {
               if (!e.currentTarget.contains(e.relatedTarget)) {
@@ -478,6 +504,7 @@ export default function PlatformShowcase() {
               <div
                 className="ws-ps-tabs"
                 role="tablist"
+                tabIndex={-1}
                 aria-label="Ledger query examples"
                 onKeyDown={(e) => handleRovingKeyDown(
                   e,
@@ -565,7 +592,7 @@ export default function PlatformShowcase() {
           </div>
 
           <div className="ws-ps-starburst">
-            <svg viewBox="0 0 460 420" className="ws-ps-starburst-svg" fill="none" role="group" aria-label="Interactive retail signal rays">
+            <svg viewBox="0 0 460 420" className="ws-ps-starburst-svg" fill="none" aria-label="Interactive retail signal rays">
               {Array.from({ length: 48 }).map((_, i) => {
                 const angle = (i / 48) * Math.PI * 2
                 const isPrimary = i % 6 === 0
@@ -583,10 +610,25 @@ export default function PlatformShowcase() {
                   stock: 'Show Batch Stock context',
                   quotes: 'Show Quotes context',
                 }
+                const groupClass = isPrimary
+                  ? `ws-ps-ray-group${isActiveRay ? ' is-active' : ''}`
+                  : undefined
+                let strokeColor = '#cbd5e1'
+                let strokeWidth = '1'
+                let lineOpacity = 0.65
+                let circleRadius = 2.5
+                let circleFill = '#94a3b8'
+                if (isPrimary) {
+                  strokeColor = isActiveRay ? '#1d4ed8' : '#2563eb'
+                  strokeWidth = isActiveRay ? '2.4' : '1.6'
+                  lineOpacity = isActiveRay ? 1 : 0.72
+                  circleRadius = isActiveRay ? 5.6 : 4.4
+                  circleFill = isActiveRay ? '#1d4ed8' : '#2563eb'
+                }
                 return (
                   <g
                     key={`ray-${i}`}
-                    className={isPrimary ? `ws-ps-ray-group ${isActiveRay ? 'is-active' : ''}` : undefined}
+                    className={groupClass}
                     role={isPrimary ? 'button' : undefined}
                     tabIndex={isPrimary ? 0 : undefined}
                     aria-hidden={isPrimary ? undefined : true}
@@ -615,16 +657,16 @@ export default function PlatformShowcase() {
                       y1={y1}
                       x2={x2}
                       y2={y2}
-                      stroke={isPrimary ? (isActiveRay ? '#1d4ed8' : '#2563eb') : '#cbd5e1'}
-                      strokeWidth={isPrimary ? (isActiveRay ? '2.4' : '1.6') : '1'}
+                      stroke={strokeColor}
+                      strokeWidth={strokeWidth}
                       strokeDasharray={isPrimary ? undefined : '4 5'}
-                      opacity={isPrimary ? (isActiveRay ? 1 : 0.72) : 0.65}
+                      opacity={lineOpacity}
                     />
                     <circle
                       cx={x2}
                       cy={y2}
-                      r={isPrimary ? (isActiveRay ? 5.6 : 4.4) : 2.5}
-                      fill={isPrimary ? (isActiveRay ? '#1d4ed8' : '#2563eb') : '#94a3b8'}
+                      r={circleRadius}
+                      fill={circleFill}
                     />
                     {isPrimary && (
                       <circle r="4" fill="#2563eb" className="ws-ps-ray-travel">

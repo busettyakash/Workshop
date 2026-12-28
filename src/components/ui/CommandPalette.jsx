@@ -139,15 +139,14 @@ export default function CommandPalette() {
   return (
     <div
       className="ws-cmd-backdrop"
-      role="presentation"
       onClick={(e) => {
         if (e.target === e.currentTarget) closePalette(true)
       }}
     >
-      <div
+      <dialog
         ref={dialogRef}
+        open
         className="ws-cmd-dialog"
-        role="dialog"
         aria-modal="true"
         aria-label="Command palette"
         onKeyDown={handleDialogKeyDown}
@@ -195,7 +194,7 @@ export default function CommandPalette() {
 
         <ul id="ws-cmd-listbox" className="ws-cmd-list" role="listbox" aria-label="Workspace commands">
           {filtered.length === 0 ? (
-            <li className="ws-cmd-empty" role="presentation" aria-hidden="true">No matching commands found.</li>
+            <li className="ws-cmd-empty" aria-hidden="true">No matching commands found.</li>
           ) : (
             filtered.map((cmd, idx) => (
               <li
@@ -230,7 +229,7 @@ export default function CommandPalette() {
           </span>
           <span className="ws-cmd-tip">↑↓ navigate · ↵ open</span>
         </div>
-      </div>
+      </dialog>
     </div>
   )
 }

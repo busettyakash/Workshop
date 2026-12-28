@@ -8,7 +8,6 @@ import {
   FileText,
   CreditCard,
   Download,
-  TrendingUp,
   Mail,
   GitBranch,
   User,

@@ -327,9 +327,8 @@ export default function LiveContextMcpSection() {
               </Link>
             </div>
 
-            <div
+            <fieldset
               className="ws-ctx-list"
-              role="group"
               aria-label="Context capabilities"
             >
               {CONTEXT_ITEMS.map((item) => {
@@ -354,7 +353,7 @@ export default function LiveContextMcpSection() {
                   </button>
                 )
               })}
-            </div>
+            </fieldset>
           </div>
 
           <div className="ws-ctx-right">

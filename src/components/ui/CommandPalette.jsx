@@ -142,6 +142,9 @@ export default function CommandPalette() {
       onClick={(e) => {
         if (e.target === e.currentTarget) closePalette(true)
       }}
+      onKeyDown={(e) => {
+        if (e.key === 'Escape') closePalette(true)
+      }}
     >
       <dialog
         ref={dialogRef}

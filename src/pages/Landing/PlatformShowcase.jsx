@@ -610,9 +610,10 @@ export default function PlatformShowcase() {
                   stock: 'Show Batch Stock context',
                   quotes: 'Show Quotes context',
                 }
-                const groupClass = isPrimary
-                  ? `ws-ps-ray-group${isActiveRay ? ' is-active' : ''}`
-                  : undefined
+                let groupClass
+                if (isPrimary) {
+                  groupClass = isActiveRay ? 'ws-ps-ray-group is-active' : 'ws-ps-ray-group'
+                }
                 let strokeColor = '#cbd5e1'
                 let strokeWidth = '1'
                 let lineOpacity = 0.65

@@ -20,6 +20,7 @@ const Input = forwardRef(({
   const inputId = id || `input-${autoId}`
   const [showPassword, setShowPassword] = useState(false)
   const isPassword = type === 'password'
+  const isPlainText = type === 'text' || type === 'search'
   let actualType = type
   if (isPassword) {
     actualType = showPassword ? 'text' : 'password'
@@ -44,6 +45,8 @@ const Input = forwardRef(({
           ref={ref}
           id={inputId}
           type={actualType}
+          spellCheck={isPlainText}
+          autoCorrect={isPlainText ? 'on' : 'off'}
           className={`ws-input ${Icon ? 'ws-input--icon' : ''} ${error ? 'ws-input--error' : ''}`}
           style={{ paddingRight: isPassword ? 36 : undefined }}
           {...rest}

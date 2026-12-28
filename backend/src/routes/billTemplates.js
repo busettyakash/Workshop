@@ -433,7 +433,8 @@ function fnv1a32(str, seed) {
     hash ^= str.codePointAt(i)
     hash = Math.imul(hash, 0x01000193) >>> 0
   }
-  return hash | 0
+  // Convert unsigned 32-bit hash to signed int32 for pg_advisory_xact_lock (matches `hash | 0`)
+  return hash > 0x7fffffff ? hash - 0x100000000 : hash
 }
 
 function getTemplateLockKeys(userId) {

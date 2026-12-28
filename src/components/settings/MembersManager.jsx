@@ -21,7 +21,6 @@ import {
   MessageSquare,
   BarChart3,
   Receipt,
-  ShoppingCart,
   Percent
 } from 'lucide-react'
 import { useAppDispatch } from '../../redux/hooks'
@@ -274,7 +273,6 @@ const MODULE_DEFINITIONS = [
 
   // ── Records Section ──
   { id: 'products', label: 'Products & Inventory', icon: Layers, desc: 'Product catalog, unit pricing, barcode management, and stock updates' },
-  { id: 'price_history', label: 'Price History', icon: TrendingUp, desc: 'Historical buy/sell price logs and stock movement trends for products' },
   { id: 'people', label: 'People & Contacts', icon: User, desc: 'Customer and supplier directory, contact cards, and outreach profiles' },
   { id: 'quotes', label: 'Quotations', icon: FileText, desc: 'Draft, issue, customize, and convert official customer quotations' },
   { id: 'import_stock', label: 'Import Stock', icon: Download, desc: 'Bulk inventory CSV imports, batch logs, and supplier payment ledger' },

@@ -20,9 +20,8 @@ export default function CustomersPage() {
 
           <div className="ws-nav-links">
             <Link to="/#platform" className="ws-nav-link">Platform</Link>
-            <Link to="/#resources" className="ws-nav-link">Resources</Link>
             <Link to="/customers" className="ws-nav-link" aria-current="page">Customers</Link>
-            <Link to="/#pricing" className="ws-nav-link">Pricing</Link>
+            <Link to="/pricing" className="ws-nav-link" onMouseEnter={() => preloadRoute('/pricing')} onFocus={() => preloadRoute('/pricing')}>Pricing</Link>
           </div>
 
           <div className="ws-nav-cta">

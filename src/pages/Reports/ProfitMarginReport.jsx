@@ -4,9 +4,9 @@ import Sidebar from '../../components/layout/Sidebar'
 import Topbar from '../../components/layout/Topbar'
 import { useAppDispatch, useAppSelector } from '../../redux/hooks'
 import { setActiveNav, selectSidebarOpen, addToast } from '../../redux/slices/uiSlice'
-import { 
-  Download, 
-  TrendingUp, TrendingDown 
+import {
+  Download,
+  TrendingUp, TrendingDown
 } from 'lucide-react'
 import { getAvatarColor, getSingleLetter, getCategoryTagStyle } from '../../utils/tableHelpers'
 import ExpandableSearch from '../../components/ui/ExpandableSearch'
@@ -132,7 +132,7 @@ export default function ProfitMargin() {
 
     if (search.trim()) {
       const q = search.toLowerCase().trim()
-      list = list.filter(p => 
+      list = list.filter(p =>
         p.name?.toLowerCase().includes(q) ||
         String(p.hsn_code ?? '').toLowerCase().includes(q) ||
         p.sku?.toLowerCase().includes(q) ||
@@ -158,7 +158,7 @@ export default function ProfitMargin() {
   const marginColumns = useMemo(() => [
     { key: 'name', label: 'Product Name', dragLabel: 'Product Name' },
     { key: 'category', label: 'Category', dragLabel: 'Category' },
-    { key: 'stock_bag', label: 'Stock & Bag', dragLabel: 'Stock & Bag' },
+    { key: 'stock_bag', label: 'Stock', dragLabel: 'Stock' },
     { key: 'buyer_price', label: 'Buyer Price', dragLabel: 'Buyer Price', headerStyle: { textAlign: 'right' } },
     { key: 'seller_price', label: 'Seller Price', dragLabel: 'Seller Price', headerStyle: { textAlign: 'right' } },
     { key: 'profit_unit', label: 'Profit / Unit', dragLabel: 'Profit / Unit', headerStyle: { textAlign: 'right' } },
@@ -355,7 +355,7 @@ export default function ProfitMargin() {
                 </ViewSettingsButton>
 
                 {/* Export CSV Button */}
-                <button 
+                <button
                   type="button"
                   className="attio-btn"
                   onClick={handleExportCSV}

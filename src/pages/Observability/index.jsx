@@ -117,7 +117,7 @@ export default function ObservabilityPage() {
     setManualCopyText('')
     setError((prev) => (prev === 'Unable to copy to clipboard. Please copy manually.' ? '' : prev))
     window.requestAnimationFrame(() => {
-      if (opener && opener.isConnected && !opener.disabled) {
+      if (opener?.isConnected && !opener.disabled) {
         opener.focus()
         if (document.activeElement === opener) return
       }

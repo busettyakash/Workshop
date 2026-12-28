@@ -85,13 +85,13 @@ export default function PriceHistoryLogTable({
     <div className="ws-hscroll-hidden" style={{ overflowX: 'auto' }}>
       <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: compact ? '0.78rem' : '0.82rem' }}>
         <thead style={stickyHeader ? { position: 'sticky', top: 0, zIndex: 2, background: '#ffffff' } : undefined}>
-          <tr style={{ background: '#ffffff', borderBottom: '1px solid #f1f5f9', color: '#64748b', fontSize: '0.72rem', letterSpacing: '0.02em' }}>
-            <th style={{ padding: `10px ${midPadX} 10px ${firstPadLeft}`, fontWeight: 500, whiteSpace: 'nowrap' }}>Effective Date</th>
-            <th style={{ padding: `10px ${midPadX}`, fontWeight: 500, whiteSpace: 'nowrap' }}>Revised Selling Price</th>
-            <th style={{ padding: `10px ${midPadX}`, fontWeight: 500, whiteSpace: 'nowrap' }}>Previous Selling Price</th>
-            <th style={{ padding: `10px ${midPadX}`, fontWeight: 500, whiteSpace: 'nowrap' }}>Price Change</th>
-            <th style={{ padding: `10px ${midPadX}`, fontWeight: 500, whiteSpace: 'nowrap' }}>Unit Rate</th>
-            <th style={{ padding: `10px ${lastPadRight} 10px ${midPadX}`, fontWeight: 500, whiteSpace: 'nowrap' }}>Reason &amp; Notes</th>
+          <tr style={{ background: '#ffffff', borderBottom: '1px solid #f1f5f9', color: '#64748b', fontSize: '0.75rem', fontFamily: "var(--font-body, 'Inter', sans-serif)" }}>
+            <th style={{ padding: `10px ${midPadX} 10px ${firstPadLeft}`, fontWeight: 500, whiteSpace: 'nowrap' }}>Effective date</th>
+            <th style={{ padding: `10px ${midPadX}`, fontWeight: 500, whiteSpace: 'nowrap' }}>Revised selling price</th>
+            <th style={{ padding: `10px ${midPadX}`, fontWeight: 500, whiteSpace: 'nowrap' }}>Previous selling price</th>
+            <th style={{ padding: `10px ${midPadX}`, fontWeight: 500, whiteSpace: 'nowrap' }}>Price change</th>
+            <th style={{ padding: `10px ${midPadX}`, fontWeight: 500, whiteSpace: 'nowrap' }}>Unit rate</th>
+            <th style={{ padding: `10px ${lastPadRight} 10px ${midPadX}`, fontWeight: 500, whiteSpace: 'nowrap' }}>Reason &amp; notes</th>
           </tr>
         </thead>
         <tbody>

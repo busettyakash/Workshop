@@ -28,9 +28,8 @@ export default function Landing() {
 
           <div className="ws-nav-links">
             <a href="#platform" className="ws-nav-link">Platform</a>
-            <a href="#resources" className="ws-nav-link">Resources</a>
             <Link to="/customers" className="ws-nav-link" onMouseEnter={() => preloadRoute('/customers')} onFocus={() => preloadRoute('/customers')}>Customers</Link>
-            <a href="#pricing" className="ws-nav-link">Pricing</a>
+            <Link to="/pricing" className="ws-nav-link" onMouseEnter={() => preloadRoute('/pricing')} onFocus={() => preloadRoute('/pricing')}>Pricing</Link>
           </div>
 
           <div className="ws-nav-cta">

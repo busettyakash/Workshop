@@ -70,6 +70,7 @@ function lazyWithRetry(key, importer) {
 const ROUTE_IMPORTERS = {
   '/': () => import('../pages/Landing/index'),
   '/customers': () => import('../pages/Landing/CustomersPage'),
+  '/pricing': () => import('../pages/Landing/PricingPage'),
   '/login': () => import('../pages/Auth/Login'),
   '/signup': () => import('../pages/Auth/Signup'),
   '/auth/google/callback': () => import('../pages/Auth/GoogleCallback'),
@@ -79,7 +80,7 @@ const ROUTE_IMPORTERS = {
   '/terms': () => import('../pages/Legal/TermsOfService'),
   '/dashboard': () => import('../pages/Dashboard/index'),
   '/products': () => import('../pages/Products/index'),
-  '/price-history': () => import('../pages/PriceHistory/index'),
+  '/price-history': () => import('../pages/Products/ProductHistory'),
   '/billing': () => import('../pages/Billing/index'),
   '/billing/form': () => import('../pages/Billing/BillForm'),
   '/quotes': () => import('../pages/Quotes/index'),
@@ -108,6 +109,7 @@ const ROUTE_IMPORTERS = {
 
 export const Landing            = lazyWithRetry('/', ROUTE_IMPORTERS['/'])
 export const CustomersPage      = lazyWithRetry('/customers', ROUTE_IMPORTERS['/customers'])
+export const PricingPage        = lazyWithRetry('/pricing', ROUTE_IMPORTERS['/pricing'])
 export const Login              = lazyWithRetry('/login', ROUTE_IMPORTERS['/login'])
 export const AiChatDrawer       = lazyWithRetry('/chat-drawer', ROUTE_IMPORTERS['/chat-drawer'])
 export const Signup             = lazyWithRetry('/signup', ROUTE_IMPORTERS['/signup'])

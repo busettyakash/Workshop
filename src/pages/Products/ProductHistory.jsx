@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useRef } from 'react'
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react'
 import { Navigate, useLocation, useNavigate } from 'react-router'
 import Sidebar from '../../components/layout/Sidebar'
 import Topbar from '../../components/layout/Topbar'
@@ -12,35 +12,8 @@ import ViewSettingsButton from '../../components/ui/ViewSettingsButton'
 import FilterRuleBar from '../../components/ui/FilterRuleBar'
 import NoFilterMatches from '../../components/ui/NoFilterMatches'
 import { applyFilterRules, deriveFilterFields, hasActiveFilterRules } from '../../components/ui/filterRuleUtils'
-function getPackageQuantity(item, fallback = 1) {
-  const parsed = Number.parseFloat(item?.package_quantity ?? item?.packageQuantity)
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback
-}
-function isContainerUomName(unitName) {
-  const clean = String(unitName || '').trim().toLowerCase()
-  return Boolean(clean)
-}
-function getBulkUnitDetails(unit, unitName = '') {
-  const short = String(unit || '').trim()
-  const rawName = String(unitName || '').trim()
-  if (!short && !rawName) return null
-  const name = rawName || short
-  return { isBulk: Boolean(rawName && isContainerUomName(rawName)), short: short || name, name, pluralName: rawName || name, unitName: name }
-}
-function formatStockDisplay(stock, packageQuantity = 1, unit = '', looseKg = 0, unitName = '') {
-  const packs = Number.parseFloat(stock || 0) || 0
-  const loose = Number.parseFloat(looseKg || 0) || 0
-  const pkgQty = Number.parseFloat(packageQuantity || 1) || 1
-  const code = String(unit || '').trim()
-  const rawName = String(unitName || '').trim()
-  if (rawName && isContainerUomName(rawName) && pkgQty > 1) {
-    if (packs > 0 && loose > 0) return `${packs} ${rawName} ${loose} ${code}`.trim()
-    if (packs > 0) return `${packs} ${rawName}`.trim()
-    if (loose > 0) return `${loose} ${code}`.trim()
-    return `0 ${rawName}`.trim()
-  }
-  return `${packs} ${rawName || code}`.trim()
-}
+import { hasModulePermission } from '../../utils/permissionUtils'
+import { getPackageQuantity, getBulkUnitDetails, formatStockDisplay } from './productUnitHelpers'
 import api from '../../api/client'
 import '../Dashboard/Dashboard.css'
 import '../Products/Products.css'
@@ -242,6 +215,8 @@ function ProductPriceHistoryDetail({ product, initialTab = 'price' }) {
   const [stockHistory, setStockHistory] = useState([])
   const [loadingHistory, setLoadingHistory] = useState(true)
   const [loadingStock, setLoadingStock] = useState(true)
+  const [historyError, setHistoryError] = useState('')
+  const [stockError, setStockError] = useState('')
 
   const bulkUnit = getBulkUnitDetails(product.unit, product.unit_name)
   const bagWeight = getPackageQuantity(product, 1)
@@ -265,67 +240,50 @@ function ProductPriceHistoryDetail({ product, initialTab = 'price' }) {
   const updatedDateStr = formatIndianDateOnly(latestLog?.created_at || latestLog?.effective_date || product.updated_at || product.updated_price_date)
   const catStyle = getCategoryTagStyle(product.category)
 
-  useEffect(() => {
-    let isMounted = true
+  const loadPriceHistory = useCallback((signal) => {
     setLoadingHistory(true)
-    api.get(`/products/${product.id}/price-history`)
+    setHistoryError('')
+    api.get(`/products/${product.id}/price-history`, signal ? { signal } : undefined)
       .then(res => {
-        if (isMounted) {
-          const items = res.data || []
-          items.sort((a, b) => new Date(b.created_at || b.effective_date || 0) - new Date(a.created_at || a.effective_date || 0))
-          setHistory(items)
-        }
+        if (signal?.aborted) return
+        const items = Array.isArray(res.data) ? [...res.data] : []
+        items.sort((a, b) => new Date(b.created_at || b.effective_date || 0) - new Date(a.created_at || a.effective_date || 0))
+        setHistory(items)
       })
-      .catch(() => {
-        if (isMounted) {
-          const defaultItems = []
-          const createdTime = product.created_at || new Date().toISOString()
-          const updatedTime = product.updated_at || product.updated_price_date || createdTime
-
-          if (product.updated_price) {
-            defaultItems.push({
-              id: 'h2',
-              old_price: product.price,
-              new_price: product.updated_price,
-              effective_date: updatedTime,
-              created_at: updatedTime,
-              notes: 'Updated Price'
-            })
-          }
-          if (product.price) {
-            defaultItems.push({
-              id: 'h1',
-              old_price: null,
-              new_price: product.price,
-              effective_date: createdTime,
-              created_at: createdTime,
-              notes: 'Initial Base Price'
-            })
-          }
-          defaultItems.sort((a, b) => new Date(b.created_at || b.effective_date || 0) - new Date(a.created_at || a.effective_date || 0))
-          setHistory(defaultItems)
-        }
+      .catch((err) => {
+        if (signal?.aborted || isRequestCanceled(err)) return
+        setHistory([])
+        setHistoryError(err.response?.data?.error || 'Failed to load price history.')
       })
       .finally(() => {
-        if (isMounted) setLoadingHistory(false)
+        if (!signal?.aborted) setLoadingHistory(false)
       })
-
-    setLoadingStock(true)
-    api.get(`/products/${product.id}/stock-history`)
-      .then(res => {
-        if (isMounted) {
-          setStockHistory(res.data || [])
-        }
-      })
-      .catch(() => {
-        if (isMounted) setStockHistory([])
-      })
-      .finally(() => {
-        if (isMounted) setLoadingStock(false)
-      })
-
-    return () => { isMounted = false }
   }, [product.id])
+
+  const loadStockHistory = useCallback((signal) => {
+    setLoadingStock(true)
+    setStockError('')
+    api.get(`/products/${product.id}/stock-history`, signal ? { signal } : undefined)
+      .then(res => {
+        if (signal?.aborted) return
+        setStockHistory(Array.isArray(res.data) ? res.data : [])
+      })
+      .catch((err) => {
+        if (signal?.aborted || isRequestCanceled(err)) return
+        setStockHistory([])
+        setStockError(err.response?.data?.error || 'Failed to load stock movement history.')
+      })
+      .finally(() => {
+        if (!signal?.aborted) setLoadingStock(false)
+      })
+  }, [product.id])
+
+  useEffect(() => {
+    const controller = new AbortController()
+    loadPriceHistory(controller.signal)
+    loadStockHistory(controller.signal)
+    return () => controller.abort()
+  }, [loadPriceHistory, loadStockHistory])
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
@@ -367,6 +325,8 @@ function ProductPriceHistoryDetail({ product, initialTab = 'price' }) {
       {/* Navigation Tabs (Symbols Removed) */}
       <div style={{ display: 'flex', gap: 10, borderBottom: '1px solid #e2e8f0', paddingBottom: 8 }}>
         <button
+          type="button"
+          aria-pressed={activeTab === 'price'}
           onClick={() => setActiveTab('price')}
           style={{
             display: 'inline-flex',
@@ -386,6 +346,8 @@ function ProductPriceHistoryDetail({ product, initialTab = 'price' }) {
           Price History ({history.length})
         </button>
         <button
+          type="button"
+          aria-pressed={activeTab === 'stock'}
           onClick={() => setActiveTab('stock')}
           style={{
             display: 'inline-flex',
@@ -479,12 +441,20 @@ function ProductPriceHistoryDetail({ product, initialTab = 'price' }) {
                 {loadingHistory && (
                   <LogoLoader className="ws-logo-loader-section" size={36} label="Loading price history..." showLabel />
                 )}
-                {!loadingHistory && history.length === 0 && (
+                {!loadingHistory && historyError && (
+                  <div role="alert" style={{ padding: 40, textAlign: 'center', color: '#b91c1c' }}>
+                    <p style={{ margin: '0 0 12px', fontSize: '0.86rem' }}>{historyError}</p>
+                    <button type="button" className="attio-btn attio-btn-secondary" onClick={() => loadPriceHistory()}>
+                      Retry
+                    </button>
+                  </div>
+                )}
+                {!loadingHistory && !historyError && history.length === 0 && (
                   <div style={{ padding: 50, textAlign: 'center', color: '#9ca3af' }}>
                     No price history records logged for this product yet.
                   </div>
                 )}
-                {!loadingHistory && history.length > 0 && (
+                {!loadingHistory && !historyError && history.length > 0 && (
                   <PriceHistoryLogTable history={history} product={product} />
                 )}
               </div>
@@ -505,21 +475,29 @@ function ProductPriceHistoryDetail({ product, initialTab = 'price' }) {
               {loadingStock && (
                 <LogoLoader className="ws-logo-loader-section" size={36} label="Loading stock movements..." showLabel />
               )}
-              {!loadingStock && stockHistory.length === 0 && (
+              {!loadingStock && stockError && (
+                <div role="alert" style={{ padding: 40, textAlign: 'center', color: '#b91c1c' }}>
+                  <p style={{ margin: '0 0 12px', fontSize: '0.86rem' }}>{stockError}</p>
+                  <button type="button" className="attio-btn attio-btn-secondary" onClick={() => loadStockHistory()}>
+                    Retry
+                  </button>
+                </div>
+              )}
+              {!loadingStock && !stockError && stockHistory.length === 0 && (
                 <div style={{ padding: 50, textAlign: 'center', color: '#9ca3af' }}>
                   No stock movement logs recorded yet for this product. Stock deductions will automatically appear here when quotes are accepted or billing is created.
                 </div>
               )}
-              {!loadingStock && stockHistory.length > 0 && (
+              {!loadingStock && !stockError && stockHistory.length > 0 && (
                 <table className="attio-table">
                   <thead>
                     <tr>
-                      <th style={{ paddingLeft: 16, position: 'sticky', left: 0, zIndex: 3, background: '#fff', borderRight: '1px solid #e2e8f0', minWidth: 165 }}>DATE & TIME</th>
-                      <th>TYPE</th>
-                      <th>QTY CHANGE</th>
-                      <th>STOCK AFTER</th>
-                      <th>SOURCE</th>
-                      <th>DETAILS / REASON</th>
+                      <th style={{ paddingLeft: 16, position: 'sticky', left: 0, zIndex: 3, background: '#fff', borderRight: '1px solid #e2e8f0', minWidth: 165 }}>Date &amp; time</th>
+                      <th>Type</th>
+                      <th>Qty change</th>
+                      <th>Stock after</th>
+                      <th>Source</th>
+                      <th>Details / reason</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -624,6 +602,25 @@ export default function PriceHistory() {
   const [loading, setLoading] = useState(true)
   const [selectedPricing, setSelectedPricing] = useState(() => location.state?.product || null)
   const initialTab = location.state?.tab === 'stock' ? 'stock' : 'price'
+  const selectedProductId = selectedPricing?.id
+
+  // Revalidate router-state product snapshot so price/stock summaries stay current after reload
+  useEffect(() => {
+    if (!selectedProductId) return undefined
+    const controller = new AbortController()
+    api.get(`/products/${selectedProductId}`, { signal: controller.signal })
+      .then((res) => {
+        if (controller.signal.aborted || !res.data) return
+        const fresh = res.data?.data || res.data
+        if (fresh?.id) {
+          setSelectedPricing((prev) => (prev && String(prev.id) === String(fresh.id) ? { ...prev, ...fresh } : prev))
+        }
+      })
+      .catch(() => {
+        // Keep existing snapshot on transient reload error; detail tabs show their own errors/retry
+      })
+    return () => controller.abort()
+  }, [selectedProductId])
 
   const [page, setPage] = useState(1)
   const [limit] = useState(20)

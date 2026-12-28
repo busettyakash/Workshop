@@ -526,14 +526,16 @@ When presenting data tables, format them cleanly with proper columns and values.
             allowTools &&
             preambleRetries < 1 &&
             textContent.length < 320 &&
-            /\b(let me (pull|fetch|check|query|look up|get|retrieve)|i['’]?ll (pull|fetch|check|query|look up|get|retrieve)|i will (pull|fetch|check|query|look up|get|retrieve))\b/i.test(textContent)
+            /\b(?:let me|i['’]?ll|i will)\s+(?:pull|fetch|check|query|look up|get|retrieve)\b/i.test(textContent)
           if (looksLikeToolPreamble) {
             preambleRetries++
-            apiMessages.push({ role: 'assistant', content: textContent })
-            apiMessages.push({
-              role: 'user',
-              content: 'Proceed now by calling the appropriate tool(s) and return the actual data and final answer.'
-            })
+            apiMessages.push(
+              { role: 'assistant', content: textContent },
+              {
+                role: 'user',
+                content: 'Proceed now by calling the appropriate tool(s) and return the actual data and final answer.'
+              }
+            )
             loopCount++
             continue
           }
@@ -584,28 +586,25 @@ When presenting data tables, format them cleanly with proper columns and values.
           for (const tm of toolMsgs) {
             try {
               const parsed = JSON.parse(tm.content)
-              const rows = Array.isArray(parsed)
-                ? parsed
-                : Array.isArray(parsed?.bills)
-                  ? parsed.bills
-                  : Array.isArray(parsed?.data)
-                    ? parsed.data
-                    : Array.isArray(parsed?.items)
-                      ? parsed.items
-                      : Array.isArray(parsed?.results)
-                        ? parsed.results
-                        : null
+              let rows = null
+              if (Array.isArray(parsed)) rows = parsed
+              else if (Array.isArray(parsed?.bills)) rows = parsed.bills
+              else if (Array.isArray(parsed?.data)) rows = parsed.data
+              else if (Array.isArray(parsed?.items)) rows = parsed.items
+              else if (Array.isArray(parsed?.results)) rows = parsed.results
               if (rows && rows.length > 0) {
                 const lines = rows.slice(0, 15).map((r) => {
                   const id = r.bill_number || r.quote_number || r.name || r.sku || r.id || ''
                   const who = r.customer_name || r.supplier_name || r.buyer_name || ''
+                  const whoPart = who ? ` · ${who}` : ''
                   const amt = r.amount ?? r.total_amount ?? r.balance_due ?? r.price ?? r.selling_price
                   const status = r.status ? ` (${r.status})` : ''
                   const amtStr = amt !== undefined && amt !== null ? ` — ₹${amt}` : ''
-                  return `- **${id}**${who ? ` · ${who}` : ''}${amtStr}${status}`
+                  return `- **${id}**${whoPart}${amtStr}${status}`
                 })
-                formattedParts.push(`Here is the latest **${tm.name}** data (${rows.length} record${rows.length === 1 ? '' : 's'}):\n${lines.join('\n')}`)
-              } else if (rows && rows.length === 0) {
+                const plural = rows.length === 1 ? '' : 's'
+                formattedParts.push(`Here is the latest **${tm.name}** data (${rows.length} record${plural}):\n${lines.join('\n')}`)
+              } else if (rows?.length === 0) {
                 formattedParts.push(`No matching records found for **${tm.name}**.`)
               }
             } catch {
@@ -615,7 +614,6 @@ When presenting data tables, format them cleanly with proper columns and values.
           if (formattedParts.length > 0) {
             synthOutput = formattedParts.join('\n\n')
             finalContent = synthOutput
-            hasFinalTextWithoutTools = true
             synthTextEmitted = true
           }
         }

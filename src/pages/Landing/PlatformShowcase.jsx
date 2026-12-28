@@ -5,10 +5,24 @@ import WorkshopLogo from '../../components/WorkshopLogo'
 import {
   ArrowRight,
   FileCode2,
-  Sparkles,
+  FileText,
+  History,
+  Package,
+  Receipt,
+  Store,
   Users,
   Workflow,
 } from 'lucide-react'
+
+const SOURCE_ICON_MAP = {
+  bills: Receipt,
+  shop_profiles: Store,
+  people: Users,
+  products: Package,
+  product_stock_history: History,
+  quotes: FileText,
+  bill_templates: FileCode2,
+}
 import {
   BillingIcon,
   ProductsIcon,
@@ -375,10 +389,7 @@ export default function PlatformShowcase() {
         <div className={`ws-ps-ledger-band-inner ${useScrollCards ? 'is-scroll-driven' : ''}`}>
           <motion.div
             className="ws-ps-ledger-hero ws-ps-ledger-hero--left"
-            initial={prefersReducedMotion ? false : { opacity: 0, x: -20 }}
-            whileInView={{ opacity: 1, x: 0 }}
-            viewport={{ once: true, amount: 'some' }}
-            transition={{ duration: 0.55, ease: [0.22, 1, 0.36, 1] }}
+            initial={false}
           >
             <h2 id="ws-ledger-heading" className="ws-ps-ledger-title ws-ps-ledger-title--band ws-ps-ledger-title--left">
               <span className="ws-ps-ledger-line">
@@ -524,12 +535,15 @@ export default function PlatformShowcase() {
                   </div>
                   <p className="ws-ps-answer-desc ws-ps-answer-desc--band">{activeLedger.desc}</p>
                   <div className="ws-ps-sources" aria-label="Data sources cited">
-                    {activeLedger.sources.map((src) => (
-                      <span key={src} className="ws-ps-pill ws-ps-pill--source">
-                        <Sparkles size={10} style={{ marginRight: 4 }} aria-hidden="true" />
-                        {src}
-                      </span>
-                    ))}
+                    {activeLedger.sources.map((src) => {
+                      const SrcIcon = SOURCE_ICON_MAP[src] || FileText
+                      return (
+                        <span key={src} className="ws-ps-pill ws-ps-pill--source">
+                          <SrcIcon size={10} style={{ marginRight: 4 }} aria-hidden="true" />
+                          {src}
+                        </span>
+                      )
+                    })}
                   </div>
                 </div>
               </motion.div>
@@ -551,7 +565,7 @@ export default function PlatformShowcase() {
           </div>
 
           <div className="ws-ps-starburst">
-            <svg viewBox="0 0 460 420" className="ws-ps-starburst-svg" fill="none">
+            <svg viewBox="0 0 460 420" className="ws-ps-starburst-svg" fill="none" role="group" aria-label="Interactive retail signal rays">
               {Array.from({ length: 48 }).map((_, i) => {
                 const angle = (i / 48) * Math.PI * 2
                 const isPrimary = i % 6 === 0
@@ -575,6 +589,7 @@ export default function PlatformShowcase() {
                     className={isPrimary ? `ws-ps-ray-group ${isActiveRay ? 'is-active' : ''}` : undefined}
                     role={isPrimary ? 'button' : undefined}
                     tabIndex={isPrimary ? 0 : undefined}
+                    aria-hidden={isPrimary ? undefined : true}
                     aria-label={isPrimary ? rayLabelMap[hubKey] : undefined}
                     onClick={isPrimary ? () => cycleHub(hubKey, i) : undefined}
                     onKeyDown={isPrimary ? (e) => {

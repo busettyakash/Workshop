@@ -423,7 +423,7 @@
 .ws-ps-ledger-band {
   position: relative;
   width: 100%;
-  padding: 84px 24px 0;
+  padding: 56px 24px 0;
   box-sizing: border-box;
   overflow: hidden;
   background:
@@ -463,8 +463,8 @@
 
 .ws-ps-ledger-band-inner.is-scroll-driven {
   position: sticky;
-  top: 72px;
-  padding-top: 28px;
+  top: 68px;
+  padding-top: 12px;
 }
 
 .ws-ps-ledger-band-inner {
@@ -476,7 +476,7 @@
 
 .ws-ps-ledger-hero {
   text-align: left;
-  margin-bottom: 44px;
+  margin-bottom: 24px;
 }
 
 .ws-ps-ledger-title {
@@ -484,7 +484,7 @@
   z-index: 2;
   margin: 0;
   font-family: var(--font-display, inherit);
-  font-size: clamp(2.85rem, 6.8vw, 5.2rem);
+  font-size: clamp(2.5rem, 5.4vw, 4.1rem);
   font-weight: 700;
   line-height: 1.02;
   letter-spacing: -0.048em;

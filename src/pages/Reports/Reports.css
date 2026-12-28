@@ -761,7 +761,7 @@
   font-size: 0.875rem !important;
   font-weight: 500 !important;
   text-transform: none !important;
-  letter-spacing: -0.01em !important;
+  letter-spacing: normal;
   color: #111827 !important;
   background: #ffffff !important;
   border-bottom: 1.5px solid #e2e8f0 !important;

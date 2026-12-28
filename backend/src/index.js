@@ -98,6 +98,7 @@ function isSensitiveQueryParam(key) {
 
 /* ── Server-Timing, Request ID, Metrics & Structured JSON Logger Middleware ── */
 if (process.env.NODE_ENV !== 'test') {
+  app.use(globalLimiter)
   app.use((req, res, next) => {
     const incomingId = req.headers['x-request-id']
     const requestId = typeof incomingId === 'string' && incomingId.trim()
@@ -198,7 +199,6 @@ if (process.env.NODE_ENV !== 'test') {
       next()
     })
   })
-  app.use(globalLimiter)
 }
 
 import zlib from 'node:zlib'

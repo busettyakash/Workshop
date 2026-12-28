@@ -28,17 +28,11 @@ export function ScrollProgressBar() {
  * Subtle below-the-fold scroll reveal with crisp Attio-like easing.
  * Never use this on above-the-fold hero copy so LCP stays immediate.
  */
-export function RevealSection({ children, className = '', delay = 0, y = 18 }) {
+export function RevealSection({ children, className = '' }) {
   return (
-    <motion.div
-      className={className}
-      initial={{ opacity: 0, y }}
-      whileInView={{ opacity: 1, y: 0 }}
-      viewport={{ once: true, amount: 'some' }}
-      transition={{ duration: 0.55, delay, ease: ATTIO_EASE }}
-    >
+    <div className={className}>
       {children}
-    </motion.div>
+    </div>
   )
 }
 

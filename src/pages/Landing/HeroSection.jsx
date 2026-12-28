@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router'
 import { AnimatePresence, motion, useReducedMotion, useScroll, useTransform } from 'motion/react'
-import { ArrowRight, CheckCircle2, Clock, Sparkles } from 'lucide-react'
+import { ArrowRight, CheckCircle2, Clock, MessageSquare } from 'lucide-react'
 import {
   HomeIcon,
   NotesIcon,
@@ -448,7 +448,7 @@ export default function HeroSection() {
                     <strong>Quote-to-Invoice</strong>
                   </div>
                   <span className="ws-win-ask">
-                    <Sparkles size={11} />
+                    <MessageSquare size={11} aria-hidden="true" />
                     Ask Workshop
                   </span>
                 </div>

@@ -4,6 +4,7 @@ import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-route
 import {
   Landing,
   CustomersPage,
+  PricingPage,
   Login,
   AiChatDrawer,
   Signup,
@@ -91,6 +92,7 @@ function AppRoutes() {
         {/* Public */}
         <Route path="/"               element={<Landing />} />
         <Route path="/customers"      element={<CustomersPage />} />
+        <Route path="/pricing"        element={<PricingPage />} />
         <Route path="/privacy"        element={<PrivacyPolicy />} />
         <Route path="/terms"          element={<TermsOfService />} />
         <Route path="/login"            element={<Login />} />
@@ -103,7 +105,7 @@ function AppRoutes() {
         {/* Private App Routes */}
         <Route path="/dashboard"   element={<PrivateRoute><Dashboard /></PrivateRoute>} />
         <Route path="/products"    element={<PrivateRoute module="products"><Products /></PrivateRoute>} />
-        <Route path="/price-history" element={<PrivateRoute module="price_history"><PriceHistory /></PrivateRoute>} />
+        <Route path="/price-history" element={<PrivateRoute module="products"><PriceHistory /></PrivateRoute>} />
         <Route path="/billing"     element={<PrivateRoute module="billing"><Billing /></PrivateRoute>} />
         <Route path="/billing/new"  element={<PrivateRoute module="billing"><BillForm /></PrivateRoute>} />
         <Route path="/billing/add"  element={<PrivateRoute module="billing"><BillForm /></PrivateRoute>} />

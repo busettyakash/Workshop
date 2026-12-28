@@ -18,7 +18,7 @@ export function getScopedBillingPreferencesKey(workspaceId = getActiveWorkspaceI
 
 export const DEFAULT_BILLING_PREFERENCES = {
   currencySymbol: '₹ (INR)',
-  defaultGstRate: '18',
+  defaultGstRate: '0',
   invoicePrefix: '',
   paymentTerms: 'Due on Receipt',
   footerNote: 'Thank you for your business! Terms & Conditions apply.',

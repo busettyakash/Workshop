@@ -34,7 +34,7 @@ export function RevealSection({ children, className = '', delay = 0, y = 18 }) {
       className={className}
       initial={{ opacity: 0, y }}
       whileInView={{ opacity: 1, y: 0 }}
-      viewport={{ once: true, amount: 0.08 }}
+      viewport={{ once: true, amount: 'some' }}
       transition={{ duration: 0.55, delay, ease: ATTIO_EASE }}
     >
       {children}

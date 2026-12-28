@@ -40,3 +40,17 @@ export const emailLimiter = rateLimit({
     error: 'Too many email requests. Please try again later.',
   },
 })
+
+// High-ceiling per-instance limiter (process-local MemoryStore, matching other limiters)
+// applied ahead of request tracing/handlers. Not a deployment-wide shared counter.
+export const globalLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000, // 15 minutes
+  max: 10000,
+  standardHeaders: true,
+  legacyHeaders: false,
+  skip: (req) => req.path === '/health' || req.path === '/api/health',
+  message: {
+    message: 'Too many requests, please try again later.',
+    error: 'Too many requests, please try again later.',
+  },
+})

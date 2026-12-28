@@ -9,7 +9,7 @@ const FOOTER_COLS = [
     links: [
       { name: 'Billing', href: '/#platform' },
       { name: 'Inventory', href: '/#platform' },
-      { name: 'Customers', href: '/#platform' },
+      { name: 'Customers', href: '/customers' },
       { name: 'Reports', href: '/#platform' },
       { name: 'Automations', href: '/#platform' },
     ],
@@ -18,7 +18,7 @@ const FOOTER_COLS = [
     heading: 'Company',
     links: [
       { name: 'About', href: '/#platform' },
-      { name: 'Customers', href: '/#customers' },
+      { name: 'Customers', href: '/customers' },
     ],
   },
   {

@@ -10,7 +10,6 @@ Disallow: /billing
 Disallow: /billing/new
 Disallow: /products
 Disallow: /quotes
-Disallow: /orders
 Disallow: /workflows
 Disallow: /reports
 Disallow: /notes
@@ -66,4 +65,4 @@ Allow: /
 User-agent: Lumenario
 Allow: /
 
-Sitemap: https://workshop-workspace.vercel.app/sitemap.xml
+Sitemap: https://www.appworkshop.duckdns.org/sitemap.xml

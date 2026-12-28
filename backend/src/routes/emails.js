@@ -25,19 +25,6 @@ const clearEmailsCache = async (userId) => {
   await deleteCachedPattern(redis, `emails:${userId}:*`).catch(() => {})
 }
 
-let ensureTablePromise
-router.use((_req, _res, next) => {
-  if (!ensureTablePromise) {
-    ensureTablePromise = query(
-      `CREATE INDEX IF NOT EXISTS idx_emails_user_dir_created ON emails (user_id, direction, created_at DESC)`
-    ).catch((err) => {
-      ensureTablePromise = null
-      console.warn('[Emails Index Init Warning]', err.message)
-    })
-  }
-  next()
-})
-
 /* Helper to purge non-Workshop emails from inbox (bounded scan, runs on sync/manual cleanup) */
 const cleanupInbox = async (userId) => {
   try {

@@ -16,7 +16,6 @@ const ROUTE_DATA_WARMERS = {
   ]),
   '/paid': () => api.get('/billing?status=paid&page=1&limit=20&search=&sort='),
   '/unpaid': () => api.get('/billing?status=unpaid&page=1&limit=20&search=&sort='),
-  '/orders': () => api.get('/orders', { params: { page: 1, limit: 20, search: undefined } }),
   '/reports': () => api.get('/reports/overview', { params: { tab: 'billing', dayFilter: 'Last 6 months' } }),
   '/reports/sales': () => api.get('/reports/sales-report', { params: { dayFilter: 'Last 6 months' } }),
   '/reports/purchase': () => api.get('/reports/purchase-report', { params: { dayFilter: 'Last 6 months' } }),
@@ -70,6 +69,7 @@ function lazyWithRetry(key, importer) {
 
 const ROUTE_IMPORTERS = {
   '/': () => import('../pages/Landing/index'),
+  '/customers': () => import('../pages/Landing/CustomersPage'),
   '/login': () => import('../pages/Auth/Login'),
   '/signup': () => import('../pages/Auth/Signup'),
   '/auth/google/callback': () => import('../pages/Auth/GoogleCallback'),
@@ -83,7 +83,6 @@ const ROUTE_IMPORTERS = {
   '/billing': () => import('../pages/Billing/index'),
   '/billing/form': () => import('../pages/Billing/BillForm'),
   '/quotes': () => import('../pages/Quotes/index'),
-  '/orders': () => import('../pages/Orders/index'),
   '/workflows': () => import('../pages/Workflows/index'),
   '/reports': () => import('../pages/Reports/index'),
   '/reports/sales': () => import('../pages/Reports/SalesReport'),
@@ -91,14 +90,14 @@ const ROUTE_IMPORTERS = {
   '/notes': () => import('../pages/Notes/index'),
   '/emails': () => import('../pages/Emails/index'),
   '/settings': () => import('../pages/Settings/index'),
-  '/profit-margin': () => import('../pages/ProfitMargin/index'),
+  '/profit-margin': () => import('../pages/Reports/ProfitMarginReport'),
   '/import-stock': () => import('../pages/ImportStock/index'),
   '/import-stock/form': () => import('../pages/ImportStock/ImportStockForm'),
   '/import-stock/pricing': () => import('../pages/ImportStock/ImportStockPricing'),
   '/payments': () => import('../pages/Payments/index'),
   '/payments/details': () => import('../pages/Payments/PaymentDetails'),
-  '/paid': () => import('../pages/Paid/index'),
-  '/unpaid': () => import('../pages/Unpaid/index'),
+  '/paid': () => import('../pages/Reports/PaidBillsReport'),
+  '/unpaid': () => import('../pages/Reports/UnpaidBillsReport'),
   '/people': () => import('../pages/People/index'),
   '/people/form': () => import('../pages/People/PersonForm'),
   '/people/overview': () => import('../pages/People/PersonOverview'),
@@ -108,6 +107,7 @@ const ROUTE_IMPORTERS = {
 }
 
 export const Landing            = lazyWithRetry('/', ROUTE_IMPORTERS['/'])
+export const CustomersPage      = lazyWithRetry('/customers', ROUTE_IMPORTERS['/customers'])
 export const Login              = lazyWithRetry('/login', ROUTE_IMPORTERS['/login'])
 export const AiChatDrawer       = lazyWithRetry('/chat-drawer', ROUTE_IMPORTERS['/chat-drawer'])
 export const Signup             = lazyWithRetry('/signup', ROUTE_IMPORTERS['/signup'])
@@ -138,7 +138,6 @@ export const PersonOverview     = lazyWithRetry('/people/overview', ROUTE_IMPORT
 export const PriceHistory       = lazyWithRetry('/price-history', ROUTE_IMPORTERS['/price-history'])
 export const ProfitMargin       = lazyWithRetry('/profit-margin', ROUTE_IMPORTERS['/profit-margin'])
 export const Quotes             = lazyWithRetry('/quotes', ROUTE_IMPORTERS['/quotes'])
-export const Orders             = lazyWithRetry('/orders', ROUTE_IMPORTERS['/orders'])
 export const Notes              = lazyWithRetry('/notes', ROUTE_IMPORTERS['/notes'])
 export const Emails             = lazyWithRetry('/emails', ROUTE_IMPORTERS['/emails'])
 export const Settings           = lazyWithRetry('/settings', ROUTE_IMPORTERS['/settings'])
@@ -181,7 +180,6 @@ const CORE_WORKSPACE_PATHS = [
   '/quotes',
   '/products',
   '/billing',
-  '/orders',
   '/people',
   '/notes',
   '/emails',

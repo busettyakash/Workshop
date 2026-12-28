@@ -82,21 +82,38 @@ export default function ProfitMargin() {
   // Pagination
   const [page, setPage] = useState(1)
   const limit = 20
+  const [workspaceId, setWorkspaceId] = useState(() => sessionStorage.getItem('ws_active_workspace_id') || '')
+  const requestSeqRef = useRef(0)
 
-  const fetchMargins = useCallback(async () => {
+  useEffect(() => {
+    const syncWorkspace = () => {
+      const nextId = sessionStorage.getItem('ws_active_workspace_id') || ''
+      setWorkspaceId(prev => (prev === nextId ? prev : nextId))
+    }
+    window.addEventListener('workspace_updated', syncWorkspace)
+    return () => window.removeEventListener('workspace_updated', syncWorkspace)
+  }, [])
+
+  const fetchMargins = useCallback(async (expectedWorkspaceId = workspaceId) => {
+    const seq = requestSeqRef.current + 1
+    requestSeqRef.current = seq
     try {
       setLoading(true)
       const res = await api.get('/profit-margin')
+      const currentWorkspaceId = sessionStorage.getItem('ws_active_workspace_id') || ''
+      if (seq !== requestSeqRef.current || currentWorkspaceId !== expectedWorkspaceId) return
       setProducts(res.data || [])
       setError(null)
     } catch (err) {
+      const currentWorkspaceId = sessionStorage.getItem('ws_active_workspace_id') || ''
+      if (seq !== requestSeqRef.current || currentWorkspaceId !== expectedWorkspaceId) return
       console.error('[PROFIT MARGIN FETCH ERROR]', err)
       setError(err.response?.data?.error || err.message)
       dispatch(addToast({ message: 'Failed to load profit margin data', type: 'error' }))
     } finally {
-      setLoading(false)
+      if (seq === requestSeqRef.current) setLoading(false)
     }
-  }, [dispatch])
+  }, [dispatch, workspaceId])
 
   useEffect(() => {
     if (!canRead) {
@@ -104,8 +121,10 @@ export default function ProfitMargin() {
       return
     }
     dispatch(setActiveNav('Profit Margin'))
-    fetchMargins()
-  }, [dispatch, fetchMargins, canRead, navigate, permissions, role])
+    setProducts([])
+    setPage(1)
+    void fetchMargins(workspaceId)
+  }, [dispatch, fetchMargins, canRead, navigate, permissions, role, workspaceId])
 
   // Filtered and sorted data
   const filteredProducts = useMemo(() => {
@@ -115,7 +134,7 @@ export default function ProfitMargin() {
       const q = search.toLowerCase().trim()
       list = list.filter(p => 
         p.name?.toLowerCase().includes(q) ||
-        p.hsn_code?.toLowerCase().includes(q) ||
+        String(p.hsn_code ?? '').toLowerCase().includes(q) ||
         p.sku?.toLowerCase().includes(q) ||
         p.category?.toLowerCase().includes(q) ||
         p.buyer_name?.toLowerCase().includes(q)
@@ -137,16 +156,16 @@ export default function ProfitMargin() {
   }, [products, search, sort])
 
   const marginColumns = useMemo(() => [
-    { key: 'name', label: 'PRODUCT NAME', dragLabel: 'Product Name' },
-    { key: 'category', label: 'CATEGORY', dragLabel: 'Category' },
-    { key: 'stock_bag', label: 'STOCK & BAG', dragLabel: 'Stock & Bag' },
-    { key: 'buyer_price', label: 'BUYER PRICE (COST)', dragLabel: 'Buyer Price (Cost)', headerStyle: { textAlign: 'right' } },
-    { key: 'seller_price', label: 'SELLER PRICE (RETAIL)', dragLabel: 'Seller Price (Retail)', headerStyle: { textAlign: 'right' } },
-    { key: 'profit_unit', label: 'PROFIT / UNIT', dragLabel: 'Profit / Unit', headerStyle: { textAlign: 'right' } },
-    { key: 'margin_pct', label: 'MARGIN (%)', dragLabel: 'Margin (%)', headerStyle: { textAlign: 'center' } },
-    { key: 'present_profit', label: 'PRESENT PROFIT', dragLabel: 'Present Profit', headerStyle: { textAlign: 'right' } },
-    { key: 'full_profit', label: 'FULL STOCK PROFIT', dragLabel: 'Full Stock Profit', headerStyle: { textAlign: 'right' } },
-    { key: 'supplier', label: 'SUPPLIER', dragLabel: 'Supplier' },
+    { key: 'name', label: 'Product Name', dragLabel: 'Product Name' },
+    { key: 'category', label: 'Category', dragLabel: 'Category' },
+    { key: 'stock_bag', label: 'Stock & Bag', dragLabel: 'Stock & Bag' },
+    { key: 'buyer_price', label: 'Buyer Price', dragLabel: 'Buyer Price', headerStyle: { textAlign: 'right' } },
+    { key: 'seller_price', label: 'Seller Price', dragLabel: 'Seller Price', headerStyle: { textAlign: 'right' } },
+    { key: 'profit_unit', label: 'Profit / Unit', dragLabel: 'Profit / Unit', headerStyle: { textAlign: 'right' } },
+    { key: 'margin_pct', label: 'Margin (%)', dragLabel: 'Margin (%)', headerStyle: { textAlign: 'center' } },
+    { key: 'present_profit', label: 'Present Profit', dragLabel: 'Present Profit', headerStyle: { textAlign: 'right' } },
+    { key: 'full_profit', label: 'Full Stock Profit', dragLabel: 'Full Stock Profit', headerStyle: { textAlign: 'right' } },
+    { key: 'supplier', label: 'Supplier', dragLabel: 'Supplier' },
   ], [])
   const { orderedColumns: orderedMarginCols, getHeaderDragProps } = useColumnReorder('profit-margin', marginColumns)
 
@@ -229,7 +248,7 @@ export default function ProfitMargin() {
 
   // CSV Export handler
   const handleExportCSV = () => {
-    if (filteredProducts.length === 0) {
+    if (ruleFilteredProducts.length === 0) {
       dispatch(addToast({ message: 'No records to export', type: 'info' }))
       return
     }
@@ -253,14 +272,20 @@ export default function ProfitMargin() {
       'Supplier'
     ]
 
-    const rows = filteredProducts.map(p => [
-      `"${(p.name || '').replaceAll('"', '""')}"`,
-      `"${p.hsn_code || p.sku || ''}"`,
-      `"${p.category || ''}"`,
+    const escapeCell = (val) => {
+      const str = String(val ?? '')
+      const safe = /^[=+\-@\t\r]/.test(str) ? `'${str}` : str
+      return `"${safe.replaceAll('"', '""')}"`
+    }
+
+    const rows = ruleFilteredProducts.map(p => [
+      escapeCell(p.name || ''),
+      escapeCell(p.hsn_code || p.sku || ''),
+      escapeCell(p.category || ''),
       p.stock || 0,
       p.loose_kg || 0,
       p.present_units || p.total_units_in_stock || 0,
-      p.unit || '',
+      escapeCell(p.unit || ''),
       p.buyer_price || 0,
       p.seller_price || 0,
       p.buy_rate_per_unit || 0,
@@ -269,17 +294,19 @@ export default function ProfitMargin() {
       `${p.margin_pct || 0}%`,
       p.present_profit !== undefined ? p.present_profit : p.total_potential_profit || 0,
       p.full_stock_profit || 0,
-      `"${(p.buyer_name || '').replaceAll('"', '""')}"`
+      escapeCell(p.buyer_name || '')
     ])
 
-    const csvContent = 'data:text/csv;charset=utf-8,' + [headers.join(','), ...rows.map(e => e.join(','))].join('\n')
-    const encodedUri = encodeURI(csvContent)
+    const csvText = [headers.join(','), ...rows.map(e => e.join(','))].join('\n')
+    const blob = new Blob([csvText], { type: 'text/csv;charset=utf-8;' })
+    const url = URL.createObjectURL(blob)
     const link = document.createElement('a')
-    link.setAttribute('href', encodedUri)
+    link.setAttribute('href', url)
     link.setAttribute('download', `profit_margins_${new Date().toISOString().split('T')[0]}.csv`)
     document.body.appendChild(link)
     link.click()
     link.remove()
+    URL.revokeObjectURL(url)
 
     dispatch(addToast({ message: 'Profit margins exported to CSV', type: 'success' }))
   }
@@ -296,7 +323,7 @@ export default function ProfitMargin() {
             <div className="ws-unified-page-header">
               <div className="ws-unified-header-left">
                 <span className="ws-unified-header-title">Profit Margin</span>
-                <span className="ws-unified-header-badge">{filteredProducts.length} items</span>
+                <span className="ws-unified-header-badge">{ruleFilteredProducts.length} items</span>
               </div>
 
               <div className="ws-unified-header-actions">
@@ -373,12 +400,9 @@ export default function ProfitMargin() {
                   <NoFilterMatches entity="products" onClear={() => { setFilterRules([]); setPage(1) }} />
                 )}
                 {!loading && !error && filteredProducts.length > 0 && (!isMarginFiltered || ruleFilteredProducts.length > 0) && (
-                  <table className="attio-table">
+                  <table className="attio-table ws-sticky-first-col">
                     <thead>
                       <tr>
-                        <th style={{ width: 28, textAlign: 'left', paddingLeft: 4 }}>
-                          <input type="checkbox" className="attio-chk" readOnly />
-                        </th>
                         {orderedMarginCols.map(col => (
                           <th key={col.key} {...getHeaderDragProps(col)}>{col.label}</th>
                         ))}
@@ -398,11 +422,11 @@ export default function ProfitMargin() {
                                     <div className="attio-avatar" style={{ background: getAvatarColor(p.name) }}>
                                       {getSingleLetter(p.name)}
                                     </div>
-                                    <div style={{ display: 'flex', flexDirection: 'column' }}>
-                                      <span title={p.name} style={{ fontWeight: 600, fontSize: '0.74rem', color: '#1e293b', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                    <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
+                                      <span title={p.name} style={{ fontWeight: 600, fontSize: '0.74rem', color: '#1e293b', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 190 }}>
                                         {p.name}
                                       </span>
-                                      <span style={{ fontSize: '0.72rem', color: '#64748b', fontWeight: 500 }}>
+                                      <span style={{ fontSize: '0.71rem', color: '#64748b', fontWeight: 500 }}>
                                         HSN: {p.hsn_code && p.hsn_code !== '—' ? p.hsn_code : (p.sku || '—')}
                                       </span>
                                     </div>
@@ -458,8 +482,8 @@ export default function ProfitMargin() {
                                       {formatINR(p.buyer_price)}
                                     </span>
                                     <span style={{ fontSize: '0.72rem', color: '#64748b', fontWeight: 500 }}>
-                                      {p.buy_rate_per_unit > 0 ? `₹${p.buy_rate_per_unit.toFixed(2)} / ${p.unit} cost` : '—'}
-                                      {isContainer && pkgQty > 1 && p.buyer_pack_price > 0 ? ` · ₹${formatINR(p.buyer_pack_price)}/${packWord}` : ''}
+                                      {Number(p.buy_rate_per_unit) > 0 ? `₹${Number(p.buy_rate_per_unit).toFixed(2)} / ${p.unit} cost` : '—'}
+                                      {isContainer && pkgQty > 1 && Number(p.buyer_pack_price) > 0 ? ` · ${formatINR(p.buyer_pack_price)}/${packWord}` : ''}
                                     </span>
                                   </div>
                                 </td>
@@ -477,8 +501,8 @@ export default function ProfitMargin() {
                                       {formatINR(p.seller_price)}
                                     </span>
                                     <span style={{ fontSize: '0.72rem', color: '#64748b', fontWeight: 500 }}>
-                                      {p.sell_rate_per_unit > 0 ? `₹${p.sell_rate_per_unit.toFixed(2)} / ${p.unit} retail` : '—'}
-                                      {isContainer && pkgQty > 1 && p.seller_pack_price > 0 ? ` · ₹${formatINR(p.seller_pack_price)}/${packWord}` : ''}
+                                      {Number(p.sell_rate_per_unit) > 0 ? `₹${Number(p.sell_rate_per_unit).toFixed(2)} / ${p.unit} retail` : '—'}
+                                      {isContainer && pkgQty > 1 && Number(p.seller_pack_price) > 0 ? ` · ${formatINR(p.seller_pack_price)}/${packWord}` : ''}
                                     </span>
                                   </div>
                                 </td>
@@ -500,14 +524,16 @@ export default function ProfitMargin() {
                                       gap: 3
                                     }}>
                                       {isLoss ? <TrendingDown size={13} /> : <TrendingUp size={13} />}
-                                      {isLoss ? '' : '+'}₹{Math.abs(p.margin_per_unit).toFixed(2)}
+                                      {isLoss ? '-' : '+'}₹{Math.abs(Number(p.margin_per_unit) || 0).toFixed(2)}
                                     </span>
                                     <span style={{ fontSize: '0.70rem', color: '#94a3b8' }}>
                                       per {p.unit}
                                       {(() => {
-                                        if (isContainer && pkgQty > 1 && p.profit_per_pack !== undefined) {
-                                          const sign = p.profit_per_pack >= 0 ? '+' : ''
-                                          return ` · ${sign}₹${p.profit_per_pack.toFixed(0)}/${packWord}`
+                                        if (isContainer && pkgQty > 1 && p.profit_per_pack !== undefined && p.profit_per_pack !== null) {
+                                          const numPackProfit = Number(p.profit_per_pack)
+                                          if (!Number.isFinite(numPackProfit)) return ''
+                                          const sign = numPackProfit >= 0 ? '+' : '-'
+                                          return ` · ${sign}₹${Math.abs(numPackProfit).toFixed(0)}/${packWord}`
                                         }
                                         return ''
                                       })()}
@@ -629,9 +655,6 @@ export default function ProfitMargin() {
 
                         return (
                           <tr key={`${p.id}-${p.name}`}>
-                            <td style={{ textAlign: 'left', paddingLeft: 4 }}>
-                              <input type="checkbox" className="attio-chk" readOnly />
-                            </td>
                             {orderedMarginCols.map(col => renderMarginCell(col.key))}
                           </tr>
                         )
@@ -645,7 +668,7 @@ export default function ProfitMargin() {
               <TablePagination
                 page={page}
                 setPage={setPage}
-                total={filteredProducts.length}
+                total={ruleFilteredProducts.length}
                 limit={limit}
                 getPageNumbers={getPageNumbers}
                 totalPages={totalPages}

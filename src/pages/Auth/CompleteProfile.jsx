@@ -284,11 +284,18 @@ export default function CompleteProfile() {
       <div className="ws-auth-form-wrap ws-two-step-profile">
         {/* ── STEP 1: Create your workspace (matches Signup Step 3) ── */}
         {step === 1 && isOwnerSession && (
-          <form className="ws-auth-form" onSubmit={handleStep1Continue} noValidate style={{ gap: '12px' }}>
-            <div className="ws-auth-stepper" style={{ margin: '0 0 2px', textAlign: 'left' }}>1/2</div>
-            <h1 className="ws-auth-step-title" style={{ textAlign: 'left', margin: 0, fontSize: '1.55rem' }}>
-              Create your workspace
-            </h1>
+          <form className="ws-auth-form ws-onboarding-form" onSubmit={handleStep1Continue} noValidate>
+            <div className="ws-onboarding-progress" aria-label="Step 1 of 2">
+              <div className="ws-onboarding-bars">
+                <span className="ws-onboarding-bar is-active" />
+                <span className="ws-onboarding-bar" />
+              </div>
+              <span className="ws-onboarding-step-label">Step 1 of 2</span>
+            </div>
+            <div className="ws-onboarding-head">
+              <h1 className="ws-auth-step-title">Create your workspace</h1>
+              <p className="ws-auth-step-subtitle">Set up your company name, handle, and brand logo.</p>
+            </div>
 
             <div className="ws-logo-upload-section">
               <input
@@ -398,30 +405,36 @@ export default function CompleteProfile() {
 
         {/* ── STEP 2: Customize your workspace (matches Signup Step 4) ── */}
         {step === 2 && (
-          <form className="ws-auth-form" onSubmit={handleSubmit} noValidate style={{ gap: '11px' }}>
+          <form className="ws-auth-form ws-onboarding-form" onSubmit={handleSubmit} noValidate>
             {isOwnerSession && (
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <div className="ws-auth-stepper" style={{ margin: 0 }}>2/2</div>
+              <div className="ws-onboarding-progress" aria-label="Step 2 of 2">
                 <button
                   type="button"
                   onClick={() => setStep(1)}
-                  className="ws-auth-back-btn"
-                  style={{ padding: '4px' }}
+                  className="ws-onboarding-back"
                   title="Back to workspace details"
+                  aria-label="Back to step 1"
                 >
-                  <ArrowLeft size={16} />
+                  <ArrowLeft size={15} />
                 </button>
+                <div className="ws-onboarding-bars">
+                  <span className="ws-onboarding-bar is-active" />
+                  <span className="ws-onboarding-bar is-active" />
+                </div>
+                <span className="ws-onboarding-step-label">Step 2 of 2</span>
               </div>
             )}
 
-            <h1 className="ws-auth-step-title" style={{ textAlign: 'left', margin: 0, fontSize: '1.55rem' }}>
-              {isOwnerSession ? 'Customize your workspace' : 'Complete your profile'}
-            </h1>
-            <p className="ws-auth-step-subtitle" style={{ textAlign: 'left', margin: '0 0 2px', fontSize: '0.82rem' }}>
-              {isOwnerSession
-                ? "Tell us how you'll use Workshop and add your business details."
-                : 'Add your contact details to join the workspace.'}
-            </p>
+            <div className="ws-onboarding-head">
+              <h1 className="ws-auth-step-title">
+                {isOwnerSession ? 'Customize your workspace' : 'Complete your profile'}
+              </h1>
+              <p className="ws-auth-step-subtitle">
+                {isOwnerSession
+                  ? "Tell us how you'll use Workshop and add your business details."
+                  : 'Add your contact details to join the workspace.'}
+              </p>
+            </div>
 
             {isOwnerSession && (
               <div className="ws-form-field">

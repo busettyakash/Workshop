@@ -198,9 +198,8 @@ const MUTATING_METHODS = ['post', 'put', 'patch', 'delete']
 const CROSS_RESOURCE_INVALIDATIONS = {
   '/import-stock': ['/import-stock', '/products', '/reports', '/dashboard', '/profit-margin'],
   '/products': ['/products', '/import-stock', '/reports', '/dashboard', '/profit-margin'],
-  '/billing': ['/billing', '/products', '/import-stock', '/orders', '/reports', '/dashboard'],
-  '/orders': ['/orders', '/quotes', '/billing', '/reports', '/dashboard'],
-  '/quotes': ['/quotes', '/orders', '/billing', '/products', '/reports', '/dashboard'],
+  '/billing': ['/billing', '/products', '/import-stock', '/reports', '/dashboard'],
+  '/quotes': ['/quotes', '/billing', '/products', '/reports', '/dashboard'],
   '/people': ['/people', '/reports', '/dashboard'],
   '/notes': ['/notes', '/dashboard'],
   '/emails': ['/emails', '/dashboard'],

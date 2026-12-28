@@ -17,8 +17,17 @@ const router = Router()
 router.use(apiLimiter)
 router.use(requireAuth)
 
-function getOpenRouterApiKey() {
-  return String(process.env.OPENROUTER_API_KEY || '').trim()
+function getGeminiApiKey() {
+  return String(process.env.GEMINI_API_KEY || '').trim()
+}
+
+function getGeminiModels() {
+  const custom = String(process.env.GEMINI_MODEL || '').trim()
+  const defaults = [
+    'gemini-3.5-flash-lite',
+    'gemini-3.8-flash'
+  ]
+  return custom ? [custom, ...defaults.filter((m) => m !== custom)] : defaults
 }
 
 /* POST /api/chat — send a message and get AI response */
@@ -76,10 +85,37 @@ async function handleDealP2PChat(conversationId, userId, lastMsg) {
   return `*Message delivered to ${senderName === 'Seller' ? 'Buyer' : 'Seller'}.*`
 }
 
-async function callOpenRouterWithFallback(apiMessages, options = {}) {
-  const { stream = false, signal = null } = options
-  const apiKey = getOpenRouterApiKey()
-  const MODELS = ['openai/gpt-4o-mini', 'openrouter/free', 'meta-llama/llama-3.3-70b-instruct']
+function compactForLlm(val, depth = 0) {
+  if (val === null || val === undefined || val === '') return undefined
+  if (depth > 4) return val
+  if (Array.isArray(val)) {
+    return val.slice(0, 40).map((item) => compactForLlm(item, depth + 1)).filter((v) => v !== undefined)
+  }
+  if (typeof val === 'object') {
+    const DROP_KEYS = new Set([
+      'template_fields', 'html_content', 'template_html', 'css', 'signature',
+      'logo_url', 'token', 'response_token', 'updated_at', 'user_id', 'workspace_id'
+    ])
+    const out = {}
+    for (const [k, v] of Object.entries(val)) {
+      if (DROP_KEYS.has(k)) continue
+      if (v === null || v === undefined || v === '') continue
+      if (typeof v === 'string' && v.length > 180) {
+        out[k] = `${v.slice(0, 180)}…`
+        continue
+      }
+      const compacted = compactForLlm(v, depth + 1)
+      if (compacted !== undefined) out[k] = compacted
+    }
+    return out
+  }
+  return val
+}
+
+async function callGeminiWithFallback(apiMessages, options = {}) {
+  const { stream = false, signal = null, includeTools = true } = options
+  const apiKey = getGeminiApiKey()
+  const MODELS = getGeminiModels()
   let lastErrText = ''
   let lastStatus = 502
 
@@ -91,43 +127,52 @@ async function callOpenRouterWithFallback(apiMessages, options = {}) {
         return { ok: false, status: 499, error: 'Request aborted' }
       }
       const modelCandidate = MODELS[index]
-      const timeoutSignal = AbortSignal.timeout(stream ? 45000 : 25000)
+      const headerController = new AbortController()
+      const headerTimer = setTimeout(
+        () => headerController.abort(new Error(`Gemini header timeout (${modelCandidate})`)),
+        stream ? 20000 : 15000
+      )
       const combinedSignal = signal && typeof AbortSignal.any === 'function'
-        ? AbortSignal.any([signal, timeoutSignal])
-        : (signal || timeoutSignal)
+        ? AbortSignal.any([signal, headerController.signal])
+        : (signal || headerController.signal)
       try {
-        const resCandidate = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+        const resCandidate = await fetch('https://generativelanguage.googleapis.com/v1beta/openai/chat/completions', {
           method: 'POST',
           headers: {
             'Authorization': `Bearer ${apiKey}`,
-            'Content-Type': 'application/json',
-            'HTTP-Referer': 'https://workshop.app',
-            'X-Title': 'Workshop AI Assistant'
+            'Content-Type': 'application/json'
           },
           body: JSON.stringify({
             model: modelCandidate,
             messages: apiMessages,
-            tools: WORKSHOP_CHAT_TOOLS,
-            max_tokens: 1024,
-            temperature: 0.7,
+            ...(includeTools ? { tools: WORKSHOP_CHAT_TOOLS } : {}),
+            max_tokens: 1536,
+            temperature: 0.5,
             stream: Boolean(stream)
           }),
           signal: combinedSignal
         })
-
         if (resCandidate.ok) {
-          return { ok: true, response: resCandidate }
+          // Clear header timeout as soon as successful response headers arrive so streaming
+          // body reads are never aborted mid-response by a header timer.
+          clearTimeout(headerTimer)
+          return { ok: true, response: resCandidate, model: modelCandidate }
         }
         lastStatus = resCandidate.status
-        lastErrText = await resCandidate.text()
-        console.warn('[OPENROUTER MODEL FAIL] model=%s status=%s', modelCandidate, resCandidate.status)
+        try {
+          lastErrText = await resCandidate.text()
+        } finally {
+          clearTimeout(headerTimer)
+        }
+        console.warn('[GEMINI MODEL FAIL] model=%s status=%s', modelCandidate, resCandidate.status)
         if (resCandidate.status === 401 || resCandidate.status === 403) {
-          console.error('[OPENROUTER AUTH FAIL] Invalid or revoked OPENROUTER_API_KEY (status=%s)', resCandidate.status)
+          console.error('[GEMINI AUTH FAIL] Invalid or missing permission on GEMINI_API_KEY (status=%s)', resCandidate.status)
           return { ok: false, status: resCandidate.status, error: lastErrText }
         }
       } catch (fetchErr) {
+        clearTimeout(headerTimer)
         lastErrText = fetchErr.message
-        console.warn('[OPENROUTER FETCH ERROR] model=%s', modelCandidate)
+        console.warn('[GEMINI FETCH ERROR] model=%s err=%s', modelCandidate, fetchErr.message)
       }
       return tryModelAt(index + 1)
     }
@@ -274,7 +319,7 @@ async function parseOpenRouterStream(response, onDelta) {
     }
 
     const streamController = new AbortController()
-    const streamTimeout = setTimeout(() => streamController.abort(new Error('AI timeout')), 50000)
+    const streamTimeout = setTimeout(() => streamController.abort(new Error('AI timeout')), 90000)
     const onResClose = () => {
       if (!res.writableEnded) streamController.abort(new Error('Client disconnected'))
     }
@@ -293,13 +338,15 @@ async function parseOpenRouterStream(response, onDelta) {
         return res.json({ content: dealChatResponse, cached: false })
       }
 
-      if (!getOpenRouterApiKey()) {
-        return res.status(500).json({ error: 'OpenRouter API key not configured' })
+      if (!getGeminiApiKey()) {
+        return res.status(500).json({ error: 'Gemini API key not configured. Set GEMINI_API_KEY in backend/.env.' })
       }
 
+      const todayIst = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' })
       const systemPrompt = {
         role: 'system',
         content: `You are Workshop AI, a helpful business assistant for a retail/wholesale management platform called Workshop. 
+Today's date (IST): ${todayIst}. Use this date to resolve relative requests like "today", "yesterday", or "two days back" immediately.
 You help users with: sales analysis, inventory management, customer relations, billing, workflow automation, and business insights.
 Be concise, friendly, and actionable. Use markdown for formatting when helpful. Current context: Indian retail/wholesale business platform.
 
@@ -346,40 +393,78 @@ You can call these tools: ${WORKSHOP_CHAT_TOOLS.map((tool) => tool.function.name
 When presenting data tables, format them cleanly with proper columns and values.`
       }
 
-      const apiMessages = [systemPrompt, ...messages.map(m => ({ role: m.role, content: m.content }))]
+      if (typeof lastMsg === 'string' && lastMsg.length > 16000) {
+        return res.status(400).json({ error: 'Message is too long (maximum 16,000 characters).' })
+      }
+
+      // Send only the most recent 8 turns; compact only prior history so the latest user message stays intact
+      const recentSlice = messages.slice(-8)
+      const recentMessages = recentSlice.map((m, idx) => {
+        const isLatest = idx === recentSlice.length - 1
+        return {
+          role: m.role,
+          content: !isLatest && typeof m.content === 'string' && m.content.length > 2500
+            ? `${m.content.slice(0, 2500)}\n…`
+            : m.content
+        }
+      })
+      const apiMessages = [systemPrompt, ...recentMessages]
       let loopCount = 0
       let finalContent = ''
+      let hasFinalTextWithoutTools = false
       let streamedAnyDelta = false
+      let synthTextEmitted = false
+      let preambleRetries = 0
 
       while (loopCount < 5) {
-        const openRouterResult = await callOpenRouterWithFallback(apiMessages, {
-          stream: wantsStream,
+        const allowTools = loopCount < 3
+        // Non-streaming JSON on tool-calling turns prevents free models from dropping
+        // tool_call deltas or leaking "Let me pull..." preambles into the chat bubble.
+        const useStream = false
+        const llmResult = await callGeminiWithFallback(apiMessages, {
+          stream: useStream,
+          includeTools: allowTools,
           signal: streamController.signal
         })
-        if (!openRouterResult.ok) {
-          const isAuthFail = openRouterResult.status === 401 || openRouterResult.status === 403
+        if (!llmResult.ok) {
+          // If tools already fetched data, break out to plain-text synthesis / local fallback
+          // instead of failing the whole request with 502.
+          if (loopCount > 0 && apiMessages.some(m => m.role === 'tool')) {
+            console.warn('[CHAT TOOL FOLLOWUP FAIL] loop=%s status=%s — falling back to synthesis', loopCount, llmResult.status)
+            break
+          }
+          const isAuthFail = llmResult.status === 401 || llmResult.status === 403
           const errorMsg = isAuthFail
-            ? 'AI provider rejected OPENROUTER_API_KEY (401/403). Update OPENROUTER_API_KEY in .env/.env.local.'
+            ? 'AI provider rejected GEMINI_API_KEY (401/403). Update GEMINI_API_KEY in backend/.env.'
             : 'AI service unavailable'
           if (sseStarted) {
             res.write(`data: ${JSON.stringify({ error: errorMsg })}\n\n`)
             res.write('data: [DONE]\n\n')
             return res.end()
           }
-          return res.status(502).json({ error: errorMsg, details: openRouterResult.error })
+          return res.status(502).json({ error: errorMsg, details: llmResult.error })
         }
 
         let assistantMessage = null
         let toolCalls = []
 
-        if (wantsStream) {
+        if (useStream) {
           initSse()
-          const parsedStream = await parseOpenRouterStream(openRouterResult.response, (delta) => {
-            streamedAnyDelta = true
-            if (!res.writableEnded) {
-              res.write(`data: ${JSON.stringify({ delta })}\n\n`)
+          let parsedStream
+          try {
+            parsedStream = await parseOpenRouterStream(llmResult.response, (delta) => {
+              streamedAnyDelta = true
+              if (!res.writableEnded) {
+                res.write(`data: ${JSON.stringify({ delta })}\n\n`)
+              }
+            })
+          } catch (streamErr) {
+            console.warn('[CHAT STREAM READ ERROR] loop=%s err=%s', loopCount, streamErr.message)
+            if (loopCount > 0 && apiMessages.some(m => m.role === 'tool')) {
+              break
             }
-          })
+            throw streamErr
+          }
           toolCalls = parsedStream.toolCalls
           assistantMessage = {
             role: 'assistant',
@@ -387,7 +472,7 @@ When presenting data tables, format them cleanly with proper columns and values.
             ...(toolCalls.length > 0 ? { tool_calls: toolCalls } : {})
           }
         } else {
-          const data = await openRouterResult.response.json()
+          const data = await llmResult.response.json()
           assistantMessage = data.choices?.[0]?.message
           if (!assistantMessage) {
             throw new Error('Empty response from AI model')
@@ -413,35 +498,146 @@ When presenting data tables, format them cleanly with proper columns and values.
                 toolResult = { error: err.message }
               }
 
+              const compactedResult = compactForLlm(toolResult)
+              let toolContent = compactedResult === undefined
+                ? JSON.stringify({ empty: true })
+                : JSON.stringify(compactedResult)
+              if (toolContent.length > 14000) {
+                toolContent = JSON.stringify({
+                  truncated: true,
+                  note: 'Showing first portion of records; list exact customer names, bill numbers, dates, and amounts present here.',
+                  preview: toolContent.slice(0, 13500)
+                })
+              }
+
               return {
                 role: 'tool',
                 tool_call_id: toolCall.id,
                 name: toolName,
-                content: JSON.stringify(toolResult)
+                content: toolContent
               }
             })
           )
           apiMessages.push(...toolMessages)
-          if (assistantMessage.content) {
-            finalContent += assistantMessage.content
-          }
           loopCount++
         } else {
-          finalContent += assistantMessage.content || ''
+          const textContent = String(assistantMessage.content || '').trim()
+          const looksLikeToolPreamble =
+            allowTools &&
+            preambleRetries < 1 &&
+            textContent.length < 320 &&
+            /\b(let me (pull|fetch|check|query|look up|get|retrieve)|i['’]?ll (pull|fetch|check|query|look up|get|retrieve)|i will (pull|fetch|check|query|look up|get|retrieve))\b/i.test(textContent)
+          if (looksLikeToolPreamble) {
+            preambleRetries++
+            apiMessages.push({ role: 'assistant', content: textContent })
+            apiMessages.push({
+              role: 'user',
+              content: 'Proceed now by calling the appropriate tool(s) and return the actual data and final answer.'
+            })
+            loopCount++
+            continue
+          }
+          finalContent += textContent
+          if (textContent) {
+            hasFinalTextWithoutTools = true
+          }
           break
         }
       }
 
-      const content = finalContent.trim() || 'Sorry, I could not generate a response.'
+      let synthOutput = ''
+      if (!hasFinalTextWithoutTools && loopCount > 0) {
+        // Flatten tool results into plain text so free models (including Gemma/Llama)
+        // that reject role:"tool" messages always produce a clean summary.
+        const lastUserMsg = [...messages].reverse().find(m => m.role === 'user')?.content || ''
+        const toolMsgs = apiMessages.filter(m => m.role === 'tool')
+        const toolSummaryContext = toolMsgs
+          .map(m => `[${m.name} result]\n${String(m.content || '').slice(0, 8000)}`)
+          .join('\n\n')
+        const synthResult = await callGeminiWithFallback(
+          [
+            {
+              role: 'system',
+              content: 'You are Workshop AI. Summarize the business data provided below clearly and concisely with exact invoice numbers, amounts (₹), dates, and totals.'
+            },
+            {
+              role: 'user',
+              content: `Question: ${lastUserMsg}\n\nData retrieved from database:\n${toolSummaryContext}`
+            }
+          ],
+          { stream: false, includeTools: false, signal: streamController.signal }
+        )
+        if (synthResult.ok) {
+          const synthData = await synthResult.response.json()
+          const synthText = synthData.choices?.[0]?.message?.content || ''
+          if (synthText.trim()) {
+            synthOutput = synthText.trim()
+            finalContent = synthOutput
+            hasFinalTextWithoutTools = true
+            synthTextEmitted = true
+          }
+        }
+        if (!hasFinalTextWithoutTools) {
+          console.warn('[CHAT SYNTH FAIL] synthResult ok=%s status=%s', synthResult.ok, synthResult.status)
+          // Deterministic fallback when free models rate-limit/fail after tool calls succeeded
+          const formattedParts = []
+          for (const tm of toolMsgs) {
+            try {
+              const parsed = JSON.parse(tm.content)
+              const rows = Array.isArray(parsed)
+                ? parsed
+                : Array.isArray(parsed?.bills)
+                  ? parsed.bills
+                  : Array.isArray(parsed?.data)
+                    ? parsed.data
+                    : Array.isArray(parsed?.items)
+                      ? parsed.items
+                      : Array.isArray(parsed?.results)
+                        ? parsed.results
+                        : null
+              if (rows && rows.length > 0) {
+                const lines = rows.slice(0, 15).map((r) => {
+                  const id = r.bill_number || r.quote_number || r.name || r.sku || r.id || ''
+                  const who = r.customer_name || r.supplier_name || r.buyer_name || ''
+                  const amt = r.amount ?? r.total_amount ?? r.balance_due ?? r.price ?? r.selling_price
+                  const status = r.status ? ` (${r.status})` : ''
+                  const amtStr = amt !== undefined && amt !== null ? ` — ₹${amt}` : ''
+                  return `- **${id}**${who ? ` · ${who}` : ''}${amtStr}${status}`
+                })
+                formattedParts.push(`Here is the latest **${tm.name}** data (${rows.length} record${rows.length === 1 ? '' : 's'}):\n${lines.join('\n')}`)
+              } else if (rows && rows.length === 0) {
+                formattedParts.push(`No matching records found for **${tm.name}**.`)
+              }
+            } catch {
+              // ignore unparseable tool output
+            }
+          }
+          if (formattedParts.length > 0) {
+            synthOutput = formattedParts.join('\n\n')
+            finalContent = synthOutput
+            hasFinalTextWithoutTools = true
+            synthTextEmitted = true
+          }
+        }
+      }
 
-      if (shouldWriteChatCache(messages, loopCount)) {
+      if (!finalContent.trim()) {
+        console.warn('[CHAT EMPTY RESPONSE] loopCount=%s wantsStream=%s', loopCount, wantsStream)
+      }
+
+      const fallbackMsg = 'Sorry, I could not generate a response.'
+      const content = finalContent.trim() || fallbackMsg
+
+      if (content !== fallbackMsg && shouldWriteChatCache(messages, loopCount)) {
         redis.set(cacheKey, content, { ex: 3600 }).catch(() => { })
       }
       saveSession(userId, conversationId, messages, content, title).catch(() => { })
 
       if (wantsStream) {
         initSse()
-        if (!streamedAnyDelta && !res.writableEnded) {
+        if (synthTextEmitted && synthOutput && !res.writableEnded) {
+          res.write(`data: ${JSON.stringify({ delta: (streamedAnyDelta ? '\n\n' : '') + synthOutput })}\n\n`)
+        } else if (!streamedAnyDelta && !res.writableEnded) {
           res.write(`data: ${JSON.stringify({ delta: content })}\n\n`)
         }
         if (!res.writableEnded) {

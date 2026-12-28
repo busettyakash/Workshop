@@ -75,15 +75,44 @@ export default function Dashboard() {
   const [emailsLoading, setEmailsLoading] = useState(true)
 
   const messagesEndRef = useRef(null)
+  const chatScrollRef = useRef(null)
   const textareaRef = useRef(null)
 
   // ── Time-aware greeting ──
-  const getGreeting = () => {
-    const h = new Date().getHours()
-    if (h < 12) return 'Good morning'
-    if (h < 17) return 'Good afternoon'
-    return 'Good evening'
+  const getDailyHeader = () => {
+    const weekdays = [
+      { emoji: '☀️', day: 'Happy Sunday' },
+      { emoji: '🚀', day: 'Happy Monday' },
+      { emoji: '⚡', day: 'Happy Tuesday' },
+      { emoji: '📈', day: 'Happy Wednesday' },
+      { emoji: '🎯', day: 'Happy Thursday' },
+      { emoji: '✨', day: 'Happy Friday' },
+      { emoji: '🎉', day: 'Happy Saturday' },
+    ]
+    const businessQuotes = [
+      'Revenue is vanity, profit is sanity, cash flow is reality.',
+      'Small daily improvements in stock and billing add up to strong margins.',
+      'The best time to follow up on a pending invoice is today.',
+      'Know your cost per unit before you quote a single price.',
+      'Happy customers come back; organized ledgers keep you profitable.',
+      'Discipline in inventory tracking turns tight margins into steady growth.',
+      'Fast, accurate quotes win more deals than low prices alone.',
+      'Every rupee collected on time fuels your next restock.',
+      'Great businesses are built on clear numbers and consistent follow-ups.',
+      'Track what sells fastest — double down on your highest-margin items.',
+      'Simple billing workflows give your team more time with customers.',
+      'Protect your margins by reviewing supplier prices before every reorder.',
+      'Consistency beats intensity — reconcile a little every single day.',
+      'A well-managed ledger removes guesswork from every business decision.',
+    ]
+    const now = new Date()
+    const startOfYear = new Date(now.getFullYear(), 0, 0)
+    const dayOfYear = Math.floor((now - startOfYear) / 86400000)
+    const weekday = weekdays[now.getDay()] || weekdays[1]
+    const quote = businessQuotes[dayOfYear % businessQuotes.length]
+    return { ...weekday, quote }
   }
+  const dailyHeader = getDailyHeader()
 
   // ── User display name (First Name + Last Name) ──
   const userFirstName = user?.firstName || user?.first_name || ''
@@ -111,10 +140,29 @@ export default function Dashboard() {
     }
   }, [dispatch])
 
-  // Scroll to bottom when new messages arrive
+  // Scroll to bottom when new messages arrive (container-only so page never double-scrolls)
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
+    if (chatScrollRef.current) {
+      chatScrollRef.current.scrollTo({
+        top: chatScrollRef.current.scrollHeight,
+        behavior: 'smooth',
+      })
+    }
   }, [messages, isLoading])
+
+  // Prevent outer document double-scrollbar while in full-screen chat view
+  useEffect(() => {
+    if (view !== 'chat') return undefined
+    const prevHtmlOverflow = document.documentElement.style.overflow
+    const prevBodyOverflow = document.body.style.overflow
+    document.documentElement.style.overflow = 'hidden'
+    document.body.style.overflow = 'hidden'
+    window.scrollTo(0, 0)
+    return () => {
+      document.documentElement.style.overflow = prevHtmlOverflow
+      document.body.style.overflow = prevBodyOverflow
+    }
+  }, [view])
 
   // Listen to URL changes to switch views
   useEffect(() => {
@@ -166,7 +214,7 @@ export default function Dashboard() {
         const deletedConvId = e?.detail?.deletedConvId
 
         const currentUrlParam = new URLSearchParams(window.location.search).get('session')
-        const isCurrentDeleted = 
+        const isCurrentDeleted =
           (deletedId && (String(deletedId) === String(currentSessionId) || String(deletedId) === String(currentUrlParam))) ||
           (deletedConvId && String(deletedConvId) === String(conversationId)) ||
           (currentSessionId && !latestSessions.some(s => String(s.id) === String(currentSessionId))) ||
@@ -445,7 +493,7 @@ export default function Dashboard() {
 
   const renderMarkdown = (text) => {
     if (!text) return null
-    
+
     // Normalize lines: join table rows or separate blocks
     const lines = text.split('\n')
     const elements = []
@@ -453,7 +501,7 @@ export default function Dashboard() {
     let inList = false
     let inTable = false
     let rawTableLines = []
-    
+
     const flushList = (key) => {
       if (listItems.length > 0) {
         elements.push(
@@ -493,15 +541,15 @@ export default function Dashboard() {
             let headerCount = 0
             let rowCount = 0
             elements.push(
-              <div key={`table-${key}`} style={{ margin: '14px 0', border: '1px solid #e2e8f0', borderRadius: '10px', overflow: 'hidden', maxWidth: '100%', boxShadow: '0 1px 3px rgba(0,0,0,0.02)' }}>
-                <div className="ws-hscroll-hidden" style={{ overflowX: 'auto' }}>
-                  <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.84rem', textAlign: 'left' }}>
+              <div key={`table-${key}`} style={{ margin: '12px 0', border: '1px solid #e2e8f0', borderRadius: '10px', overflow: 'hidden', maxWidth: '100%', boxShadow: '0 1px 3px rgba(0,0,0,0.02)' }}>
+                <div style={{ overflowX: 'auto', maxWidth: '100%' }}>
+                  <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.8rem', textAlign: 'left' }}>
                     <thead>
                       <tr style={{ background: '#f8fafc', borderBottom: '1px solid #e2e8f0' }}>
                         {headers.map(h => {
                           headerCount += 1
                           return (
-                            <th key={`th_${headerCount}_${h}`} style={{ padding: '10px 14px', fontWeight: 650, color: '#0f172a', whiteSpace: 'nowrap' }}>
+                            <th key={`th_${headerCount}_${h}`} style={{ padding: '8px 10px', fontWeight: 600, color: '#0f172a', whiteSpace: 'nowrap' }}>
                               {renderInlineBold(h)}
                             </th>
                           )
@@ -518,7 +566,7 @@ export default function Dashboard() {
                             {row.map(cell => {
                               cellCount += 1
                               return (
-                                <td key={`cell_${rowKey}_${cellCount}`} style={{ padding: '9px 14px', color: '#334155', verticalAlign: 'middle', whiteSpace: 'nowrap' }}>
+                                <td key={`cell_${rowKey}_${cellCount}`} style={{ padding: '7px 10px', color: '#334155', verticalAlign: 'middle', whiteSpace: 'nowrap' }}>
                                   {renderInlineBold(cell)}
                                 </td>
                               )
@@ -540,7 +588,7 @@ export default function Dashboard() {
 
     lines.forEach((line, idx) => {
       const trimmed = line.trim()
-      
+
       // Handle table rows
       if (trimmed.startsWith('|')) {
         if (inList) flushList(idx)
@@ -599,193 +647,253 @@ export default function Dashboard() {
       <WelcomeModal />
       <Sidebar />
       <div className={`ws-dash-content ${sidebarOpen ? 'sidebar-open' : 'sidebar-closed'}`}>
-        
+
         {/* ─── HOME VIEW ─── */}
         {view === 'home' && (
           <>
             <Topbar />
             <main className="ws-dash-body" style={{ background: '#ffffff', display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
-              <div style={{ maxWidth: 720, width: '100%', padding: '40px 20px 60px' }}>
-                
-                {/* Greeting */}
-                <h1 className="ws-home-greeting" style={{ textAlign: 'left', marginBottom: 24 }}>
-                  {getGreeting()}, {userFullName}.
-                </h1>
+                <div style={{ maxWidth: 880, width: '100%', padding: '32px 20px 60px', boxSizing: 'border-box' }}>
 
-                {/* Recent Chat Indicator Pill (Cleanly separated) */}
-                {sessions.length > 0 && (
-                  <div style={{ display: 'flex', alignItems: 'center', marginBottom: 12 }}>
-                    <button 
-                      type="button"
-                      style={{
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: 8,
-                        padding: '6px 14px',
-                        background: '#f8fafc',
-                        border: '1px solid #e2e8f0',
-                        borderRadius: 20,
-                        fontSize: '0.80rem',
-                        color: '#475569',
-                        cursor: 'pointer',
-                        transition: 'all 0.15s ease',
-                        maxWidth: '100%'
-                      }}
-                      onClick={() => navigate(`/dashboard?session=${sessions[0].id}`)}
-                      onMouseEnter={e => {
-                        e.currentTarget.style.borderColor = '#cbd5e1'
-                        e.currentTarget.style.background = '#f1f5f9'
-                      }}
-                      onMouseLeave={e => {
-                        e.currentTarget.style.borderColor = '#e2e8f0'
-                        e.currentTarget.style.background = '#f8fafc'
-                      }}
-                      title="Open recent chat conversation"
-                    >
-                      <span style={{ color: '#64748b', fontWeight: 500 }}>Recent chat:</span>
-                      <span style={{ color: '#0f172a', fontWeight: 600, maxWidth: 380, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                        {cleanChatTitle(sessions[0].title)}
-                      </span>
-                    </button>
+                  {/* Greeting + Day Quote */}
+                  <div style={{ marginBottom: 20 }}>
+                      <h1 className="ws-home-greeting" style={{ textAlign: 'left', margin: 0, fontSize: '1.85rem', fontWeight: 700, color: '#0f172a', letterSpacing: '-0.025em', display: 'flex', alignItems: 'center', gap: 10 }}>
+                        <span aria-hidden="true" style={{ fontSize: '1.65rem', lineHeight: 1 }}>{dailyHeader.emoji}</span>
+                        <span>{dailyHeader.day}, {userFullName}</span>
+                      </h1>
+                      <p style={{ margin: '6px 0 0', fontSize: '0.94rem', color: '#64748b' }}>
+                        {dailyHeader.quote}
+                      </p>
                   </div>
-                )}
 
-                {/* Central New Chat card */}
-                <div className="ws-chat-input-wrapper" style={{ boxShadow: '0 1px 3px rgba(0,0,0,0.02), 0 4px 18px rgba(0,0,0,0.03)', marginBottom: 40, padding: '16px 18px 12px' }}>
-                  <textarea
-                    className="ws-chat-textarea"
-                    placeholder="Ask anything..."
-                    value={homeInputText}
-                    onChange={e => setHomeInputText(e.target.value)}
-                    onKeyDown={e => handleKey(e, 'home')}
-                    rows={2}
-                    style={{ minHeight: 48 }}
-                  />
-                  <div className="ws-chat-input-controls">
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                      {/* Controls */}
+                  {/* Recent Chat Indicator Pill */}
+                  {sessions.length > 0 && (
+                    <div style={{ display: 'flex', alignItems: 'center', marginBottom: 12 }}>
+                      <button
+                        type="button"
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 8,
+                          padding: '5px 12px',
+                          background: '#f8fafc',
+                          border: '1px solid #e2e8f0',
+                          borderRadius: 999,
+                          fontSize: '0.78rem',
+                          color: '#475569',
+                          cursor: 'pointer',
+                          transition: 'all 0.15s ease',
+                          maxWidth: '100%'
+                        }}
+                        onClick={() => navigate(`/dashboard?session=${sessions[0].id}`)}
+                        onMouseEnter={e => {
+                          e.currentTarget.style.borderColor = '#cbd5e1'
+                          e.currentTarget.style.background = '#f1f5f9'
+                        }}
+                        onMouseLeave={e => {
+                          e.currentTarget.style.borderColor = '#e2e8f0'
+                          e.currentTarget.style.background = '#f8fafc'
+                        }}
+                        title="Open recent chat conversation"
+                      >
+                        <span style={{ color: '#64748b', fontWeight: 500 }}>Recent chat:</span>
+                        <span style={{ color: '#0f172a', fontWeight: 600, maxWidth: 380, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          {cleanChatTitle(sessions[0].title)}
+                        </span>
+                      </button>
                     </div>
-                    <button 
-                      className={`ws-chat-send-btn ${homeInputText.trim() ? 'active' : ''}`}
-                      onClick={handleHomeSend}
-                      disabled={!homeInputText.trim()}
-                      title="Start new chat"
-                    >
-                      <ArrowUp size={16} />
-                    </button>
+                  )}
+
+                  {/* Central AI Command Bar */}
+                  <div
+                    className="ws-chat-input-wrapper"
+                    style={{
+                      width: '100%',
+                      maxWidth: 'none',
+                      margin: '0 0 14px 0',
+                      boxSizing: 'border-box',
+                      borderRadius: 14,
+                      border: '1px solid #e2e8f0',
+                      background: '#ffffff',
+                      boxShadow: '0 2px 6px rgba(15,23,42,0.03), 0 8px 24px rgba(15,23,42,0.04)',
+                      padding: '16px 16px 12px',
+                    }}
+                  >
+                    <textarea
+                      className="ws-chat-textarea"
+                      placeholder="Ask about overdue invoices, low stock, or draft a quote..."
+                      value={homeInputText}
+                      onChange={e => setHomeInputText(e.target.value)}
+                      onKeyDown={e => handleKey(e, 'home')}
+                      rows={2}
+                      style={{ minHeight: 50, fontSize: '0.92rem' }}
+                    />
+                    <div className="ws-chat-input-controls" style={{ marginTop: 8, justifyContent: 'flex-end' }}>
+                      <button
+                        type="button"
+                        className={`ws-chat-send-btn ${homeInputText.trim() ? 'active' : ''}`}
+                        onClick={handleHomeSend}
+                        disabled={!homeInputText.trim()}
+                        title="Start new chat"
+                        aria-label="Send prompt"
+                      >
+                        <ArrowUp size={16} />
+                      </button>
+                    </div>
                   </div>
-                </div>
+
+                  {/* Quick-Action Prompt Chips */}
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 38 }}>
+                    {[
+                      { label: 'Overdue GST bills', prompt: 'Show all overdue GST invoices and pending amounts.' },
+                      { label: 'Low-stock items', prompt: 'Which products are running low on stock right now?' },
+                      { label: 'Today’s sales', prompt: 'Summarize today’s billed sales and collections.' },
+                      { label: 'Draft quotation', prompt: 'Help me draft a new customer quotation.' },
+                      { label: 'Supplier dues', prompt: 'List suppliers with pending payment balances.' },
+                      { label: 'Top margin items', prompt: 'Which products have the highest profit margin?' },
+                    ].map((chip) => (
+                      <button
+                        key={chip.label}
+                        type="button"
+                        onClick={() => setHomeInputText(chip.prompt)}
+                        style={{
+                          padding: '6px 13px',
+                          borderRadius: 999,
+                          border: '1px solid #e2e8f0',
+                          background: '#ffffff',
+                          color: '#334155',
+                          fontSize: '0.78rem',
+                          fontWeight: 500,
+                          cursor: 'pointer',
+                          fontFamily: 'inherit',
+                          transition: 'border-color 0.15s ease, background 0.15s ease, color 0.15s ease',
+                        }}
+                        onMouseEnter={e => {
+                          e.currentTarget.style.borderColor = '#2563eb'
+                          e.currentTarget.style.background = '#eff6ff'
+                          e.currentTarget.style.color = '#1d4ed8'
+                        }}
+                        onMouseLeave={e => {
+                          e.currentTarget.style.borderColor = '#e2e8f0'
+                          e.currentTarget.style.background = '#ffffff'
+                          e.currentTarget.style.color = '#334155'
+                        }}
+                      >
+                        {chip.label}
+                      </button>
+                    ))}
+                  </div>
 
 
-                {/* ── Notes Section ── */}
-                {canAccessNotes && (
-                  <section style={{ display: 'flex', flexDirection: 'column', width: '100%', marginBottom: 36 }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
-                      <h2 style={{ fontSize: '0.92rem', fontWeight: 600, color: '#4b5563', margin: 0, display: 'flex', alignItems: 'center', gap: 7 }}>
-                        Notes
-                        {!notesLoading && <span style={{ fontSize: '0.75rem', fontWeight: 550, color: '#9ca3af', marginLeft: 6 }}>{totalNotesCount}</span>}
-                      </h2>
-                      <Link to="/notes" style={{ fontSize: '0.8rem', fontWeight: 600, color: '#3d68f5', textDecoration: 'none' }}>View all</Link>
-                    </div>
-
-                    {notesLoading && (
-                      <div style={{ display: 'flex', justifyContent: 'center', padding: '24px 0' }}>
-                        <LogoLoader size={28} label="Loading notes" />
+                  {/* ── Notes Section ── */}
+                  {canAccessNotes && (
+                    <section style={{ display: 'flex', flexDirection: 'column', width: '100%', marginBottom: 36 }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
+                        <h2 style={{ fontSize: '0.92rem', fontWeight: 600, color: '#4b5563', margin: 0, display: 'flex', alignItems: 'center', gap: 7 }}>
+                          Notes
+                          {!notesLoading && <span style={{ fontSize: '0.75rem', fontWeight: 550, color: '#9ca3af', marginLeft: 6 }}>{totalNotesCount}</span>}
+                        </h2>
+                        <Link to="/notes" style={{ fontSize: '0.8rem', fontWeight: 600, color: '#3d68f5', textDecoration: 'none' }}>View all</Link>
                       </div>
-                    )}
-                    {!notesLoading && recentNotes.length === 0 && (
-                      <div style={{ padding: '28px 20px', background: '#fff', border: '1px solid #e5e7eb', borderRadius: 12, textAlign: 'center' }}>
-                        <p style={{ fontSize: '0.85rem', fontWeight: 600, color: '#111827', margin: '0 0 4px' }}>No notes yet</p>
-                        <p style={{ fontSize: '0.78rem', color: '#6b7280', margin: '0 0 14px' }}>Capture ideas, meeting notes and more</p>
-                        <Link to="/notes" style={{ display: 'inline-flex', alignItems: 'center', gap: 5, padding: '6px 14px', background: '#2563eb', color: '#fff', borderRadius: 7, fontSize: '0.8rem', fontWeight: 600, textDecoration: 'none' }}>
-                          <Plus size={13} /> New note
-                        </Link>
-                      </div>
-                    )}
-                    {!notesLoading && recentNotes.length > 0 && (
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                        {recentNotes.map(note => (
-                          <Link key={note.id} to="/notes" style={{ textDecoration: 'none', display: 'block' }}>
-                            <div style={{ padding: '12px 16px', background: '#fff', border: '1px solid #e5e7eb', borderRadius: 10, transition: 'border-color 0.1s, box-shadow 0.1s' }}
-                              onMouseEnter={e => { e.currentTarget.style.borderColor = '#3d68f5'; e.currentTarget.style.boxShadow = '0 0 0 3px rgba(61,104,245,0.06)' }}
-                              onMouseLeave={e => { e.currentTarget.style.borderColor = '#e5e7eb'; e.currentTarget.style.boxShadow = 'none' }}
-                            >
-                              <div style={{ fontSize: '0.845rem', fontWeight: 600, color: '#111827', marginBottom: 3 }}>{note.title}</div>
-                              {note.body && <div style={{ fontSize: '0.78rem', color: '#6b7280', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{note.body}</div>}
-                            </div>
+
+                      {notesLoading && (
+                        <div style={{ display: 'flex', justifyContent: 'center', padding: '24px 0' }}>
+                          <LogoLoader size={28} label="Loading notes" />
+                        </div>
+                      )}
+                      {!notesLoading && recentNotes.length === 0 && (
+                        <div style={{ padding: '28px 20px', background: '#fff', border: '1px solid #e5e7eb', borderRadius: 12, textAlign: 'center' }}>
+                          <p style={{ fontSize: '0.85rem', fontWeight: 600, color: '#111827', margin: '0 0 4px' }}>No notes yet</p>
+                          <p style={{ fontSize: '0.78rem', color: '#6b7280', margin: '0 0 14px' }}>Capture ideas, meeting notes and more</p>
+                          <Link to="/notes" style={{ display: 'inline-flex', alignItems: 'center', gap: 5, padding: '6px 14px', background: '#2563eb', color: '#fff', borderRadius: 7, fontSize: '0.8rem', fontWeight: 600, textDecoration: 'none' }}>
+                            <Plus size={13} /> New note
                           </Link>
-                        ))}
-                      </div>
-                    )}
-                  </section>
-                )}
-
-                {/* ── Emails Section ── */}
-                {canAccessEmails && (
-                  <section style={{ display: 'flex', flexDirection: 'column', width: '100%', marginBottom: 20 }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
-                      <h2 style={{ fontSize: '0.92rem', fontWeight: 600, color: '#4b5563', margin: 0, display: 'flex', alignItems: 'center', gap: 7 }}>
-                        Emails
-                        {!emailsLoading && <span style={{ fontSize: '0.75rem', fontWeight: 550, color: '#9ca3af', marginLeft: 6 }}>{totalEmailsCount}</span>}
-                      </h2>
-                      <Link to="/emails" style={{ fontSize: '0.8rem', fontWeight: 600, color: '#3d68f5', textDecoration: 'none' }}>View all</Link>
-                    </div>
-
-                    {emailsLoading && (
-                      <div style={{ display: 'flex', justifyContent: 'center', padding: '24px 0' }}>
-                        <LogoLoader size={28} label="Loading emails" />
-                      </div>
-                    )}
-                    {!emailsLoading && recentEmails.length === 0 && (
-                      <div style={{ padding: '28px 20px', background: '#fff', border: '1px solid #e5e7eb', borderRadius: 12, textAlign: 'center' }}>
-                        <p style={{ fontSize: '0.85rem', fontWeight: 600, color: '#111827', margin: '0 0 4px' }}>No emails yet</p>
-                        <p style={{ fontSize: '0.78rem', color: '#6b7280', margin: '0 0 14px' }}>Compose your first email or wait for replies</p>
-                        <Link to="/emails?compose=true" style={{ display: 'inline-flex', alignItems: 'center', gap: 5, padding: '7px 16px', background: '#2563eb', color: '#fff', borderRadius: 7, fontSize: '0.8rem', fontWeight: 600, textDecoration: 'none', transition: 'background 0.15s' }}>
-                          <Plus size={13} /> Compose
-                        </Link>
-                      </div>
-                    )}
-                    {!emailsLoading && recentEmails.length > 0 && (
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                        {recentEmails.map(email => (
-                          <Link key={email.id} to="/emails" style={{ textDecoration: 'none', display: 'block' }}>
-                            <div style={{ padding: '12px 16px', background: email.is_read ? '#fff' : '#f8faff', border: `1px solid ${email.is_read ? '#e5e7eb' : '#c7d7fd'}`, borderRadius: 10, display: 'flex', gap: 12, alignItems: 'flex-start', transition: 'border-color 0.1s, box-shadow 0.1s' }}
-                              onMouseEnter={e => { e.currentTarget.style.boxShadow = '0 0 0 3px rgba(61,104,245,0.06)' }}
-                              onMouseLeave={e => { e.currentTarget.style.boxShadow = 'none' }}
-                            >
-                              {!email.is_read && <div style={{ width: 7, height: 7, borderRadius: '50%', background: '#3d68f5', flexShrink: 0, marginTop: 5 }} />}
-                              <div style={{ flex: 1, minWidth: 0 }}>
-                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 2 }}>
-                                  <span style={{ fontSize: '0.84rem', fontWeight: email.is_read ? 500 : 700, color: '#111827' }}>{email.from_name || email.from_email}</span>
-                                  <span style={{ fontSize: '0.72rem', color: '#9ca3af', flexShrink: 0, marginLeft: 10 }}>
-                                    {new Date(email.created_at).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short' })}
-                                  </span>
-                                </div>
-                                <div style={{ fontSize: '0.8rem', color: '#374151', fontWeight: email.is_read ? 400 : 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{email.subject}</div>
-                                {email.preview && <div style={{ fontSize: '0.76rem', color: '#6b7280', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', marginTop: 1 }}>{email.preview}</div>}
+                        </div>
+                      )}
+                      {!notesLoading && recentNotes.length > 0 && (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                          {recentNotes.map(note => (
+                            <Link key={note.id} to="/notes" style={{ textDecoration: 'none', display: 'block' }}>
+                              <div style={{ padding: '12px 16px', background: '#fff', border: '1px solid #e5e7eb', borderRadius: 10, transition: 'border-color 0.1s, box-shadow 0.1s' }}
+                                onMouseEnter={e => { e.currentTarget.style.borderColor = '#3d68f5'; e.currentTarget.style.boxShadow = '0 0 0 3px rgba(61,104,245,0.06)' }}
+                                onMouseLeave={e => { e.currentTarget.style.borderColor = '#e5e7eb'; e.currentTarget.style.boxShadow = 'none' }}
+                              >
+                                <div style={{ fontSize: '0.845rem', fontWeight: 600, color: '#111827', marginBottom: 3 }}>{note.title}</div>
+                                {note.body && <div style={{ fontSize: '0.78rem', color: '#6b7280', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{note.body}</div>}
                               </div>
-                            </div>
-                          </Link>
-                        ))}
-                      </div>
-                    )}
-                  </section>
-                )}
+                            </Link>
+                          ))}
+                        </div>
+                      )}
+                    </section>
+                  )}
 
-              </div>
+                  {/* ── Emails Section ── */}
+                  {canAccessEmails && (
+                    <section style={{ display: 'flex', flexDirection: 'column', width: '100%', marginBottom: 20 }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
+                        <h2 style={{ fontSize: '0.92rem', fontWeight: 600, color: '#4b5563', margin: 0, display: 'flex', alignItems: 'center', gap: 7 }}>
+                          Emails
+                          {!emailsLoading && <span style={{ fontSize: '0.75rem', fontWeight: 550, color: '#9ca3af', marginLeft: 6 }}>{totalEmailsCount}</span>}
+                        </h2>
+                        <Link to="/emails" style={{ fontSize: '0.8rem', fontWeight: 600, color: '#3d68f5', textDecoration: 'none' }}>View all</Link>
+                      </div>
+
+                      {emailsLoading && (
+                        <div style={{ display: 'flex', justifyContent: 'center', padding: '24px 0' }}>
+                          <LogoLoader size={28} label="Loading emails" />
+                        </div>
+                      )}
+                      {!emailsLoading && recentEmails.length === 0 && (
+                        <div style={{ padding: '28px 20px', background: '#fff', border: '1px solid #e5e7eb', borderRadius: 12, textAlign: 'center' }}>
+                          <p style={{ fontSize: '0.85rem', fontWeight: 600, color: '#111827', margin: '0 0 4px' }}>No emails yet</p>
+                          <p style={{ fontSize: '0.78rem', color: '#6b7280', margin: '0 0 14px' }}>Compose your first email or wait for replies</p>
+                          <Link to="/emails?compose=true" style={{ display: 'inline-flex', alignItems: 'center', gap: 5, padding: '7px 16px', background: '#2563eb', color: '#fff', borderRadius: 7, fontSize: '0.8rem', fontWeight: 600, textDecoration: 'none', transition: 'background 0.15s' }}>
+                            <Plus size={13} /> Compose
+                          </Link>
+                        </div>
+                      )}
+                      {!emailsLoading && recentEmails.length > 0 && (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                          {recentEmails.map(email => (
+                            <Link key={email.id} to="/emails" style={{ textDecoration: 'none', display: 'block' }}>
+                              <div style={{ padding: '12px 16px', background: email.is_read ? '#fff' : '#f8faff', border: `1px solid ${email.is_read ? '#e5e7eb' : '#c7d7fd'}`, borderRadius: 10, display: 'flex', gap: 12, alignItems: 'flex-start', transition: 'border-color 0.1s, box-shadow 0.1s' }}
+                                onMouseEnter={e => { e.currentTarget.style.boxShadow = '0 0 0 3px rgba(61,104,245,0.06)' }}
+                                onMouseLeave={e => { e.currentTarget.style.boxShadow = 'none' }}
+                              >
+                                {!email.is_read && <div style={{ width: 7, height: 7, borderRadius: '50%', background: '#3d68f5', flexShrink: 0, marginTop: 5 }} />}
+                                <div style={{ flex: 1, minWidth: 0 }}>
+                                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 2 }}>
+                                    <span style={{ fontSize: '0.84rem', fontWeight: email.is_read ? 500 : 700, color: '#111827' }}>{email.from_name || email.from_email}</span>
+                                    <span style={{ fontSize: '0.72rem', color: '#9ca3af', flexShrink: 0, marginLeft: 10 }}>
+                                      {new Date(email.created_at).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short' })}
+                                    </span>
+                                  </div>
+                                  <div style={{ fontSize: '0.8rem', color: '#374151', fontWeight: email.is_read ? 400 : 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{email.subject}</div>
+                                  {email.preview && <div style={{ fontSize: '0.76rem', color: '#6b7280', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', marginTop: 1 }}>{email.preview}</div>}
+                                </div>
+                              </div>
+                            </Link>
+                          ))}
+                        </div>
+                      )}
+                    </section>
+                  )}
+
+                </div>
             </main>
           </>
         )}
 
         {/* ─── CHAT VIEW ─── */}
         {view === 'chat' && (
-          <div style={{ flex: 1, display: 'flex', flexDirection: 'column', height: '100vh', overflow: 'hidden', background: '#ffffff' }}>
-            
+          <div style={{ flex: 1, display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0, overflow: 'hidden', background: '#ffffff' }}>
+
             {/* Chat header */}
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '12px 24px', borderBottom: '1px solid #f1f5f9', background: '#ffffff', flexShrink: 0 }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                 <span style={{ fontSize: '0.92rem', fontWeight: 600, color: '#0f172a' }}>{chatTitle || 'Untitled chat'}</span>
-                <button 
+                <button
                   onClick={() => setFavorited(!favorited)}
                   style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 2 }}
                   title={favorited ? "Remove favorite" : "Favorite chat"}
@@ -793,10 +901,10 @@ export default function Dashboard() {
                   <Star size={14} fill={favorited ? "#f59e0b" : "none"} stroke={favorited ? "#f59e0b" : "currentColor"} />
                 </button>
               </div>
-              
+
               <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                 {messages.length > 0 && (
-                  <button 
+                  <button
                     onClick={handleNewChatClick}
                     style={{ display: 'inline-flex', alignItems: 'center', gap: 5, padding: '5px 11px', borderRadius: 8, border: '1px solid #e2e8f0', background: '#ffffff', fontSize: '0.78rem', fontWeight: 500, color: '#0f172a', cursor: 'pointer', transition: 'all 0.12s ease' }}
                     title="Start new chat"
@@ -807,7 +915,7 @@ export default function Dashboard() {
                 )}
 
                 <div style={{ position: 'relative' }}>
-                  <button 
+                  <button
                     onClick={() => setShowHistory(!showHistory)}
                     style={{ background: 'transparent', border: 'none', cursor: 'pointer', color: '#64748b', padding: 5, borderRadius: 6, display: 'flex', alignItems: 'center', justifyContent: 'center' }}
                     title="History"
@@ -821,8 +929,8 @@ export default function Dashboard() {
                         <div className="ws-chat-history-empty">No recent chats</div>
                       ) : (
                         sessions.map(s => (
-                          <div 
-                            key={s.id} 
+                          <div
+                            key={s.id}
                             className={`ws-chat-history-item ${s.conversation_id === conversationId ? 'active' : ''}`}
                             onClick={() => navigate(`/dashboard?session=${s.id}`)}
                           >
@@ -830,7 +938,7 @@ export default function Dashboard() {
                               <span className="ws-chat-history-item-title">{cleanChatTitle(s.title)}</span>
                               <span className="ws-chat-history-item-msg">{s.last_message}</span>
                             </div>
-                            <button 
+                            <button
                               className="ws-chat-history-delete-btn"
                               onClick={(e) => deleteSession(s.id, e)}
                               title="Delete chat"
@@ -845,7 +953,7 @@ export default function Dashboard() {
                 </div>
 
                 <div style={{ position: 'relative' }}>
-                  <button 
+                  <button
                     onClick={() => setShowMoreOptions(prev => !prev)}
                     style={{ background: 'transparent', border: 'none', cursor: 'pointer', color: '#64748b', padding: 5, borderRadius: 6, display: 'flex', alignItems: 'center', justifyContent: 'center' }}
                     title="More options"
@@ -920,7 +1028,7 @@ export default function Dashboard() {
             </div>
 
             {/* Chat message list area */}
-            <main style={{ flex: 1, overflowY: 'auto', padding: '20px 24px', display: 'flex', flexDirection: 'column' }}>
+            <main ref={chatScrollRef} style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: '20px 24px', display: 'flex', flexDirection: 'column' }}>
               {sessionLoading && (
                 <div style={{ width: '100%', flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 14 }}>
                   <LogoLoader size={44} label="Loading conversation..." showLabel />
@@ -928,7 +1036,7 @@ export default function Dashboard() {
               )}
               {!sessionLoading && messages.length === 0 && (
                 <div style={{ width: '100%', flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: '40px 16px 20px' }}>
-                  
+
                   {/* Title */}
                   <h1 style={{ fontSize: '1.55rem', fontWeight: 600, color: '#0f172a', margin: '0 0 28px', letterSpacing: '-0.02em', textAlign: 'center' }}>
                     What can I help with?
@@ -968,7 +1076,7 @@ export default function Dashboard() {
 
                     {/* Bottom controls row inside card */}
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 8, marginTop: 12 }}>
-                      <button 
+                      <button
                         onClick={() => sendMessage()}
                         disabled={!inputText.trim() || isLoading}
                         style={{
@@ -1032,17 +1140,19 @@ export default function Dashboard() {
               )}
 
               {!sessionLoading && messages.length > 0 && (
-                <div style={{ maxWidth: 720, width: '100%', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 16 }}>
+                <div style={{ maxWidth: 920, width: '100%', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 16 }}>
                   {messages.map((msg, idx) => (
                     <div key={msg.id || `msg-${idx}`} style={{ display: 'flex', justifyContent: msg.role === 'user' ? 'flex-end' : 'flex-start' }}>
                       <div style={{
-                        maxWidth: '85%',
+                        maxWidth: msg.role === 'assistant' ? '92%' : '80%',
                         padding: '10px 14px',
                         borderRadius: 12,
                         background: msg.role === 'user' ? '#0f172a' : '#f1f5f9',
                         color: msg.role === 'user' ? '#ffffff' : '#0f172a',
                         fontSize: '0.85rem',
-                        lineHeight: 1.6
+                        lineHeight: 1.6,
+                        minWidth: 0,
+                        overflow: 'hidden'
                       }}>
                         {msg.role === 'assistant' ? renderMarkdown(msg.content) : renderContent(msg.content)}
                       </div>
@@ -1062,7 +1172,7 @@ export default function Dashboard() {
             {/* Chat bottom floating input only when conversation has messages */}
             {messages.length > 0 && (
               <div style={{ padding: '12px 20px 20px', borderTop: '1px solid #e5e7eb', background: '#ffffff', flexShrink: 0 }}>
-                <div style={{ maxWidth: 720, margin: '0 auto', display: 'flex', alignItems: 'center', gap: 8, padding: '8px 12px', border: '1px solid #cbd5e1', borderRadius: 12, background: '#ffffff', boxShadow: '0 2px 8px rgba(0,0,0,0.04)' }}>
+                <div style={{ maxWidth: 920, margin: '0 auto', display: 'flex', alignItems: 'center', gap: 8, padding: '8px 12px', border: '1px solid #cbd5e1', borderRadius: 12, background: '#ffffff', boxShadow: '0 2px 8px rgba(0,0,0,0.04)' }}>
                   <textarea
                     ref={textareaRef}
                     placeholder="Ask anything..."
@@ -1072,7 +1182,7 @@ export default function Dashboard() {
                     rows={1}
                     style={{ flex: 1, border: 'none', outline: 'none', background: 'transparent', fontSize: '0.85rem', color: '#0f172a', resize: 'none', fontFamily: 'inherit' }}
                   />
-                  <button 
+                  <button
                     onClick={() => sendMessage()}
                     disabled={!inputText.trim() || isLoading}
                     style={{ width: 32, height: 32, borderRadius: 8, border: 'none', background: inputText.trim() && !isLoading ? '#2563eb' : '#e2e8f0', color: '#ffffff', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: inputText.trim() && !isLoading ? 'pointer' : 'not-allowed' }}

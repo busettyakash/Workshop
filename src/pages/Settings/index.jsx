@@ -876,7 +876,7 @@ export default function Settings() {
           flexDirection: 'column',
           alignItems: (activeSection === 'uom' || activeSection === 'members') ? 'stretch' : 'center',
           justifyContent: 'flex-start',
-          padding: (activeSection === 'uom' || activeSection === 'members') ? '20px 24px' : '36px 24px 20px',
+          padding: (activeSection === 'uom' || activeSection === 'members') ? '20px 16px' : '36px 24px 20px',
           overflowY: 'auto',
           background: '#ffffff'
         }}>

@@ -206,7 +206,10 @@ const DATASET_HANDLERS = {
     return query(sql, params)
   },
   revenue_summary: async (userId, _sp, _st, limit) => query("SELECT (created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date AS day, COUNT(*) AS total_bills, SUM(amount) AS revenue FROM bills WHERE (user_id::text = $1::text OR user_id = 'default-user' OR $1 = 'default-user') GROUP BY day ORDER BY day DESC LIMIT $2", [userId, limit]),
-  top_products: async (userId, _sp, _st, limit) => query("SELECT bi.name, SUM(bi.qty) AS total_qty FROM bill_items bi WHERE (bi.user_id::text = $1::text OR bi.user_id = 'default-user' OR $1 = 'default-user') GROUP BY bi.name ORDER BY total_qty DESC LIMIT $2", [userId, limit]),
+  top_products: async (userId, _sp, _st, limit) => query(
+    "SELECT p.name, SUM(bi.quantity) AS total_qty FROM bill_items bi JOIN bills b ON bi.bill_id = b.id JOIN products p ON bi.product_id = p.id AND p.user_id::text = b.user_id::text WHERE (b.user_id::text = $1::text OR b.user_id = 'default-user' OR $1 = 'default-user') GROUP BY p.id, p.name ORDER BY total_qty DESC LIMIT $2",
+    [userId, limit]
+  ),
   quotes_summary: async (userId) => query(
     "SELECT status, COUNT(*) AS count, SUM(total_amount) AS total_value FROM quotes WHERE (user_id::text = $1::text OR user_id = 'default-user' OR $1 = 'default-user') GROUP BY status",
     [userId]

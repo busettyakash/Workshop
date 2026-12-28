@@ -3,17 +3,14 @@ import { Link } from 'react-router'
 import { preloadRoute } from '../../routes/routeLoaders'
 import WorkshopLogo from '../../components/WorkshopLogo'
 import ErrorBoundary from '../../components/ui/ErrorBoundary'
+import CookieBanner from '../../components/ui/CookieBanner'
 import HeroSection from './HeroSection'
 import { ScrollProgressBar, RevealSection } from './LandingMotion'
 import './Landing.css'
 import './LandingFixes.css'
 
 const LiveContextMcpSection = lazy(() => import('./LiveContextMcpSection'))
-const AutomateSection = lazy(() => import('./AutomateSection'))
-const AskWorkshopSection = lazy(() => import('./AskWorkshopSection'))
-const ConnectDataSection = lazy(() => import('./ConnectDataSection'))
-const ReportingSection = lazy(() => import('./ReportingSection'))
-const BuildFastSection = lazy(() => import('./BuildFastSection'))
+const PlatformShowcase = lazy(() => import('./PlatformShowcase'))
 const FinalCTASection = lazy(() => import('./FinalCTASection'))
 const LandingFooter = lazy(() => import('./LandingFooter'))
 
@@ -32,7 +29,7 @@ export default function Landing() {
           <div className="ws-nav-links">
             <a href="#platform" className="ws-nav-link">Platform</a>
             <a href="#resources" className="ws-nav-link">Resources</a>
-            <a href="#customers" className="ws-nav-link">Customers</a>
+            <Link to="/customers" className="ws-nav-link" onMouseEnter={() => preloadRoute('/customers')} onFocus={() => preloadRoute('/customers')}>Customers</Link>
             <a href="#pricing" className="ws-nav-link">Pricing</a>
           </div>
 
@@ -70,60 +67,18 @@ export default function Landing() {
           </ErrorBoundary>
         </div>
 
-        {/* ── UNIFIED PLATFORM SHOWCASE ── */}
-        <section className="cds-section">
-          <div className="cds-inner">
-
-            {/* Big headline */}
-            <RevealSection className="ws-big-headline ws-automate-headline" >
-              <div style={{ marginBottom: '40px', maxWidth: '850px' }}>
-                <h2 className="ws-big-headline-title" style={{ fontSize: '1.8rem', lineHeight: '1.3' }}>
-                  <strong style={{ color: '#0a0a0a', fontWeight: 700 }}>Retail at full throttle.</strong>{' '}
-                  <span style={{ color: '#666', fontWeight: 500 }}>
-                    Execute your revenue strategy with precision. Design powerful workflows,
-                    deploy AI, integrate your data and build detailed reports — all in one platform.
-                  </span>
-                </h2>
-              </div>
+        {/* ── 2–5. New Attio × Dovetail Platform Showcase ── */}
+        <ErrorBoundary fallback={() => null}>
+          <Suspense fallback={<div style={{ minHeight: '1200px', background: '#ffffff' }} aria-hidden="true" />}>
+            <RevealSection>
+              <PlatformShowcase />
             </RevealSection>
-
-            <ErrorBoundary fallback={() => null}>
-              <Suspense fallback={<div style={{ minHeight: '1600px' }} aria-hidden="true" />}>
-                <div className="cds-unified-wrapper">
-                  {/* ── 2. "Retail at full throttle" + Automate workflow ── */}
-                  <RevealSection>
-                    <AutomateSection />
-                  </RevealSection>
-
-                  {/* ── 3. Deploy AI / Ask Workshop ── */}
-                  <RevealSection delay={0.05}>
-                    <AskWorkshopSection />
-                  </RevealSection>
-
-                  {/* ── 4. Connect any type of data ── */}
-                  <RevealSection delay={0.05}>
-                    <ConnectDataSection />
-                  </RevealSection>
-                </div>
-              </Suspense>
-            </ErrorBoundary>
-
-          </div>
-        </section>
+          </Suspense>
+        </ErrorBoundary>
 
         <ErrorBoundary fallback={() => null}>
           <Suspense fallback={null}>
-            {/* ── 6. Business Metrics Reporting ── */}
-            <RevealSection>
-              <ReportingSection />
-            </RevealSection>
-
-            {/* ── 7. Build fast ── */}
-            <RevealSection>
-              <BuildFastSection />
-            </RevealSection>
-
-            {/* ── 8. Final CTA ── */}
+            {/* ── 6. Final CTA ── */}
             <RevealSection>
               <FinalCTASection />
             </RevealSection>
@@ -137,6 +92,7 @@ export default function Landing() {
           <LandingFooter />
         </Suspense>
       </ErrorBoundary>
+      <CookieBanner />
     </div>
   )
 }

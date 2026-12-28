@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto'
 import { Router } from 'express'
 import pool, { query } from '../lib/db.js'
 import { requireAuth } from '../middleware/auth.js'
@@ -428,9 +427,18 @@ router.get('/:id', async (req, res) => {
 
 const MAX_BILL_TEMPLATES = 10
 
+function fnv1a32(str, seed) {
+  let hash = seed >>> 0
+  for (let i = 0; i < str.length; i += 1) {
+    hash ^= str.codePointAt(i)
+    hash = Math.imul(hash, 0x01000193) >>> 0
+  }
+  return hash | 0
+}
+
 function getTemplateLockKeys(userId) {
-  const digest = createHash('sha256').update(`bill_templates:${userId}`).digest()
-  return [digest.readInt32BE(0), digest.readInt32BE(4)]
+  const input = `bill_templates:${userId}`
+  return [fnv1a32(input, 0x811c9dc5), fnv1a32(input, 0x9e3779b9)]
 }
 
 /* POST /api/bill-templates */

@@ -1,12 +1,19 @@
 import React, { useCallback } from 'react'
-import { Package, Receipt, IndianRupee, ShoppingCart, FileCheck2, Crown } from 'lucide-react'
+import {
+  Award,
+  FileCheck2,
+  IndianRupee,
+  Package,
+  ReceiptText,
+  ShoppingCart,
+} from 'lucide-react'
 import TabularReportShell from './TabularReportShell'
 import { formatCompactINR, formatReportINR } from './reportFormatters'
 import { getAvatarColor, getSingleLetter, getCategoryTagStyle } from '../../utils/tableHelpers'
 
 const SALES_VIEWS = [
   { key: 'products', title: 'Product Sales', sub: 'Qty & revenue per product', icon: Package },
-  { key: 'invoices', title: 'Sales Invoices', sub: 'Bill-by-bill ledger', icon: Receipt }
+  { key: 'invoices', title: 'Sales Invoices', sub: 'Bill-by-bill ledger', icon: ReceiptText }
 ]
 
 function getStockPillStyle(stockBase, stock) {
@@ -270,7 +277,7 @@ function buildSalesCards(data) {
       key: 'top-product',
       type: 'metrics',
       title: 'Top selling product',
-      icon: Crown,
+      icon: Award,
       badgeTone: 'amber',
       value: top ? formatCompactINR(top.revenue) : '—',
       sub: top ? top.name : 'No product sales in period',

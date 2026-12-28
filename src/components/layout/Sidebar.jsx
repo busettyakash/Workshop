@@ -26,7 +26,6 @@ import {
   PeopleIcon,
   PriceHistoryIcon,
   QuotesIcon,
-  OrdersIcon,
   PaidIcon,
   UnpaidIcon,
   ImportStockIcon,
@@ -77,7 +76,6 @@ const ICON_MAP = {
   Contacts: <PeopleIcon size={16} />,
   Billing: <BillingIcon size={16} />,
   Quotes: <QuotesIcon size={16} />,
-  Orders: <OrdersIcon size={16} />,
   Paid: <PaidIcon size={16} />,
   Unpaid: <UnpaidIcon size={16} />,
   Settings: <SettingsIcon size={16} />,
@@ -103,7 +101,6 @@ const ALL_NAV_ITEMS = {
   'Product History': { icon: 'PriceHistory', path: '/price-history' },
   'Billing': { icon: 'Billing', path: ROUTES.BILLING },
   'Quotes': { icon: 'Quotes', path: '/quotes' },
-  'Orders': { icon: 'Orders', path: '/orders' },
   'Paid': { icon: 'Paid', path: ROUTES.PAID },
   'Unpaid': { icon: 'Unpaid', path: ROUTES.UNPAID },
   'Import Stock': { icon: 'ImportStock', path: ROUTES.IMPORT_STOCK },
@@ -121,9 +118,7 @@ const MAIN_NAV = [
 const RECORDS_NAV = [
   { label: 'Products', icon: 'Products', path: ROUTES.PRODUCTS },
   { label: 'People', icon: 'People', path: '/people' },
-  { label: 'Product History', icon: 'PriceHistory', path: '/price-history' },
   { label: 'Quotes', icon: 'Quotes', path: '/quotes' },
-  { label: 'Orders', icon: 'Orders', path: '/orders' },
   { label: 'Import Stock', icon: 'ImportStock', path: ROUTES.IMPORT_STOCK },
   { label: 'Payments', icon: 'Payments', path: ROUTES.PAYMENTS },
   { label: 'Profit Margin', icon: 'ProfitMargin', path: '/profit-margin' },
@@ -144,9 +139,7 @@ const SEARCH_ITEMS = [
   { label: 'Purchase Report', path: ROUTES.REPORTS_PURCHASE, icon: 'PurchaseReport', module: 'purchase_report', category: 'Reports', keywords: 'purchase import stock supplier items bought' },
   { label: 'Products', path: ROUTES.PRODUCTS, icon: 'Products', module: 'products', category: 'Records', keywords: 'inventory item stock goods' },
   { label: 'People', path: '/people', icon: 'People', module: 'people', category: 'Records', keywords: 'customers contacts client users' },
-  { label: 'Product History', path: '/price-history', icon: 'PriceHistory', module: 'price_history', category: 'Records', keywords: 'price changes log track history' },
   { label: 'Quotes', path: '/quotes', icon: 'Quotes', module: 'quotes', category: 'Records', keywords: 'estimates proposal vendor customer' },
-  { label: 'Orders', path: '/orders', icon: 'Orders', module: 'orders', category: 'Records', keywords: 'sales purchases transactions' },
   { label: 'Import Stock', path: ROUTES.IMPORT_STOCK, icon: 'ImportStock', module: 'import_stock', category: 'Records', keywords: 'upload csv inventory bulk' },
   { label: 'Payments', path: ROUTES.PAYMENTS, icon: 'Payments', module: 'import_stock', category: 'Records', keywords: 'purchase order supplier payment note due balance' },
   { label: 'Profit Margin', path: '/profit-margin', icon: 'ProfitMargin', module: 'profit_margin', category: 'Records', keywords: 'profit margin buyer seller rate markup earnings' },
@@ -887,7 +880,7 @@ export default function Sidebar() {
   })
   const [favoritesOpen, setFavoritesOpen] = useState(false)
   const [recordsOpen, setRecordsOpen] = useState(() => {
-    return ['/products', '/people', '/price-history', '/quotes', '/orders', '/import-stock', '/payments', '/profit-margin'].some(path => window.location.pathname.startsWith(path))
+    return ['/products', '/people', '/price-history', '/quotes', '/import-stock', '/payments', '/profit-margin'].some(path => window.location.pathname.startsWith(path))
   })
   const [billingOpen, setBillingOpen] = useState(() => {
     return ['/billing', '/paid', '/unpaid'].some(path => window.location.pathname.startsWith(path))
@@ -1034,7 +1027,7 @@ export default function Sidebar() {
   const location = useLocation()
 
   useEffect(() => {
-    if (['/products', '/people', '/price-history', '/quotes', '/orders', '/import-stock', '/payments', '/profit-margin'].some(path => location.pathname.startsWith(path))) {
+    if (['/products', '/people', '/price-history', '/quotes', '/import-stock', '/payments', '/profit-margin'].some(path => location.pathname.startsWith(path))) {
       setRecordsOpen(true)
     }
     if (['/billing', '/paid', '/unpaid'].some(path => location.pathname.startsWith(path))) {
@@ -1710,39 +1703,43 @@ export default function Sidebar() {
               <span>Favorites</span>
             </button>
 
-            {favoritesOpen && (
-              <div className="ws-sb-section-body">
-                {favorites.length === 0 ? (
-                  <div className="ws-sb-empty-note">No favorites added yet</div>
-                ) : (
-                  favorites.filter(favLabel => canAccessNav(favLabel)).map(favLabel => {
-                    const details = ALL_NAV_ITEMS[favLabel]
-                    if (!details) return null
-                    return (
-                      <Link
-                        to={details.path}
-                        key={favLabel}
-                        style={{ textDecoration: 'none' }}
-                        onMouseEnter={() => preloadRoute(details.path)}
-                        onFocus={() => preloadRoute(details.path)}
-                        onClick={handleNav}
-                      >
-                        <div className={`ws-sb-subitem ${activeNav === favLabel ? 'active' : ''}`}>
-                          {ICON_MAP[details.icon]}
-                          <span>{favLabel}</span>
-                          <button
-                            className="ws-sb-star-btn favorited"
-                            onClick={(e) => toggleFavorite(favLabel, e)}
-                          >
-                            <Star size={12} fill="none" stroke="currentColor" strokeWidth={1.8} />
-                          </button>
-                        </div>
-                      </Link>
-                    )
-                  })
-                )}
-              </div>
-            )}
+            {favoritesOpen && (() => {
+              const visibleFavorites = favorites.filter(
+                (favLabel) => Boolean(ALL_NAV_ITEMS[favLabel]) && canAccessNav(favLabel)
+              )
+              return (
+                <div className="ws-sb-section-body">
+                  {visibleFavorites.length === 0 ? (
+                    <div className="ws-sb-empty-note">No favorites added yet</div>
+                  ) : (
+                    visibleFavorites.map(favLabel => {
+                      const details = ALL_NAV_ITEMS[favLabel]
+                      return (
+                        <Link
+                          to={details.path}
+                          key={favLabel}
+                          style={{ textDecoration: 'none' }}
+                          onMouseEnter={() => preloadRoute(details.path)}
+                          onFocus={() => preloadRoute(details.path)}
+                          onClick={handleNav}
+                        >
+                          <div className={`ws-sb-subitem ${activeNav === favLabel ? 'active' : ''}`}>
+                            {ICON_MAP[details.icon]}
+                            <span>{favLabel}</span>
+                            <button
+                              className="ws-sb-star-btn favorited"
+                              onClick={(e) => toggleFavorite(favLabel, e)}
+                            >
+                              <Star size={12} fill="none" stroke="currentColor" strokeWidth={1.8} />
+                            </button>
+                          </div>
+                        </Link>
+                      )
+                    })
+                  )}
+                </div>
+              )
+            })()}
           </div>
 
           {/* Collapsible Records Item */}

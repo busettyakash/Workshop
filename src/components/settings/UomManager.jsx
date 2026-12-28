@@ -211,9 +211,7 @@ export default function UomManager() {
       <div className="attio-table-card" style={{ marginTop: 0 }}>
         <div className="attio-table-wrap">
           {loading && (
-            <div style={{ display: 'flex', justifyContent: 'center', padding: 50 }}>
-              <LogoLoader size={36} label="Loading units" />
-            </div>
+            <LogoLoader className="ws-logo-loader-section" size={36} label="Loading units..." showLabel />
           )}
           {!loading && filteredList.length === 0 && (
             <div style={{ padding: 50, textAlign: 'center', color: '#9ca3af' }}>
@@ -238,12 +236,12 @@ export default function UomManager() {
                   <th style={{ width: 28, textAlign: 'left', paddingLeft: 4 }}>
                     <input type="checkbox" className="attio-chk" readOnly />
                   </th>
-                  <th>UNIT CODE</th>
-                  <th>UNIT NAME</th>
-                  <th>CATEGORY</th>
-                  <th>CAPACITY PRESETS</th>
-                  <th>STATUS</th>
-                  <th style={{ textAlign: 'right' }}>ACTIONS</th>
+                  <th>Unit Code</th>
+                  <th>Unit Name</th>
+                  <th>Category</th>
+                  <th>Capacity Presets</th>
+                  <th>Status</th>
+                  <th style={{ textAlign: 'right' }}>Actions</th>
                 </tr>
               </thead>
               <tbody>

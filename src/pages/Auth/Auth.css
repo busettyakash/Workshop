@@ -318,6 +318,119 @@
   font-size: 0.84rem;
 }
 .ws-two-step-profile .ws-chip {
-  padding: 6px 12px;
+  padding: 6px 13px;
   font-size: 0.8rem;
+  border-radius: 8px;
+  border-color: #dbeafe;
+  background: #f8fbff;
+  color: #334155;
+}
+.ws-two-step-profile .ws-chip:hover {
+  border-color: #93c5fd;
+  background: #eff6ff;
+  color: #1d4ed8;
+}
+.ws-two-step-profile .ws-chip.ws-active {
+  background: #2563eb;
+  border-color: #2563eb;
+  color: #ffffff;
+  box-shadow: 0 4px 12px -4px rgba(37, 99, 235, 0.45);
+}
+
+/* Polished 2-step onboarding progress & header */
+.ws-onboarding-form {
+  gap: 13px;
+}
+
+.ws-onboarding-progress {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 2px;
+}
+
+.ws-onboarding-back {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  border: 1px solid #e2e8f0;
+  background: #ffffff;
+  color: #475569;
+  cursor: pointer;
+  transition: border-color 150ms ease, color 150ms ease, background-color 150ms ease;
+}
+
+.ws-onboarding-back:hover {
+  border-color: #93c5fd;
+  background: #eff6ff;
+  color: #1d4ed8;
+}
+
+.ws-onboarding-bars {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+  max-width: 112px;
+}
+
+.ws-onboarding-bar {
+  flex: 1;
+  height: 4px;
+  border-radius: 999px;
+  background: #e2e8f0;
+  transition: background-color 200ms ease;
+}
+
+.ws-onboarding-bar.is-active {
+  background: #2563eb;
+}
+
+.ws-onboarding-step-label {
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: #2563eb;
+  letter-spacing: 0.02em;
+}
+
+.ws-onboarding-head {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 2px;
+}
+
+.ws-onboarding-head .ws-auth-step-title {
+  margin: 0;
+  font-size: 1.55rem;
+  letter-spacing: -0.03em;
+  color: #0f172a;
+}
+
+.ws-onboarding-head .ws-auth-step-subtitle {
+  margin: 0;
+  font-size: 0.84rem;
+  line-height: 1.45;
+  color: #64748b;
+}
+
+.ws-two-step-profile .ws-logo-upload-section {
+  border-radius: 12px;
+  border: 1px solid #dbeafe;
+  background: #f8fbff;
+}
+
+.ws-two-step-profile .ws-auth-submit-btn {
+  height: 42px;
+  border-radius: 8px;
+  margin-top: 6px;
+  background: #2563eb;
+  box-shadow: 0 8px 18px -8px rgba(37, 99, 235, 0.5);
+}
+
+.ws-two-step-profile .ws-auth-submit-btn:hover:not(:disabled) {
+  background: #1d4ed8;
 }

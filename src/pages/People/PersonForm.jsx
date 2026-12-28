@@ -5,7 +5,7 @@ import Topbar from '../../components/layout/Topbar'
 import { PeopleIcon } from '../../components/icons/SidebarIcons'
 import { useAppDispatch, useAppSelector } from '../../redux/hooks'
 import { setActiveNav, selectSidebarOpen, addToast } from '../../redux/slices/uiSlice'
-import { ArrowLeft, Loader2, Info } from 'lucide-react'
+import { ArrowLeft, Loader2 } from 'lucide-react'
 import api from '../../api/client'
 import '../Dashboard/Dashboard.css'
 import { canEditModule } from '../../utils/permissionUtils'
@@ -13,6 +13,57 @@ import LogoLoader from '../../components/ui/LogoLoader'
 
 const PERSONA_OPTIONS = ['Lead', 'Prospect', 'Customer', 'Partner', 'Vendor', 'Other']
 const STATUS_OPTIONS  = ['active', 'inactive']
+
+const PERSONA_USAGE = {
+  Customer: {
+    title: 'Best used for buyers',
+    points: [
+      'Appears in Quotes when creating proposals',
+      'Appears in Billing when generating invoices',
+      'Tracks Paid / Unpaid balance in reports',
+    ],
+  },
+  Vendor: {
+    title: 'Best used for suppliers',
+    points: [
+      'Appears in Import Stock when recording purchases',
+      'Linked to supplier Payments & Balance Due',
+      'Included in Purchase Report summaries',
+    ],
+  },
+  Lead: {
+    title: 'Best used for new inquiries',
+    points: [
+      'First-touch contacts not yet quoted or billed',
+      'Keep notes, phone, and follow-up details here',
+      'Switch to Customer once they place an order',
+    ],
+  },
+  Prospect: {
+    title: 'Best used for active follow-ups',
+    points: [
+      'Qualified contacts evaluating your pricing',
+      'Track conversation history in Notes & Emails',
+      'Convert to Customer before creating invoices',
+    ],
+  },
+  Partner: {
+    title: 'Best used for collaborators',
+    points: [
+      'Distributors, agents, or referral contacts',
+      'Store shop/company details and contact info',
+      'Easily reachable from the People directory',
+    ],
+  },
+  Other: {
+    title: 'General contact',
+    points: [
+      'Staff, transport, or misc. business contacts',
+      'Saved in the People directory for quick lookup',
+      'Reassign persona anytime if they buy or supply',
+    ],
+  },
+}
 
 const S = {
   input: {
@@ -180,78 +231,99 @@ export default function PersonForm() {
           {loading ? (
             <LogoLoader className="ws-logo-loader-section" size={36} label="Loading contact details..." showLabel />
           ) : (
-            <form onSubmit={handleSubmit} style={{ display: 'grid', gridTemplateColumns: '1fr 320px', gap: 20, alignItems: 'start' }}>
+            <form onSubmit={handleSubmit} style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) 300px', gap: 32, alignItems: 'start', width: '100%' }}>
 
               {/* Left Column: Input Fields */}
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
-                
-                {/* Basic Info & Contact */}
-                <div style={{ background: '#fff', border: '1px solid #e5e7eb', borderRadius: '12px', overflow: 'hidden' }}>
-                  <div style={{ padding: '16px 20px', borderBottom: '1px solid #f3f4f6' }}>
-                    <p style={{ fontWeight: 600, color: '#111827', fontSize: '0.9375rem', margin: 0 }}>Contact Information</p>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 0 }}>
+                <div style={{ padding: '0 0 10px', borderBottom: '1px solid #f1f5f9', marginBottom: 18 }}>
+                  <p style={{ fontWeight: 600, color: '#0f172a', fontSize: '0.9rem', margin: 0 }}>Contact Information</p>
+                </div>
+
+                <div style={{ display: 'grid', gridTemplateColumns: isCustomerOrVendor ? '1fr 1fr' : '1fr', gap: 16, marginBottom: 16 }}>
+                  <div>
+                    <label style={S.label}>Full Name <span style={{ color: '#dc2626' }}>*</span></label>
+                    <input name="name" value={form.name} onChange={handleChange} placeholder="Full Name" style={inp('name')} onFocus={() => setFocus('name')} onBlur={() => setFocus(null)} />
+                    {errors.name && <span style={S.error}>{errors.name}</span>}
                   </div>
-                  <div style={{ padding: '20px' }}>
-                    <div style={{ display: 'grid', gridTemplateColumns: isCustomerOrVendor ? '1fr 1fr' : '1fr', gap: 16, marginBottom: 20 }}>
-                      <div>
-                        <label style={S.label}>Full Name <span style={{ color: '#dc2626' }}>*</span></label>
-                        <input name="name" value={form.name} onChange={handleChange} placeholder="Full Name" style={inp('name')} onFocus={() => setFocus('name')} onBlur={() => setFocus(null)} />
-                        {errors.name && <span style={S.error}>{errors.name}</span>}
-                      </div>
 
-                      {isCustomerOrVendor && (
-                        <div>
-                          <label style={S.label}>Company / Shop Name</label>
-                          <input name="company" value={form.company} onChange={handleChange} placeholder="Company / Shop Name" style={inp('company')} onFocus={() => setFocus('company')} onBlur={() => setFocus(null)} />
-                        </div>
-                      )}
-                    </div>
-                    
-                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16, marginBottom: 20 }}>
-                      <div>
-                        <label style={S.label}>Email Address</label>
-                        <input name="email" type="email" value={form.email} onChange={handleChange} placeholder="Email Address" style={inp('email')} onFocus={() => setFocus('email')} onBlur={() => setFocus(null)} />
-                      </div>
-                      <div>
-                        <label style={S.label}>Phone Number</label>
-                        <input name="phone" type="tel" value={form.phone} onChange={handleChange} placeholder="Phone Number" style={inp('phone')} onFocus={() => setFocus('phone')} onBlur={() => setFocus(null)} />
-                      </div>
-                    </div>
-
-                    {isCustomerOrVendor && (
-                      <div style={{ marginBottom: 20 }}>
-                        <label style={S.label}>Address <span style={{ color: '#dc2626' }}>*</span></label>
-                        <textarea
-                          name="address"
-                          value={form.address}
-                          onChange={handleChange}
-                          placeholder="Street, City, State, Pincode"
-                          rows={3}
-                          style={{ ...inp('address'), height: 'auto', padding: '10px 12px', resize: 'vertical' }}
-                          onFocus={() => setFocus('address')}
-                          onBlur={() => setFocus(null)}
-                        />
-                        {errors.address && <span style={S.error}>{errors.address}</span>}
-                      </div>
-                    )}
-
+                  {isCustomerOrVendor && (
                     <div>
-                      <label style={S.label}>Notes</label>
-                      <textarea name="notes" value={form.notes} onChange={handleChange} placeholder="Add optional details or history..." rows={5} style={{ ...inp('notes'), height: 'auto', padding: '10px 12px', resize: 'vertical' }} onFocus={() => setFocus('notes')} onBlur={() => setFocus(null)} />
+                      <label style={S.label}>Company / Shop Name</label>
+                      <input name="company" value={form.company} onChange={handleChange} placeholder="Company / Shop Name" style={inp('company')} onFocus={() => setFocus('company')} onBlur={() => setFocus(null)} />
                     </div>
+                  )}
+                </div>
+
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16, marginBottom: 16 }}>
+                  <div>
+                    <label style={S.label}>Email Address</label>
+                    <input name="email" type="email" value={form.email} onChange={handleChange} placeholder="Email Address" style={inp('email')} onFocus={() => setFocus('email')} onBlur={() => setFocus(null)} />
+                  </div>
+                  <div>
+                    <label style={S.label}>Phone Number</label>
+                    <input name="phone" type="tel" value={form.phone} onChange={handleChange} placeholder="Phone Number" style={inp('phone')} onFocus={() => setFocus('phone')} onBlur={() => setFocus(null)} />
                   </div>
                 </div>
 
+                {isCustomerOrVendor && (
+                  <div style={{ marginBottom: 16 }}>
+                    <label style={S.label}>Address <span style={{ color: '#dc2626' }}>*</span></label>
+                    <textarea
+                      name="address"
+                      value={form.address}
+                      onChange={handleChange}
+                      placeholder="Street, City, State, Pincode"
+                      rows={3}
+                      style={{ ...inp('address'), height: 'auto', padding: '10px 12px', resize: 'vertical' }}
+                      onFocus={() => setFocus('address')}
+                      onBlur={() => setFocus(null)}
+                    />
+                    {errors.address && <span style={S.error}>{errors.address}</span>}
+                  </div>
+                )}
+
+                <div>
+                  <label style={S.label}>Notes</label>
+                  <textarea name="notes" value={form.notes} onChange={handleChange} placeholder="Add optional details or history..." rows={4} style={{ ...inp('notes'), height: 'auto', padding: '10px 12px', resize: 'vertical' }} onFocus={() => setFocus('notes')} onBlur={() => setFocus(null)} />
+                </div>
+
+                {PERSONA_USAGE[form.persona] && (
+                  <div style={{ marginTop: 20, padding: '14px 16px', borderRadius: 10, background: '#f8fafc', border: '1px solid #e2e8f0' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10 }}>
+                      <span style={{
+                        fontSize: '0.7rem',
+                        fontWeight: 600,
+                        color: '#1d4ed8',
+                        background: '#eff6ff',
+                        border: '1px solid #bfdbfe',
+                        padding: '2px 8px',
+                        borderRadius: 999,
+                      }}>
+                        {form.persona}
+                      </span>
+                      <span style={{ fontSize: '0.8rem', fontWeight: 600, color: '#0f172a' }}>
+                        {PERSONA_USAGE[form.persona].title}
+                      </span>
+                    </div>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: 8 }}>
+                      {PERSONA_USAGE[form.persona].points.map((pt) => (
+                        <div key={pt} style={{ display: 'flex', alignItems: 'flex-start', gap: 7, fontSize: '0.76rem', color: '#475569', lineHeight: 1.45 }}>
+                          <span style={{ width: 5, height: 5, borderRadius: '50%', background: '#2563eb', flexShrink: 0, marginTop: 6 }} aria-hidden="true" />
+                          <span>{pt}</span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
 
-              {/* Right Column: Status / Persona & Actions */}
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-
-                {/* Attributes (Persona & Status) */}
-                <div style={{ background: '#fff', border: '1px solid #e5e7eb', borderRadius: '12px', overflow: 'hidden' }}>
-                  <div style={{ padding: '16px 20px', borderBottom: '1px solid #f3f4f6' }}>
-                    <p style={{ fontWeight: 600, color: '#111827', fontSize: '0.9375rem', margin: 0 }}>Attributes</p>
+              {/* Right Column: Attributes & Actions */}
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 18, borderLeft: '1px solid #f1f5f9', paddingLeft: 24 }}>
+                <div>
+                  <div style={{ padding: '0 0 10px', borderBottom: '1px solid #f1f5f9', marginBottom: 16 }}>
+                    <p style={{ fontWeight: 600, color: '#0f172a', fontSize: '0.9rem', margin: 0 }}>Attributes</p>
                   </div>
-                  <div style={{ padding: '20px', display: 'flex', flexDirection: 'column', gap: 16 }}>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
                     <div>
                       <label style={S.label}>Persona</label>
                       <select name="persona" value={form.persona} onChange={handleChange} style={{ ...S.input, cursor: 'pointer' }}>
@@ -272,21 +344,8 @@ export default function PersonForm() {
                   </div>
                 </div>
 
-                {/* Information Card */}
-                <div style={{ background: '#eff6ff', border: '1px solid #bfdbfe', borderRadius: '12px', padding: '16px' }}>
-                  <div style={{ display: 'flex', gap: 10, alignItems: 'flex-start' }}>
-                    <Info size={16} color="#3b82f6" style={{ flexShrink: 0, marginTop: 1 }} />
-                    <div>
-                      <p style={{ fontSize: '0.8125rem', fontWeight: 600, color: '#1e40af', margin: '0 0 4px' }}>People Directory</p>
-                      <p style={{ fontSize: '0.7875rem', color: '#3b82f6', margin: 0, lineHeight: 1.5 }}>
-                        People records saved here are used to manage contacts, assign ownership in deals, and link invoices in billing.
-                      </p>
-                    </div>
-                  </div>
-                </div>
-
                 {/* Actions */}
-                <div style={{ background: '#fff', border: '1px solid #e5e7eb', borderRadius: '12px', padding: '16px', display: 'flex', flexDirection: 'column', gap: 10 }}>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8, paddingTop: 14, borderTop: '1px solid #f1f5f9' }}>
                   <button
                     type="submit"
                     disabled={saving}
@@ -299,14 +358,13 @@ export default function PersonForm() {
                   <button
                     type="button"
                     onClick={() => navigate(returnUrl || '/people')}
-                    style={{ width: '100%', height: 38, border: '1px solid #e5e7eb', borderRadius: '8px', background: '#fff', color: '#6b7280', fontSize: '0.875rem', fontWeight: 500, cursor: 'pointer', fontFamily: 'inherit' }}
-                    onMouseEnter={e => e.currentTarget.style.background = '#f9fafb'}
+                    style={{ width: '100%', height: 36, border: '1px solid #e2e8f0', borderRadius: '8px', background: '#fff', color: '#475569', fontSize: '0.84rem', fontWeight: 500, cursor: 'pointer', fontFamily: 'inherit' }}
+                    onMouseEnter={e => e.currentTarget.style.background = '#f8fafc'}
                     onMouseLeave={e => e.currentTarget.style.background = '#fff'}
                   >
                     Cancel
                   </button>
                 </div>
-
               </div>
 
             </form>

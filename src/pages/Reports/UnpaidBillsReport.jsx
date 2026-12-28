@@ -1,8 +1,8 @@
-import React, { useState, useEffect, useMemo, useRef } from 'react'
+import React, { useState, useMemo, useRef } from 'react'
 import Sidebar from '../../components/layout/Sidebar'
 import Topbar from '../../components/layout/Topbar'
 import { useAppDispatch, useAppSelector } from '../../redux/hooks'
-import { setActiveNav, selectSidebarOpen, addToast } from '../../redux/slices/uiSlice'
+import { selectSidebarOpen, addToast } from '../../redux/slices/uiSlice'
 import { Trash2, Check, Eye } from 'lucide-react'
 import { getAvatarColor, getSingleLetter, getPillStyle } from '../../utils/tableHelpers'
 import api from '../../api/client'
@@ -17,45 +17,66 @@ import FilterRuleBar from '../../components/ui/FilterRuleBar'
 import NoFilterMatches from '../../components/ui/NoFilterMatches'
 import { applyFilterRules, buildInvoiceFilterFields, hasActiveFilterRules } from '../../components/ui/filterRuleUtils'
 import BillPreview from '../Billing/BillPreview'
-import { useNavigate } from 'react-router'
-import { getFirstAccessibleRoute, usePermissions } from '../../utils/permissionUtils'
+import { usePermissions } from '../../utils/permissionUtils'
 import { useColumnReorder } from '../../hooks/useColumnReorder'
-import { useDebouncedValue, isRequestCanceled } from '../../hooks/useDebouncedValue'
+import { useDebouncedValue } from '../../hooks/useDebouncedValue'
+import { formatCurrencyINR, formatDateIST, buildPageNumbers } from './reportFormatters'
+import { useInvoiceBills } from './useInvoiceBills'
 
 export default function UnpaidBills() {
   const dispatch = useAppDispatch()
-  const navigate = useNavigate()
   const sidebarOpen = useAppSelector(selectSidebarOpen)
 
   const { canRead, canDelete, canEdit } = usePermissions('unpaid')
 
   const unpaidColumns = React.useMemo(() => [
-    { key: 'invoice_id', label: 'INVOICE ID', dragLabel: 'Invoice ID' },
-    { key: 'source', label: 'QUOTE / ORDER #', dragLabel: 'Quote / Order #' },
-    { key: 'customer', label: 'CUSTOMER', dragLabel: 'Customer' },
-    { key: 'created_by', label: 'CREATED BY', dragLabel: 'Created By' },
-    { key: 'total_amount', label: 'TOTAL AMOUNT', dragLabel: 'Total Amount' },
-    { key: 'invoice_date', label: 'INVOICE DATE', dragLabel: 'Invoice Date' },
-    { key: 'due_date', label: 'DUE DATE', dragLabel: 'Due Date' },
-    { key: 'status', label: 'STATUS', dragLabel: 'Status' },
+    { key: 'invoice_id', label: 'Invoice ID', dragLabel: 'Invoice ID' },
+    { key: 'source', label: 'Quote / Order #', dragLabel: 'Quote / Order #' },
+    { key: 'customer', label: 'Customer', dragLabel: 'Customer' },
+    { key: 'created_by', label: 'Created By', dragLabel: 'Created By' },
+    { key: 'total_amount', label: 'Total Amount', dragLabel: 'Total Amount' },
+    { key: 'invoice_date', label: 'Invoice Date', dragLabel: 'Invoice Date' },
+    { key: 'due_date', label: 'Due Date', dragLabel: 'Due Date' },
+    { key: 'status', label: 'Status', dragLabel: 'Status' },
   ], [])
   const { orderedColumns: orderedUnpaidCols, getHeaderDragProps } = useColumnReorder('unpaid', unpaidColumns)
 
-  const [bills, setBills] = useState([])
-  const [loading, setLoading] = useState(true)
   const [previewBill, setPreviewBill] = useState(null)
-  const [confirmDelete, setConfirmDelete] = useState({ isOpen: false, id: null, displayId: '' })
-
-  const [page, setPage] = useState(1)
   const [limit] = useState(20) // fixed limit to remove dropdown
-  const [total, setTotal] = useState(0)
-
   const [search, setSearch] = useState('')
   const debouncedSearch = useDebouncedValue(search, 300)
   const [sort, setSort] = useState('') // '' (default), 'id_asc', 'id_desc', 'amount_asc', 'amount_desc'
   const [showFilterBar, setShowFilterBar] = useState(false)
   const [filterRules, setFilterRules] = useState([])
   const viewSettingsRef = useRef(null)
+
+  const {
+    bills,
+    setBills,
+    loading,
+    error,
+    retry,
+    page,
+    setPage,
+    total,
+    setReloadSeq,
+    selectedIds,
+    confirmDelete,
+    setConfirmDelete,
+    handleConfirmDelete,
+    makeSelectionHandlers,
+  } = useInvoiceBills({
+    status: 'unpaid',
+    activeNav: 'Unpaid',
+    canRead,
+    limit,
+    search: debouncedSearch,
+    sort,
+    loadErrorMessage: 'Failed to load unpaid bills',
+    deleteSuccessMessage: 'Bill record deleted successfully',
+    deleteErrorMessage: 'Failed to delete bill record',
+  })
+
   const unpaidFilterFields = useMemo(
     () => buildInvoiceFilterFields(bills, orderedUnpaidCols, { getStatus: (bill) => bill.status || 'Pending' }),
     [bills, orderedUnpaidCols],
@@ -65,111 +86,25 @@ export default function UnpaidBills() {
     () => applyFilterRules(bills, filterRules, unpaidFilterFields),
     [bills, filterRules, unpaidFilterFields],
   )
-  const [selectedIds, setSelectedIds] = useState([])
-
-  const isAllSelected = displayedBills.length > 0 && displayedBills.every(b => selectedIds.includes(b.id))
-  const handleSelectAll = (e) => {
-    if (e.target.checked) {
-      setSelectedIds(prev => Array.from(new Set([...prev, ...displayedBills.map(b => b.id)])))
-    } else {
-      const visibleIds = new Set(displayedBills.map(b => b.id))
-      setSelectedIds(prev => prev.filter(id => !visibleIds.has(id)))
-    }
-  }
-
-  const handleSelectRow = (id) => {
-    setSelectedIds(prev =>
-      prev.includes(id) ? prev.filter(item => item !== id) : [...prev, id]
-    )
-  }
+  const { isAllSelected, handleSelectAll, handleSelectRow } = makeSelectionHandlers(displayedBills)
 
   const totalPages = Math.ceil(total / limit) || 1
-  const getPageNumbers = () => {
-    const pages = []
-    if (totalPages <= 5) {
-      for (let i = 1; i <= totalPages; i++) pages.push(i)
-    } else {
-      if (page <= 2) {
-        pages.push(1, 2, 3, '...', totalPages)
-      } else if (page >= totalPages - 1) {
-        pages.push(1, '...', totalPages - 2, totalPages - 1, totalPages)
-      } else {
-        pages.push(1, '...', page - 1, page, page + 1, '...', totalPages)
-      }
-    }
-    return pages
-  }
-
-  const fetchUnpaidBills = async (currentPage = page, searchQuery = debouncedSearch, signal = null) => {
-    setLoading(true)
-    try {
-      const res = await api.get(
-        `/billing?status=unpaid&page=${currentPage}&limit=${limit}&search=${encodeURIComponent(searchQuery)}&sort=${sort}`,
-        signal ? { signal } : {}
-      )
-      setBills(res.data?.data || [])
-      setTotal(res.data?.total || 0)
-    } catch (err) {
-      if (isRequestCanceled(err)) return
-      console.error(err)
-      dispatch(addToast({ message: 'Failed to load unpaid bills', type: 'error' }))
-    } finally {
-      if (!signal?.aborted) setLoading(false)
-    }
-  }
-
-  useEffect(() => {
-    if (!canRead) {
-      navigate(getFirstAccessibleRoute(), { replace: true })
-      return undefined
-    }
-    dispatch(setActiveNav('Unpaid'))
-    const controller = new AbortController()
-    void fetchUnpaidBills(page, debouncedSearch, controller.signal)
-    return () => controller.abort()
-  }, [dispatch, page, debouncedSearch, sort, canRead])
+  const getPageNumbers = () => buildPageNumbers(page, totalPages)
 
   const handleMarkPaid = async (id) => {
-    const prevBills = bills
-    setBills(prev => prev.filter(b => b.id !== id))
     try {
       await api.patch(`/billing/${id}/pay`)
+      setBills(prev => prev.filter(b => b.id !== id))
       dispatch(addToast({ message: 'Bill marked as Paid successfully', type: 'success' }))
-      void fetchUnpaidBills(page, debouncedSearch)
+      setReloadSeq(n => n + 1)
     } catch (err) {
       console.error(err)
-      setBills(prevBills)
       dispatch(addToast({ message: 'Failed to update bill', type: 'error' }))
     }
   }
 
-  const handleConfirmDelete = async () => {
-    const { id } = confirmDelete
-    setConfirmDelete({ isOpen: false, id: null, displayId: '' })
-    try {
-      await api.delete(`/billing/${id}`)
-      setBills(prev => prev.filter(b => b.id !== id))
-      dispatch(addToast({ message: 'Bill record deleted successfully', type: 'success' }))
-    } catch (err) {
-      console.error(err)
-      dispatch(addToast({ message: 'Failed to delete bill record', type: 'error' }))
-    }
-  }
-
-  const formatCurrency = (val) => {
-    return new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(val)
-  }
-
-  const formatDate = (d) => {
-    if (!d) return '—'
-    let s = String(d).trim()
-    if (!s.endsWith('Z') && !/[+-]\d{2}(:?\d{2})?$/.test(s) && /^\d{4}-\d{2}-\d{2}/.test(s)) {
-      s = s.replace(' ', 'T') + 'Z'
-    }
-    const parsed = new Date(s)
-    const validDate = Number.isNaN(parsed.getTime()) ? new Date(d) : parsed
-    return validDate.toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', year: 'numeric' })
-  }
+  const formatCurrency = formatCurrencyINR
+  const formatDate = formatDateIST
 
   return (
     <div className="ws-dash-layout">
@@ -227,15 +162,23 @@ export default function UnpaidBills() {
                 {loading && (
                   <LogoLoader className="ws-logo-loader-section" size={36} label="Loading unpaid invoices..." showLabel />
                 )}
-                {!loading && bills.length === 0 && (
+                {!loading && error && (
+                  <div style={{ padding: 40, textAlign: 'center', color: '#dc2626' }} role="alert">
+                    <p style={{ margin: '0 0 12px' }}>{error}</p>
+                    <button type="button" className="attio-btn" onClick={retry}>
+                      Retry
+                    </button>
+                  </div>
+                )}
+                {!loading && !error && bills.length === 0 && (
                   <div style={{ padding: 40, textAlign: 'center', color: '#9ca3af' }}>
                     No pending/unpaid invoices found.
                   </div>
                 )}
-                {!loading && bills.length > 0 && isUnpaidFiltered && displayedBills.length === 0 && (
+                {!loading && !error && bills.length > 0 && isUnpaidFiltered && displayedBills.length === 0 && (
                   <NoFilterMatches entity="unpaid invoices" onClear={() => setFilterRules([])} />
                 )}
-                {!loading && bills.length > 0 && (!isUnpaidFiltered || displayedBills.length > 0) && (
+                {!loading && !error && bills.length > 0 && (!isUnpaidFiltered || displayedBills.length > 0) && (
                   <table className="attio-table">
                     <thead>
                       <tr>
@@ -243,6 +186,7 @@ export default function UnpaidBills() {
                           <input
                             type="checkbox"
                             className="attio-chk"
+                            aria-label="Select all visible invoices"
                             checked={isAllSelected}
                             onChange={handleSelectAll}
                           />
@@ -250,7 +194,7 @@ export default function UnpaidBills() {
                         {orderedUnpaidCols.map(col => (
                           <th key={col.key} {...getHeaderDragProps(col)}>{col.label}</th>
                         ))}
-                        <th style={{ textAlign: 'right' }}>ACTIONS</th>
+                        <th style={{ textAlign: 'right' }}>Actions</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -349,6 +293,7 @@ export default function UnpaidBills() {
                               <input
                                 type="checkbox"
                                 className="attio-chk"
+                                aria-label={`Select invoice ${invNum}`}
                                 checked={isRowSelected}
                                 onChange={() => handleSelectRow(bill.id)}
                               />
@@ -357,6 +302,8 @@ export default function UnpaidBills() {
                             <td>
                               <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: 6 }}>
                                 <button
+                                  type="button"
+                                  aria-label={`View invoice ${invNum}`}
                                   onClick={() => setPreviewBill(bill)}
                                   style={{
                                     background: '#eff6ff',
@@ -378,6 +325,8 @@ export default function UnpaidBills() {
                                 </button>
                                 {canEdit && (
                                   <button
+                                    type="button"
+                                    aria-label={`Mark invoice ${invNum} as paid`}
                                     className="ws-chat-history-delete-btn"
                                     style={{ color: '#10b981', padding: 6, backgroundColor: '#ecfdf5' }}
                                     onClick={() => handleMarkPaid(bill.id)}
@@ -388,9 +337,11 @@ export default function UnpaidBills() {
                                 )}
                                 {canDelete && (
                                   <button
+                                    type="button"
+                                    aria-label={`Delete invoice ${invNum}`}
                                     className="ws-chat-history-delete-btn"
                                     style={{ padding: 6 }}
-                                    onClick={() => setConfirmDelete({ isOpen: true, id: bill.id, displayId: 'INV-' + String(bill.id).padStart(3, '0') })}
+                                    onClick={() => setConfirmDelete({ isOpen: true, id: bill.id, displayId: invNum })}
                                     title="Delete Bill Record"
                                   >
                                     <Trash2 size={13} />

@@ -202,11 +202,11 @@ function PermissionsEditorView({
           <table className="attio-table">
             <thead>
               <tr>
-                <th style={{ width: '42%' }}>SIDEBAR MODULE & CAPABILITY</th>
-                <th style={{ width: '15%', textAlign: 'center' }}>READ / VIEW MENU</th>
-                <th style={{ width: '15%', textAlign: 'center' }}>EDIT / CREATE</th>
-                <th style={{ width: '15%', textAlign: 'center' }}>DELETE</th>
-                <th style={{ width: '13%', textAlign: 'right' }}>ROW ACCESS</th>
+                <th style={{ width: '42%' }}>Sidebar Module &amp; Capability</th>
+                <th style={{ width: '15%', textAlign: 'center' }}>Read / View Menu</th>
+                <th style={{ width: '15%', textAlign: 'center' }}>Edit / Create</th>
+                <th style={{ width: '15%', textAlign: 'center' }}>Delete</th>
+                <th style={{ width: '13%', textAlign: 'right' }}>Row Access</th>
               </tr>
             </thead>
             <tbody>
@@ -274,10 +274,9 @@ const MODULE_DEFINITIONS = [
 
   // ── Records Section ──
   { id: 'products', label: 'Products & Inventory', icon: Layers, desc: 'Product catalog, unit pricing, barcode management, and stock updates' },
+  { id: 'price_history', label: 'Price History', icon: TrendingUp, desc: 'Historical buy/sell price logs and stock movement trends for products' },
   { id: 'people', label: 'People & Contacts', icon: User, desc: 'Customer and supplier directory, contact cards, and outreach profiles' },
-  { id: 'price_history', label: 'Product / Price History', icon: TrendingUp, desc: 'Historical price tracking, date-range analytics, and rate margin changes' },
   { id: 'quotes', label: 'Quotations', icon: FileText, desc: 'Draft, issue, customize, and convert official customer quotations' },
-  { id: 'orders', label: 'Orders', icon: ShoppingCart, desc: 'Purchase orders, sales delivery challans, and customer fulfillment records' },
   { id: 'import_stock', label: 'Import Stock', icon: Download, desc: 'Bulk inventory CSV imports, batch logs, and supplier payment ledger' },
   { id: 'profit_margin', label: 'Profit Margin', icon: Percent, desc: 'Procurement vs retail sales margins, per-unit earnings, and stock potential profit' },
 
@@ -648,9 +647,7 @@ export default function MembersManager() {
       <div className="attio-table-card" style={{ marginTop: 0 }}>
         <div className="attio-table-wrap">
           {loading && (
-            <div style={{ display: 'flex', justifyContent: 'center', padding: 50 }}>
-              <LogoLoader size={36} label="Loading team members" />
-            </div>
+            <LogoLoader className="ws-logo-loader-section" size={36} label="Loading team members..." showLabel />
           )}
           {!loading && filteredMembers.length === 0 && (
             <div style={{ padding: 50, textAlign: 'center', color: '#9ca3af' }}>
@@ -671,12 +668,12 @@ export default function MembersManager() {
                   <th style={{ width: 28, textAlign: 'left', paddingLeft: 4 }}>
                     <input type="checkbox" className="attio-chk" readOnly />
                   </th>
-                  <th>MEMBER / EMAIL</th>
-                  <th>ROLE</th>
-                  <th>MENU PERMISSIONS</th>
-                  <th>JOINED DATE</th>
-                  <th>STATUS</th>
-                  <th style={{ textAlign: 'right' }}>ACTIONS</th>
+                  <th>Member / Email</th>
+                  <th>Role</th>
+                  <th>Menu Permissions</th>
+                  <th>Joined Date</th>
+                  <th>Status</th>
+                  <th style={{ textAlign: 'right' }}>Actions</th>
                 </tr>
               </thead>
               <tbody>

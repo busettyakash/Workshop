@@ -975,170 +975,206 @@ function FullPageQuoteStepper({ quote, onSaved }) {
 
       {/* STEP 2: Products & Line Items */}
       {step === 2 && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-          <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          <div style={{
+            display: 'flex', justifyContent: 'space-between', alignItems: 'center',
+            flexWrap: 'wrap', gap: 8
+          }}>
+            <div>
+              <div style={{ fontSize: '0.9rem', fontWeight: 600, color: '#0f172a', letterSpacing: '-0.01em' }}>
+                Line Items
+              </div>
+              <div style={{ fontSize: '0.76rem', color: '#64748b', marginTop: 2 }}>
+                Select products and set quantities — prices pull automatically from your catalog.
+              </div>
+            </div>
             <button
               type="button"
               className="attio-btn attio-btn-secondary"
               onClick={addLineItem}
-              style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: '0.75rem', height: 28, padding: '0 10px' }}
+              style={{
+                display: 'inline-flex', alignItems: 'center', gap: 5,
+                fontSize: '0.78rem', fontWeight: 500, height: 32, padding: '0 12px',
+                borderRadius: 7, borderColor: '#cbd5e1', background: '#ffffff', color: '#0f172a'
+              }}
             >
-              <Plus size={12} /> Add Line Item
+              <Plus size={14} /> Add Line Item
             </button>
           </div>
 
-          <div style={{ background: '#ffffff', overflow: 'visible' }}>
-            <table style={{ width: '100%', borderCollapse: 'collapse' }}>
-              <thead>
-                <tr style={{ background: '#ffffff', color: '#64748b', fontSize: '0.72rem', letterSpacing: '0.02em', borderBottom: '1px solid #f1f5f9' }}>
-                  <th style={{ textAlign: 'left', padding: '10px 12px', width: '40%', fontWeight: 500 }}>Product</th>
-                  <th style={{ textAlign: 'center', padding: '10px 12px', width: '25%', fontWeight: 500 }}>Qty / Unit</th>
-                  <th style={{ textAlign: 'center', padding: '10px 12px', width: '20%', fontWeight: 500 }}>Unit Price</th>
-                  <th style={{ textAlign: 'right', padding: '10px 12px', width: '15%', fontWeight: 500 }}>Total</th>
-                </tr>
-              </thead>
-              <tbody>
-                {lineItems.map((item, index) => {
-                  const selectedProd = products.find(p => String(p.id) === String(item.product_id))
-                  const bw = getPackageQuantity(selectedProd || item, 1)
-                  const rawUnit = item.unit || selectedProd?.unit || ''
-                  const unitDisplay = resolveProductUnitDisplay(selectedProd || { unit: rawUnit, unit_name: item.unit_name })
-                  const unitLabel = bw > 1
-                    ? `${unitDisplay.name} (${bw} ${unitDisplay.code})`
-                    : unitDisplay.name
-
-                  const maxStock = selectedProd?.stock != null ? Number.parseFloat(selectedProd.stock) : null
-                  const isExceeded = maxStock !== null && maxStock >= 0 && (Number.parseFloat(item.quantity) || 0) > maxStock
-
-                  let baseSubtext = item.subtext || ''
-                  if (!baseSubtext && selectedProd) {
-                    const prodPrice = Number.parseFloat(selectedProd.updated_price || selectedProd.price || 0)
-                    const formattedPrice = prodPrice.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
-                    if (bw > 1) {
-                      baseSubtext = `${unitDisplay.name}: ₹${formattedPrice} (${bw} ${unitDisplay.code})`
-                    } else {
-                      baseSubtext = `${unitDisplay.name}: ₹${formattedPrice}/${unitDisplay.code}`
-                    }
-                  }
-
-                  const stockSubtext = selectedProd ? `Available Stock: ${formatStockDisplay(selectedProd.stock, getPackageQuantity(selectedProd, 1), selectedProd.unit, selectedProd.loose_kg, selectedProd.unit_name)}` : ''
-                  const fullSubtext = [baseSubtext, stockSubtext].filter(Boolean).join(' • ')
-
-                  return (
-                    <tr key={item.id || index} style={{ borderBottom: index < lineItems.length - 1 ? '1px solid #f1f5f9' : 'none', transition: 'background-color 0.15s' }}>
-                      <td style={{ padding: '10px 12px', verticalAlign: 'middle' }}>
-                        <SearchableProductSelect
-                          products={products}
-                          value={item.product_id}
-                          onSelect={(prodId) => handleProductSelect(index, prodId)}
-                          subtext={fullSubtext}
-                        />
-                      </td>
-
-                      <td style={{ padding: '10px 12px', verticalAlign: 'middle' }}>
-                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
-                          <input
-                            type="number"
-                            min="1"
-                            max={maxStock !== null ? maxStock : undefined}
-                            value={item.quantity}
-                            onChange={(e) => handleQtyChange(index, e.target.value)}
-                            style={{
-                              width: 56, height: 30, padding: '0 6px', borderRadius: 6,
-                              border: `1px solid ${isExceeded ? '#dc2626' : '#cbd5e1'}`, fontSize: '0.78rem', textAlign: 'center',
-                              fontWeight: 600, fontFamily: 'inherit', color: isExceeded ? '#dc2626' : '#0f172a', background: isExceeded ? '#fef2f2' : '#fff'
-                            }}
-                          />
-                          <span style={{
-                            fontSize: '0.72rem', color: '#475467', fontWeight: 600,
-                            whiteSpace: 'nowrap', userSelect: 'none', background: '#f8fafc',
-                            padding: '0 8px', borderRadius: 6, border: '1px solid #e2e8f0', height: 30, display: 'inline-flex', alignItems: 'center'
-                          }}>
-                            {unitLabel}
-                          </span>
-                        </div>
-                      </td>
-
-                      <td style={{ padding: '10px 12px', verticalAlign: 'middle' }}>
-                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                          <input
-                            type="text"
-                            readOnly
-                            disabled
-                            value={item.rate ? `₹${(Number.parseFloat(item.rate) || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : '₹0.00'}
-                            style={{
-                              width: 96, height: 30, padding: '0 8px', borderRadius: 6,
-                              border: '1px solid #e2e8f0', fontSize: '0.78rem', fontWeight: 600,
-                              color: '#334155', textAlign: 'center', fontFamily: 'inherit', background: '#f8fafc',
-                              cursor: 'not-allowed', fontVariantNumeric: 'tabular-nums'
-                            }}
-                            title="Price is fixed from catalog"
-                          />
-                        </div>
-                      </td>
-
-                      <td style={{ padding: '10px 12px', verticalAlign: 'middle', textAlign: 'right' }}>
-                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 8 }}>
-                          <span style={{ fontWeight: 700, color: '#0f172a', fontSize: '0.84rem', whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>
-                            ₹{(Number.parseFloat(item.amount) || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => removeLineItem(index)}
-                            style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 6, color: '#64748b', cursor: 'pointer', padding: 5, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}
-                            title="Remove item"
-                            onMouseEnter={(e) => { e.currentTarget.style.color = '#dc2626'; e.currentTarget.style.borderColor = '#fecaca'; e.currentTarget.style.background = '#fef2f2' }}
-                            onMouseLeave={(e) => { e.currentTarget.style.color = '#64748b'; e.currentTarget.style.borderColor = '#e2e8f0'; e.currentTarget.style.background = '#f8fafc' }}
-                          >
-                            <Trash2 size={14} />
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  )
-                })}
-              </tbody>
-            </table>
-          </div>
-
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 12, paddingTop: 10, borderTop: '1px solid #f1f5f9', flexWrap: 'wrap', gap: 10 }}>
-            <div style={{ fontSize: '0.8rem', color: '#475569' }}>
-              Subtotal ({lineItems.length} line{lineItems.length === 1 ? '' : 's'}):{' '}
-              <strong style={{ color: '#0f172a', fontSize: '0.9rem', fontVariantNumeric: 'tabular-nums' }}>
-                ₹{lineItems.reduce((acc, it) => acc + (Number.parseFloat(it.amount) || 0), 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-              </strong>
-            </div>
-            <button
-              type="button"
-              className="attio-btn attio-btn-primary"
-              onClick={() => {
-                for (const item of lineItems) {
-                  const selectedProd = products.find(p => String(p.id) === String(item.product_id))
-                  const maxStock = selectedProd?.stock != null ? Number.parseFloat(selectedProd.stock) : null
-                  const qty = Number.parseFloat(item.quantity) || 0
-                  if (maxStock !== null && maxStock >= 0 && qty > maxStock) {
-                    const unitDisplay = resolveProductUnitDisplay(selectedProd || { unit: item.unit, unit_name: item.unit_name })
+          <div style={{ background: 'transparent', overflow: 'visible' }}>
+            <div style={{ overflow: 'visible' }}>
+              <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: 680 }}>
+                <thead>
+                  <tr style={{
+                    background: 'transparent', color: '#64748b', fontSize: '0.75rem',
+                    letterSpacing: '0.01em', borderBottom: '1px solid #e2e8f0'
+                  }}>
+                    <th style={{ textAlign: 'left', padding: '10px 12px 10px 0', width: '44%', fontWeight: 500 }}>Product</th>
+                    <th style={{ textAlign: 'center', padding: '10px 12px', width: '24%', fontWeight: 500 }}>Qty / Unit</th>
+                    <th style={{ textAlign: 'right', padding: '10px 12px', width: '15%', fontWeight: 500 }}>Unit Price</th>
+                    <th style={{ textAlign: 'right', padding: '10px 0 10px 12px', width: '17%', fontWeight: 500 }}>Total</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {lineItems.map((item, index) => {
+                    const selectedProd = products.find(p => String(p.id) === String(item.product_id))
                     const bw = getPackageQuantity(selectedProd || item, 1)
-                    const unitLabel = (selectedProd && bw > 1)
+                    const rawUnit = item.unit || selectedProd?.unit || ''
+                    const unitDisplay = resolveProductUnitDisplay(selectedProd || { unit: rawUnit, unit_name: item.unit_name })
+                    const unitLabel = bw > 1
                       ? `${unitDisplay.name} (${bw} ${unitDisplay.code})`
                       : unitDisplay.name
 
-                    dispatch(addToast({
-                      message: `Cannot proceed: We have only ${maxStock} ${unitLabel} available in stock for ${selectedProd?.name || 'this product'}.`,
-                      type: 'error'
-                    }))
-                    return
+                    const maxStock = selectedProd?.stock != null ? Number.parseFloat(selectedProd.stock) : null
+                    const isExceeded = maxStock !== null && maxStock >= 0 && (Number.parseFloat(item.quantity) || 0) > maxStock
+
+                    let baseSubtext = item.subtext || ''
+                    if (!baseSubtext && selectedProd) {
+                      const prodPrice = Number.parseFloat(selectedProd.updated_price || selectedProd.price || 0)
+                      const formattedPrice = prodPrice.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+                      if (bw > 1) {
+                        baseSubtext = `${unitDisplay.name}: ₹${formattedPrice} (${bw} ${unitDisplay.code})`
+                      } else {
+                        baseSubtext = `${unitDisplay.name}: ₹${formattedPrice}/${unitDisplay.code}`
+                      }
+                    }
+
+                    const stockSubtext = selectedProd ? `Stock: ${formatStockDisplay(selectedProd.stock, getPackageQuantity(selectedProd, 1), selectedProd.unit, selectedProd.loose_kg, selectedProd.unit_name)}` : ''
+                    const fullSubtext = [baseSubtext, stockSubtext].filter(Boolean).join(' · ')
+
+                    return (
+                      <tr
+                        key={item.id || index}
+                        style={{
+                          borderBottom: '1px solid #f1f5f9',
+                          background: 'transparent'
+                        }}
+                      >
+                        <td style={{ padding: '14px 12px 14px 0', verticalAlign: 'middle' }}>
+                          <SearchableProductSelect
+                            products={products}
+                            value={item.product_id}
+                            onSelect={(prodId) => handleProductSelect(index, prodId)}
+                            subtext={fullSubtext}
+                          />
+                        </td>
+
+                        <td style={{ padding: '14px 12px', verticalAlign: 'middle' }}>
+                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
+                            <input
+                              type="number"
+                              min="1"
+                              max={maxStock !== null ? maxStock : undefined}
+                              value={item.quantity}
+                              onChange={(e) => handleQtyChange(index, e.target.value)}
+                              style={{
+                                width: 64, height: 32, padding: '0 8px', borderRadius: 6,
+                                border: `1px solid ${isExceeded ? '#dc2626' : '#cbd5e1'}`,
+                                fontSize: '0.84rem', textAlign: 'center', fontWeight: 600,
+                                fontFamily: 'inherit', color: isExceeded ? '#dc2626' : '#0f172a',
+                                background: isExceeded ? '#fef2f2' : '#ffffff',
+                                fontVariantNumeric: 'tabular-nums'
+                              }}
+                            />
+                            <span style={{
+                              fontSize: '0.78rem', color: '#475569', fontWeight: 500,
+                              whiteSpace: 'nowrap', userSelect: 'none'
+                            }}>
+                              {unitLabel}
+                            </span>
+                          </div>
+                        </td>
+
+                        <td style={{ padding: '14px 12px', verticalAlign: 'middle', textAlign: 'right' }}>
+                          <span style={{
+                            fontSize: '0.84rem', fontWeight: 500,
+                            color: '#475569', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap'
+                          }} title="Price is fixed from catalog">
+                            {item.rate ? `₹${(Number.parseFloat(item.rate) || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : '₹0.00'}
+                          </span>
+                        </td>
+
+                        <td style={{ padding: '14px 0 14px 12px', verticalAlign: 'middle', textAlign: 'right' }}>
+                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 12 }}>
+                            <span style={{ fontWeight: 600, color: '#0f172a', fontSize: '0.88rem', whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>
+                              ₹{(Number.parseFloat(item.amount) || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => removeLineItem(index)}
+                              style={{
+                                background: 'transparent', border: 'none', borderRadius: 6,
+                                color: '#94a3b8', cursor: 'pointer', width: 28, height: 28,
+                                display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+                                transition: 'color 0.15s, background 0.15s'
+                              }}
+                              title="Remove item"
+                              onMouseEnter={(e) => { e.currentTarget.style.color = '#dc2626'; e.currentTarget.style.background = '#fef2f2' }}
+                              onMouseLeave={(e) => { e.currentTarget.style.color = '#94a3b8'; e.currentTarget.style.background = 'transparent' }}
+                            >
+                              <Trash2 size={15} />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
+            </div>
+
+            {/* Flat Footer Summary */}
+            <div style={{
+              display: 'flex', justifyContent: 'space-between', alignItems: 'center',
+              padding: '16px 0 4px', marginTop: 4, borderTop: '1px solid #e2e8f0',
+              flexWrap: 'wrap', gap: 12
+            }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+                <span style={{ fontSize: '0.8rem', color: '#64748b' }}>
+                  {lineItems.length} item{lineItems.length === 1 ? '' : 's'}
+                </span>
+                <span aria-hidden="true" style={{ color: '#cbd5e1' }}>·</span>
+                <div style={{ fontSize: '0.84rem', color: '#475569' }}>
+                  Subtotal:{' '}
+                  <strong style={{ color: '#0f172a', fontSize: '0.96rem', fontVariantNumeric: 'tabular-nums' }}>
+                    ₹{lineItems.reduce((acc, it) => acc + (Number.parseFloat(it.amount) || 0), 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                  </strong>
+                </div>
+              </div>
+              <button
+                type="button"
+                className="attio-btn attio-btn-primary"
+                onClick={() => {
+                  for (const item of lineItems) {
+                    const selectedProd = products.find(p => String(p.id) === String(item.product_id))
+                    const maxStock = selectedProd?.stock != null ? Number.parseFloat(selectedProd.stock) : null
+                    const qty = Number.parseFloat(item.quantity) || 0
+                    if (maxStock !== null && maxStock >= 0 && qty > maxStock) {
+                      const unitDisplay = resolveProductUnitDisplay(selectedProd || { unit: item.unit, unit_name: item.unit_name })
+                      const bw = getPackageQuantity(selectedProd || item, 1)
+                      const unitLabel = (selectedProd && bw > 1)
+                        ? `${unitDisplay.name} (${bw} ${unitDisplay.code})`
+                        : unitDisplay.name
+
+                      dispatch(addToast({
+                        message: `Cannot proceed: We have only ${maxStock} ${unitLabel} available in stock for ${selectedProd?.name || 'this product'}.`,
+                        type: 'error'
+                      }))
+                      return
+                    }
                   }
-                }
-                setStep(3)
-              }}
-              style={{
-                display: 'inline-flex', alignItems: 'center', gap: 8,
-                padding: '8px 20px', fontSize: '0.8rem', fontWeight: 600, borderRadius: 7, height: 34, cursor: 'pointer'
-              }}
-            >
-              Next: Review & Pricing <ArrowRight size={15} />
-            </button>
+                  setStep(3)
+                }}
+                style={{
+                  display: 'inline-flex', alignItems: 'center', gap: 8,
+                  padding: '8px 20px', fontSize: '0.82rem', fontWeight: 600,
+                  borderRadius: 7, height: 36, cursor: 'pointer'
+                }}
+              >
+                Next: Review & Pricing <ArrowRight size={15} />
+              </button>
+            </div>
           </div>
         </div>
       )}
@@ -1674,15 +1710,15 @@ export default function Quotes() {
   const { canRead, canCreate, canEdit, canDelete } = usePermissions('quotes')
 
   const quoteColumns = React.useMemo(() => [
-    { key: 'quote_number', label: 'QUOTE #', dragLabel: 'Quote #' },
-    { key: 'customer', label: 'CUSTOMER', dragLabel: 'Customer' },
-    { key: 'shop_company', label: 'SHOP / COMPANY', dragLabel: 'Shop / Company' },
-    { key: 'total_amount', label: 'TOTAL AMOUNT', dragLabel: 'Total Amount' },
-    { key: 'created_by', label: 'CREATED BY', dragLabel: 'Created By' },
-    { key: 'issue_date', label: 'ISSUE DATE', dragLabel: 'Issue Date' },
-    { key: 'valid_until', label: 'VALID UNTIL', dragLabel: 'Valid Until' },
-    { key: 'status', label: 'STATUS', dragLabel: 'Status' },
-    { key: 'deal_closed', label: 'DEAL CLOSED', dragLabel: 'Deal Closed' },
+    { key: 'quote_number', label: 'Quote #', dragLabel: 'Quote #' },
+    { key: 'customer', label: 'Customer', dragLabel: 'Customer' },
+    { key: 'shop_company', label: 'Shop / Company', dragLabel: 'Shop / Company' },
+    { key: 'total_amount', label: 'Total Amount', dragLabel: 'Total Amount' },
+    { key: 'created_by', label: 'Created By', dragLabel: 'Created By' },
+    { key: 'issue_date', label: 'Issue Date', dragLabel: 'Issue Date' },
+    { key: 'valid_until', label: 'Valid Until', dragLabel: 'Valid Until' },
+    { key: 'status', label: 'Status', dragLabel: 'Status' },
+    { key: 'deal_closed', label: 'Deal Closed', dragLabel: 'Deal Closed' },
   ], [])
   const { orderedColumns: orderedQuoteCols, getHeaderDragProps } = useColumnReorder('quotes', quoteColumns)
 
@@ -2045,7 +2081,7 @@ export default function Quotes() {
                                             {orderedQuoteCols.map(col => (
                                               <th key={col.key} {...getHeaderDragProps(col)}>{col.label}</th>
                                             ))}
-                                            <th style={{ textAlign: 'right' }}>ACTIONS</th>
+                                            <th style={{ textAlign: 'right' }}>Actions</th>
                                           </tr>
                                         </thead>
                                         <tbody>

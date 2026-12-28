@@ -954,11 +954,7 @@ export async function createBillWithItems({ userId, user = null, memberRole = nu
         deleteCachedPattern(redis, `import_stock_note:${userId}*`),
       )
     }
-    if (process.env.VERCEL) {
-      await withTimeout(Promise.allSettled(cacheInvalidations), 250)
-    } else {
-      void Promise.allSettled(cacheInvalidations)
-    }
+    await withTimeout(Promise.allSettled(cacheInvalidations), 600)
 
     return billRecord
   } catch (err) {

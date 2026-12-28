@@ -107,8 +107,7 @@ async function buildLandingHeadInjections() {
   const inlineStyles = ordered
     .map(({ content }) => `  <style>${content}</style>`)
     .join('\n')
-  const heroPreload = '  <link rel="preload" as="image" href="/hero-banner.webp" type="image/webp" fetchpriority="high" />'
-  return [heroPreload, inlineStyles].filter(Boolean).join('\n')
+  return inlineStyles
 }
 
 async function main() {

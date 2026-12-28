@@ -1,14 +1,14 @@
 import React, { useState, useMemo, useRef, useEffect } from 'react'
 import {
-  Receipt,
-  Package,
-  FileText,
   SlidersHorizontal,
   RefreshCw,
   Download,
   ChevronRight,
-  Wallet,
   AlertTriangle,
+  ReceiptText,
+  Package,
+  FileText,
+  Wallet,
   CheckCircle2,
   BarChart3,
   Target,
@@ -22,7 +22,7 @@ import { useColumnReorder } from '../../hooks/useColumnReorder'
 import { getAvatarColor, getSingleLetter, getCategoryTagStyle } from '../../utils/tableHelpers'
 
 const MODE_TABS = [
-  { key: 'billing', title: 'Billing & Sales', sub: 'Revenue & GST', icon: Receipt, route: '/billing', routeLabel: 'Open billing' },
+  { key: 'billing', title: 'Billing & Sales', sub: 'Revenue & GST', icon: ReceiptText, route: '/billing', routeLabel: 'Open billing' },
   { key: 'inventory', title: 'Inventory', sub: 'Stock & Reorder', icon: Package, route: '/products', routeLabel: 'Open products' },
   { key: 'quotes', title: 'Quotes', sub: 'Pipeline & Orders', icon: FileText, route: '/quotes', routeLabel: 'Open quotes' }
 ]
@@ -212,7 +212,7 @@ export default function ReportsDashboardView({
       label: col,
       dragLabel: col,
     }))
-  }, [visibleColumns, hideUnpaidColumn, hasQtyColumn])
+  }, [visibleColumns, hideUnpaidColumn, hasQtyColumn, activeTab])
 
   const { orderedColumns: orderedReportCols, getHeaderDragProps } = useColumnReorder(
     `reports-${activeTab}`,
@@ -393,7 +393,9 @@ export default function ReportsDashboardView({
       )}
 
       {!summary && loading && !isLandingPreview && (
-        <ReportPageLoader label="Loading report analytics..." />
+        <div className="ws-rep-loading-slot">
+          <ReportPageLoader label="Loading report analytics..." />
+        </div>
       )}
 
       {/* ── 4 KPI Summary Cards ── */}
@@ -403,7 +405,7 @@ export default function ReportsDashboardView({
             <div className="ws-rep-kpi-top">
               <span className="ws-rep-kpi-label">{summary.card1.title}</span>
               <span className="ws-rep-kpi-badge blue">
-                <Wallet size={14} aria-hidden="true" />
+                <Wallet size={16} aria-hidden="true" />
               </span>
             </div>
             <div className="ws-rep-kpi-split">
@@ -427,7 +429,7 @@ export default function ReportsDashboardView({
             <div className="ws-rep-kpi-top">
               <span className="ws-rep-kpi-label">{summary.card2.title}</span>
               <span className="ws-rep-kpi-badge green">
-                <CheckCircle2 size={14} aria-hidden="true" />
+                <CheckCircle2 size={16} aria-hidden="true" />
               </span>
             </div>
             <div className="ws-rep-kpi-val">
@@ -453,7 +455,7 @@ export default function ReportsDashboardView({
             <div className="ws-rep-kpi-top">
               <span className="ws-rep-kpi-label">{summary.card3.title}</span>
               <span className="ws-rep-kpi-badge violet">
-                <BarChart3 size={14} aria-hidden="true" />
+                <BarChart3 size={16} aria-hidden="true" />
               </span>
             </div>
             <div className="ws-rep-kpi-val">{summary.card3.value.toLocaleString('en-IN')}</div>
@@ -479,7 +481,7 @@ export default function ReportsDashboardView({
             <div className="ws-rep-kpi-top">
               <span className="ws-rep-kpi-label">{summary.card4.title}</span>
               <span className="ws-rep-kpi-badge amber">
-                <Target size={14} aria-hidden="true" />
+                <Target size={16} aria-hidden="true" />
               </span>
             </div>
             <div className={`ws-rep-kpi-val ${summary.card4.tone}`}>{summary.card4.pct}%</div>

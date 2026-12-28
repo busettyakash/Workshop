@@ -106,15 +106,15 @@ export default function PurchasePayments() {
   const { canRead } = usePermissions('import_stock')
 
   const paymentColumns = useMemo(() => [
-    { key: 'supplier', label: 'SUPPLIER', dragLabel: 'Supplier' },
-    { key: 'product', label: 'PRODUCT', dragLabel: 'Product' },
-    { key: 'category', label: 'CATEGORY', dragLabel: 'Category' },
-    { key: 'batch_qty', label: 'PURCHASED QTY', dragLabel: 'Purchased Qty' },
-    { key: 'buying_rate', label: 'BUY RATE', dragLabel: 'Buy Rate' },
-    { key: 'total_cost', label: 'TOTAL COST', dragLabel: 'Total Cost' },
-    { key: 'paid', label: 'PAID', dragLabel: 'Paid' },
-    { key: 'balance_due', label: 'BALANCE', dragLabel: 'Balance Due' },
-    { key: 'status', label: 'STATUS', dragLabel: 'Status' },
+    { key: 'supplier', label: 'Supplier', dragLabel: 'Supplier' },
+    { key: 'product', label: 'Product', dragLabel: 'Product' },
+    { key: 'category', label: 'Category', dragLabel: 'Category' },
+    { key: 'batch_qty', label: 'Purchased Qty', dragLabel: 'Purchased Qty' },
+    { key: 'buying_rate', label: 'Buy Rate', dragLabel: 'Buy Rate' },
+    { key: 'total_cost', label: 'Total Cost', dragLabel: 'Total Cost' },
+    { key: 'paid', label: 'Paid', dragLabel: 'Paid' },
+    { key: 'balance_due', label: 'Balance Due', dragLabel: 'Balance Due' },
+    { key: 'status', label: 'Status', dragLabel: 'Status' },
   ], [])
   const { orderedColumns: orderedCols, getHeaderDragProps } = useColumnReorder('purchase-payments-v3', paymentColumns)
 
@@ -468,7 +468,7 @@ export default function PurchasePayments() {
                         {orderedCols.map(col => (
                           <th key={col.key} {...getHeaderDragProps(col)}>{col.label}</th>
                         ))}
-                        <th style={{ textAlign: 'right' }}>ACTIONS</th>
+                        <th style={{ textAlign: 'right' }}>Actions</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -498,7 +498,7 @@ export default function PurchasePayments() {
                                         className="ws-table-primary-text"
                                         onClick={() => navigate(`/payments/${row.id}`)}
                                         title={supplierName}
-                                        style={{ background: 'none', border: 'none', padding: 0, textAlign: 'left', fontWeight: 600, fontSize: '0.89rem', color: '#1e293b', cursor: 'pointer', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 112 }}
+                                        style={{ background: 'none', border: 'none', padding: 0, textAlign: 'left', fontWeight: 600, fontSize: '0.76rem', color: '#1e293b', cursor: 'pointer', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 112 }}
                                       >
                                         {supplierName}
                                       </button>
@@ -520,7 +520,7 @@ export default function PurchasePayments() {
                                       type="button"
                                       onClick={() => navigate(`/payments/${row.id}`)}
                                       title={row.name}
-                                      style={{ background: 'none', border: 'none', padding: 0, textAlign: 'left', fontWeight: 600, fontSize: '0.89rem', color: '#1e293b', cursor: 'pointer', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 136 }}
+                                      style={{ background: 'none', border: 'none', padding: 0, textAlign: 'left', fontWeight: 600, fontSize: '0.76rem', color: '#1e293b', cursor: 'pointer', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 136 }}
                                     >
                                       {row.name}
                                     </button>

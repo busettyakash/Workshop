@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react'
-import { useNavigate } from 'react-router'
+import { Navigate, useLocation, useNavigate } from 'react-router'
 import Sidebar from '../../components/layout/Sidebar'
 import Topbar from '../../components/layout/Topbar'
 import { PriceHistoryIcon } from '../../components/icons/SidebarIcons'
@@ -236,8 +236,8 @@ const renderPriceTrendGraph = (baseDisplayPrice, updatedDisplayPrice, rowId) => 
   )
 }
 
-function ProductPriceHistoryDetail({ product }) {
-  const [activeTab, setActiveTab] = useState('price') // 'price' | 'stock'
+function ProductPriceHistoryDetail({ product, initialTab = 'price' }) {
+  const [activeTab, setActiveTab] = useState(initialTab) // 'price' | 'stock'
   const [history, setHistory] = useState([])
   const [stockHistory, setStockHistory] = useState([])
   const [loadingHistory, setLoadingHistory] = useState(true)
@@ -618,10 +618,12 @@ export default function PriceHistory() {
   const dispatch = useAppDispatch()
   const sidebarOpen = useAppSelector(selectSidebarOpen)
   const navigate = useNavigate()
+  const location = useLocation()
 
   const [products, setProducts] = useState([])
   const [loading, setLoading] = useState(true)
-  const [selectedPricing, setSelectedPricing] = useState(null)
+  const [selectedPricing, setSelectedPricing] = useState(() => location.state?.product || null)
+  const initialTab = location.state?.tab === 'stock' ? 'stock' : 'price'
 
   const [page, setPage] = useState(1)
   const [limit] = useState(20)
@@ -632,14 +634,14 @@ export default function PriceHistory() {
   const [sort, setSort] = useState('')
 
   const priceHistoryColumns = React.useMemo(() => [
-    { key: 'name', label: 'PRODUCT NAME', dragLabel: 'Product Name' },
-    { key: 'hsn', label: 'HSN CODE', dragLabel: 'HSN Code' },
-    { key: 'category', label: 'CATEGORY', dragLabel: 'Category' },
-    { key: 'selling_price', label: 'SELLING PRICE', dragLabel: 'Selling Price' },
-    { key: 'updated_price', label: 'UPDATED PRICE', dragLabel: 'Updated Price' },
-    { key: 'price_trend', label: 'PRICE TREND', dragLabel: 'Price Trend' },
-    { key: 'stock', label: 'CURRENT STOCK', dragLabel: 'Current Stock' },
-    { key: 'created_by', label: 'CREATED BY', dragLabel: 'Created By' },
+    { key: 'name', label: 'Product Name', dragLabel: 'Product Name' },
+    { key: 'hsn', label: 'HSN Code', dragLabel: 'HSN Code' },
+    { key: 'category', label: 'Category', dragLabel: 'Category' },
+    { key: 'selling_price', label: 'Selling Price', dragLabel: 'Selling Price' },
+    { key: 'updated_price', label: 'Updated Price', dragLabel: 'Updated Price' },
+    { key: 'price_trend', label: 'Price Trend', dragLabel: 'Price Trend' },
+    { key: 'stock', label: 'Current Stock', dragLabel: 'Current Stock' },
+    { key: 'created_by', label: 'Created By', dragLabel: 'Created By' },
   ], [])
   const { orderedColumns: orderedHistoryCols, getHeaderDragProps } = useColumnReorder('price-history', priceHistoryColumns)
   const [filterStatus, setFilterStatus] = useState('active')
@@ -726,11 +728,16 @@ export default function PriceHistory() {
   }
 
   useEffect(() => {
-    dispatch(setActiveNav('Product History'))
+    if (!selectedPricing) return undefined
+    dispatch(setActiveNav('Products'))
     const controller = new AbortController()
     void fetchProducts(page, debouncedSearch, controller.signal)
     return () => controller.abort()
-  }, [dispatch, page, debouncedSearch, sort, filterStatus])
+  }, [dispatch, page, debouncedSearch, sort, filterStatus, selectedPricing])
+
+  if (!selectedPricing && hasModulePermission('products')) {
+    return <Navigate to="/products" replace />
+  }
 
   const getStockBadgeClass = (stock, looseKg = 0, bagWeight = 1) => {
     const s = Number.parseFloat(stock || 0)
@@ -750,7 +757,7 @@ export default function PriceHistory() {
           breadcrumbs={
             selectedPricing
               ? [
-                { label: 'Product History', icon: <PriceHistoryIcon size={15} />, onClick: () => setSelectedPricing(null) },
+                { label: 'Products', icon: <PriceHistoryIcon size={15} />, onClick: () => navigate('/products') },
                 { label: selectedPricing.name || 'Details' },
               ]
               : null
@@ -761,7 +768,8 @@ export default function PriceHistory() {
             {selectedPricing ? (
               <ProductPriceHistoryDetail
                 product={selectedPricing}
-                onBack={() => setSelectedPricing(null)}
+                initialTab={initialTab}
+                onBack={() => navigate('/products')}
               />
             ) : (
               <>
@@ -914,10 +922,8 @@ export default function PriceHistory() {
                               )
                             case 'hsn':
                               return (
-                                <td key={colKey}>
-                                  <span style={{ color: '#1e293b', fontWeight: 600, fontSize: '0.85rem' }}>
-                                    {row.hsn_code || row.sku || '—'}
-                                  </span>
+                                <td key={colKey} style={{ color: '#334155', fontWeight: 500, fontSize: '0.82rem', fontFamily: 'var(--font-body, Inter, sans-serif)' }}>
+                                  {row.hsn_code || row.sku || '—'}
                                 </td>
                               )
                             case 'category':

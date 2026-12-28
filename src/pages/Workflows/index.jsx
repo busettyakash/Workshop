@@ -264,12 +264,12 @@ export default function Workflows() {
   const initials = (shopName || userFullName || 'WS').slice(0, 2).toUpperCase()
 
   const workflowColumns = React.useMemo(() => [
-    { key: 'workflow', label: 'WORKFLOW', dragLabel: 'Workflow' },
-    { key: 'runs', label: 'RUNS', dragLabel: 'Runs', headerStyle: { textAlign: 'center' } },
-    { key: 'status', label: 'STATUS', dragLabel: 'Status' },
-    { key: 'created_by', label: 'CREATED BY', dragLabel: 'Created By' },
-    { key: 'last_published', label: 'LAST PUBLISHED', dragLabel: 'Last Published' },
-    { key: 'last_run', label: 'LAST RUN', dragLabel: 'Last Run' },
+    { key: 'workflow', label: 'Workflow', dragLabel: 'Workflow' },
+    { key: 'runs', label: 'Runs', dragLabel: 'Runs', headerStyle: { textAlign: 'center' } },
+    { key: 'status', label: 'Status', dragLabel: 'Status' },
+    { key: 'created_by', label: 'Created By', dragLabel: 'Created By' },
+    { key: 'last_published', label: 'Last Published', dragLabel: 'Last Published' },
+    { key: 'last_run', label: 'Last Run', dragLabel: 'Last Run' },
   ], [])
   const { orderedColumns: orderedWorkflowCols, getHeaderDragProps } = useColumnReorder('workflows', workflowColumns)
 
@@ -459,7 +459,7 @@ export default function Workflows() {
                         {orderedWorkflowCols.map(col => (
                           <th key={col.key} {...getHeaderDragProps(col)} className={`ws-wfl-col--${col.key}`}>{col.label}</th>
                         ))}
-                        <th className="ws-wfl-col--actions" style={{ width: 80, textAlign: 'center' }}>ACTIONS</th>
+                        <th className="ws-wfl-col--actions" style={{ width: 80, textAlign: 'center' }}>Actions</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -1042,13 +1042,13 @@ function WorkflowRunsView({ workflowId, currentWf, initialSelectedRun = null, wo
               <table className="attio-table" style={{ width: '100%', tableLayout: 'auto' }}>
                 <thead>
                   <tr>
-                    <th style={{ width: 82, textAlign: 'left', paddingLeft: 16 }}>RUN</th>
-                    <th style={{ minWidth: 220, textAlign: 'left' }}>TRIGGER / ENTITY</th>
-                    <th style={{ width: 150, textAlign: 'left' }}>DATE & TIME</th>
-                    <th style={{ width: 120, textAlign: 'left' }}>STATUS</th>
-                    <th style={{ width: 160, textAlign: 'left' }}>PROGRESS</th>
-                    <th style={{ width: 90, textAlign: 'left' }}>DURATION</th>
-                    <th style={{ width: 80, textAlign: 'center' }}>LOGS</th>
+                    <th style={{ width: 82, textAlign: 'left', paddingLeft: 16 }}>Run</th>
+                    <th style={{ minWidth: 220, textAlign: 'left' }}>Trigger / Entity</th>
+                    <th style={{ width: 150, textAlign: 'left' }}>Date &amp; Time</th>
+                    <th style={{ width: 120, textAlign: 'left' }}>Status</th>
+                    <th style={{ width: 160, textAlign: 'left' }}>Progress</th>
+                    <th style={{ width: 90, textAlign: 'left' }}>Duration</th>
+                    <th style={{ width: 80, textAlign: 'center' }}>Logs</th>
                   </tr>
                 </thead>
                 <tbody>

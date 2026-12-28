@@ -1,6 +1,6 @@
 import React from 'react'
 import { useNavigate } from 'react-router'
-import { Sparkles } from 'lucide-react'
+import { MessageSquare } from 'lucide-react'
 import { ExpandSidebarIcon } from '../icons/SidebarIcons'
 import { useAppDispatch, useAppSelector } from '../../redux/hooks'
 import { toggleSidebar, selectActiveNav, selectSidebarOpen, setSidebarTriggerHovered, toggleChat, selectChatOpen } from '../../redux/slices/uiSlice'
@@ -106,7 +106,7 @@ export default function Topbar({ breadcrumbs = null }) {
             title="Toggle AI Assistant"
             aria-label="Toggle AI Chat"
           >
-            <Sparkles size={14} style={{ color: chatOpen ? '#ffffff' : '#2563eb' }} />
+            <MessageSquare size={14} style={{ color: chatOpen ? '#ffffff' : '#2563eb' }} />
             <span className="ws-topbar-chat-label">AI Chat</span>
           </button>
         )}

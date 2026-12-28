@@ -161,6 +161,37 @@ async function mapLocalUserId(user) {
  * Uses In-Memory cache first (0ms), then Redis blacklist, then DB existence check.
  * Returns an error response string if the user should be blocked, or null if OK.
  */
+const inFlightRevocationChecks = new Map()
+const revocationEpoch = new Map()
+const pendingRevocationCount = new Map()
+
+function enterRevocationCheck(emailLower) {
+  pendingRevocationCount.set(emailLower, (pendingRevocationCount.get(emailLower) || 0) + 1)
+}
+
+function exitRevocationCheck(emailLower) {
+  const next = (pendingRevocationCount.get(emailLower) || 1) - 1
+  if (next <= 0) {
+    pendingRevocationCount.delete(emailLower)
+    if (!inFlightRevocationChecks.has(emailLower)) {
+      revocationEpoch.delete(emailLower)
+    }
+  } else {
+    pendingRevocationCount.set(emailLower, next)
+  }
+}
+
+export function invalidateRevocationCheck(email) {
+  if (!email) return
+  const emailLower = String(email).toLowerCase()
+  if ((pendingRevocationCount.get(emailLower) || 0) > 0 || inFlightRevocationChecks.has(emailLower)) {
+    revocationEpoch.set(emailLower, (revocationEpoch.get(emailLower) || 0) + 1)
+  } else {
+    revocationEpoch.delete(emailLower)
+  }
+  inFlightRevocationChecks.delete(emailLower)
+}
+
 async function checkUserRevocation(email) {
   const emailLower = email.toLowerCase()
 
@@ -173,58 +204,114 @@ async function checkUserRevocation(email) {
     return null // verified active in memory cache
   }
 
-  // 2. Redis revocation blacklist & existence cache in parallel (with 350ms timeout)
-  const existsCacheKey = `user_exists:${emailLower}`
-  const memExists = getMemoryCache(existsCacheKey)
-  const [isRevoked, redisExistsFlag] = await Promise.all([
-    withTimeout(redis.get(`revoked_user:${emailLower}`).catch(() => null), 350),
-    (memExists === null || memExists === undefined)
-      ? getCached(redis, existsCacheKey, 350)
-      : Promise.resolve(memExists)
-  ])
-
-  if (isRevoked) {
-    setMemoryCache(`revoked_user:${emailLower}`, true, 604800)
-    return 'Your account has been deleted or removed from the workspace.'
-  }
-
-  // 3. Cached DB existence check
-  try {
-    let userExistsFlag = redisExistsFlag
-
-    if (userExistsFlag === null || userExistsFlag === undefined) {
-      const userCheck = await query(
-        `SELECT
-           (SELECT 1 FROM removed_members
-             WHERE LOWER(email) = LOWER($1) LIMIT 1) AS removed,
-           (SELECT 1 FROM (
-              SELECT 1 FROM shop_profiles     WHERE LOWER(email)        = LOWER($1)
-              UNION ALL
-              SELECT 1 FROM workspace_members WHERE LOWER(member_email) = LOWER($1)
-            ) sub LIMIT 1) AS present`,
-        [emailLower]
-      )
-      const checkRow = userCheck.rows[0] || {}
-      if (checkRow.removed) {
-        setMemoryCache(`revoked_user:${emailLower}`, true, 604800)
-        return 'Your account was removed from the workspace.'
+  // Deduplicate concurrent cold-cache checks for the same user so parallel API bursts
+  // don't fire 3-4 identical removed_members queries at Postgres simultaneously.
+  const existingPromise = inFlightRevocationChecks.get(emailLower)
+  if (existingPromise) {
+    const waitEpoch = revocationEpoch.get(emailLower) || 0
+    enterRevocationCheck(emailLower)
+    let result
+    let epochChanged = false
+    let redisRevoked = false
+    try {
+      result = await existingPromise
+      epochChanged = (revocationEpoch.get(emailLower) || 0) !== waitEpoch
+      if (!epochChanged && result === null) {
+        redisRevoked = Boolean(await withTimeout(redis.get(`revoked_user:${emailLower}`).catch(() => null), 200))
+        epochChanged = (revocationEpoch.get(emailLower) || 0) !== waitEpoch
       }
-      userExistsFlag = checkRow.present ? 'true' : 'false'
-      setMemoryCache(existsCacheKey, userExistsFlag, 600)
-      void setCached(redis, existsCacheKey, userExistsFlag, 600)
+    } finally {
+      exitRevocationCheck(emailLower)
     }
-
-    if (userExistsFlag === 'false') {
-      setMemoryCache(`revoked_user:${emailLower}`, true, 600)
-      return 'User account not found or has been deleted.'
+    if (getMemoryCache(`revoked_user:${emailLower}`) === true) {
+      return 'Your account has been deleted or removed from the workspace.'
     }
-  } catch (err) {
-    console.error('[Auth Middleware] User existence check failed:', err.message)
+    if (epochChanged) {
+      return checkUserRevocation(email)
+    }
+    if (redisRevoked) {
+      setMemoryCache(`revoked_user:${emailLower}`, true, 604800)
+      return 'Your account has been deleted or removed from the workspace.'
+    }
+    return result
   }
 
-  // Cache that this user is active and NOT revoked in memory for 10 minutes (600s)
-  setMemoryCache(`revoked_user:${emailLower}`, false, 600)
-  return null // user is valid
+  const startEpoch = revocationEpoch.get(emailLower) || 0
+  enterRevocationCheck(emailLower)
+  const checkPromise = (async () => {
+    try {
+      // 2. Redis revocation blacklist & existence cache in parallel (with 350ms timeout)
+      const existsCacheKey = `user_exists:${emailLower}`
+      const memExists = getMemoryCache(existsCacheKey)
+      const [isRevoked, redisExistsFlag] = await Promise.all([
+        withTimeout(redis.get(`revoked_user:${emailLower}`).catch(() => null), 350),
+        (memExists === null || memExists === undefined)
+          ? getCached(redis, existsCacheKey, 350)
+          : Promise.resolve(memExists)
+      ])
+
+      if (isRevoked) {
+        if ((revocationEpoch.get(emailLower) || 0) === startEpoch) {
+          setMemoryCache(`revoked_user:${emailLower}`, true, 604800)
+        }
+        return 'Your account has been deleted or removed from the workspace.'
+      }
+
+      // 3. Cached DB existence check
+      try {
+        let userExistsFlag = redisExistsFlag
+
+        if (userExistsFlag === null || userExistsFlag === undefined) {
+          const userCheck = await query(
+            `SELECT
+               (SELECT 1 FROM removed_members
+                 WHERE LOWER(email) = LOWER($1) LIMIT 1) AS removed,
+               (SELECT 1 FROM (
+                  SELECT 1 FROM shop_profiles     WHERE LOWER(email)        = LOWER($1)
+                  UNION ALL
+                  SELECT 1 FROM workspace_members WHERE LOWER(member_email) = LOWER($1)
+                ) sub LIMIT 1) AS present`,
+            [emailLower]
+          )
+          const checkRow = userCheck.rows[0] || {}
+          if (checkRow.removed) {
+            if ((revocationEpoch.get(emailLower) || 0) === startEpoch) {
+              setMemoryCache(`revoked_user:${emailLower}`, true, 604800)
+            }
+            return 'Your account was removed from the workspace.'
+          }
+          userExistsFlag = checkRow.present ? 'true' : 'false'
+          if ((revocationEpoch.get(emailLower) || 0) === startEpoch) {
+            setMemoryCache(existsCacheKey, userExistsFlag, 600)
+            void setCached(redis, existsCacheKey, userExistsFlag, 600)
+          }
+        }
+
+        if (userExistsFlag === 'false') {
+          if ((revocationEpoch.get(emailLower) || 0) === startEpoch) {
+            setMemoryCache(`revoked_user:${emailLower}`, true, 600)
+          }
+          return 'User account not found or has been deleted.'
+        }
+      } catch (err) {
+        console.error('[Auth Middleware] User existence check failed:', err.message)
+      }
+
+      // Only cache active state if no revocation invalidation occurred mid-flight
+      if ((revocationEpoch.get(emailLower) || 0) === startEpoch && getMemoryCache(`revoked_user:${emailLower}`) !== true) {
+        setMemoryCache(`revoked_user:${emailLower}`, false, 600)
+      }
+      return null // user is valid
+    } finally {
+      if (inFlightRevocationChecks.get(emailLower) === checkPromise) {
+        inFlightRevocationChecks.delete(emailLower)
+      }
+      exitRevocationCheck(emailLower)
+    }
+  })()
+
+  inFlightRevocationChecks.set(emailLower, checkPromise)
+  return checkPromise
 }
 
 /**

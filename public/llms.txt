@@ -3,11 +3,11 @@
 > Modern retail operations platform for managing billing, GST invoices, quotations, inventory, customers, suppliers, and workflow automations.
 
 ## Public Pages
-- [Home](https://workshop-workspace.vercel.app/): Platform overview and capabilities
-- [Login](https://workshop-workspace.vercel.app/login): Sign in to your Workshop workspace
-- [Sign Up](https://workshop-workspace.vercel.app/signup): Create a new Workshop workspace
-- [Privacy Policy](https://workshop-workspace.vercel.app/privacy): Privacy and data handling policy
-- [Terms of Service](https://workshop-workspace.vercel.app/terms): Terms of service
+- [Home](https://www.appworkshop.duckdns.org/): Platform overview and capabilities
+- [Login](https://www.appworkshop.duckdns.org/login): Sign in to your Workshop workspace
+- [Sign Up](https://www.appworkshop.duckdns.org/signup): Create a new Workshop workspace
+- [Privacy Policy](https://www.appworkshop.duckdns.org/privacy): Privacy and data handling policy
+- [Terms of Service](https://www.appworkshop.duckdns.org/terms): Terms of service
 
 ## Capabilities
 - GST-compliant billing and custom HTML invoice templates
@@ -25,4 +25,4 @@
 - `add-new-stock`: Guided prompt workflow for importing new inventory stock
 
 ## Pricing
-- Free workspace setup with no credit card required. Sign up at https://workshop-workspace.vercel.app/signup.
+- Free workspace setup with no credit card required. Sign up at https://www.appworkshop.duckdns.org/signup.

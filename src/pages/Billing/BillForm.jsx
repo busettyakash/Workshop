@@ -684,6 +684,13 @@ export default function BillForm() {
   const handleSubmit = async (e) => {
     e.preventDefault()
     const err = {}
+    const parsedDiscount = form.discount === '' ? 0 : Number(form.discount)
+    if (!Number.isFinite(parsedDiscount) || parsedDiscount < 0) {
+      err.discount = 'Discount cannot be negative'
+      setStep(2)
+      setErrors(err)
+      return
+    }
     if (form.status === 'unpaid' && !form.due_date) err.due_date = 'Due date is required'
     if (lineItems.length === 0) err.items = 'Add at least one product'
     if (Object.keys(err).length) { setErrors(err); return }
@@ -705,15 +712,10 @@ export default function BillForm() {
       const netSubtotalSnapshot = Math.max(0, subtotalSnapshot - lineDiscountsSnapshot - orderDiscountSnapshot)
       let resolvedTaxRate = Number.parseFloat(formSnapshot.tax_rate || 0)
       let resolvedNotes = formSnapshot.notes
-      if ((!editedSnapshot.tax_rate || !editedSnapshot.notes) && billingSyncPromiseRef.current) {
+      if (!editedSnapshot.notes && billingSyncPromiseRef.current) {
         const syncedPrefs = await billingSyncPromiseRef.current
-        if (syncedPrefs) {
-          if (!editedSnapshot.tax_rate) {
-            resolvedTaxRate = syncedPrefs.defaultGstNumber
-          }
-          if (!editedSnapshot.notes) {
-            resolvedNotes = syncedPrefs.footerNote
-          }
+        if (syncedPrefs && !editedSnapshot.notes) {
+          resolvedNotes = syncedPrefs.footerNote
         }
       }
       const resolvedTaxAmount = netSubtotalSnapshot * (resolvedTaxRate / 100)
@@ -746,7 +748,7 @@ export default function BillForm() {
       clearCache('/billing')
       clearBillingViewCache()
       dispatch(addToast({ message: 'Invoice created successfully!', type: 'success' }))
-      navigate('/billing')
+      navigate('/billing', { state: { refresh: Date.now() } })
     } catch {
       dispatch(addToast({ message: 'Failed to create invoice', type: 'error' }))
     } finally {
@@ -813,11 +815,12 @@ export default function BillForm() {
             onStepSelect={(nextStep) => {
               if (nextStep === 1) setStep(1)
               else if (nextStep === 2 && lineItems.length > 0) setStep(2)
+              else if (nextStep === 3 && lineItems.length > 0) setStep(3)
             }}
             milestones={[
-              { id: 'cart', stepNumber: 1, label: 'Products & Customer', done: step > 1, current: step === 1 },
-              { id: 'payment', stepNumber: 2, label: 'Payment & Tax', done: false, current: step === 2 },
-              { id: 'generated', label: 'Invoice Generated', done: false, current: false }
+              { id: 'cart', stepNumber: 1, label: 'Products', done: step > 1, current: step === 1 },
+              { id: 'payment', stepNumber: 2, label: 'Customer & Payment', done: step > 2, current: step === 2 },
+              { id: 'summary', stepNumber: 3, label: 'Invoice Summary', done: false, current: step === 3 }
             ]}
             tabs={[
               { stepNumber: 1, label: 'Add Products & Customer' },
@@ -825,7 +828,7 @@ export default function BillForm() {
             ]}
           />
 
-          {step === 1 ? (
+          {step === 1 && (
             <div className="ws-bill-layout" style={{ display: 'grid', gridTemplateColumns: '1fr 340px', gap: 16, alignItems: 'start' }}>
               {/* ── LEFT COLUMN (Cart) ── */}
               <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
@@ -937,203 +940,16 @@ export default function BillForm() {
                 </div>
               </div>
 
-              {/* ── RIGHT COLUMN (Customer & Catalog) ── */}
+              {/* ── RIGHT COLUMN (Product Catalog) ── */}
               <div className="ws-bill-side" style={{ display: 'flex', flexDirection: 'column', gap: 14, borderLeft: '1px solid #f1f5f9', paddingLeft: 16 }}>
-                {/* Customer Selection */}
-                <div style={{ background: '#fff' }}>
-                  <div style={{ padding: '6px 0 10px', borderBottom: '1px solid #f1f5f9', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <p style={{ fontWeight: 600, color: '#111827', fontSize: '0.875rem', margin: 0 }}>Select Customer</p>
-                    <button
-                      type="button"
-                      onClick={() => navigate('/people/add?persona=Customer&returnUrl=/billing/add')}
-                      style={{ background: 'none', border: 'none', color: '#2563eb', fontSize: '0.75rem', fontWeight: 600, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 4, padding: 0 }}
-                    >
-                      <UserPlus size={13} /> + Add Customer
-                    </button>
-                  </div>
-
-                  <div style={{ padding: '12px 0', display: 'flex', flexDirection: 'column', gap: 10 }}>
-                    {loadingCusts ? (
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, height: 36, color: '#9ca3af', fontSize: '0.8125rem' }}>
-                        <LogoLoader size={20} label="Loading customers..." />
-                        <span aria-hidden="true">Loading customers...</span>
-                      </div>
-                    ) : (
-                      <>
-                        {/* Full-width Searchable Dropdown trigger */}
-                        <div ref={custDropdownRef} style={{ position: 'relative', width: '100%' }}>
-                          {(() => {
-                            let triggerBorder = '#d1d5db'
-                            let triggerBg = '#fff'
-                            let triggerColor = '#64748b'
-                            if (errors.customer_id) {
-                              triggerBorder = '#dc2626'
-                            } else if (form.customer_id === null) {
-                              triggerBorder = '#2563eb'
-                              triggerBg = '#eff6ff'
-                              triggerColor = '#1d4ed8'
-                            } else if (selectedCustomer) {
-                              triggerBorder = '#10b981'
-                              triggerBg = '#f0fdf4'
-                              triggerColor = '#15803d'
-                            }
-                            return (
-                              <button
-                                type="button"
-                                onClick={() => setShowCustDropdown(v => !v)}
-                                style={{
-                                  width: '100%', boxSizing: 'border-box',
-                                  height: 38, padding: '0 12px',
-                                  border: `1px solid ${triggerBorder}`,
-                                  borderRadius: '8px', outline: 'none',
-                                  cursor: 'pointer', display: 'flex',
-                                  justifyContent: 'space-between', alignItems: 'center',
-                                  background: triggerBg,
-                                  fontFamily: 'inherit',
-                                }}
-                              >
-                                <span style={{
-                                  flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-                                  fontSize: '0.8125rem',
-                                  fontWeight: (selectedCustomer || form.customer_id === null) ? 600 : 400,
-                                  color: triggerColor,
-                                  textAlign: 'left',
-                                  display: 'flex', alignItems: 'center', gap: 6
-                                }}>
-                                  {customerDisplay}
-                                </span>
-                                {(form.customer_id !== '' && form.customer_id !== undefined) ? (
-                                  <button
-                                    type="button"
-                                    onClick={(e) => {
-                                      e.stopPropagation()
-                                      setForm(prev => ({ ...prev, customer_id: '' }))
-                                    }}
-                                    style={{ background: 'none', border: 'none', cursor: 'pointer', opacity: 0.7, padding: 2, display: 'flex', color: 'inherit' }}
-                                  >
-                                    <X size={13} />
-                                  </button>
-                                ) : (
-                                  <ChevronDown size={14} color="#9ca3af" style={{ flexShrink: 0, marginLeft: 8 }} />
-                                )}
-                              </button>
-                            )
-                          })()}
-
-                          {/* Absolute Dropdown list */}
-                          {showCustDropdown && (
-                            <div style={{
-                              position: 'absolute',
-                              top: 'calc(100% + 4px)',
-                              left: 0,
-                              width: '100%',
-                              background: '#fff',
-                              border: '1px solid #cbd5e1',
-                              borderRadius: '8px',
-                              boxShadow: '0 10px 25px rgba(0,0,0,0.12)',
-                              zIndex: 9999,
-                              padding: '6px',
-                              boxSizing: 'border-box',
-                            }}>
-                              <div style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '6px 8px', background: '#f8fafc', borderRadius: '6px', marginBottom: 6, border: '1px solid #e2e8f0' }}>
-                                <Search size={13} color="#9ca3af" />
-                                <input
-                                  ref={custSearchInputRef}
-                                  type="text"
-                                  placeholder="Search name or phone..."
-                                  value={custSearch}
-                                  onChange={e => setCustSearch(e.target.value)}
-                                  style={{ border: 'none', background: 'none', outline: 'none', fontSize: '0.8125rem', width: '100%', fontFamily: 'inherit', color: '#111827' }}
-                                  onClick={e => e.stopPropagation()}
-                                />
-                                {custSearch && (
-                                  <button type="button" onClick={() => setCustSearch('')} style={{ border: 'none', background: 'none', cursor: 'pointer', color: '#9ca3af', padding: 2 }}>
-                                    <X size={12} />
-                                  </button>
-                                )}
-                              </div>
-
-                              <div style={{ maxHeight: '200px', overflowY: 'auto' }}>
-                                {customers.filter(c =>
-                                  (c?.name || '').toLowerCase().includes(custSearch.toLowerCase()) ||
-                                  (c?.phone && String(c.phone).includes(custSearch))
-                                ).length === 0 ? (
-                                  <div style={{ padding: '12px 8px', fontSize: '0.8125rem', color: '#9ca3af', textAlign: 'center' }}>No matches found</div>
-                                ) : (
-                                  customers
-                                    .filter(c =>
-                                      (c?.name || '').toLowerCase().includes(custSearch.toLowerCase()) ||
-                                      (c?.phone && String(c.phone).includes(custSearch))
-                                    )
-                                    .map(c => {
-                                      const isSelected = String(c.id) === String(form.customer_id)
-                                      return (
-                                        <button
-                                          key={c.id}
-                                          type="button"
-                                          onClick={() => {
-                                            setForm(prev => ({ ...prev, customer_id: c.id }))
-                                            setShowCustDropdown(false)
-                                            setCustSearch('')
-                                          }}
-                                          style={{
-                                            width: '100%', padding: '8px 10px', border: 'none',
-                                            background: isSelected ? '#eff6ff' : 'transparent',
-                                            textAlign: 'left', cursor: 'pointer', borderRadius: '6px',
-                                            display: 'flex', flexDirection: 'column', gap: 2,
-                                            fontFamily: 'inherit',
-                                          }}
-                                          onMouseEnter={e => !isSelected && (e.currentTarget.style.background = '#f8fafc')}
-                                          onMouseLeave={e => !isSelected && (e.currentTarget.style.background = 'transparent')}
-                                        >
-                                          <span style={{ fontSize: '0.8125rem', fontWeight: 600, color: '#111827' }}>{c.name}</span>
-                                          {c.phone && <span style={{ fontSize: '0.72rem', color: '#64748b' }}>{c.phone}</span>}
-                                        </button>
-                                      )
-                                    })
-                                )}
-                              </div>
-                            </div>
-                          )}
-                        </div>
-
-                        {/* Customer Quick Options Row: Walk-in toggle button */}
-                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setForm(prev => ({ ...prev, customer_id: prev.customer_id === null ? '' : null }))
-                              setShowCustDropdown(false)
-                            }}
-                            style={{
-                              flex: 1, height: 34, borderRadius: '7px', fontSize: '0.8125rem', fontWeight: 600,
-                              cursor: 'pointer', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 6,
-                              background: form.customer_id === null ? '#2563eb' : '#f8fafc',
-                              color: form.customer_id === null ? '#fff' : '#334155',
-                              border: `1px solid ${form.customer_id === null ? '#2563eb' : '#cbd5e1'}`,
-                              transition: 'all 0.15s ease'
-                            }}
-                          >
-                            <User size={13} /> Walk-in Customer
-                          </button>
-                        </div>
-
-                        {errors.customer_id && <span style={S.error}>{errors.customer_id}</span>}
-                      </>
-                    )}
-                  </div>
-                </div>
-
                 {/* Product Catalog */}
                 <div style={{
                   background: '#ffffff',
-                  borderTop: '1px solid #f1f5f9',
-                  paddingTop: 10,
                   overflow: 'hidden',
                   display: 'flex',
                   flexDirection: 'column',
-                  height: 460,
-                  minHeight: 460
+                  height: 'calc(100vh - 180px)',
+                  minHeight: 540
                 }}>
                   {/* Header */}
                   <div style={{
@@ -1162,38 +978,47 @@ export default function BillForm() {
                   {/* Search */}
                   <div style={{
                     position: 'relative',
-                    padding: '8px 12px',
+                    padding: '8px 0',
                     borderBottom: '1px solid #f1f5f9',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: 8,
-                    background: '#f8fafc',
                     flexShrink: 0
                   }}>
-                    <Search size={14} color="#94a3b8" style={{ flexShrink: 0 }} />
-                    <input
-                      type="text"
-                      placeholder="Search by name, SKU..."
-                      value={productSearch}
-                      onChange={e => setProductSearch(e.target.value)}
-                      style={{
-                        border: 'none',
-                        background: 'none',
-                        outline: 'none',
-                        fontSize: '0.8125rem',
-                        color: '#0f172a',
-                        width: '100%',
-                        padding: '2px 24px 2px 0',
-                        fontFamily: 'inherit'
-                      }}
-                    />
+                    <div style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 8,
+                      padding: '6px 10px',
+                      background: '#f8fafc',
+                      border: '1px solid #e2e8f0',
+                      borderRadius: 8
+                    }}>
+                      <Search size={14} color="#94a3b8" style={{ flexShrink: 0 }} />
+                      <input
+                        type="text"
+                        placeholder="Search by name, SKU..."
+                        value={productSearch}
+                        onChange={e => setProductSearch(e.target.value)}
+                        style={{
+                          border: 'none',
+                          background: 'none',
+                          outline: 'none',
+                          fontSize: '0.8125rem',
+                          color: '#0f172a',
+                          width: '100%',
+                          padding: '1px 22px 1px 0',
+                          fontFamily: 'inherit'
+                        }}
+                      />
+                    </div>
                     {productSearch && (
                       <button
                         type="button"
                         onClick={() => setProductSearch('')}
+                        aria-label="Clear product search"
                         style={{
                           position: 'absolute',
-                          right: 12,
+                          right: 10,
+                          top: '50%',
+                          transform: 'translateY(-50%)',
                           border: 'none',
                           background: 'none',
                           cursor: 'pointer',
@@ -1254,7 +1079,7 @@ export default function BillForm() {
                               alignItems: 'center',
                               justifyContent: 'space-between',
                               width: '100%',
-                              padding: '10px 14px',
+                              padding: '9px 6px',
                               borderBottom: '1px solid #f1f5f9',
                               background: alreadyAdded ? '#f0fdf4' : '#ffffff',
                               transition: 'background-color 0.15s ease',
@@ -1265,54 +1090,71 @@ export default function BillForm() {
                             {/* Product Info */}
                             <div style={{ minWidth: 0, flex: 1 }}>
                               <div style={{
-                                fontSize: '0.84rem',
-                                fontWeight: 600,
-                                color: '#0f172a',
-                                whiteSpace: 'nowrap',
-                                overflow: 'hidden',
-                                textOverflow: 'ellipsis'
+                                display: 'flex',
+                                alignItems: 'center',
+                                gap: 6,
+                                minWidth: 0
                               }}>
-                                {p.name}
-                              </div>
-
-                              <div style={{ fontSize: '0.72rem', color: '#64748b', marginTop: 2 }}>
-                                {isContainer && bw > 1 ? (
-                                  <span>
-                                    {unitDisplay.name}: {INR(prices.perPackPrice)} ({bw} {unitDisplay.code}) • <span style={{ fontWeight: 600, color: '#334155' }}>{INR(prices.perUnitRate)}/{unitDisplay.code}</span>
-                                  </span>
-                                ) : (
-                                  <span>
-                                    {p.unit_name ? `${unitDisplay.name}: ` : 'Price: '}
-                                    <span style={{ fontWeight: 600, color: '#334155' }}>{INR(prices.perUnitRate)}/{unitDisplay.code}</span>
-                                  </span>
-                                )}
-                              </div>
-
-                              <div style={{ marginTop: 3 }}>
+                                <span
+                                  title={p.name}
+                                  style={{
+                                    fontSize: '0.82rem',
+                                    fontWeight: 600,
+                                    color: '#0f172a',
+                                    whiteSpace: 'nowrap',
+                                    overflow: 'hidden',
+                                    textOverflow: 'ellipsis',
+                                    minWidth: 0
+                                  }}
+                                >
+                                  {p.name}
+                                </span>
                                 {hasNoStock || isStockDepleted ? (
                                   <span style={{
                                     color: '#b91c1c',
                                     fontWeight: 600,
                                     background: '#fee2e2',
                                     padding: '1px 6px',
-                                    borderRadius: 4,
-                                    fontSize: '0.68rem',
-                                    display: 'inline-block'
+                                    borderRadius: 999,
+                                    fontSize: '0.66rem',
+                                    whiteSpace: 'nowrap',
+                                    flexShrink: 0
                                   }}>
-                                    Out of Stock
+                                    Out
                                   </span>
                                 ) : (
                                   <span style={{
                                     color: '#047857',
                                     background: '#ecfdf5',
                                     padding: '1px 6px',
-                                    borderRadius: 4,
-                                    fontSize: '0.68rem',
+                                    borderRadius: 999,
+                                    fontSize: '0.66rem',
                                     fontWeight: 600,
-                                    display: 'inline-block',
-                                    border: '1px solid #d1fae5'
+                                    border: '1px solid #d1fae5',
+                                    whiteSpace: 'nowrap',
+                                    flexShrink: 0
                                   }}>
-                                    Stock: {formatStockDisplayFromBase(remainingBaseQty, bw, p.unit, p.unit_name)}
+                                    {formatStockDisplayFromBase(remainingBaseQty, bw, p.unit, p.unit_name)}
+                                  </span>
+                                )}
+                              </div>
+
+                              <div style={{
+                                display: 'flex',
+                                alignItems: 'baseline',
+                                flexWrap: 'wrap',
+                                columnGap: 6,
+                                rowGap: 1,
+                                fontSize: '0.72rem',
+                                color: '#64748b',
+                                marginTop: 3
+                              }}>
+                                <span style={{ fontWeight: 600, color: '#1e293b', fontVariantNumeric: 'tabular-nums' }}>
+                                  {INR(prices.perUnitRate)}/{unitDisplay.code}
+                                </span>
+                                {isContainer && bw > 1 && (
+                                  <span style={{ color: '#64748b', fontVariantNumeric: 'tabular-nums' }}>
+                                    {unitDisplay.name} {INR(prices.perPackPrice)} ({bw} {unitDisplay.code})
                                   </span>
                                 )}
                               </div>
@@ -1432,137 +1274,386 @@ export default function BillForm() {
                 </div>
               </div>
             </div>
-          ) : (
-            <form onSubmit={handleSubmit} className="ws-bill-layout" style={{ display: 'grid', gridTemplateColumns: '1fr 270px', gap: 16, alignItems: 'start' }}>
-              {/* ── LEFT COLUMN (Checkout Details) ── */}
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-                <div style={{ background: '#fff', overflow: 'hidden' }}>
-                  <div style={{ padding: '6px 0 10px', borderBottom: '1px solid #f1f5f9', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <p style={{ fontWeight: 600, color: '#111827', fontSize: '0.875rem', margin: 0 }}>Payment & Tax Details</p>
-                    <button type="button" onClick={() => setStep(1)} style={{ background: 'none', border: 'none', color: '#6b7280', fontSize: '0.78rem', fontWeight: 500, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 4 }}>
-                      <ArrowLeft size={13} /> Back to Cart
-                    </button>
-                  </div>
-                  <div className="ws-bill-pay-grid" style={{ padding: '14px 0', display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+          )}
 
-                    {/* Status toggle */}
-                    <div>
-                      <label style={{ ...S.label, fontSize: '0.78rem', marginBottom: 4 }}>Payment Status</label>
-                      <div style={{ display: 'flex', gap: 0, border: '1px solid #d1d5db', borderRadius: '6px', overflow: 'hidden' }}>
-                        {['unpaid', 'paid'].map(s => (
+          {step === 2 && (
+            <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) 300px', gap: 28, alignItems: 'start', width: '100%' }}>
+              <div style={{ background: '#fff', overflow: 'hidden' }}>
+                <div style={{ padding: '6px 0 10px', borderBottom: '1px solid #f1f5f9', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <p style={{ fontWeight: 600, color: '#111827', fontSize: '0.875rem', margin: 0 }}>Payment & Tax Details</p>
+                </div>
+                <div className="ws-bill-pay-grid" style={{ padding: '16px 0', display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 }}>
+
+                  {/* Customer Selection (compact, no outer gray box) */}
+                  <div style={{ gridColumn: '1 / -1' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+                      <label style={{ ...S.label, fontSize: '0.78rem', fontWeight: 600, color: '#0f172a', margin: 0 }}>Select Customer</label>
+                      <button
+                        type="button"
+                        onClick={() => navigate('/people/add?persona=Customer&returnUrl=/billing/add')}
+                        style={{ background: 'none', border: 'none', color: '#2563eb', fontSize: '0.75rem', fontWeight: 600, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 4, padding: 0 }}
+                      >
+                        <UserPlus size={13} /> Add Customer
+                      </button>
+                    </div>
+
+                    {loadingCusts ? (
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, height: 34, color: '#9ca3af', fontSize: '0.8125rem' }}>
+                        <LogoLoader size={18} label="Loading customers..." />
+                        <span aria-hidden="true">Loading customers...</span>
+                      </div>
+                    ) : (
+                      <>
+                        <div style={{ display: 'grid', gridTemplateColumns: '1fr auto', gap: 8, alignItems: 'center' }}>
+                          <div ref={custDropdownRef} style={{ position: 'relative', width: '100%' }}>
+                            {(() => {
+                              let triggerBorder = '#cbd5e1'
+                              let triggerBg = '#fff'
+                              let triggerColor = '#64748b'
+                              if (errors.customer_id) {
+                                triggerBorder = '#dc2626'
+                              } else if (form.customer_id === null) {
+                                triggerBorder = '#2563eb'
+                                triggerBg = '#eff6ff'
+                                triggerColor = '#1d4ed8'
+                              } else if (selectedCustomer) {
+                                triggerBorder = '#10b981'
+                                triggerBg = '#f0fdf4'
+                                triggerColor = '#15803d'
+                              }
+                              return (
+                                <button
+                                  type="button"
+                                  onClick={() => setShowCustDropdown(v => !v)}
+                                  style={{
+                                    width: '100%', boxSizing: 'border-box',
+                                    height: 36, padding: '0 12px',
+                                    border: `1px solid ${triggerBorder}`,
+                                    borderRadius: '8px', outline: 'none',
+                                    cursor: 'pointer', display: 'flex',
+                                    justifyContent: 'space-between', alignItems: 'center',
+                                    background: triggerBg,
+                                    fontFamily: 'inherit',
+                                  }}
+                                >
+                                  <span style={{
+                                    flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+                                    fontSize: '0.8125rem',
+                                    fontWeight: (selectedCustomer || form.customer_id === null) ? 600 : 400,
+                                    color: triggerColor,
+                                    textAlign: 'left',
+                                    display: 'flex', alignItems: 'center', gap: 6
+                                  }}>
+                                    {customerDisplay}
+                                  </span>
+                                  {(form.customer_id !== '' && form.customer_id !== undefined) ? (
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation()
+                                        setForm(prev => ({ ...prev, customer_id: '' }))
+                                      }}
+                                      aria-label="Clear selected customer"
+                                      style={{ background: 'none', border: 'none', cursor: 'pointer', opacity: 0.7, padding: 2, display: 'flex', color: 'inherit' }}
+                                    >
+                                      <X size={13} />
+                                    </button>
+                                  ) : (
+                                    <ChevronDown size={14} color="#9ca3af" style={{ flexShrink: 0, marginLeft: 8 }} />
+                                  )}
+                                </button>
+                              )
+                            })()}
+
+                            {showCustDropdown && (
+                              <div style={{
+                                position: 'absolute',
+                                top: 'calc(100% + 4px)',
+                                left: 0,
+                                width: '100%',
+                                background: '#fff',
+                                border: '1px solid #cbd5e1',
+                                borderRadius: '8px',
+                                boxShadow: '0 10px 25px rgba(0,0,0,0.12)',
+                                zIndex: 9999,
+                                padding: '6px',
+                                boxSizing: 'border-box',
+                              }}>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '6px 8px', background: '#f8fafc', borderRadius: '6px', marginBottom: 6, border: '1px solid #e2e8f0' }}>
+                                  <Search size={13} color="#9ca3af" />
+                                  <input
+                                    ref={custSearchInputRef}
+                                    type="text"
+                                    placeholder="Search name or phone..."
+                                    value={custSearch}
+                                    onChange={e => setCustSearch(e.target.value)}
+                                    style={{ border: 'none', background: 'none', outline: 'none', fontSize: '0.8125rem', width: '100%', fontFamily: 'inherit', color: '#111827' }}
+                                    onClick={e => e.stopPropagation()}
+                                  />
+                                  {custSearch && (
+                                    <button type="button" onClick={() => setCustSearch('')} aria-label="Clear search" style={{ border: 'none', background: 'none', cursor: 'pointer', color: '#9ca3af', padding: 2 }}>
+                                      <X size={12} />
+                                    </button>
+                                  )}
+                                </div>
+
+                                <div style={{ maxHeight: '200px', overflowY: 'auto' }}>
+                                  {customers.filter(c =>
+                                    (c?.name || '').toLowerCase().includes(custSearch.toLowerCase()) ||
+                                    (c?.phone && String(c.phone).includes(custSearch))
+                                  ).length === 0 ? (
+                                    <div style={{ padding: '12px 8px', fontSize: '0.8125rem', color: '#9ca3af', textAlign: 'center' }}>No matches found</div>
+                                  ) : (
+                                    customers
+                                      .filter(c =>
+                                        (c?.name || '').toLowerCase().includes(custSearch.toLowerCase()) ||
+                                        (c?.phone && String(c.phone).includes(custSearch))
+                                      )
+                                      .map(c => {
+                                        const isSelected = String(c.id) === String(form.customer_id)
+                                        return (
+                                          <button
+                                            key={c.id}
+                                            type="button"
+                                            onClick={() => {
+                                              setForm(prev => ({ ...prev, customer_id: c.id }))
+                                              setShowCustDropdown(false)
+                                              setCustSearch('')
+                                            }}
+                                            style={{
+                                              width: '100%', padding: '8px 10px', border: 'none',
+                                              background: isSelected ? '#eff6ff' : 'transparent',
+                                              textAlign: 'left', cursor: 'pointer', borderRadius: '6px',
+                                              display: 'flex', flexDirection: 'column', gap: 2,
+                                              fontFamily: 'inherit',
+                                            }}
+                                            onMouseEnter={e => !isSelected && (e.currentTarget.style.background = '#f8fafc')}
+                                            onMouseLeave={e => !isSelected && (e.currentTarget.style.background = 'transparent')}
+                                          >
+                                            <span style={{ fontSize: '0.8125rem', fontWeight: 600, color: '#111827' }}>{c.name}</span>
+                                            {c.phone && <span style={{ fontSize: '0.72rem', color: '#64748b' }}>{c.phone}</span>}
+                                          </button>
+                                        )
+                                      })
+                                  )}
+                                </div>
+                              </div>
+                            )}
+                          </div>
+
                           <button
-                            key={s}
                             type="button"
-                            onClick={() => setForm(prev => ({ ...prev, status: s }))}
+                            onClick={() => {
+                              setForm(prev => ({ ...prev, customer_id: prev.customer_id === null ? '' : null }))
+                              setShowCustDropdown(false)
+                            }}
                             style={{
-                              flex: 1, height: 30, border: 'none', cursor: 'pointer', fontFamily: 'inherit',
-                              fontSize: '0.8125rem', fontWeight: 600, transition: 'all 0.15s',
-                              background: form.status === s ? (s === 'paid' ? '#dcfce7' : '#fef3c7') : '#fff',
-                              color: form.status === s ? (s === 'paid' ? '#15803d' : '#92400e') : '#6b7280',
+                              height: 36, padding: '0 14px', borderRadius: '8px', fontSize: '0.8125rem', fontWeight: 600,
+                              cursor: 'pointer', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 6,
+                              whiteSpace: 'nowrap',
+                              background: form.customer_id === null ? '#2563eb' : '#ffffff',
+                              color: form.customer_id === null ? '#fff' : '#334155',
+                              border: `1px solid ${form.customer_id === null ? '#2563eb' : '#cbd5e1'}`,
+                              transition: 'all 0.15s ease'
                             }}
                           >
-                            {s === 'paid' ? 'Paid' : 'Unpaid / Pending'}
+                            <User size={13} /> Walk-in Customer
                           </button>
-                        ))}
-                      </div>
-                    </div>
-
-                    {/* Bill Type (GST vs Non-GST) */}
-                    <div>
-                      <label style={{ ...S.label, fontSize: '0.78rem', marginBottom: 4 }}>Bill Type</label>
-                      <div style={{ display: 'flex', gap: 0, border: '1px solid #d1d5db', borderRadius: '6px', overflow: 'hidden' }}>
-                        {[
-                          { key: 'non_gst', label: 'Non-GST Bill' },
-                          { key: 'gst', label: 'GST Bill' }
-                        ].map(opt => {
-                          const active = opt.key === 'gst' ? Number(form.tax_rate) > 0 : Number(form.tax_rate) === 0
-                          const activeBg = opt.key === 'gst' ? '#eff6ff' : '#f1f5f9'
-                          const activeColor = opt.key === 'gst' ? '#1d4ed8' : '#0f172a'
-                          return (
-                            <button
-                              key={opt.key}
-                              type="button"
-                              onClick={() => {
-                                if (opt.key === 'non_gst') {
-                                  updateTaxRate(0)
-                                } else {
-                                  updateTaxRate(prevTax => (Number(prevTax) > 0 ? prevTax : 18))
-                                }
-                              }}
-                              style={{
-                                flex: 1, height: 30, border: 'none', cursor: 'pointer', fontFamily: 'inherit',
-                                fontSize: '0.8125rem', fontWeight: 600, transition: 'all 0.15s',
-                                background: active ? activeBg : '#fff',
-                                color: active ? activeColor : '#6b7280',
-                              }}
-                            >
-                              {opt.label}
-                            </button>
-                          )
-                        })}
-                      </div>
-                    </div>
-
-                    {/* GST Selector */}
-                    <div>
-                      <label style={{ ...S.label, fontSize: '0.78rem', marginBottom: 4 }}>GST Tax Rate</label>
-                      <select
-                        name="tax_rate"
-                        value={form.tax_rate}
-                        disabled={Number(form.tax_rate) === 0}
-                        onChange={e => updateTaxRate(Number.parseInt(e.target.value, 10))}
-                        style={{
-                          ...S.input,
-                          height: 30,
-                          padding: '0 8px',
-                          fontSize: '0.8125rem',
-                          background: Number(form.tax_rate) === 0 ? '#f8fafc' : '#fff',
-                          color: Number(form.tax_rate) === 0 ? '#64748b' : '#111827',
-                          cursor: Number(form.tax_rate) === 0 ? 'not-allowed' : 'pointer'
-                        }}
-                      >
-                        <option value="0">0% (Non-GST Bill)</option>
-                        <option value="5">5% GST (CGST 2.5%, SGST 2.5%)</option>
-                        <option value="12">12% GST (CGST 6%, SGST 6%)</option>
-                        <option value="18">18% GST (CGST 9%, SGST 9%)</option>
-                        <option value="28">28% GST (CGST 14%, SGST 14%)</option>
-                      </select>
-                    </div>
-
-                    {/* Due date */}
-                    {form.status === 'unpaid' && (
-                      <div>
-                        <label style={{ ...S.label, fontSize: '0.78rem', marginBottom: 4 }}>Due Date <span style={{ color: '#dc2626' }}>*</span></label>
-                        <input name="due_date" type="date" value={form.due_date} onChange={handleChange} style={{ ...inp('due_date'), height: 30, padding: '0 8px', fontSize: '0.8125rem' }} onFocus={() => setFocus('due_date')} onBlur={() => setFocus(null)} />
-                        {errors.due_date && <span style={S.error}>{errors.due_date}</span>}
-                      </div>
+                        </div>
+                        {errors.customer_id && <span style={{ ...S.error, display: 'block', marginTop: 6 }}>{errors.customer_id}</span>}
+                      </>
                     )}
-
-                    {/* Discount */}
-                    <div style={form.status === 'paid' ? { gridColumn: '1 / -1' } : {}}>
-                      <label style={{ ...S.label, fontSize: '0.78rem', marginBottom: 4 }}>Global Discount (₹)</label>
-                      <input name="discount" type="number" min="0" value={form.discount === 0 ? '' : form.discount} onChange={handleChange} placeholder="0" style={{ ...inp('discount'), height: 30, padding: '0 8px', fontSize: '0.8125rem' }} onFocus={() => setFocus('discount')} onBlur={() => setFocus(null)} />
-                    </div>
-
-                    {/* Notes */}
-                    <div style={{ gridColumn: '1 / -1' }}>
-                      <label style={{ ...S.label, fontSize: '0.78rem', marginBottom: 4 }}>Invoice Notes / Terms</label>
-                      <textarea name="notes" value={form.notes} onChange={handleChange} placeholder="Payment instructions, terms, etc." rows={2} style={{ ...inp('notes'), height: 'auto', padding: '6px 8px', fontSize: '0.8125rem', resize: 'vertical' }} onFocus={() => setFocus('notes')} onBlur={() => setFocus(null)} />
-                    </div>
-
                   </div>
+
+                  {/* Status toggle */}
+                  <div>
+                    <label style={{ ...S.label, fontSize: '0.78rem', marginBottom: 6 }}>Payment Status</label>
+                    <div style={{ display: 'flex', gap: 0, border: '1px solid #cbd5e1', borderRadius: '8px', overflow: 'hidden' }}>
+                      {['unpaid', 'paid'].map(s => (
+                        <button
+                          key={s}
+                          type="button"
+                          onClick={() => setForm(prev => ({ ...prev, status: s }))}
+                          style={{
+                            flex: 1, height: 36, border: 'none', cursor: 'pointer', fontFamily: 'inherit',
+                            fontSize: '0.8125rem', fontWeight: 600, transition: 'all 0.15s',
+                            background: form.status === s ? (s === 'paid' ? '#dcfce7' : '#fef3c7') : '#fff',
+                            color: form.status === s ? (s === 'paid' ? '#15803d' : '#92400e') : '#6b7280',
+                          }}
+                        >
+                          {s === 'paid' ? 'Paid' : 'Unpaid / Pending'}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Bill Type (GST vs Non-GST) */}
+                  <div>
+                    <label style={{ ...S.label, fontSize: '0.78rem', marginBottom: 6 }}>Bill Type</label>
+                    <div style={{ display: 'flex', gap: 0, border: '1px solid #cbd5e1', borderRadius: '8px', overflow: 'hidden' }}>
+                      {[
+                        { key: 'non_gst', label: 'Non-GST Bill' },
+                        { key: 'gst', label: 'GST Bill' }
+                      ].map(opt => {
+                        const active = opt.key === 'gst' ? Number(form.tax_rate) > 0 : Number(form.tax_rate) === 0
+                        const activeBg = opt.key === 'gst' ? '#eff6ff' : '#f1f5f9'
+                        const activeColor = opt.key === 'gst' ? '#1d4ed8' : '#0f172a'
+                        return (
+                          <button
+                            key={opt.key}
+                            type="button"
+                            onClick={() => {
+                              if (opt.key === 'non_gst') {
+                                updateTaxRate(0)
+                              } else {
+                                updateTaxRate(prevTax => (Number(prevTax) > 0 ? prevTax : 18))
+                              }
+                            }}
+                            style={{
+                              flex: 1, height: 36, border: 'none', cursor: 'pointer', fontFamily: 'inherit',
+                              fontSize: '0.8125rem', fontWeight: 600, transition: 'all 0.15s',
+                              background: active ? activeBg : '#fff',
+                              color: active ? activeColor : '#6b7280',
+                            }}
+                          >
+                            {opt.label}
+                          </button>
+                        )
+                      })}
+                    </div>
+                  </div>
+
+                  {/* GST Selector */}
+                  <div>
+                    <label style={{ ...S.label, fontSize: '0.78rem', marginBottom: 6 }}>GST Tax Rate</label>
+                    <select
+                      name="tax_rate"
+                      value={form.tax_rate}
+                      disabled={Number(form.tax_rate) === 0}
+                      onChange={e => updateTaxRate(Number.parseInt(e.target.value, 10))}
+                      style={{
+                        ...S.input,
+                        height: 36,
+                        padding: '0 10px',
+                        borderRadius: '8px',
+                        fontSize: '0.8125rem',
+                        background: Number(form.tax_rate) === 0 ? '#f8fafc' : '#fff',
+                        color: Number(form.tax_rate) === 0 ? '#64748b' : '#111827',
+                        cursor: Number(form.tax_rate) === 0 ? 'not-allowed' : 'pointer'
+                      }}
+                    >
+                      <option value="0">0% (Non-GST Bill)</option>
+                      <option value="5">5% GST (CGST 2.5%, SGST 2.5%)</option>
+                      <option value="12">12% GST (CGST 6%, SGST 6%)</option>
+                      <option value="18">18% GST (CGST 9%, SGST 9%)</option>
+                      <option value="28">28% GST (CGST 14%, SGST 14%)</option>
+                    </select>
+                  </div>
+
+                  {/* Discount */}
+                  <div>
+                    <label style={{ ...S.label, fontSize: '0.78rem', marginBottom: 6 }}>Global Discount (₹)</label>
+                    <input name="discount" type="number" min="0" value={form.discount === 0 ? '' : form.discount} onChange={handleChange} placeholder="0" style={{ ...inp('discount'), height: 36, padding: '0 10px', borderRadius: '8px', fontSize: '0.8125rem' }} onFocus={() => setFocus('discount')} onBlur={() => setFocus(null)} />
+                    {errors.discount && <p style={{ color: '#dc2626', fontSize: '0.72rem', margin: '4px 0 0' }}>{errors.discount}</p>}
+                  </div>
+
+                  {/* Due date */}
+                  {form.status === 'unpaid' && (
+                    <div style={{ gridColumn: '1 / -1', maxWidth: 280 }}>
+                      <label style={{ ...S.label, fontSize: '0.78rem', marginBottom: 6 }}>Due Date <span style={{ color: '#dc2626' }}>*</span></label>
+                      <input name="due_date" type="date" value={form.due_date} onChange={handleChange} style={{ ...inp('due_date'), height: 36, padding: '0 10px', borderRadius: '8px', fontSize: '0.8125rem' }} onFocus={() => setFocus('due_date')} onBlur={() => setFocus(null)} />
+                      {errors.due_date && <span style={S.error}>{errors.due_date}</span>}
+                    </div>
+                  )}
+
+                  {/* Notes */}
+                  <div style={{ gridColumn: '1 / -1' }}>
+                    <label style={{ ...S.label, fontSize: '0.78rem', marginBottom: 6 }}>Invoice Notes / Terms</label>
+                    <textarea name="notes" value={form.notes} onChange={handleChange} placeholder="Payment instructions, terms, etc." rows={2} style={{ ...inp('notes'), height: 'auto', padding: '8px 10px', borderRadius: '8px', fontSize: '0.8125rem', resize: 'vertical' }} onFocus={() => setFocus('notes')} onBlur={() => setFocus(null)} />
+                  </div>
+
+                </div>
+
+                <div style={{ display: 'flex', justifyContent: 'flex-end', paddingTop: 12, borderTop: '1px solid #f1f5f9' }}>
+                  <button
+                    type="button"
+                    className="btn-blue"
+                    onClick={() => setStep(3)}
+                    disabled={lineItems.length === 0}
+                  >
+                    Review Invoice Summary <ArrowRight size={14} />
+                  </button>
                 </div>
               </div>
 
-              {/* ── RIGHT COLUMN (Cart Summary & Checkout) ── */}
-              <div className="ws-bill-side" style={{ display: 'flex', flexDirection: 'column', gap: 14, borderLeft: '1px solid #f1f5f9', paddingLeft: 16 }}>
-                <div style={{ background: '#fff', overflow: 'hidden' }}>
-                  <div style={{ padding: '6px 0 10px', borderBottom: '1px solid #f1f5f9', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                    <p style={{ fontWeight: 600, color: '#111827', fontSize: '0.875rem', margin: 0 }}>Invoice Summary</p>
+              <aside style={{ borderLeft: '1px solid #f1f5f9', paddingLeft: 24, display: 'flex', flexDirection: 'column', gap: 12 }}>
+                <div style={{ padding: '6px 0 10px', borderBottom: '1px solid #f1f5f9', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                  <p style={{ fontWeight: 600, color: '#0f172a', fontSize: '0.875rem', margin: 0 }}>Live Snapshot</p>
+                  <span style={{
+                    fontSize: '0.68rem', fontWeight: 600, padding: '2px 8px', borderRadius: 999,
+                    background: Number(form.tax_rate) > 0 ? '#eff6ff' : '#f1f5f9',
+                    color: Number(form.tax_rate) > 0 ? '#1d4ed8' : '#475569',
+                    border: `1px solid ${Number(form.tax_rate) > 0 ? '#bfdbfe' : '#e2e8f0'}`
+                  }}>
+                    {Number(form.tax_rate) > 0 ? `GST (${form.tax_rate}%)` : 'Non-GST'}
+                  </span>
+                </div>
+                <div>
+                  <p style={{ fontSize: '0.68rem', color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.04em', fontWeight: 600, margin: '0 0 3px' }}>Customer</p>
+                  <p style={{ fontSize: '0.84rem', fontWeight: 600, color: '#0f172a', margin: 0 }}>{selectedCustomer?.name || 'Walk-in Customer'}</p>
+                  {selectedCustomer?.phone && <p style={{ fontSize: '0.75rem', color: '#64748b', margin: '2px 0 0' }}>{selectedCustomer.phone}</p>}
+                </div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6, paddingTop: 10, borderTop: '1px solid #f1f5f9', fontSize: '0.8rem', color: '#475569' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                    <span>Items</span>
+                    <span style={{ fontWeight: 600, color: '#0f172a', fontVariantNumeric: 'tabular-nums' }}>{lineItems.length}</span>
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                    <span>Subtotal</span>
+                    <span style={{ fontWeight: 500, color: '#0f172a', fontVariantNumeric: 'tabular-nums' }}>{INR(grossSubtotal)}</span>
+                  </div>
+                  {discountAmt > 0 && (
+                    <div style={{ display: 'flex', justifyContent: 'space-between', color: '#059669' }}>
+                      <span>Discount</span>
+                      <span style={{ fontVariantNumeric: 'tabular-nums' }}>- {INR(discountAmt)}</span>
+                    </div>
+                  )}
+                  {form.tax_rate > 0 && (
+                    <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                      <span>GST ({form.tax_rate}%)</span>
+                      <span style={{ fontVariantNumeric: 'tabular-nums' }}>{INR(cgst + sgst)}</span>
+                    </div>
+                  )}
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingTop: 10, marginTop: 4, borderTop: '1px solid #e2e8f0', fontSize: '0.95rem', fontWeight: 700, color: '#0f172a' }}>
+                    <span>Total</span>
+                    <span style={{ color: '#2563eb', fontSize: '1.1rem', fontVariantNumeric: 'tabular-nums' }}>{INR(total)}</span>
+                  </div>
+                </div>
+              </aside>
+            </div>
+          )}
+
+          {step === 3 && (
+            <form onSubmit={handleSubmit} style={{ width: '100%' }}>
+              <div style={{ background: '#fff', overflow: 'hidden' }}>
+                <div style={{ padding: '6px 0 12px', borderBottom: '1px solid #f1f5f9', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                  <p style={{ fontWeight: 600, color: '#0f172a', fontSize: '1rem', margin: 0 }}>Invoice Summary</p>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                     <span style={{
-                      fontSize: '0.68rem',
+                      fontSize: '0.72rem',
                       fontWeight: 600,
-                      padding: '2px 8px',
+                      padding: '3px 10px',
+                      borderRadius: 999,
+                      background: form.status === 'paid' ? '#dcfce7' : '#fef3c7',
+                      color: form.status === 'paid' ? '#15803d' : '#92400e',
+                      border: `1px solid ${form.status === 'paid' ? '#bbf7d0' : '#fde68a'}`
+                    }}>
+                      {form.status === 'paid' ? 'Paid' : 'Unpaid / Pending'}
+                    </span>
+                    <span style={{
+                      fontSize: '0.72rem',
+                      fontWeight: 600,
+                      padding: '3px 10px',
                       borderRadius: 999,
                       background: Number(form.tax_rate) > 0 ? '#eff6ff' : '#f1f5f9',
                       color: Number(form.tax_rate) > 0 ? '#1d4ed8' : '#475569',
@@ -1571,83 +1662,116 @@ export default function BillForm() {
                       {Number(form.tax_rate) > 0 ? `GST Bill (${form.tax_rate}%)` : 'Non-GST Bill'}
                     </span>
                   </div>
+                </div>
 
-                  <div style={{ padding: '10px 0', borderBottom: '1px solid #f3f4f6' }}>
-                    <p style={{ fontSize: '0.68rem', color: '#6b7280', textTransform: 'uppercase', letterSpacing: '0.04em', fontWeight: 600, margin: '0 0 4px' }}>Customer</p>
-                    <p style={{ fontSize: '0.8125rem', fontWeight: 600, color: '#111827', margin: 0 }}>{selectedCustomer?.name}</p>
-                    {selectedCustomer?.phone && <p style={{ fontSize: '0.72rem', color: '#4b5563', margin: '2px 0 0' }}>{selectedCustomer.phone}</p>}
+                {/* Details Grid */}
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 16, padding: '16px 0', borderBottom: '1px solid #f1f5f9' }}>
+                  <div>
+                    <p style={{ fontSize: '0.68rem', color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.04em', fontWeight: 600, margin: '0 0 4px' }}>Customer</p>
+                    <p style={{ fontSize: '0.88rem', fontWeight: 600, color: '#0f172a', margin: 0 }}>{selectedCustomer?.name || 'Walk-in Customer'}</p>
+                    {selectedCustomer?.phone && <p style={{ fontSize: '0.78rem', color: '#475569', margin: '2px 0 0' }}>{selectedCustomer.phone}</p>}
+                    {selectedCustomer?.address && <p style={{ fontSize: '0.76rem', color: '#64748b', margin: '2px 0 0' }}>{selectedCustomer.address}</p>}
                   </div>
-
-                  {/* ── Cart Items Breakdown ── */}
-                  <div style={{ padding: '10px 14px', borderBottom: '1px solid #f3f4f6', background: '#fafafa' }}>
-                    <p style={{ fontSize: '0.68rem', color: '#6b7280', textTransform: 'uppercase', letterSpacing: '0.04em', fontWeight: 600, margin: '0 0 6px' }}>
-                      Cart Items ({lineItems.length})
-                    </p>
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 160, overflowY: 'auto' }}>
-                      {lineItems.map((li, i) => (
-                        <div key={li.product_id || `cart-${i}`} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.78rem' }}>
-                          <div style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', paddingRight: 6 }}>
-                            <span style={{ fontWeight: 500, color: '#111827', display: 'block' }}>{li.name}</span>
-                            <span style={{ color: '#6b7280', fontSize: '0.7rem' }}>{li.qty} {li.unit} × {INR(li.price)}</span>
-                          </div>
-                          <span style={{ fontWeight: 600, color: '#111827', flexShrink: 0 }}>
-                            {INR(Math.max(0, (Number.parseFloat(li.price || 0) * Number.parseFloat(li.qty || 1)) - Number.parseFloat(li.discount || 0)))}
-                          </span>
-                        </div>
-                      ))}
-                    </div>
+                  <div>
+                    <p style={{ fontSize: '0.68rem', color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.04em', fontWeight: 600, margin: '0 0 4px' }}>Billing Details</p>
+                    <p style={{ fontSize: '0.82rem', color: '#0f172a', margin: 0 }}>Items: <strong>{lineItems.length}</strong></p>
+                    {form.status === 'unpaid' && form.due_date && (
+                      <p style={{ fontSize: '0.8rem', color: '#475569', margin: '2px 0 0' }}>Due Date: <strong>{form.due_date}</strong></p>
+                    )}
                   </div>
+                  {form.notes && (
+                    <div>
+                      <p style={{ fontSize: '0.68rem', color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.04em', fontWeight: 600, margin: '0 0 4px' }}>Notes / Terms</p>
+                      <p style={{ fontSize: '0.78rem', color: '#475569', margin: 0, lineHeight: 1.45 }}>{form.notes}</p>
+                    </div>
+                  )}
+                </div>
 
-                  <div style={{ padding: '10px 14px', display: 'flex', flexDirection: 'column', gap: 6 }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.78rem', color: '#4b5563' }}>
-                      <span>Items Count</span>
-                      <span style={{ fontWeight: 500, color: '#111827' }}>{lineItems.length}</span>
+                {/* Full Itemized Table */}
+                <div style={{ overflowX: 'auto', padding: '12px 0' }}>
+                  <table className="attio-table">
+                    <thead>
+                      <tr>
+                        <th>Item</th>
+                        <th style={{ textAlign: 'right' }}>Qty</th>
+                        <th style={{ textAlign: 'right' }}>Rate</th>
+                        <th style={{ textAlign: 'right' }}>Discount</th>
+                        <th style={{ textAlign: 'right' }}>Amount</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {lineItems.map((li, i) => {
+                        const qty = Number.parseFloat(li.qty || 1)
+                        const price = Number.parseFloat(li.price || 0)
+                        const disc = Number.parseFloat(li.discount || 0)
+                        const lineTotal = Math.max(0, (price * qty) - disc)
+                        return (
+                          <tr key={li.product_id || `sum-${i}`}>
+                            <td style={{ fontWeight: 600, color: '#0f172a' }}>{li.name}</td>
+                            <td style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{qty} {li.unit}</td>
+                            <td style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{INR(price)}</td>
+                            <td style={{ textAlign: 'right', color: disc > 0 ? '#059669' : '#94a3b8', fontVariantNumeric: 'tabular-nums' }}>{disc > 0 ? `- ${INR(disc)}` : '—'}</td>
+                            <td style={{ textAlign: 'right', fontWeight: 600, color: '#0f172a', fontVariantNumeric: 'tabular-nums' }}>{INR(lineTotal)}</td>
+                          </tr>
+                        )
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+
+                {/* Totals */}
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxWidth: 340, marginLeft: 'auto', padding: '14px 0', borderTop: '1px solid #f1f5f9' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.84rem', color: '#475569' }}>
+                    <span>Subtotal</span>
+                    <span style={{ fontWeight: 500, color: '#0f172a', fontVariantNumeric: 'tabular-nums' }}>{INR(grossSubtotal)}</span>
+                  </div>
+                  {lineDiscounts > 0 && (
+                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.84rem', color: '#059669' }}>
+                      <span>Product Discounts</span>
+                      <span style={{ fontVariantNumeric: 'tabular-nums' }}>- {INR(lineDiscounts)}</span>
                     </div>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.78rem', color: '#4b5563' }}>
-                      <span>Subtotal</span>
-                      <span style={{ fontWeight: 500, color: '#111827' }}>{INR(grossSubtotal)}</span>
+                  )}
+                  {discountAmt > 0 && (
+                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.84rem', color: '#059669' }}>
+                      <span>Global Discount</span>
+                      <span style={{ fontVariantNumeric: 'tabular-nums' }}>- {INR(discountAmt)}</span>
                     </div>
-                    {lineDiscounts > 0 && (
-                      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.78rem', color: '#059669' }}>
-                        <span>Product Discounts</span>
-                        <span>- {INR(lineDiscounts)}</span>
+                  )}
+                  {form.tax_rate > 0 && (
+                    <>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.82rem', color: '#64748b' }}>
+                        <span>CGST ({form.tax_rate / 2}%)</span>
+                        <span style={{ fontVariantNumeric: 'tabular-nums' }}>{INR(cgst)}</span>
                       </div>
-                    )}
-                    {discountAmt > 0 && (
-                      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.78rem', color: '#059669' }}>
-                        <span>Global Discount</span>
-                        <span>- {INR(discountAmt)}</span>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.82rem', color: '#64748b' }}>
+                        <span>SGST ({form.tax_rate / 2}%)</span>
+                        <span style={{ fontVariantNumeric: 'tabular-nums' }}>{INR(sgst)}</span>
                       </div>
-                    )}
-                    {form.tax_rate > 0 && (
-                      <>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.75rem', color: '#6b7280' }}>
-                          <span>CGST ({form.tax_rate / 2}%)</span>
-                          <span>{INR(cgst)}</span>
-                        </div>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.75rem', color: '#6b7280' }}>
-                          <span>SGST ({form.tax_rate / 2}%)</span>
-                          <span>{INR(sgst)}</span>
-                        </div>
-                      </>
-                    )}
+                    </>
+                  )}
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '1.05rem', fontWeight: 700, color: '#0f172a', paddingTop: 10, borderTop: '1px solid #e2e8f0', marginTop: 4 }}>
+                    <span>Total Amount</span>
+                    <span style={{ fontSize: '1.25rem', color: '#2563eb', fontVariantNumeric: 'tabular-nums' }}>{INR(total)}</span>
                   </div>
+                </div>
 
-                  <div style={{ background: '#f9fafb', padding: '12px 14px', borderTop: '1px solid #e5e7eb' }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.9375rem', fontWeight: 700, color: '#111827', marginBottom: 12 }}>
-                      <span>Total Amount</span>
-                      <span style={{ fontSize: '1.1rem', color: '#2563eb' }}>{INR(total)}</span>
-                    </div>
-                    <button
-                      type="submit"
-                      disabled={saving || lineItems.length === 0}
-                      className="btn-blue"
-                      style={{ width: '100%', justifyContent: 'center', background: (saving || lineItems.length === 0) ? '#9ca3af' : undefined, cursor: (saving || lineItems.length === 0) ? 'not-allowed' : 'pointer' }}
-                    >
-                      {saving && <Loader2 size={15} className="ws-chat-loader-spin" />}
-                      {saving ? 'Creating Invoice...' : 'Create Invoice'}
-                    </button>
-                  </div>
+                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, paddingTop: 14, borderTop: '1px solid #f1f5f9' }}>
+                  <button
+                    type="button"
+                    onClick={() => setStep(2)}
+                    style={{ height: 38, padding: '0 16px', border: '1px solid #e2e8f0', borderRadius: '8px', background: '#fff', color: '#475569', fontSize: '0.84rem', fontWeight: 500, cursor: 'pointer', fontFamily: 'inherit' }}
+                  >
+                    Edit Details
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={saving || lineItems.length === 0}
+                    className="btn-blue"
+                    style={{ height: 38, padding: '0 22px', justifyContent: 'center', background: (saving || lineItems.length === 0) ? '#9ca3af' : undefined, cursor: (saving || lineItems.length === 0) ? 'not-allowed' : 'pointer' }}
+                  >
+                    {saving && <Loader2 size={15} className="ws-chat-loader-spin" />}
+                    {saving ? 'Creating Invoice...' : 'Create Invoice'}
+                  </button>
                 </div>
               </div>
             </form>

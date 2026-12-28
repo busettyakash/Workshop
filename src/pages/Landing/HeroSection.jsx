@@ -18,6 +18,7 @@ import {
   ProfitMarginIcon,
   BillingIcon,
 } from '../../components/icons/SidebarIcons'
+import WorkshopLogo from '../../components/WorkshopLogo'
 import { preloadRoute } from '../../routes/routeLoaders'
 import './Landing.css'
 import './HeroShowcase.css'
@@ -186,40 +187,61 @@ export default function HeroSection() {
 
   return (
     <section className="ws-hero">
-      {/* Clay-inspired full-bleed 3D blue & white Hero Banner */}
-      <div className="ws-clay-hero">
-        <div className="ws-clay-hero-inner">
-          <h1 className="ws-clay-hero-title">
-            Build retail<br />
-            systems that move{' '}
-            <span className="ws-hero-rotate-wrap" aria-live="off">
-              <AnimatePresence mode="wait" initial={false}>
-                <motion.span
-                  key={HERO_ROTATING_WORDS[wordIdx]}
-                  style={{ display: 'inline-block', color: '#bfdbfe' }}
-                  initial={{ opacity: 0, y: 10 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: -10 }}
-                  transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
-                >
-                  {HERO_ROTATING_WORDS[wordIdx]}
-                </motion.span>
-              </AnimatePresence>
+      {/* Editorial white & blue CRM hero (subtle corner grid + tactile blue keycap accent) */}
+      <div className="ws-crm-hero">
+        <div className="ws-crm-hero-grid" aria-hidden="true" />
+        <div className="ws-crm-hero-inner">
+          <div className="ws-crm-hero-pill">
+            <span>GST Billing · Inventory · Workflows · Live MCP</span>
+          </div>
+
+          <h1 className="ws-crm-hero-title">
+            <span className="ws-crm-hero-line">Run with clarity,</span>
+            <span className="ws-crm-hero-line ws-crm-hero-line--accent">
+              <span>move</span>
+              <span className="ws-crm-keycap" aria-hidden="true">
+                <WorkshopLogo size={42} color="#2563eb" />
+              </span>
+              <span className="ws-crm-hero-mono">
+                <span className="ws-hero-rotate-wrap" aria-live="off">
+                  <AnimatePresence mode="wait" initial={false}>
+                    <motion.span
+                      key={HERO_ROTATING_WORDS[wordIdx]}
+                      style={{ display: 'inline-block' }}
+                      initial={{ opacity: 0, y: 10 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0, y: -10 }}
+                      transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
+                    >
+                      {HERO_ROTATING_WORDS[wordIdx]}
+                    </motion.span>
+                  </AnimatePresence>
+                </span>
+              </span>
             </span>
           </h1>
 
-          <div className="ws-clay-hero-right">
-            <p className="ws-clay-hero-sub">
-              Billing, inventory, quotations, and automated workflows — unified in one fast workspace for modern businesses.
-            </p>
+          <p className="ws-crm-hero-sub">
+            One workspace for every customer, invoice, and stock movement. Workshop turns billing, quotations, and follow-ups into clear action your whole team can run on.
+          </p>
+
+          <div className="ws-crm-hero-actions">
             <Link
               to="/signup"
-              className="ws-clay-hero-cta"
+              className="ws-crm-btn-primary"
               onMouseEnter={() => preloadRoute('/signup')}
               onFocus={() => preloadRoute('/signup')}
             >
               <span>Start for free</span>
               <ArrowRight size={15} className="ws-hero-btn-arrow" aria-hidden="true" />
+            </Link>
+            <Link
+              to="/login"
+              className="ws-crm-btn-secondary"
+              onMouseEnter={() => preloadRoute('/login')}
+              onFocus={() => preloadRoute('/login')}
+            >
+              Sign in
             </Link>
           </div>
         </div>

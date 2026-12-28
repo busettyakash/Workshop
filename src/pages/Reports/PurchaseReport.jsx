@@ -1,5 +1,11 @@
 import React, { useCallback } from 'react'
-import { Package, ShoppingBag, CreditCard, Boxes, Star } from 'lucide-react'
+import {
+  Boxes,
+  CreditCard,
+  Package,
+  ShoppingBag,
+  TrendingUp,
+} from 'lucide-react'
 import TabularReportShell from './TabularReportShell'
 import { formatCompactINR, formatReportINR } from './reportFormatters'
 import { getAvatarColor, getSingleLetter, getCategoryTagStyle } from '../../utils/tableHelpers'
@@ -326,7 +332,7 @@ function buildPurchaseCards(data) {
       key: 'top-item',
       type: 'metrics',
       title: 'Top purchased item',
-      icon: Star,
+      icon: TrendingUp,
       badgeTone: 'amber',
       value: top ? formatCompactINR(top.spend) : '—',
       sub: top ? top.name : 'No items recorded in period',

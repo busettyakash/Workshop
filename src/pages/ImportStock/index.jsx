@@ -88,15 +88,15 @@ export default function ImportStock() {
   const { canRead, canCreate, canEdit, canDelete } = usePermissions('import_stock')
 
   const importStockColumns = React.useMemo(() => [
-    { key: 'name', label: 'PRODUCT NAME', dragLabel: 'Product Name' },
-    { key: 'hsn', label: 'HSN CODE', dragLabel: 'HSN Code' },
-    { key: 'category', label: 'CATEGORY', dragLabel: 'Category' },
-    { key: 'buying_price', label: 'BUYING PRICE', dragLabel: 'Buying Price' },
-    { key: 'selling_price', label: 'SELLING PRICE', dragLabel: 'Selling Price' },
-    { key: 'updated_price', label: 'UPDATED PRICE', dragLabel: 'Updated Price' },
-    { key: 'stock', label: 'STOCK', dragLabel: 'Stock' },
-    { key: 'status', label: 'STATUS', dragLabel: 'Status' },
-    { key: 'created_by', label: 'CREATED BY', dragLabel: 'Created By' },
+    { key: 'name', label: 'Product Name', dragLabel: 'Product Name' },
+    { key: 'hsn', label: 'HSN Code', dragLabel: 'HSN Code' },
+    { key: 'category', label: 'Category', dragLabel: 'Category' },
+    { key: 'buying_price', label: 'Buying Price', dragLabel: 'Buying Price' },
+    { key: 'selling_price', label: 'Selling Price', dragLabel: 'Selling Price' },
+    { key: 'updated_price', label: 'Updated Price', dragLabel: 'Updated Price' },
+    { key: 'stock', label: 'Stock', dragLabel: 'Stock' },
+    { key: 'status', label: 'Status', dragLabel: 'Status' },
+    { key: 'created_by', label: 'Created By', dragLabel: 'Created By' },
   ], [])
   const { orderedColumns: orderedImportCols, getHeaderDragProps } = useColumnReorder('import-stock', importStockColumns)
 
@@ -473,7 +473,7 @@ export default function ImportStock() {
                         {orderedImportCols.map(col => (
                           <th key={col.key} {...getHeaderDragProps(col)}>{col.label}</th>
                         ))}
-                        <th style={{ textAlign: 'right' }}>ACTIONS</th>
+                        <th style={{ textAlign: 'right' }}>Actions</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -530,7 +530,7 @@ export default function ImportStock() {
                               )
                             case 'hsn':
                               return (
-                                <td key={colKey} style={{ color: '#1e293b', fontWeight: 600, fontSize: '0.85rem' }}>
+                                <td key={colKey} style={{ color: '#334155', fontWeight: 500, fontSize: '0.82rem', fontFamily: 'var(--font-body, Inter, sans-serif)' }}>
                                   {row.hsn_code || row.sku || '—'}
                                 </td>
                               )

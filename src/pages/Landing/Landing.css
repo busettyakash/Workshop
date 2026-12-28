@@ -4127,3 +4127,98 @@ body:has(.ws-landing) {
   height: 180px;
   filter: drop-shadow(0 4px 12px rgba(0, 0, 0, 0.08));
 }
+
+/* ── Dovetail-style "Feed the ledger machine" left panel (white & blue) ── */
+.ws-facts-left {
+  position: relative;
+  overflow: hidden;
+  background:
+    radial-gradient(85% 75% at 15% 25%, rgba(37, 99, 235, 0.06) 0%, rgba(255, 255, 255, 0) 75%),
+    #f8fafc;
+}
+
+.ws-facts-matrix {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-around;
+  padding: 16px 0;
+  font-family: var(--font-mono, 'JetBrains Mono', ui-monospace, monospace);
+  font-size: 0.78rem;
+  letter-spacing: 0.28em;
+  color: rgba(100, 116, 139, 0.18);
+  white-space: nowrap;
+  user-select: none;
+  pointer-events: none;
+  -webkit-mask-image: radial-gradient(ellipse 90% 90% at 35% 40%, #000 30%, transparent 100%);
+  mask-image: radial-gradient(ellipse 90% 90% at 35% 40%, #000 30%, transparent 100%);
+}
+
+.ws-facts-matrix-row:nth-child(even) {
+  transform: translateX(22px);
+}
+
+.ws-facts-content {
+  position: relative;
+  z-index: 2;
+  text-align: left;
+}
+
+.ws-facts-link {
+  position: relative;
+  z-index: 2;
+}
+
+.ws-facts-title {
+  margin: 0;
+  font-family: var(--font-display, inherit);
+  font-size: clamp(2rem, 3.2vw, 2.85rem);
+  font-weight: 700;
+  line-height: 1.04;
+  letter-spacing: -0.04em;
+  color: #0f172a;
+}
+
+.ws-facts-line {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 0.24em;
+}
+
+.ws-facts-accent {
+  color: #2563eb;
+}
+
+.ws-facts-machine {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-left: 2px;
+  filter: drop-shadow(0 8px 16px rgba(15, 23, 42, 0.14));
+}
+
+.ws-facts-machine svg {
+  width: 1.25em;
+  height: auto;
+}
+
+.ws-facts-paper {
+  transform-origin: center top;
+  transition: transform 260ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.ws-facts-left:hover .ws-facts-paper {
+  transform: translateY(3px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ws-facts-paper {
+    transition: none;
+  }
+
+  .ws-facts-left:hover .ws-facts-paper {
+    transform: none;
+  }
+}

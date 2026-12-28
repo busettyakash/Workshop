@@ -17,7 +17,6 @@ import { generateInvoicePdfBuffer } from '../utils/generateInvoicePdf.js'
 import { executeWorkflowPipeline } from './workflows.js'
 import { dispatchDurableWorkflowEvent, linkOutboxRunId, setOutboxExecutor } from '../lib/workflowOutbox.js'
 import { clearBillingCache } from './billing.js'
-import { clearOrdersCache } from './orders.js'
 import { clearPeopleCache } from './people.js'
 import { resolveBackendOrigin } from '../lib/backendUrl.js'
 import { parsePaginationParams } from '../utils/pagination.js'
@@ -210,7 +209,6 @@ const getUserId = (req) => req.workspaceId || req.user?.id || 'default-user'
 
 export async function clearQuoteCache(userId) {
   try {
-    await clearOrdersCache(userId)
     await deleteCachedPattern(redis, `quotes:${userId}:*`)
     await deleteCachedPattern(redis, `quotes:default-user:*`)
     await deleteCachedPattern(redis, `quotes:*`)
@@ -579,51 +577,55 @@ router.get('/', async (req, res) => {
     const searchPattern = search?.trim() ? `%${search.trim()}%` : null
     const statusParam = (status && status !== 'all') ? status : null
 
-    const [countRes, dataRes] = await Promise.all([
-      query(
+    const dataRes = await query(
+      `SELECT quotes.*,
+        COUNT(*) OVER()::int AS _total,
+        COALESCE(NULLIF(TRIM(quotes.customer_address), ''), cp.address, '') AS customer_address,
+        sp.gstin AS shop_gstin,
+        sp.phone AS shop_phone,
+        sp.address AS shop_address,
+        COALESCE(
+          NULLIF(TRIM(quotes.created_by_name), 'Admin'),
+          NULLIF(TRIM(CONCAT(sp.first_name, ' ', sp.last_name)), ''),
+          sp.shop_name,
+          'Admin'
+        ) AS created_by_name,
+        CASE WHEN quotes.created_by_role ILIKE 'member' THEN 'Member' ELSE 'Admin' END AS created_by_role
+       FROM quotes
+       LEFT JOIN shop_profiles sp ON quotes.user_id::text = sp.user_id::text
+       LEFT JOIN LATERAL (
+         SELECT address FROM people p
+         WHERE p.user_id::text = quotes.user_id::text
+           AND (
+             (NULLIF(TRIM(quotes.customer_email), '') IS NOT NULL AND LOWER(p.email) = LOWER(quotes.customer_email))
+             OR LOWER(p.name) = LOWER(quotes.customer_name)
+           )
+         LIMIT 1
+       ) cp ON true
+       WHERE (quotes.user_id::text = $1::text OR quotes.user_id = 'default-user' OR $1 = 'default-user')
+         AND ($2::text IS NULL OR COALESCE(quotes.quote_number, '') ILIKE $2 OR COALESCE(quotes.order_number, '') ILIKE $2 OR COALESCE(quotes.customer_name, '') ILIKE $2 OR COALESCE(quotes.customer_email, '') ILIKE $2)
+         AND ($3::text IS NULL OR quotes.status ILIKE $3)
+       ORDER BY quotes.created_at DESC
+       LIMIT $4 OFFSET $5`,
+      [userId, searchPattern, statusParam, limit, offset]
+    )
+
+    let total = dataRes.rows.length > 0 ? Number(dataRes.rows[0]._total || 0) : 0
+    if (dataRes.rows.length === 0 && offset > 0) {
+      const countRes = await query(
         `SELECT COUNT(*) FROM quotes
          WHERE (user_id::text = $1::text OR user_id = 'default-user' OR $1 = 'default-user')
            AND ($2::text IS NULL OR COALESCE(quote_number, '') ILIKE $2 OR COALESCE(order_number, '') ILIKE $2 OR COALESCE(customer_name, '') ILIKE $2 OR COALESCE(customer_email, '') ILIKE $2)
            AND ($3::text IS NULL OR status ILIKE $3)`,
         [userId, searchPattern, statusParam]
-      ),
-      query(
-        `SELECT quotes.*,
-          COALESCE(NULLIF(TRIM(quotes.customer_address), ''), cp.address, '') AS customer_address,
-          sp.gstin AS shop_gstin,
-          sp.phone AS shop_phone,
-          sp.address AS shop_address,
-          COALESCE(
-            NULLIF(TRIM(quotes.created_by_name), 'Admin'),
-            NULLIF(TRIM(CONCAT(sp.first_name, ' ', sp.last_name)), ''),
-            sp.shop_name,
-            'Admin'
-          ) AS created_by_name,
-          CASE WHEN quotes.created_by_role ILIKE 'member' THEN 'Member' ELSE 'Admin' END AS created_by_role
-         FROM quotes
-         LEFT JOIN shop_profiles sp ON quotes.user_id::text = sp.user_id::text
-         LEFT JOIN LATERAL (
-           SELECT address FROM people p
-           WHERE p.user_id::text = quotes.user_id::text
-             AND (
-               (NULLIF(TRIM(quotes.customer_email), '') IS NOT NULL AND LOWER(p.email) = LOWER(quotes.customer_email))
-               OR LOWER(p.name) = LOWER(quotes.customer_name)
-             )
-           LIMIT 1
-         ) cp ON true
-         WHERE (quotes.user_id::text = $1::text OR quotes.user_id = 'default-user' OR $1 = 'default-user')
-           AND ($2::text IS NULL OR COALESCE(quotes.quote_number, '') ILIKE $2 OR COALESCE(quotes.order_number, '') ILIKE $2 OR COALESCE(quotes.customer_name, '') ILIKE $2 OR COALESCE(quotes.customer_email, '') ILIKE $2)
-           AND ($3::text IS NULL OR quotes.status ILIKE $3)
-         ORDER BY quotes.created_at DESC
-         LIMIT $4 OFFSET $5`,
-        [userId, searchPattern, statusParam, limit, offset]
       )
-    ])
+      total = Number.parseInt(countRes.rows[0].count, 10)
+    }
 
-    const total = Number.parseInt(countRes.rows[0].count, 10)
+    const rows = dataRes.rows.map(({ _total, ...rest }) => rest)
 
     const payload = {
-      data: dataRes.rows,
+      data: rows,
       total,
       page,
       limit,
@@ -969,7 +971,6 @@ async function handleQuoteAcceptedResponse(quote, generatedOrderNum, precomputed
     createdBill = bill
     await insertBillItemsForConvertedQuote(bill.id, items)
     await clearBillingCache(quote.user_id)
-    void clearOrdersCache(quote.user_id)
     await clearQuoteCache(quote.user_id)
 
     await decreaseProductStockForQuote(items, quote.user_id, quote.quote_number || quote.id)
@@ -1726,7 +1727,6 @@ router.patch('/:id/status', requirePermission('quotes', 'edit'), async (req, res
           console.error('[Quotes PATCH Status Bill Creation Error]', err.message)
         })
         await clearBillingCache(userId)
-        void clearOrdersCache(userId)
       }
     }
 

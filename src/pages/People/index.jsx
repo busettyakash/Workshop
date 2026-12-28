@@ -32,12 +32,12 @@ export default function People() {
   const { canRead, canEdit, canDelete, canCreate } = usePermissions('people')
 
   const peopleColumns = React.useMemo(() => [
-    { key: 'name', label: 'NAME', dragLabel: 'Name' },
-    { key: 'email', label: 'EMAIL', dragLabel: 'Email' },
-    { key: 'phone', label: 'PHONE', dragLabel: 'Phone' },
-    { key: 'persona', label: 'PERSONA', dragLabel: 'Persona' },
-    { key: 'status', label: 'STATUS', dragLabel: 'Status' },
-    { key: 'created_by', label: 'CREATED BY', dragLabel: 'Created By' },
+    { key: 'name', label: 'Name', dragLabel: 'Name' },
+    { key: 'email', label: 'Email', dragLabel: 'Email' },
+    { key: 'phone', label: 'Phone', dragLabel: 'Phone' },
+    { key: 'persona', label: 'Persona', dragLabel: 'Persona' },
+    { key: 'status', label: 'Status', dragLabel: 'Status' },
+    { key: 'created_by', label: 'Created By', dragLabel: 'Created By' },
   ], [])
   const { orderedColumns: orderedPeopleCols, getHeaderDragProps } = useColumnReorder('people', peopleColumns)
 
@@ -275,7 +275,7 @@ export default function People() {
                             <th key={col.key} {...getHeaderDragProps(col)}>{col.label}</th>
                           ))}
                           {(canEdit || canDelete) && (
-                            <th style={{ width: 80, textAlign: 'right' }}>ACTIONS</th>
+                            <th style={{ width: 80, textAlign: 'right' }}>Actions</th>
                           )}
                         </tr>
                       </thead>

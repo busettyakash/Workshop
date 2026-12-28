@@ -527,7 +527,7 @@ export default function PaymentDetails() {
                           <th style={{ textAlign: 'left', padding: '8px 16px', fontSize: '0.7rem', fontWeight: 600, color: '#64748b', letterSpacing: '0.03em' }}>NOTE</th>
                           <th style={{ textAlign: 'right', padding: '8px 16px', fontSize: '0.7rem', fontWeight: 600, color: '#64748b', letterSpacing: '0.03em', whiteSpace: 'nowrap' }}>AMOUNT PAID</th>
                           {canDelete && (
-                            <th style={{ textAlign: 'right', padding: '8px 16px', fontSize: '0.7rem', fontWeight: 600, color: '#64748b', letterSpacing: '0.03em', width: 90, whiteSpace: 'nowrap' }}>ACTIONS</th>
+                            <th style={{ textAlign: 'right', padding: '8px 16px', fontSize: '0.7rem', fontWeight: 600, color: '#64748b', letterSpacing: '0.03em', width: 90, whiteSpace: 'nowrap' }}>Actions</th>
                           )}
                         </tr>
                       </thead>

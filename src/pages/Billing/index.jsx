@@ -21,7 +21,7 @@ import EditIconButton from '../../components/ui/EditIconButton'
 import ExpandableSearch from '../../components/ui/ExpandableSearch'
 import DOMPurify from 'dompurify'
 import { renderCustomBillTemplate, getManualTemplateFields } from '../../utils/billTemplateRenderer'
-import { useNavigate } from 'react-router'
+import { useNavigate, useLocation } from 'react-router'
 import { usePermissions, getFirstAccessibleRoute } from '../../utils/permissionUtils'
 import { useColumnReorder } from '../../hooks/useColumnReorder'
 import { useDebouncedValue, isRequestCanceled } from '../../hooks/useDebouncedValue'
@@ -765,18 +765,20 @@ export default function Billing() {
   const dispatch = useAppDispatch()
   const sidebarOpen = useAppSelector(selectSidebarOpen)
   const navigate = useNavigate()
+  const location = useLocation()
+  const refreshToken = location.state?.refresh || null
 
   const { canRead, canCreate, canEdit, canDelete } = usePermissions('billing')
 
   const billingColumns = React.useMemo(() => [
-    { key: 'invoice_id', label: 'INVOICE ID', dragLabel: 'Invoice ID' },
-    { key: 'source', label: 'QUOTE / ORDER #', dragLabel: 'Quote / Order #' },
-    { key: 'customer', label: 'CUSTOMER', dragLabel: 'Customer' },
-    { key: 'created_by', label: 'CREATED BY', dragLabel: 'Created By' },
-    { key: 'total', label: 'TOTAL', dragLabel: 'Total' },
-    { key: 'invoice_date', label: 'INVOICE DATE', dragLabel: 'Invoice Date' },
-    { key: 'due_date', label: 'DUE DATE', dragLabel: 'Due Date' },
-    { key: 'status', label: 'STATUS', dragLabel: 'Status' },
+    { key: 'invoice_id', label: 'Invoice ID', dragLabel: 'Invoice ID' },
+    { key: 'source', label: 'Quote / Order #', dragLabel: 'Quote / Order #' },
+    { key: 'customer', label: 'Customer', dragLabel: 'Customer' },
+    { key: 'created_by', label: 'Created By', dragLabel: 'Created By' },
+    { key: 'total', label: 'Total', dragLabel: 'Total' },
+    { key: 'invoice_date', label: 'Invoice Date', dragLabel: 'Invoice Date' },
+    { key: 'due_date', label: 'Due Date', dragLabel: 'Due Date' },
+    { key: 'status', label: 'Status', dragLabel: 'Status' },
   ], [])
   const { orderedColumns: orderedBillingCols, getHeaderDragProps } = useColumnReorder('billing', billingColumns)
 
@@ -972,7 +974,7 @@ export default function Billing() {
       controller.abort()
       window.removeEventListener('workspace_updated', onWorkspaceUpdate)
     }
-  }, [dispatch, page, debouncedSearch, sort, filterStatus, filterGstType, filterDate, filterStartDate, filterEndDate, canRead])
+  }, [dispatch, page, debouncedSearch, sort, filterStatus, filterGstType, filterDate, filterStartDate, filterEndDate, canRead, refreshToken])
 
   const fetchData = async (currentPage = page, signal = null) => {
     const requestId = fetchRequestRef.current + 1
@@ -1004,6 +1006,11 @@ export default function Billing() {
         if (filterEndDate) summaryParams.set('endDate', filterEndDate)
       }
       if (debouncedSearch.trim()) summaryParams.set('search', debouncedSearch.trim())
+
+      if (refreshToken) {
+        queryParams.set('_t', String(refreshToken))
+        summaryParams.set('_t', String(refreshToken))
+      }
 
       const [billsRes, summaryRes] = await Promise.all([
         api.get(`/billing?${queryParams.toString()}`, { signal }),
@@ -1643,7 +1650,7 @@ export default function Billing() {
                         {orderedBillingCols.map(col => (
                           <th key={col.key} {...getHeaderDragProps(col)}>{col.label}</th>
                         ))}
-                        <th style={{ textAlign: 'right' }}>ACTIONS</th>
+                        <th style={{ textAlign: 'right' }}>Actions</th>
                       </tr>
                     </thead>
                     <tbody>

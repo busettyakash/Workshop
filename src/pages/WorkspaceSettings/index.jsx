@@ -323,7 +323,7 @@ export default function WorkspaceSettings() {
         </div>
 
         {/* Main Content Area */}
-        <div style={{ flex: 1, overflowY: 'auto', padding: (activeSection === 'uom' || activeSection === 'members') ? '20px 24px' : '32px 48px' }}>
+        <div style={{ flex: 1, overflowY: 'auto', padding: (activeSection === 'uom' || activeSection === 'members') ? '20px 16px' : '32px 48px' }}>
           {activeSection === 'general' && (
             <div style={{ maxWidth: 640 }}>
               <h1 style={{ fontSize: '1.55rem', fontWeight: 700, color: '#0f172a', marginBottom: 6 }}>General Workspace Settings</h1>

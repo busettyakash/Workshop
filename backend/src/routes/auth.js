@@ -15,7 +15,7 @@ import {
 } from '../utils/emailTemplates.js'
 import jwt from 'jsonwebtoken'
 import { createHash, createPublicKey, randomInt, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto'
-import { requireAuth, requireOwnerOrAdmin } from '../middleware/auth.js'
+import { requireAuth, requireOwnerOrAdmin, invalidateRevocationCheck } from '../middleware/auth.js'
 import { apiLimiter, authLimiter } from '../middleware/rateLimit.js'
 
 // ─────────────────────────────────────────────
@@ -585,7 +585,7 @@ async function issueOtp(email, logPrefix = 'OTP', knownUserName = null, skipPreC
 
 const MODULE_KEYS = [
   'dashboard', 'notes', 'emails', 'reports', 'sales_report', 'purchase_report', 'workflows',
-  'products', 'people', 'price_history', 'quotes', 'orders',
+  'products', 'people', 'price_history', 'quotes',
   'import_stock', 'profit_margin', 'billing', 'paid', 'unpaid', 'chats',
 ]
 
@@ -1221,6 +1221,7 @@ router.post('/register', async (req, res) => {
     }
 
     // Clear stale user ID mapping and revocation flags in both Redis and memory cache
+    invalidateRevocationCheck(email)
     deleteMemoryCache(`user_id_map:${email.toLowerCase()}`)
     deleteMemoryCache(`revoked_user:${email.toLowerCase()}`)
     deleteMemoryCache(`user_exists:${email.toLowerCase()}`)
@@ -1956,6 +1957,7 @@ router.post('/invite', apiLimiter, requireAuth, requireOwnerOrAdmin, async (req,
     ).catch((err) => console.error('[INVITE REACTIVATION NOTICE]', err.message))
 
     // Invalidate membership cache and clear any revocation flags in both memory and Redis
+    invalidateRevocationCheck(email)
     deleteMemoryCache(`ws_membership:${req.workspaceId}:${email}`)
     deleteMemoryCache(`revoked_user:${email.toLowerCase()}`)
     deleteMemoryCache(`user_exists:${email.toLowerCase()}`)
@@ -2376,6 +2378,7 @@ router.delete('/members/:id', apiLimiter, requireAuth, requireOwnerOrAdmin, asyn
         console.error('[MEMBER BLOCK ERROR]', err.message)
         return res.status(500).json({ error: 'Member removed, but login revocation was not persisted. Retry the revocation.' })
       }
+      invalidateRevocationCheck(targetEmail)
       setMemoryCache(`revoked_user:${targetEmail}`, true, 604800)
       await redis.set(`revoked_user:${targetEmail}`, 'true', { ex: 604800 }).catch(() => { })
     }
@@ -3080,6 +3083,7 @@ router.delete('/workspace', apiLimiter, requireAuth, async (req, res) => {
         })
       )
       deleteMemoryCache(`workspaces:${normalizeEmail(userEmail)}`)
+      invalidateRevocationCheck(userEmail)
       setMemoryCache(`revoked_user:${userEmail.toLowerCase()}`, true, 604800)
       const optionalTablesRes = await query(
         `SELECT table_schema || '.' || table_name AS tbl

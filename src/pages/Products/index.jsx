@@ -65,6 +65,113 @@ const getStockBadgeClass = (stock, looseKg = 0, bagWeight = 1) => {
   return 'attio-stock-out'
 }
 
+const renderTrendBadge = (isUp, isDrop, absDiffFormatted, pct) => {
+  if (isUp) {
+    return (
+      <span style={{
+        fontSize: '0.72rem',
+        fontWeight: 700,
+        color: '#15803d',
+        background: '#dcfce7',
+        border: '1px solid #bbf7d0',
+        padding: '2px 7px',
+        borderRadius: 6,
+        display: 'inline-flex',
+        alignItems: 'center',
+        gap: 3,
+        whiteSpace: 'nowrap'
+      }}>
+        Price Up +₹{absDiffFormatted} ({pct}%)
+      </span>
+    )
+  }
+  if (isDrop) {
+    return (
+      <span style={{
+        fontSize: '0.72rem',
+        fontWeight: 700,
+        color: '#dc2626',
+        background: '#fee2e2',
+        border: '1px solid #fecaca',
+        padding: '2px 7px',
+        borderRadius: 6,
+        display: 'inline-flex',
+        alignItems: 'center',
+        gap: 3,
+        whiteSpace: 'nowrap'
+      }}>
+        Price Drop -₹{absDiffFormatted} ({pct}%)
+      </span>
+    )
+  }
+  return (
+    <span style={{
+      fontSize: '0.72rem',
+      fontWeight: 600,
+      color: '#475467',
+      background: '#f1f5f9',
+      border: '1px solid #e2e8f0',
+      padding: '2px 7px',
+      borderRadius: 6,
+      display: 'inline-flex',
+      alignItems: 'center',
+      gap: 3,
+      whiteSpace: 'nowrap'
+    }}>
+      Stable (0.0%)
+    </span>
+  )
+}
+
+const renderPriceTrendGraph = (baseDisplayPrice, updatedDisplayPrice, rowId) => {
+  const b = Number.parseFloat(baseDisplayPrice) || 0
+  const u = updatedDisplayPrice != null && Number.parseFloat(updatedDisplayPrice) > 0 ? Number.parseFloat(updatedDisplayPrice) : null
+  const diff = (u !== null && b > 0) ? (u - b) : 0
+  const pct = b > 0 && u !== null ? ((diff / b) * 100).toFixed(1) : '0.0'
+  const isUp = diff > 0
+  const isDrop = diff < 0
+
+  let color = '#6366f1'
+  let pathD = 'M 4 15 Q 22 10, 42 15 T 80 15'
+  let areaD = 'M 4 15 Q 22 10, 42 15 T 80 15 L 80 26 L 4 26 Z'
+  let endY = 15
+
+  if (isUp) {
+    color = '#10b981'
+    pathD = 'M 4 21 C 22 19, 32 13, 52 14 C 62 15, 70 7, 80 5'
+    areaD = 'M 4 21 C 22 19, 32 13, 52 14 C 62 15, 70 7, 80 5 L 80 26 L 4 26 Z'
+    endY = 5
+  } else if (isDrop) {
+    color = '#ef4444'
+    pathD = 'M 4 5 C 22 7, 32 13, 52 12 C 62 11, 70 19, 80 21'
+    areaD = 'M 4 5 C 22 7, 32 13, 52 12 C 62 11, 70 19, 80 21 L 80 26 L 4 26 Z'
+    endY = 21
+  }
+
+  const gradId = `prod-spark-grad-${rowId}`
+  const absDiffFormatted = Math.abs(diff).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+
+  return (
+    <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+      <div style={{ minWidth: 105 }}>
+        {renderTrendBadge(isUp, isDrop, absDiffFormatted, pct)}
+      </div>
+
+      <svg aria-hidden="true" className="ws-ph-spark" width="84" height="26" viewBox="0 0 84 26" style={{ overflow: 'visible' }}>
+        <defs>
+          <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor={color} stopOpacity="0.28" />
+            <stop offset="100%" stopColor={color} stopOpacity="0.0" />
+          </linearGradient>
+        </defs>
+        <path d={areaD} fill={`url(#${gradId})`} />
+        <path d={pathD} fill="none" stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+        <circle cx={80} cy={endY} r="3" fill={color} />
+      </svg>
+    </div>
+  )
+}
+
 function ProductBarcode({ sku }) {
   const canvasRef = useRef(null)
 
@@ -280,7 +387,7 @@ function ProductComparisonModal({ products, onClose, onRemoveProduct, onClearAll
                       <th key={p.id} className="product-col" style={{ background: '#ffffff', position: 'relative' }}>
                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
                           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                            <div className="attio-avatar" style={{ background: getAvatarColor(p.name), width: 26, height: 26, minWidth: 26, fontSize: '0.82rem' }}>
+                            <div className="attio-avatar" style={{ background: getAvatarColor(p.name) }}>
                               {getSingleLetter(p.name)}
                             </div>
                             <div style={{ textAlign: 'left' }}>
@@ -507,6 +614,14 @@ export default function Products() {
 
   const { canRead, canDelete, hasModulePermission: checkModPerm } = usePermissions('products')
   const canAccessImportStock = checkModPerm ? checkModPerm('import_stock') : hasModulePermission('import_stock')
+  const canViewPriceHistory = checkModPerm ? checkModPerm('price_history') : hasModulePermission('price_history')
+  const openProductDetails = (row) => {
+    if (canViewPriceHistory) {
+      navigate('/price-history', { state: { product: row, tab: 'price' } })
+    } else {
+      setSelectedPricing(row)
+    }
+  }
 
   const [products, setProducts] = useState([])
   const [loading, setLoading] = useState(true)
@@ -603,16 +718,17 @@ export default function Products() {
   }, [dispatch, page, debouncedSearch, sort, filterCategory, filterStatus, canRead])
 
   const productColumns = React.useMemo(() => [
-    { key: 'name', label: 'PRODUCT NAME', dragLabel: 'Product Name' },
-    { key: 'hsn', label: 'HSN CODE', dragLabel: 'HSN Code' },
-    { key: 'category', label: 'CATEGORY', dragLabel: 'Category' },
-    { key: 'selling_price', label: 'SELLING PRICE', dragLabel: 'Selling Price' },
-    { key: 'updated_price', label: 'UPDATED PRICE', dragLabel: 'Updated Price' },
-    { key: 'stock', label: 'STOCK', dragLabel: 'Stock' },
-    { key: 'status', label: 'STATUS', dragLabel: 'Status' },
-    { key: 'created_by', label: 'CREATED BY', dragLabel: 'Created By' },
-    { key: 'next_restock', label: 'NEXT RESTOCK', dragLabel: 'Next Restock' },
-    { key: 'barcode', label: 'BARCODE', dragLabel: 'Barcode' },
+    { key: 'name', label: 'Product Name', dragLabel: 'Product Name' },
+    { key: 'hsn', label: 'HSN Code', dragLabel: 'HSN Code' },
+    { key: 'category', label: 'Category', dragLabel: 'Category' },
+    { key: 'selling_price', label: 'Selling Price', dragLabel: 'Selling Price' },
+    { key: 'updated_price', label: 'Updated Price', dragLabel: 'Updated Price' },
+    { key: 'price_trend', label: 'Price Trend', dragLabel: 'Price Trend' },
+    { key: 'stock', label: 'Stock', dragLabel: 'Stock' },
+    { key: 'status', label: 'Status', dragLabel: 'Status' },
+    { key: 'created_by', label: 'Created By', dragLabel: 'Created By' },
+    { key: 'next_restock', label: 'Next Restock', dragLabel: 'Next Restock' },
+    { key: 'barcode', label: 'Barcode', dragLabel: 'Barcode' },
   ], [])
   const { orderedColumns: orderedProductCols, getHeaderDragProps } = useColumnReorder('products', productColumns)
   const getCoveredPrice = (rawPrice, row) => {
@@ -635,6 +751,14 @@ export default function Products() {
         if (!row.updated_price) return ''
         const val = getCoveredPrice(row.updated_price, row)
         return Number.isFinite(val) ? val.toFixed(2) : ''
+      },
+      price_trend: (row) => {
+        const cur = Number.parseFloat(row.price || 0)
+        const upd = Number.parseFloat(row.updated_price || 0)
+        if (!upd || !cur) return 'Stable'
+        if (upd > cur) return 'Price Up'
+        if (upd < cur) return 'Price Drop'
+        return 'Stable'
       },
       stock: (row) => formatStockDisplay(row.stock, getPackageQuantity(row, 1), row.unit, row.loose_kg, row.unit_name),
       status: (row) => row.status || '',
@@ -809,7 +933,7 @@ export default function Products() {
                         {orderedProductCols.map(col => (
                           <th key={col.key} {...getHeaderDragProps(col)}>{col.label}</th>
                         ))}
-                        <th style={{ textAlign: 'right' }}>ACTIONS</th>
+                        <th style={{ textAlign: 'right' }}>Actions</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -823,22 +947,36 @@ export default function Products() {
                             case 'name':
                               return (
                                 <td key={colKey}>
-                                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                                  <button
+                                    type="button"
+                                    onClick={() => openProductDetails(row)}
+                                    title={`View price history & stock movement for ${row.name}`}
+                                    style={{
+                                      display: 'flex',
+                                      alignItems: 'center',
+                                      gap: 8,
+                                      background: 'none',
+                                      border: 'none',
+                                      padding: 0,
+                                      cursor: 'pointer',
+                                      width: '100%',
+                                      textAlign: 'left',
+                                      minWidth: 0,
+                                    }}
+                                  >
                                     <div className="attio-avatar" style={{ background: getAvatarColor(row.name) }}>
                                       {getSingleLetter(row.name)}
                                     </div>
-                                    <span title={row.name} style={{ fontWeight: 600, fontSize: '0.74rem', color: '#1e293b', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                    <span style={{ fontWeight: 600, fontSize: '0.74rem', color: '#1e293b', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                                       {row.name}
                                     </span>
-                                  </div>
+                                  </button>
                                 </td>
                               )
                             case 'hsn':
                               return (
-                                <td key={colKey}>
-                                  <span style={{ color: '#1e293b', fontWeight: 600, fontSize: '0.85rem' }}>
-                                    {row.hsn_code || row.sku || '10064000'}
-                                  </span>
+                                <td key={colKey} style={{ color: '#334155', fontWeight: 500, fontSize: '0.82rem', fontFamily: 'var(--font-body, Inter, sans-serif)' }}>
+                                  {row.hsn_code || row.sku || '—'}
                                 </td>
                               )
                             case 'category': {
@@ -893,6 +1031,15 @@ export default function Products() {
                                       {subtext}
                                     </span>
                                   </div>
+                                </td>
+                              )
+                            }
+                            case 'price_trend': {
+                              const baseDisplay = getCoveredPrice(row.price, row)
+                              const updDisplay = row.updated_price ? getCoveredPrice(row.updated_price, row) : null
+                              return (
+                                <td key={colKey}>
+                                  {renderPriceTrendGraph(baseDisplay, updDisplay, row.id)}
                                 </td>
                               )
                             }
@@ -986,7 +1133,7 @@ export default function Products() {
                             <td>
                               <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: 6 }}>
                                 <button
-                                  onClick={() => setSelectedPricing(row)}
+                                  onClick={() => openProductDetails(row)}
                                   style={{
                                     background: '#eff6ff',
                                     border: '1px solid #bfdbfe',
@@ -1001,7 +1148,7 @@ export default function Products() {
                                     gap: 4,
                                     transition: 'all 0.15s'
                                   }}
-                                  title="View pricing details"
+                                  title="View stock movement & price history"
                                 >
                                   <Eye size={12} /> View
                                 </button>

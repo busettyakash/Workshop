@@ -68,32 +68,40 @@ export default function ObservabilityPage() {
   const [refreshMs, setRefreshMs] = useState(5000)
   const [expandedId, setExpandedId] = useState(null)
   const [copiedKey, setCopiedKey] = useState('')
+  const [manualCopyText, setManualCopyText] = useState('')
+  const [manualCopySeq, setManualCopySeq] = useState(0)
   const copyTimerRef = useRef(null)
+  const copySeqRef = useRef(0)
+  const manualCopyRef = useRef(null)
+  const manualCopyOpenerRef = useRef(null)
+  const searchInputRef = useRef(null)
   const requestSeqRef = useRef(0)
   const sessionTokenRef = useRef(token)
   const activeAbortRef = useRef(null)
 
   const copyText = useCallback(async (text, key) => {
-    let copied = false
+    const attemptId = copySeqRef.current + 1
+    copySeqRef.current = attemptId
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null
     try {
-      await navigator.clipboard.writeText(text)
-      copied = true
-    } catch {
-      const ta = document.createElement('textarea')
-      ta.value = text
-      ta.style.position = 'fixed'
-      ta.style.opacity = '0'
-      document.body.appendChild(ta)
-      ta.select()
-      try {
-        copied = document.execCommand('copy')
-      } catch {
-        copied = false
-      } finally {
-        ta.remove()
+      if (!navigator.clipboard?.writeText) {
+        if (attemptId !== copySeqRef.current) return
+        manualCopyOpenerRef.current = opener
+        setManualCopyText(text)
+        setManualCopySeq((n) => n + 1)
+        setError('Unable to copy to clipboard. Please copy manually.')
+        return
       }
-    }
-    if (!copied) {
+      await navigator.clipboard.writeText(text)
+      if (attemptId !== copySeqRef.current) return
+      manualCopyOpenerRef.current = null
+      setManualCopyText('')
+    setError((prev) => (prev === 'Unable to copy to clipboard. Please copy manually.' ? '' : prev))
+    } catch {
+      if (attemptId !== copySeqRef.current) return
+      manualCopyOpenerRef.current = opener
+      setManualCopyText(text)
+      setManualCopySeq((n) => n + 1)
       setError('Unable to copy to clipboard. Please copy manually.')
       return
     }
@@ -102,7 +110,34 @@ export default function ObservabilityPage() {
     copyTimerRef.current = window.setTimeout(() => setCopiedKey(''), 2000)
   }, [])
 
+  const handleCloseManualCopy = useCallback(() => {
+    copySeqRef.current += 1
+    const opener = manualCopyOpenerRef.current
+    manualCopyOpenerRef.current = null
+    setManualCopyText('')
+    setError((prev) => (prev === 'Unable to copy to clipboard. Please copy manually.' ? '' : prev))
+    window.requestAnimationFrame(() => {
+      if (opener && opener.isConnected && !opener.disabled) {
+        opener.focus()
+        if (document.activeElement === opener) return
+      }
+      if (searchInputRef.current?.isConnected) {
+        searchInputRef.current.focus()
+      } else {
+        document.getElementById('ws-obs-tab-requests')?.focus()
+      }
+    })
+  }, [])
+
   useEffect(() => () => window.clearTimeout(copyTimerRef.current), [])
+
+  useEffect(() => {
+    if (manualCopyText && manualCopyRef.current) {
+      manualCopyRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      manualCopyRef.current.focus({ preventScroll: true })
+      manualCopyRef.current.select()
+    }
+  }, [manualCopyText, manualCopySeq])
 
   useEffect(() => {
     sessionTokenRef.current = token
@@ -237,6 +272,40 @@ export default function ObservabilityPage() {
 
       <main className="ws-obs-body">
         {error && <div className="ws-obs-error" role="alert">{error}</div>}
+        {manualCopyText && (
+          <div className="ws-obs-card" style={{ padding: 12, marginBottom: 14 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+              <span style={{ fontSize: 12, fontWeight: 600, color: '#334155' }}>
+                Select and copy manually (Ctrl+C / Cmd+C)
+              </span>
+              <button
+                type="button"
+                className="ws-obs-btn"
+                style={{ height: 24, fontSize: 11 }}
+                onClick={handleCloseManualCopy}
+              >
+                Close
+              </button>
+            </div>
+            <textarea
+              ref={manualCopyRef}
+              readOnly
+              value={manualCopyText}
+              aria-label="Formatted queries for manual copy"
+              onFocus={(e) => e.currentTarget.select()}
+              style={{
+                width: '100%',
+                minHeight: 120,
+                fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+                fontSize: 11.5,
+                padding: 8,
+                borderRadius: 6,
+                border: '1px solid #cbd5e1',
+                boxSizing: 'border-box',
+              }}
+            />
+          </div>
+        )}
 
         <section className="ws-obs-kpis" aria-label="System summary metrics">
           <div className="ws-obs-kpi">
@@ -323,6 +392,7 @@ export default function ObservabilityPage() {
             {tab === 'requests' && (
               <div className="ws-obs-filters">
                 <input
+                  ref={searchInputRef}
                   type="search"
                   className="ws-obs-input"
                   style={{ height: 30, minWidth: 210 }}
@@ -365,177 +435,177 @@ export default function ObservabilityPage() {
           )}
           {!(loading && !data) && tab === 'endpoints' && (
             <div id="ws-obs-panel-endpoints" role="tabpanel" aria-labelledby="ws-obs-tab-endpoints">
-            {endpoints.length === 0 ? (
-              <div className="ws-obs-empty">
-                <Activity size={18} style={{ display: 'inline', verticalAlign: '-4px', marginRight: 6 }} />
-                No API traffic recorded on this server instance yet. Hit a few endpoints and click Refresh.
-              </div>
-            ) : (
-              <div className="ws-obs-table-wrap">
-                <table className="ws-obs-table">
-                  <thead>
-                    <tr>
-                      <th>Endpoint</th>
-                      <th>Requests</th>
-                      <th>5xx Errors</th>
-                      <th>p50</th>
-                      <th>p95</th>
-                      <th>Max</th>
-                      <th>Avg DB Queries</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {endpoints.map((ep) => (
-                      <tr key={ep.endpoint}>
-                        <td className="ws-obs-mono">{ep.endpoint}</td>
-                        <td className="ws-obs-mono">{ep.count}</td>
-                        <td>
-                          <span className={ep.errors > 0 ? 'ws-obs-pill ws-obs-pill-err' : 'ws-obs-mono'}>
-                            {ep.errors}
-                          </span>
-                        </td>
-                        <td className="ws-obs-mono">{ep.p50Ms}ms</td>
-                        <td><span className={getDurationClass(ep.p95Ms)}>{ep.p95Ms}ms</span></td>
-                        <td className="ws-obs-mono">{ep.maxMs}ms</td>
-                        <td className="ws-obs-mono">{ep.avgDbQueries}</td>
+              {endpoints.length === 0 ? (
+                <div className="ws-obs-empty">
+                  <Activity size={18} style={{ display: 'inline', verticalAlign: '-4px', marginRight: 6 }} />
+                  No API traffic recorded on this server instance yet. Hit a few endpoints and click Refresh.
+                </div>
+              ) : (
+                <div className="ws-obs-table-wrap">
+                  <table className="ws-obs-table">
+                    <thead>
+                      <tr>
+                        <th>Endpoint</th>
+                        <th>Requests</th>
+                        <th>5xx Errors</th>
+                        <th>p50</th>
+                        <th>p95</th>
+                        <th>Max</th>
+                        <th>Avg DB Queries</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
+                    </thead>
+                    <tbody>
+                      {endpoints.map((ep) => (
+                        <tr key={ep.endpoint}>
+                          <td className="ws-obs-mono">{ep.endpoint}</td>
+                          <td className="ws-obs-mono">{ep.count}</td>
+                          <td>
+                            <span className={ep.errors > 0 ? 'ws-obs-pill ws-obs-pill-err' : 'ws-obs-mono'}>
+                              {ep.errors}
+                            </span>
+                          </td>
+                          <td className="ws-obs-mono">{ep.p50Ms}ms</td>
+                          <td><span className={getDurationClass(ep.p95Ms)}>{ep.p95Ms}ms</span></td>
+                          <td className="ws-obs-mono">{ep.maxMs}ms</td>
+                          <td className="ws-obs-mono">{ep.avgDbQueries}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
             </div>
           )}
           {!(loading && !data) && tab !== 'endpoints' && (
             <div id="ws-obs-panel-requests" role="tabpanel" aria-labelledby="ws-obs-tab-requests">
-            {recentRequests.length === 0 ? (
-              <div className="ws-obs-empty">No matching requests recorded yet.</div>
-            ) : (
-            <div className="ws-obs-table-wrap">
-              <table className="ws-obs-table">
-                <thead>
-                  <tr>
-                    <th style={{ width: 28 }} />
-                    <th>Time</th>
-                    <th>User</th>
-                    <th>Method</th>
-                    <th>Path</th>
-                    <th>Status</th>
-                    <th>Total</th>
-                    <th>DB Queries</th>
-                    <th>DB Time</th>
-                    <th>Request ID</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {recentRequests.map((reqItem) => {
-                    const rowId = reqItem.traceId || reqItem.requestId
-                    const isOpen = expandedId === rowId
-                    const queries = reqItem.queries || []
-                    const toggleRow = () => setExpandedId(isOpen ? null : rowId)
-                    return (
-                      <Fragment key={rowId}>
-                        <tr
-                          className="ws-obs-row-click"
-                          onClick={toggleRow}
-                        >
-                          <td>
-                            <button
-                              type="button"
-                              aria-expanded={isOpen}
-                              aria-label={`${isOpen ? 'Hide' : 'Show'} SQL queries for ${reqItem.method} ${reqItem.path || reqItem.route}`}
-                              onClick={(e) => {
-                                e.stopPropagation()
-                                toggleRow()
-                              }}
-                              style={{
-                                display: 'inline-flex',
-                                alignItems: 'center',
-                                justifyContent: 'center',
-                                padding: 2,
-                                border: 'none',
-                                background: 'transparent',
-                                color: 'inherit',
-                                cursor: 'pointer',
-                              }}
+              {recentRequests.length === 0 ? (
+                <div className="ws-obs-empty">No matching requests recorded yet.</div>
+              ) : (
+                <div className="ws-obs-table-wrap">
+                  <table className="ws-obs-table">
+                    <thead>
+                      <tr>
+                        <th style={{ width: 28 }} />
+                        <th>Time</th>
+                        <th>User</th>
+                        <th>Method</th>
+                        <th>Path</th>
+                        <th>Status</th>
+                        <th>Total</th>
+                        <th>DB Queries</th>
+                        <th>DB Time</th>
+                        <th>Request ID</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {recentRequests.map((reqItem) => {
+                        const rowId = reqItem.traceId || reqItem.requestId
+                        const isOpen = expandedId === rowId
+                        const queries = reqItem.queries || []
+                        const toggleRow = () => setExpandedId(isOpen ? null : rowId)
+                        return (
+                          <Fragment key={rowId}>
+                            <tr
+                              className="ws-obs-row-click"
+                              onClick={toggleRow}
                             >
-                              {isOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-                            </button>
-                          </td>
-                          <td className="ws-obs-mono">
-                            {new Date(reqItem.timestamp).toLocaleTimeString()}
-                          </td>
-                          <td>
-                            {reqItem.userName || reqItem.userId ? (
-                              <div>
-                                <div style={{ fontWeight: 600, fontSize: 12 }}>
-                                  {reqItem.userName || 'User'}
-                                </div>
-                                {reqItem.userId && (
-                                  <div className="ws-obs-mono" style={{ fontSize: 11, color: '#64748b' }}>
-                                    {reqItem.userId}
-                                  </div>
-                                )}
-                              </div>
-                            ) : (
-                              <span style={{ color: '#94a3b8', fontSize: 11.5 }}>Anonymous</span>
-                            )}
-                          </td>
-                          <td className="ws-obs-mono">{reqItem.method}</td>
-                          <td className="ws-obs-mono">{reqItem.path || reqItem.route}</td>
-                          <td>
-                            <span className={getStatusPillClass(reqItem.status)}>{reqItem.status}</span>
-                          </td>
-                          <td>
-                            <span className={getDurationClass(reqItem.durationMs)}>{reqItem.durationMs}ms</span>
-                          </td>
-                          <td className="ws-obs-mono">{reqItem.dbQueries}</td>
-                          <td className="ws-obs-mono">{reqItem.dbDurationMs}ms</td>
-                          <td className="ws-obs-mono" style={{ color: '#64748b' }}>
-                            {reqItem.requestId ? `${reqItem.requestId.slice(0, 10)}…` : '—'}
-                          </td>
-                        </tr>
-                        {isOpen && (
-                          <tr key={`${rowId}-q`}>
-                            <td colSpan={10} className="ws-obs-queries-cell">
-                              <div className="ws-obs-queries-title" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
-                                <span>
-                                  SQL Queries ({queries.length}{reqItem.dbQueries > queries.length ? ` of ${reqItem.dbQueries}` : ''}) — Full Request ID: <span className="ws-obs-mono">{reqItem.requestId || '—'}</span>
-                                </span>
+                              <td>
                                 <button
                                   type="button"
-                                  className="ws-obs-btn"
-                                  style={{ height: 26, fontSize: 11.5, display: 'inline-flex', alignItems: 'center', gap: 4 }}
-                                  onClick={() => void copyText(formatQueriesForCopy([reqItem]), rowId)}
+                                  aria-expanded={isOpen}
+                                  aria-label={`${isOpen ? 'Hide' : 'Show'} SQL queries for ${reqItem.method} ${reqItem.path || reqItem.route}`}
+                                  onClick={(e) => {
+                                    e.stopPropagation()
+                                    toggleRow()
+                                  }}
+                                  style={{
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    justifyContent: 'center',
+                                    padding: 2,
+                                    border: 'none',
+                                    background: 'transparent',
+                                    color: 'inherit',
+                                    cursor: 'pointer',
+                                  }}
                                 >
-                                  {copiedKey === rowId ? <Check size={11} color="#16a34a" /> : <Copy size={11} />}
-                                  {copiedKey === rowId ? 'Copied!' : 'Copy'}
+                                  {isOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
                                 </button>
-                              </div>
-                              {queries.length === 0 ? (
-                                <div style={{ color: '#64748b', fontSize: 12 }}>
-                                  No SQL queries executed for this request (served from cache or non-DB route).
-                                </div>
-                              ) : (
-                                queries.map((q, idx) => (
-                                  <div key={`${rowId}-q-${q.durationMs}-${q.ok ? '1' : '0'}-${idx}-${(q.sql || '').slice(0, 20)}`} className="ws-obs-query-item">
-                                    <span className="ws-obs-query-sql">{q.sql || '(query text unavailable)'}</span>
-                                    <span className={q.ok ? getDurationClass(q.durationMs) : 'ws-obs-pill ws-obs-pill-err'}>
-                                      {q.ok ? `${q.durationMs}ms` : `ERR · ${q.durationMs}ms`}
-                                    </span>
+                              </td>
+                              <td className="ws-obs-mono">
+                                {new Date(reqItem.timestamp).toLocaleTimeString()}
+                              </td>
+                              <td>
+                                {reqItem.userName || reqItem.userId ? (
+                                  <div>
+                                    <div style={{ fontWeight: 600, fontSize: 12 }}>
+                                      {reqItem.userName || 'User'}
+                                    </div>
+                                    {reqItem.userId && (
+                                      <div className="ws-obs-mono" style={{ fontSize: 11, color: '#64748b' }}>
+                                        {reqItem.userId}
+                                      </div>
+                                    )}
                                   </div>
-                                ))
-                              )}
-                            </td>
-                          </tr>
-                        )}
-                      </Fragment>
-                    )
-                  })}
-                </tbody>
-              </table>
-            </div>
-            )}
+                                ) : (
+                                  <span style={{ color: '#94a3b8', fontSize: 11.5 }}>Anonymous</span>
+                                )}
+                              </td>
+                              <td className="ws-obs-mono">{reqItem.method}</td>
+                              <td className="ws-obs-mono">{reqItem.path || reqItem.route}</td>
+                              <td>
+                                <span className={getStatusPillClass(reqItem.status)}>{reqItem.status}</span>
+                              </td>
+                              <td>
+                                <span className={getDurationClass(reqItem.durationMs)}>{reqItem.durationMs}ms</span>
+                              </td>
+                              <td className="ws-obs-mono">{reqItem.dbQueries}</td>
+                              <td className="ws-obs-mono">{reqItem.dbDurationMs}ms</td>
+                              <td className="ws-obs-mono" style={{ color: '#64748b' }}>
+                                {reqItem.requestId ? `${reqItem.requestId.slice(0, 10)}…` : '—'}
+                              </td>
+                            </tr>
+                            {isOpen && (
+                              <tr key={`${rowId}-q`}>
+                                <td colSpan={10} className="ws-obs-queries-cell">
+                                  <div className="ws-obs-queries-title" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
+                                    <span>
+                                      SQL Queries ({queries.length}{reqItem.dbQueries > queries.length ? ` of ${reqItem.dbQueries}` : ''}) — Full Request ID: <span className="ws-obs-mono">{reqItem.requestId || '—'}</span>
+                                    </span>
+                                    <button
+                                      type="button"
+                                      className="ws-obs-btn"
+                                      style={{ height: 26, fontSize: 11.5, display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                                      onClick={() => void copyText(formatQueriesForCopy([reqItem]), rowId)}
+                                    >
+                                      {copiedKey === rowId ? <Check size={11} color="#16a34a" /> : <Copy size={11} />}
+                                      {copiedKey === rowId ? 'Copied!' : 'Copy'}
+                                    </button>
+                                  </div>
+                                  {queries.length === 0 ? (
+                                    <div style={{ color: '#64748b', fontSize: 12 }}>
+                                      No SQL queries executed for this request (served from cache or non-DB route).
+                                    </div>
+                                  ) : (
+                                    queries.map((q, idx) => (
+                                      <div key={`${rowId}-q-${q.durationMs}-${q.ok ? '1' : '0'}-${idx}-${(q.sql || '').slice(0, 20)}`} className="ws-obs-query-item">
+                                        <span className="ws-obs-query-sql">{q.sql || '(query text unavailable)'}</span>
+                                        <span className={q.ok ? getDurationClass(q.durationMs) : 'ws-obs-pill ws-obs-pill-err'}>
+                                          {q.ok ? `${q.durationMs}ms` : `ERR · ${q.durationMs}ms`}
+                                        </span>
+                                      </div>
+                                    ))
+                                  )}
+                                </td>
+                              </tr>
+                            )}
+                          </Fragment>
+                        )
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
             </div>
           )}
         </section>

@@ -66,10 +66,15 @@ const uiSlice = createSlice({
       state.configureOpen = action.payload
     },
     addToast(state, action) {
+      const msg = action.payload.message
+      const toastType = action.payload.type || 'info'
+      if (state.toasts.some(t => t.message === msg && t.type === toastType)) {
+        return
+      }
       const newToast = {
         id:      globalThis.crypto?.randomUUID ? globalThis.crypto.randomUUID() : String(Date.now() + '-' + (state.toasts.length + 1)),
-        message: action.payload.message,
-        type:    action.payload.type || 'info',
+        message: msg,
+        type:    toastType,
       }
       state.toasts = [...state.toasts.slice(-2), newToast]
     },

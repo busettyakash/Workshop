@@ -54,13 +54,15 @@ import notesRoutes from './routes/notes.js'
 import emailsRoutes from './routes/emails.js'
 import uomRoutes from './routes/uoms.js'
 import quotesRoutes from './routes/quotes.js'
-import orderRoutes from './routes/orders.js'
 import profitMarginRoutes from './routes/profitMargin.js'
 import mcpRoutes from './routes/mcp.js'
 import observabilityRoutes from './routes/observability.js'
 
 const app = express()
 app.disable('x-powered-by')
+if (process.env.VERCEL || process.env.TRUST_PROXY === '1') {
+  app.set('trust proxy', 1)
+}
 const PORT = process.env.PORT || 5000
 
 app.use((_req, res, next) => {
@@ -77,6 +79,8 @@ app.use((_req, res, next) => {
 function sanitizeLogInput(input) {
   return typeof input === 'string' ? input.replace(/[\r\n]/g, '') : String(input || '').replace(/[\r\n]/g, '')
 }
+
+import { globalLimiter } from './middleware/rateLimit.js'
 
 const SENSITIVE_PARAM_PARTS = [
   'token', 'password', 'passwd', 'secret', 'auth', 'cookie',
@@ -194,6 +198,7 @@ if (process.env.NODE_ENV !== 'test') {
       next()
     })
   })
+  app.use(globalLimiter)
 }
 
 import zlib from 'node:zlib'
@@ -354,7 +359,6 @@ app.use('/api/notes', notesRoutes)
 app.use('/api/emails', emailsRoutes)
 app.use('/api/uoms', uomRoutes)
 app.use('/api/quotes', quotesRoutes)
-app.use('/api/orders', orderRoutes)
 app.use('/api/profit-margin', profitMarginRoutes)
 app.use('/api/reports/profit-margins', profitMarginRoutes)
 app.use(['/mcp', '/api/mcp'], mcpRoutes)

@@ -3,6 +3,7 @@ import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-route
 
 import {
   Landing,
+  CustomersPage,
   Login,
   AiChatDrawer,
   Signup,
@@ -33,7 +34,6 @@ import {
   PriceHistory,
   ProfitMargin,
   Quotes,
-  Orders,
   Notes,
   Emails,
   Settings,
@@ -44,6 +44,7 @@ import {
 // UI
 import ToastContainer from './components/ui/Toast'
 import ErrorBoundary from './components/ui/ErrorBoundary'
+import CommandPalette from './components/ui/CommandPalette'
 import LogoLoader from './components/ui/LogoLoader'
 import RouteMeta from './seo/RouteMeta'
 
@@ -89,6 +90,7 @@ function AppRoutes() {
       <Routes>
         {/* Public */}
         <Route path="/"               element={<Landing />} />
+        <Route path="/customers"      element={<CustomersPage />} />
         <Route path="/privacy"        element={<PrivacyPolicy />} />
         <Route path="/terms"          element={<TermsOfService />} />
         <Route path="/login"            element={<Login />} />
@@ -107,7 +109,6 @@ function AppRoutes() {
         <Route path="/billing/add"  element={<PrivateRoute module="billing"><BillForm /></PrivateRoute>} />
         <Route path="/billing/edit/:id" element={<PrivateRoute module="billing"><BillForm /></PrivateRoute>} />
         <Route path="/quotes"      element={<PrivateRoute module="quotes"><Quotes /></PrivateRoute>} />
-        <Route path="/orders"      element={<PrivateRoute module="orders"><Orders /></PrivateRoute>} />
         <Route path="/workflows"   element={<PrivateRoute module="workflows"><Workflows /></PrivateRoute>} />
         <Route path="/reports"          element={<PrivateRoute module="reports"><ReportsPage /></PrivateRoute>} />
         <Route path="/reports/sales"    element={<PrivateRoute module="sales_report"><SalesReport /></PrivateRoute>} />
@@ -154,6 +155,7 @@ export default function App() {
       <ScrollToTop />
       <ErrorBoundary>
         <ToastContainer />
+        {isAuth && <CommandPalette />}
         {isAuth && (
           <Suspense fallback={null}>
             <AiChatDrawer />

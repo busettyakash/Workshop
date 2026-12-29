@@ -3,7 +3,7 @@ import { getBillingPreferences } from './billingPreferences'
 
 export function formatTemplateFieldLabel(key) {
   return String(key || '')
-    .replace(/_/g, ' ')
+    .replaceAll('_', ' ')
     .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
     .replace(/\b\w/g, (ch) => ch.toUpperCase())
     .trim()

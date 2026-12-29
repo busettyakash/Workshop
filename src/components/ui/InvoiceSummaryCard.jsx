@@ -72,8 +72,15 @@ export default function InvoiceSummaryCard({
               const lower = String(statusLabel).toLowerCase()
               const isPaid = lower === 'paid' || lower === 'accepted'
               const isCancel = lower === 'cancelled' || lower === 'declined'
-              const bg = isPaid ? '#dcfce7' : isCancel ? '#fee2e2' : '#fef3c7'
-              const color = isPaid ? '#15803d' : isCancel ? '#b91c1c' : '#b45309'
+              let bg = '#fef3c7'
+              let color = '#b45309'
+              if (isPaid) {
+                bg = '#dcfce7'
+                color = '#15803d'
+              } else if (isCancel) {
+                bg = '#fee2e2'
+                color = '#b91c1c'
+              }
               return (
                 <span style={{ display: 'inline-flex', alignItems: 'center', padding: '1px 8px', borderRadius: 999, background: bg, color, fontWeight: 600, fontSize: '0.71rem' }}>
                   {statusLabel}
@@ -117,8 +124,8 @@ export default function InvoiceSummaryCard({
           <div style={{ fontSize: '0.82rem', fontWeight: 600, color: '#0f172a', marginBottom: 1 }}>
             {fromName || 'Your Business'}
           </div>
-          {fromDetails.map(cleanLine).filter(Boolean).map((line, i) => (
-            <div key={`from-${i}`} style={{ fontSize: '0.76rem', color: '#475569', lineHeight: 1.45 }}>
+          {fromDetails.map(cleanLine).filter(Boolean).map((line) => (
+            <div key={`from-${line}`} style={{ fontSize: '0.76rem', color: '#475569', lineHeight: 1.45 }}>
               {line}
             </div>
           ))}
@@ -131,8 +138,8 @@ export default function InvoiceSummaryCard({
           <div style={{ fontSize: '0.82rem', fontWeight: 600, color: '#0f172a', marginBottom: 1 }}>
             {toName}
           </div>
-          {toDetails.map(cleanLine).filter(Boolean).map((line, i) => (
-            <div key={`to-${i}`} style={{ fontSize: '0.76rem', color: '#475569', lineHeight: 1.45 }}>
+          {toDetails.map(cleanLine).filter(Boolean).map((line) => (
+            <div key={`to-${line}`} style={{ fontSize: '0.76rem', color: '#475569', lineHeight: 1.45 }}>
               {line}
             </div>
           ))}

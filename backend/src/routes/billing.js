@@ -1075,7 +1075,7 @@ router.patch('/:id/template-fields', async (req, res) => {
 
   const hasControlChar = (str) => {
     for (let i = 0; i < str.length; i += 1) {
-      const code = str.charCodeAt(i)
+      const code = str.codePointAt(i)
       if (code <= 31 || code === 127) return true
     }
     return false

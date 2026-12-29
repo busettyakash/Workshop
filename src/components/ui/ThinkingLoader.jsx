@@ -41,7 +41,10 @@ export default function ThinkingLoader({
   useEffect(() => {
     if (done || (phase !== undefined && Number.isFinite(phase)) || phases.length < 2) return undefined
     const id = window.setInterval(() => {
-      setStep((s) => (s + 1 < phases.length ? s + 1 : (loop ? 0 : s)))
+      setStep((s) => {
+        if (s + 1 < phases.length) return s + 1
+        return loop ? 0 : s
+      })
     }, interval)
     return () => window.clearInterval(id)
   }, [done, phase, phases.length, interval, loop])

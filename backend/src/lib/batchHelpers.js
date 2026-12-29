@@ -284,7 +284,7 @@ export async function restoreStockForItemsBatch({
       const notesStr = String(h.notes || '')
       // Match only the trailing tag written by deductStockForItemsBatch so a client-supplied
       // unit like "kg [base:1000]" cannot override the actual deducted base quantity.
-      const baseTag = notesStr.match(/\[base:(\d+(?:\.\d+)?)\]\s*$/i)
+      const baseTag = /\[base:(\d+(?:\.\d+)?)\]\s*$/i.exec(notesStr)
       if (baseTag) {
         const baseAmt = Number.parseFloat(baseTag[1])
         if (Number.isFinite(baseAmt) && baseAmt >= 0) {

@@ -15,7 +15,11 @@ const daysIn = (y, m) => new Date(y, m + 1, 0).getDate()
 const addMonths = (d, n) => new Date(d.getFullYear(), d.getMonth() + n, Math.min(d.getDate(), daysIn(d.getFullYear(), d.getMonth() + n)))
 const same = (a, b) => Boolean(a && b && a.getTime() === b.getTime())
 const sameMonth = (a, b) => a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth()
-const clamp = (d, min, max) => (min && d < min ? min : max && d > max ? max : d)
+const clamp = (d, min, max) => {
+  if (min && d < min) return min
+  if (max && d > max) return max
+  return d
+}
 const pad = (n) => String(n).padStart(2, '0')
 const iso = (d) => `${String(d.getFullYear()).padStart(4, '0')}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
 
@@ -59,7 +63,7 @@ function localeWeekStart(locale) {
   }
 }
 
-const SIZES = ['sm', 'md', 'lg']
+const SIZES = new Set(['sm', 'md', 'lg'])
 const shows = (v) => v != null && typeof v !== 'boolean' && v !== ''
 
 function place(el, trigger) {
@@ -188,8 +192,10 @@ export default function DatePicker({
   const moveFocus = useRef(false)
 
   const invalid = Boolean(error)
-  const message = shows(error) ? error : shows(hint) ? hint : null
-  const scale = SIZES.includes(size) ? size : 'md'
+  let message = null
+  if (shows(error)) message = error
+  else if (shows(hint)) message = hint
+  const scale = SIZES.has(size) ? size : 'md'
 
   const show = () => {
     if (disabled) return
@@ -308,9 +314,21 @@ export default function DatePicker({
   const heads = rows[0].map((d, i) => {
     const short = shorts[i]
     const latin = /^\p{Script=Latin}/u.test(short)
-    const text = latin && letters ? short.slice(0, letters) : (latin || short.length > 3 ? fmt.wdNarrow.format(d) : short)
+    let text = short
+    if (latin && letters) {
+      text = short.slice(0, letters)
+    } else if (latin || short.length > 3) {
+      text = fmt.wdNarrow.format(d)
+    }
     return { key: d.getDay(), text, long: fmt.wdLong.format(d) }
   })
+
+  const triggerLabel = value ? fmt.long.format(value) : placeholder
+  const computedAriaLabel = ariaLabel ? `${ariaLabel}, ${triggerLabel}` : undefined
+  let computedAriaLabelledBy
+  if (!ariaLabel && label != null) {
+    computedAriaLabelledBy = `${labelId} ${triggerId}`
+  }
 
   return (
     <div
@@ -336,11 +354,9 @@ export default function DatePicker({
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-controls={open ? panelId : undefined}
-        aria-label={ariaLabel ? `${ariaLabel}, ${value ? fmt.long.format(value) : placeholder}` : undefined}
-        aria-labelledby={ariaLabel ? undefined : (label != null ? `${labelId} ${triggerId}` : undefined)}
+        aria-label={computedAriaLabel}
+        aria-labelledby={computedAriaLabelledBy}
         aria-describedby={message ? messageId : undefined}
-        aria-invalid={invalid || undefined}
-        aria-required={required || undefined}
         disabled={disabled}
         onClick={() => (open ? hide() : show())}
         onKeyDown={(e) => {
@@ -366,12 +382,11 @@ export default function DatePicker({
       {name && <input type="hidden" name={name} value={value ? iso(value) : ''} />}
 
       {open && (
-        <div
+        <dialog
           ref={panel}
           id={panelId}
           className="ui-dpkc__panel"
-          role="dialog"
-          aria-modal="false"
+          open
           aria-labelledby={titleId}
           popover="manual"
           onKeyDown={(e) => {
@@ -400,7 +415,7 @@ export default function DatePicker({
             </button>
           </div>
 
-          <div role="grid" aria-labelledby={titleId} className="ui-dpkc__grid" onKeyDown={onGridKey} onPointerDown={() => { moveFocus.current = false }}>
+          <div role="grid" tabIndex={-1} aria-labelledby={titleId} className="ui-dpkc__grid" onKeyDown={onGridKey} onPointerDown={() => { moveFocus.current = false }}>
             <div role="row" className="ui-dpkc__weekdays">
               {heads.map((h) => (
                 <span key={h.key} role="columnheader" aria-label={h.long} className="ui-dpkc__weekday">
@@ -409,8 +424,8 @@ export default function DatePicker({
               ))}
             </div>
             <div className="ui-dpkc__weeks" key={month.getTime()} data-dir={dir}>
-              {rows.map((week, wi) => (
-                <div role="row" key={wi} className="ui-dpkc__week">
+              {rows.map((week) => (
+                <div role="row" key={week[0].getTime()} className="ui-dpkc__week">
                   {week.map((d) => {
                     const chosen = same(d, value)
                     const off = blocked(d)
@@ -438,7 +453,7 @@ export default function DatePicker({
               ))}
             </div>
           </div>
-        </div>
+        </dialog>
       )}
 
       {message && (

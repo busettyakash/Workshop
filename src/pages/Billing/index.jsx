@@ -12,7 +12,7 @@ import { useAppDispatch, useAppSelector } from '../../redux/hooks'
 import { setActiveNav, selectSidebarOpen, addToast } from '../../redux/slices/uiSlice'
 import {
   Plus,
-  Trash2, Check, Eye, Upload, Calendar, Ban,
+  Trash2, Check, Eye, Upload, Ban,
   FileText, Star, X, ArrowUpDown, Copy, Share2, Loader2
 } from 'lucide-react'
 import { downloadPdfBlob, renderHtmlToA4PdfBlob } from '../../utils/htmlPdfDownload'
@@ -1254,7 +1254,7 @@ export default function Billing() {
     const rawItems = Array.isArray(detail.items) ? detail.items : (() => {
       try { return JSON.parse(detail.items || '[]') } catch { return [] }
     })()
-    const esc = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+    const esc = (v) => String(v ?? '').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;')
     const money = (v) => `₹${Number(v || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
     const rowsHtml = rawItems.map((it) => {
       const qty = Number.parseFloat(it.qty ?? it.quantity ?? 1) || 1
@@ -1266,7 +1266,15 @@ export default function Billing() {
     let statusLabel = 'Pending'
     if (statusRaw === 'paid') statusLabel = 'Paid'
     else if (statusRaw === 'cancelled') statusLabel = 'Cancelled'
-    return `<!DOCTYPE html><html><head><meta charset="utf-8"><style>body{font-family:Inter,Arial,sans-serif;color:#0f172a;padding:32px;background:#fff;margin:0}table{width:100%;border-collapse:collapse;margin-top:20px}th{text-align:left;font-size:12px;color:#64748b;padding:8px;border-bottom:2px solid #cbd5e1;text-transform:uppercase}</style></head><body><div style="display:flex;justify-content:space-between;align-items:flex-start;border-bottom:2px solid #0f172a;padding-bottom:16px;"><div><h1 style="margin:0;font-size:22px;">${esc(shopInfo?.shopName || 'Invoice')}</h1>${shopInfo?.gstin ? `<div style="font-size:12px;color:#475569;margin-top:4px;">GSTIN: ${esc(shopInfo.gstin)}</div>` : ''}${shopInfo?.address ? `<div style="font-size:12px;color:#475569;margin-top:2px;">${esc(shopInfo.address)}</div>` : ''}${shopInfo?.phone ? `<div style="font-size:12px;color:#475569;margin-top:2px;">${esc(shopInfo.phone)}</div>` : ''}</div><div style="text-align:right;"><div style="font-size:18px;font-weight:700;">${esc(invNum)}</div><div style="font-size:12px;color:#475569;margin-top:4px;">Date: ${esc(formatDate(detail.created_at))}</div><div style="font-size:12px;font-weight:600;margin-top:4px;">Status: ${esc(statusLabel)}</div></div></div><div style="margin-top:18px;font-size:13px;"><div style="color:#64748b;font-size:11px;text-transform:uppercase;margin-bottom:4px;">Bill To</div><div style="font-weight:600;">${esc(detail.customer_name || 'General Customer')}</div>${detail.customer_gstin ? `<div style="font-size:12px;color:#475569;">GSTIN: ${esc(detail.customer_gstin)}</div>` : ''}${detail.customer_phone ? `<div style="font-size:12px;color:#475569;">${esc(detail.customer_phone)}</div>` : ''}</div><table><thead><tr><th>Item</th><th style="text-align:right;">Qty</th><th style="text-align:right;">Rate</th><th style="text-align:right;">Amount</th></tr></thead><tbody>${rowsHtml}</tbody></table><div style="margin-top:20px;display:flex;justify-content:flex-end;"><div style="width:240px;font-size:13px;">${Number(detail.discount || 0) > 0 ? `<div style="display:flex;justify-content:space-between;padding:4px 0;"><span>Discount</span><span>-${money(detail.discount)}</span></div>` : ''}${Number(detail.tax_amount || 0) > 0 ? `<div style="display:flex;justify-content:space-between;padding:4px 0;"><span>Tax (${Number(detail.tax_rate || 0)}%)</span><span>${money(detail.tax_amount)}</span></div>` : ''}<div style="display:flex;justify-content:space-between;padding:8px 0;border-top:2px solid #0f172a;font-size:16px;font-weight:700;"><span>Total</span><span>${money(detail.amount)}</span></div></div></div>${detail.notes ? `<div style="margin-top:24px;font-size:12px;color:#475569;"><strong>Notes:</strong> ${esc(detail.notes)}</div>` : ''}</body></html>`
+    const shopGstinLine = shopInfo?.gstin ? `<div style="font-size:12px;color:#475569;margin-top:4px;">GSTIN: ${esc(shopInfo.gstin)}</div>` : ''
+    const shopAddressLine = shopInfo?.address ? `<div style="font-size:12px;color:#475569;margin-top:2px;">${esc(shopInfo.address)}</div>` : ''
+    const shopPhoneLine = shopInfo?.phone ? `<div style="font-size:12px;color:#475569;margin-top:2px;">${esc(shopInfo.phone)}</div>` : ''
+    const custGstinLine = detail.customer_gstin ? `<div style="font-size:12px;color:#475569;">GSTIN: ${esc(detail.customer_gstin)}</div>` : ''
+    const custPhoneLine = detail.customer_phone ? `<div style="font-size:12px;color:#475569;">${esc(detail.customer_phone)}</div>` : ''
+    const discountRow = Number(detail.discount || 0) > 0 ? `<div style="display:flex;justify-content:space-between;padding:4px 0;"><span>Discount</span><span>-${money(detail.discount)}</span></div>` : ''
+    const taxRow = Number(detail.tax_amount || 0) > 0 ? `<div style="display:flex;justify-content:space-between;padding:4px 0;"><span>Tax (${Number(detail.tax_rate || 0)}%)</span><span>${money(detail.tax_amount)}</span></div>` : ''
+    const notesBlock = detail.notes ? `<div style="margin-top:24px;font-size:12px;color:#475569;"><strong>Notes:</strong> ${esc(detail.notes)}</div>` : ''
+    return `<!DOCTYPE html><html><head><meta charset="utf-8"><style>body{font-family:Inter,Arial,sans-serif;color:#0f172a;padding:32px;background:#fff;margin:0}table{width:100%;border-collapse:collapse;margin-top:20px}th{text-align:left;font-size:12px;color:#64748b;padding:8px;border-bottom:2px solid #cbd5e1;text-transform:uppercase}</style></head><body><div style="display:flex;justify-content:space-between;align-items:flex-start;border-bottom:2px solid #0f172a;padding-bottom:16px;"><div><h1 style="margin:0;font-size:22px;">${esc(shopInfo?.shopName || 'Invoice')}</h1>${shopGstinLine}${shopAddressLine}${shopPhoneLine}</div><div style="text-align:right;"><div style="font-size:18px;font-weight:700;">${esc(invNum)}</div><div style="font-size:12px;color:#475569;margin-top:4px;">Date: ${esc(formatDate(detail.created_at))}</div><div style="font-size:12px;font-weight:600;margin-top:4px;">Status: ${esc(statusLabel)}</div></div></div><div style="margin-top:18px;font-size:13px;"><div style="color:#64748b;font-size:11px;text-transform:uppercase;margin-bottom:4px;">Bill To</div><div style="font-weight:600;">${esc(detail.customer_name || 'General Customer')}</div>${custGstinLine}${custPhoneLine}</div><table><thead><tr><th>Item</th><th style="text-align:right;">Qty</th><th style="text-align:right;">Rate</th><th style="text-align:right;">Amount</th></tr></thead><tbody>${rowsHtml}</tbody></table><div style="margin-top:20px;display:flex;justify-content:flex-end;"><div style="width:240px;font-size:13px;">${discountRow}${taxRow}<div style="display:flex;justify-content:space-between;padding:8px 0;border-top:2px solid #0f172a;font-size:16px;font-weight:700;"><span>Total</span><span>${money(detail.amount)}</span></div></div></div>${notesBlock}</body></html>`
   }
 
   const handleShareBill = async (bill) => {
@@ -1795,7 +1803,7 @@ export default function Billing() {
                                     onClick={() => handleCancelBill(bill)}
                                     disabled={cancellingId === bill.id}
                                     title="Cancel Bill & Restore Stock"
-                                    aria-label={`Cancel bill ${bill.bill_number || `INV-${String(bill.id).padStart(5, '0')}`}`}
+                                    aria-label={`Cancel bill ${invNum}`}
                                   >
                                     {cancellingId === bill.id ? <Loader2 size={13} className="ws-chat-loader-spin" /> : <Ban size={13} />}
                                   </button>

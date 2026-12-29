@@ -765,7 +765,7 @@ export default function ReportsDashboardView({
                             if (e.target.closest?.('.ws-rep-sort-btn')) return
                             nextSort(e)
                           }}
-                          style={{ ...(dragProps.style || {}), cursor: 'pointer' }}
+                          style={{ ...dragProps.style, cursor: 'pointer' }}
                         >
                           <button
                             type="button"

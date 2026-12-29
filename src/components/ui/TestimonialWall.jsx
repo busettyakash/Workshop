@@ -12,7 +12,12 @@ const SUFFIX = /^(jr|sr|i{1,3}|iv|v|vi|phd|md|esq)\.?,?$/i
 
 const mod = (n, m) => (m > 0 ? ((n % m) + m) % m : 0)
 const clamp = (n, a, b) => Math.min(b, Math.max(a, n))
-const fit = (width, max) => Math.min(max, width >= 740 ? 3 : width >= 480 ? 2 : 1)
+const fit = (width, max) => {
+  let target = 1
+  if (width >= 740) target = 3
+  else if (width >= 480) target = 2
+  return Math.min(max, target)
+}
 
 const firstChar = (word) => (
   (typeof Intl.Segmenter === 'function'
@@ -25,7 +30,7 @@ const initials = (name) => {
   const named = words.filter((w) => /^\p{L}/u.test(w))
   const list = named.length ? named : words
   const core = list.length > 1 ? list.filter((w, i) => i === 0 || !SUFFIX.test(w)) : list
-  const picked = core.length > 1 ? [core[0], core[core.length - 1]] : core
+  const picked = core.length > 1 ? [core[0], core.at(-1)] : core
   return picked.map((p) => firstChar(p).toUpperCase()).join('') || '?'
 }
 
@@ -85,7 +90,7 @@ export default function TestimonialWall({
   const hover = useRef([])
   const hold = useRef([])
   const focus = useRef([])
-  const [fitCount, setCount] = useState(columns)
+  const [fitCount, setFitCount] = useState(columns)
   const count = Math.max(1, Math.min(fitCount, items.length || 1))
   const [copies, setCopies] = useState([])
   const [reduced, setReduced] = useState(false)
@@ -108,7 +113,7 @@ export default function TestimonialWall({
   useLayoutEffect(() => {
     const el = root.current
     if (!el) return undefined
-    const measure = () => setCount(fit(el.clientWidth, columns))
+    const measure = () => setFitCount(fit(el.clientWidth, columns))
     measure()
     const ro = new ResizeObserver(measure)
     ro.observe(el)
@@ -160,7 +165,7 @@ export default function TestimonialWall({
         if (!s.drag) {
           const target = stopped ? 0 : spd * pace
           const fling = Math.abs(s.v - target) > Math.max(120, spd * 2)
-          const tau = fling ? 0.55 : stopped ? 0.32 : 0.7
+          const tau = fling ? 0.55 : (stopped ? 0.32 : 0.7)
           s.v += (target - s.v) * (1 - Math.exp(-dt / tau))
           s.y += s.v * dt
           if (s.seek) {
@@ -213,7 +218,7 @@ export default function TestimonialWall({
     if (!d.captured && d.moved > 4) {
       d.captured = true
       col.setPointerCapture(e.pointerId)
-      col.setAttribute('data-dragging', '')
+      col.dataset.dragging = ''
     }
     s.y -= dy
     s.v = s.v * 0.6 + (-dy / dt) * 0.4
@@ -229,7 +234,7 @@ export default function TestimonialWall({
     if (e.timeStamp - d.lastT > 80) s.v = 0
     s.v = clamp(s.v, -2400, 2400)
     s.drag = null
-    e.currentTarget.removeAttribute('data-dragging')
+    delete e.currentTarget.dataset.dragging
     if (d.captured) {
       const col = e.currentTarget
       const stop = (ev) => {
@@ -306,10 +311,9 @@ export default function TestimonialWall({
   const cls = ['ui-tw', className].filter(Boolean).join(' ')
 
   return (
-    <div
+    <section
       ref={root}
       className={cls}
-      role="region"
       aria-label={label}
       data-cols={count}
       data-static={reduced || undefined}
@@ -317,14 +321,15 @@ export default function TestimonialWall({
       data-empty={items.length === 0 || undefined}
     >
       {items.length === 0 && <p className="ui-tw__empty">No quotes yet</p>}
-      {items.length > 0 && dealt.map((list, i) => (
-        reduced ? (
-          <div key={i} className="ui-tw__col">
-            <ul className="ui-tw__set">{list.map((t, n) => card(t, i, true, String(n)))}</ul>
+      {items.length > 0 && dealt.map((list, i) => {
+        const colKey = `col-${count}-${i}`
+        return reduced ? (
+          <div key={colKey} className="ui-tw__col">
+            <ul className="ui-tw__set">{list.map((t, n) => card(t, i, true, `${t.name}-${n}`))}</ul>
           </div>
         ) : (
           <div
-            key={i}
+            key={colKey}
             ref={(n) => { cols.current[i] = n }}
             className="ui-tw__col"
             onPointerEnter={(e) => { if (e.pointerType !== 'touch') hover.current[i] = true }}
@@ -358,8 +363,8 @@ export default function TestimonialWall({
             </div>
           </div>
         )
-      ))}
-    </div>
+      })}
+    </section>
   )
 }
 

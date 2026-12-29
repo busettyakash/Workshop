@@ -820,7 +820,7 @@ function FullPageQuoteStepper({ quote, onSaved, savedDraft, onDraftChange, draft
         customFields: cleanTemplateFields,
       })
       await api.post(`/quotes/${saved.id}/send-email`, {
-        ...(pdfAttachment || {}),
+        ...pdfAttachment,
         templateFields: cleanTemplateFields,
       })
       const sentQuote = { ...saved, status: 'Sent' }
@@ -1476,12 +1476,13 @@ function FullPageQuoteStepper({ quote, onSaved, savedDraft, onDraftChange, draft
               </button>
             </div>
 
-            {templateLoading ? (
+            {templateLoading && (
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.78rem', color: '#64748b' }}>
                 <Loader2 size={14} className="ws-chat-loader-spin" />
                 <span>Loading template fields…</span>
               </div>
-            ) : templateError ? (
+            )}
+            {!templateLoading && templateError && (
               <div role="alert" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, padding: '8px 12px', borderRadius: 7, background: '#fef2f2', border: '1px solid #fecaca', color: '#b91c1c', fontSize: '0.78rem' }}>
                 <span>{templateError}</span>
                 <button
@@ -1492,7 +1493,8 @@ function FullPageQuoteStepper({ quote, onSaved, savedDraft, onDraftChange, draft
                   Retry
                 </button>
               </div>
-            ) : manualTemplateFields.length > 0 ? (
+            )}
+            {!templateLoading && !templateError && manualTemplateFields.length > 0 && (
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(175px, 1fr))', gap: '8px 10px' }}>
                 {manualTemplateFields.map((fieldKey) => {
                   const label = formatTemplateFieldLabel(fieldKey)
@@ -1523,7 +1525,8 @@ function FullPageQuoteStepper({ quote, onSaved, savedDraft, onDraftChange, draft
                   )
                 })}
               </div>
-            ) : (
+            )}
+            {!templateLoading && !templateError && manualTemplateFields.length === 0 && (
               <p style={{ margin: 0, fontSize: '0.78rem', color: '#64748b' }}>
                 No extra template fields configured on the default bill template.
               </p>
@@ -1994,7 +1997,8 @@ export default function Quotes() {
   const workspaceKey = (() => {
     try { return sessionStorage.getItem('ws_active_workspace_id') || 'default' } catch { return 'default' }
   })()
-  const activeDraftKey = `${workspaceKey}:${editingQuote?.id ? `edit:${editingQuote.id}` : 'new'}`
+  const draftSuffix = editingQuote?.id ? `edit:${editingQuote.id}` : 'new'
+  const activeDraftKey = `${workspaceKey}:${draftSuffix}`
   const newDraftKey = `${workspaceKey}:new`
   const activeDraftKeyRef = useRef(activeDraftKey)
   useEffect(() => {

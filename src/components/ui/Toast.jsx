@@ -26,15 +26,20 @@ function Toast({ toast, index, total, expanded }) {
   const clampedDepth = Math.min(depth, 3)
   const scale = expanded ? 1 : 1 - clampedDepth * 0.045
   const translateY = expanded ? -depth * 76 : -clampedDepth * 9
-  const opacity = expanded ? 1 : (depth > 2 ? 0 : 1 - clampedDepth * 0.18)
+  let opacity = 1
+  if (!expanded) {
+    opacity = depth > 2 ? 0 : 1 - clampedDepth * 0.18
+  }
 
   const title = toast.title || toast.message
   const description = toast.title ? toast.message : toast.description
+  const Wrapper = toast.type === 'error' ? 'div' : 'output'
+  const roleAttr = toast.type === 'error' ? { role: 'alert' } : {}
 
   return (
-    <div
+    <Wrapper
       className={`ws-toast ws-toast--${toast.type || 'info'}`}
-      role={toast.type === 'error' ? 'alert' : 'status'}
+      {...roleAttr}
       style={{
         zIndex: total - depth,
         transform: `translate3d(0, ${translateY}px, 0) scale(${scale})`,
@@ -57,7 +62,7 @@ function Toast({ toast, index, total, expanded }) {
       >
         <X size={13} />
       </button>
-    </div>
+    </Wrapper>
   )
 }
 

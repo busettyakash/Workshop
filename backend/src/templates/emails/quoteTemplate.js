@@ -129,7 +129,7 @@ function parseTemplateFieldEntries(rawTemplateFields) {
     .filter(([, v]) => String(v ?? '').trim())
     .map(([k, v]) => {
       const label = String(k)
-        .replace(/_/g, ' ')
+        .replaceAll('_', ' ')
         .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
         .replace(/\b\w/g, (c) => c.toUpperCase())
         .trim()

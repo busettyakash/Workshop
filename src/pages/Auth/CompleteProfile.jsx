@@ -458,7 +458,7 @@ export default function CompleteProfile() {
               <span>{isOwnerSession ? 'Personal & Business identity' : 'Personal identity'}</span>
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+            <div className="ws-auth-grid-2" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
               <div className="ws-form-field">
                 <label className="ws-field-label">First name <span style={{ color: '#dc2626' }}>*</span></label>
                 <Input
@@ -487,7 +487,7 @@ export default function CompleteProfile() {
 
             {isOwnerSession ? (
               <>
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+                <div className="ws-auth-grid-2" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
                   <div className="ws-form-field">
                     <label className="ws-field-label">Phone number <span style={{ color: '#dc2626' }}>*</span></label>
                     <Input

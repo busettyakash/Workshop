@@ -19,6 +19,37 @@ const cleanChatTitle = (title) => {
   return title.replace(/^[^\w\s]+/, '').trim() || title
 }
 
+function DailyBoltIcon() {
+  const boltPath = 'M13.4 1.9 4.4 13.3c-.5.6-.1 1.5.7 1.5h4.5l-1.2 6.8c-.2 1 1.1 1.5 1.7.7l9-11.7c.5-.6.1-1.5-.7-1.5h-4.6l1.2-6.5c.2-1-1.1-1.5-1.6-.7z'
+  return (
+    <svg width="32" height="32" viewBox="0 0 24 24" aria-hidden="true" style={{ display: 'block', overflow: 'visible' }}>
+      <defs>
+        <linearGradient id="ws-daily-bolt-main" x1="7" y1="2" x2="17" y2="22" gradientUnits="userSpaceOnUse">
+          <stop offset="0" stopColor="#fff59d" />
+          <stop offset="0.32" stopColor="#ffc233" />
+          <stop offset="0.72" stopColor="#ff8a1f" />
+          <stop offset="1" stopColor="#f25c05" />
+        </linearGradient>
+        <radialGradient id="ws-daily-bolt-gloss" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(8.6 8) rotate(-28) scale(5.4 7)">
+          <stop offset="0" stopColor="#ffffff" stopOpacity="0.85" />
+          <stop offset="0.55" stopColor="#ffffff" stopOpacity="0.22" />
+          <stop offset="1" stopColor="#ffffff" stopOpacity="0" />
+        </radialGradient>
+        <clipPath id="ws-daily-bolt-clip">
+          <path d={boltPath} />
+        </clipPath>
+      </defs>
+      <path d={boltPath} transform="translate(0.75 0.85)" fill="#b83c06" stroke="#b83c06" strokeWidth="0.8" strokeLinejoin="round" />
+      <path d={boltPath} fill="url(#ws-daily-bolt-main)" stroke="#d94e07" strokeWidth="0.55" strokeLinejoin="round" />
+      <g clipPath="url(#ws-daily-bolt-clip)">
+        <ellipse cx="8.6" cy="8" rx="5.4" ry="7" transform="rotate(-28 8.6 8)" fill="url(#ws-daily-bolt-gloss)" />
+        <path d="M12.9 2.6 5.6 12.6" stroke="#fffde7" strokeOpacity="0.7" strokeWidth="1.1" strokeLinecap="round" fill="none" />
+        <path d="M17.4 13.2 11 21.5" stroke="#c2410c" strokeOpacity="0.35" strokeWidth="1" strokeLinecap="round" fill="none" />
+      </g>
+    </svg>
+  )
+}
+
 export default function Dashboard() {
   const dispatch = useAppDispatch()
   const navigate = useNavigate()
@@ -81,13 +112,13 @@ export default function Dashboard() {
   // ── Time-aware greeting ──
   const getDailyHeader = () => {
     const weekdays = [
-      { emoji: '☀️', day: 'Happy Sunday' },
-      { emoji: '🚀', day: 'Happy Monday' },
-      { emoji: '⚡', day: 'Happy Tuesday' },
-      { emoji: '📈', day: 'Happy Wednesday' },
-      { emoji: '🎯', day: 'Happy Thursday' },
-      { emoji: '✨', day: 'Happy Friday' },
-      { emoji: '🎉', day: 'Happy Saturday' },
+      { day: 'Happy Sunday' },
+      { day: 'Happy Monday' },
+      { day: 'Happy Tuesday' },
+      { day: 'Happy Wednesday' },
+      { day: 'Happy Thursday' },
+      { day: 'Happy Friday' },
+      { day: 'Happy Saturday' },
     ]
     const businessQuotes = [
       'Revenue is vanity, profit is sanity, cash flow is reality.',
@@ -658,7 +689,7 @@ export default function Dashboard() {
                   {/* Greeting + Day Quote */}
                   <div style={{ marginBottom: 20 }}>
                       <h1 className="ws-home-greeting" style={{ textAlign: 'left', margin: 0, fontSize: '1.85rem', fontWeight: 700, color: '#0f172a', letterSpacing: '-0.025em', display: 'flex', alignItems: 'center', gap: 10 }}>
-                        <span aria-hidden="true" style={{ fontSize: '1.65rem', lineHeight: 1 }}>{dailyHeader.emoji}</span>
+                        <span aria-hidden="true" style={{ display: 'inline-flex', lineHeight: 1, flexShrink: 0 }}><DailyBoltIcon /></span>
                         <span>{dailyHeader.day}, {userFullName}</span>
                       </h1>
                       <p style={{ margin: '6px 0 0', fontSize: '0.94rem', color: '#64748b' }}>

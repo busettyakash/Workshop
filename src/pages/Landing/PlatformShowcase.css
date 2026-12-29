@@ -1590,3 +1590,108 @@
     transform: none;
   }
 }
+/* ── Phone polish for the platform showcase ── */
+@media (max-width: 680px) {
+  .ws-ps-section {
+    padding: 44px 16px;
+  }
+
+  .ws-ps-pillars-section {
+    padding-top: 44px;
+    padding-bottom: 32px;
+  }
+
+  .ws-ps-head--center {
+    margin-bottom: 26px;
+  }
+
+  .ws-ps-title--xl {
+    font-size: clamp(1.75rem, 8vw, 2.05rem);
+    line-height: 1.12;
+    letter-spacing: -0.03em;
+  }
+
+  .ws-ps-head-actions {
+    margin-top: 18px;
+  }
+
+  .ws-ps-pillars-stage {
+    gap: 12px;
+  }
+
+  .ws-ps-pillar {
+    padding: 18px;
+    border-radius: 14px;
+  }
+
+  .ws-ps-pillar h3 {
+    font-size: 1.05rem;
+  }
+
+  .ws-ps-pillar p {
+    font-size: 0.82rem;
+  }
+
+  .ws-ps-ledger-band {
+    padding: 40px 16px 0;
+  }
+
+  .ws-ps-ledger-title {
+    font-size: clamp(1.9rem, 9vw, 2.35rem);
+    line-height: 1.05;
+    letter-spacing: -0.04em;
+  }
+
+  .ws-ps-ledger-actions {
+    margin-top: 18px;
+  }
+
+  .ws-ps-band-cta {
+    padding: 10px 18px;
+    font-size: 0.84rem;
+  }
+
+  .ws-ps-window-chrome {
+    padding: 10px 12px;
+    gap: 8px;
+  }
+
+  .ws-ps-tabs {
+    width: 100%;
+    justify-content: center;
+    border-radius: 14px;
+  }
+
+  .ws-ps-tab {
+    flex: 1;
+    justify-content: center;
+    padding: 6px 8px;
+    font-size: 0.74rem;
+    white-space: nowrap;
+  }
+
+  .ws-ps-query-box {
+    padding: 16px 12px 22px;
+  }
+
+  .ws-ps-prompt {
+    font-size: 0.8rem;
+    padding: 10px 12px;
+  }
+
+  .ws-ps-answer-head {
+    flex-wrap: wrap;
+  }
+
+  .ws-ps-answer-title {
+    font-size: 0.9rem;
+  }
+
+  .ws-ps-hub-title {
+    font-size: clamp(1.8rem, 8.5vw, 2.2rem);
+  }
+
+  .ws-ps-globe-layout {
+    gap: 22px;
+  }
+}

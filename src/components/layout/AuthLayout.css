@@ -757,3 +757,9 @@
     font-size: 0.6875rem;
   }
 }
+/* ── Phone forms: stack paired name and phone fields ── */
+@media (max-width: 520px) {
+  .ws-auth-grid-2 {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
+}

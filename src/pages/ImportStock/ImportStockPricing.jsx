@@ -298,7 +298,7 @@ export default function ImportStockPricing() {
           />
 
           {/* 4 Pricing KPI Overview Cards */}
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 14, marginBottom: 18 }}>
+          <div className="ws-form-grid-4" style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 14, marginBottom: 18 }}>
 
             {/* 1. Buying Price Card */}
             <div style={{
@@ -387,7 +387,7 @@ export default function ImportStockPricing() {
           </div>
 
           {/* Package Breakdown & Margin Banner */}
-          <div style={{
+          <div className="ws-form-grid-2" style={{
             display: 'grid',
             gridTemplateColumns: rawBP > 0 ? '1.5fr 1fr' : '1fr',
             gap: 14,

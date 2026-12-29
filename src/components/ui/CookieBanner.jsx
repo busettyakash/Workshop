@@ -27,6 +27,7 @@ export default function CookieBanner() {
 
   return (
     <aside
+      className="ws-cookie-banner"
       aria-label="Cookie preferences"
       style={{
         position: 'fixed',
@@ -44,25 +45,26 @@ export default function CookieBanner() {
         letterSpacing: '-0.01em',
       }}
     >
-      <p style={{ margin: '0 0 12px', fontSize: 13.5, lineHeight: 1.5, color: '#334155', fontFamily: PLATFORM_FONT }}>
+      <p className="ws-cookie-text" style={{ margin: '0 0 10px', fontSize: 12.5, lineHeight: 1.45, color: '#334155', fontFamily: PLATFORM_FONT }}>
         We use essential browser storage to remember your preferences and keep your session working smoothly. No third-party tracking cookies are loaded. Read our{' '}
         <Link to="/privacy" style={{ color: '#2563eb', textDecoration: 'underline', fontWeight: 500 }}>
           privacy policy
         </Link>
         .
       </p>
-      <div style={{ display: 'flex', gap: 10 }}>
+      <div className="ws-cookie-actions" style={{ display: 'flex', gap: 10 }}>
         <button
           type="button"
           onClick={() => choose('accepted')}
+          className="ws-cookie-btn"
           style={{
             flex: 1,
-            padding: '8px 14px',
+            padding: '7px 12px',
             borderRadius: 8,
             border: '1px solid #c7d2fe',
             background: '#ffffff',
             color: '#2563eb',
-            fontSize: 13,
+            fontSize: 12,
             fontWeight: 600,
             fontFamily: PLATFORM_FONT,
             cursor: 'pointer',
@@ -73,14 +75,15 @@ export default function CookieBanner() {
         <button
           type="button"
           onClick={() => choose('rejected')}
+          className="ws-cookie-btn"
           style={{
             flex: 1,
-            padding: '8px 14px',
+            padding: '7px 12px',
             borderRadius: 8,
             border: '1px solid #c7d2fe',
             background: '#ffffff',
             color: '#2563eb',
-            fontSize: 13,
+            fontSize: 12,
             fontWeight: 600,
             fontFamily: PLATFORM_FONT,
             cursor: 'pointer',

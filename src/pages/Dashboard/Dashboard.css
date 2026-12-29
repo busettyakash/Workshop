@@ -3611,3 +3611,194 @@ button.attio-page-btn.active {
     font-size: 1.25rem !important;
   }
 }
+
+/* ── Mobile polish: Billing step 2/3, Quotes form, quick add and dialogs ── */
+@media (max-width: 768px) {
+  /* Billing: step 2 and step 3 stack cleanly. */
+  .ws-bill-cust-row {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
+
+  .ws-bill-cust-row > button {
+    width: 100%;
+  }
+
+  .ws-bill-step-actions {
+    flex-wrap: wrap !important;
+    gap: 10px !important;
+  }
+
+  .ws-bill-step-actions > button {
+    width: 100%;
+    justify-content: center;
+  }
+
+  .ws-bill-summary-totals {
+    width: 100%;
+    max-width: none !important;
+    margin-left: 0 !important;
+  }
+
+  .ws-bill-side {
+    padding-right: 0 !important;
+  }
+
+  /* Quick add dialogs fit the phone screen. */
+  .ws-quickadd-grid {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
+
+  .ws-quickadd-grid > div {
+    grid-column: auto !important;
+  }
+
+  .ws-quickadd-modal {
+    padding: 16px !important;
+    max-width: calc(100vw - 24px) !important;
+  }
+
+  /* Quotes form: summary and actions fit the page width. */
+  .ws-quote-items-wrap,
+  .ws-quote-items-scroll {
+    max-width: 100%;
+  }
+
+  .ws-quote-summary {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
+
+  .ws-quote-summary > div:last-child {
+    text-align: left !important;
+  }
+
+  .ws-quote-step-actions {
+    justify-content: stretch !important;
+  }
+
+  .ws-quote-step-actions > button {
+    width: 100%;
+    justify-content: center;
+  }
+
+  /* Quote preview modal and other stacked forms. */
+  .ws-quote-preview-grid {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
+
+  .ws-form-grid-2,
+  .ws-form-grid-3,
+  .ws-form-grid-4 {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
+
+  .ws-bm-kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  }
+
+  .ws-bm-dual {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
+
+  /* Dialog cards fit the phone screen. */
+  .ws-modal-card {
+    max-width: calc(100vw - 24px) !important;
+    width: calc(100vw - 24px) !important;
+    max-height: calc(100dvh - 24px) !important;
+  }
+
+  .ws-modal-footer {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+}
+
+@media (max-width: 480px) {
+  .ws-table-wrap,
+  .attio-table-wrap {
+    margin-left: -12px !important;
+    margin-right: -12px !important;
+    width: calc(100% + 24px) !important;
+  }
+
+  .ws-bm-kpi-grid {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
+
+  .ws-modal-card {
+    max-width: calc(100vw - 16px) !important;
+    width: calc(100vw - 16px) !important;
+  }
+}
+
+/* ── Quotes line items on phones: one card per item ── */
+@media (max-width: 768px) {
+  .ws-quote-items-wrap,
+  .ws-quote-items-scroll {
+    overflow-x: visible !important;
+  }
+
+  .ws-quote-items-table {
+    min-width: 0 !important;
+    width: 100% !important;
+    display: block;
+  }
+
+  .ws-quote-items-table thead {
+    display: none;
+  }
+
+  .ws-quote-items-table tbody {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .ws-quote-items-table tr {
+    display: block;
+    border: 1px solid #e2e8f0;
+    border-radius: 10px;
+    padding: 10px 12px;
+    background: #ffffff;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+  }
+
+  .ws-quote-items-table .ws-quote-item-td {
+    display: block;
+    width: 100%;
+    box-sizing: border-box;
+    padding: 6px 0 !important;
+    text-align: left !important;
+    border: none !important;
+  }
+
+  .ws-quote-items-table .ws-quote-item-td::before {
+    display: block;
+    margin-bottom: 4px;
+    font-size: 0.64rem;
+    font-weight: 600;
+    letter-spacing: 0.03em;
+    text-transform: uppercase;
+    color: #94a3b8;
+  }
+
+  .ws-quote-items-table .ws-quote-item-td--product::before {
+    content: 'Product';
+  }
+
+  .ws-quote-items-table .ws-quote-item-td--qty::before {
+    content: 'Qty / Unit';
+  }
+
+  .ws-quote-items-table .ws-quote-item-td--price::before {
+    content: 'Unit Price';
+  }
+
+  .ws-quote-items-table .ws-quote-item-td--total::before {
+    content: 'Total';
+  }
+
+  .ws-quote-items-table .ws-quote-item-td > div {
+    justify-content: flex-start !important;
+    flex-wrap: wrap;
+  }
+}

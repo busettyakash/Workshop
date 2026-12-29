@@ -542,7 +542,7 @@ export default function BusinessMetrics({
 
       {/* ── Category KPI Summary Cards (When drilled down) ── */}
       {isDrilldown && (
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 14, marginBottom: 20 }}>
+        <div className="ws-bm-kpi-grid" style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 14, marginBottom: 20 }}>
           <div style={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: 10, padding: '14px 18px', display: 'flex', flexDirection: 'column', gap: 4 }}>
             <span style={{ fontSize: '0.75rem', fontWeight: 600, color: '#64748b', textTransform: 'uppercase' }}>Total Revenue</span>
             <span style={{ fontSize: '1.25rem', fontWeight: 700, color: '#0f172a' }}>
@@ -751,7 +751,7 @@ export default function BusinessMetrics({
 
                           {/* Dual Summary Box: ONLY rendered when taxMode === 'Both' */}
                           {taxMode === 'Both' && (
-                            <div style={{
+                            <div className="ws-bm-dual" style={{
                               display: 'grid',
                               gridTemplateColumns: '1fr 1fr',
                               gap: 6,

@@ -340,7 +340,7 @@ export default function WorkspaceSettings() {
                     style={{ width: '100%', height: 40, padding: '0 14px', border: '1px solid #e2e8f0', borderRadius: 8, fontSize: '0.875rem' }}
                   />
                 </div>
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 }}>
+                <div className="ws-form-grid-2" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 }}>
                   <div>
                     <label style={{ display: 'block', fontSize: '0.78rem', fontWeight: 500, color: '#64748b', marginBottom: 6 }}>Phone Number</label>
                     <input

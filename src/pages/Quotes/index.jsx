@@ -314,7 +314,7 @@ const calcMaxStock = (prod, itemUnit) => {
   }
 }
 
-function FullPageQuoteStepper({ quote, onSaved }) {
+function FullPageQuoteStepper({ quote, onSaved, onDirtyChange }) {
   const [currentQuoteId, setCurrentQuoteId] = useState(quote?.id || null)
   const isEdit = Boolean(quote?.id || currentQuoteId)
   const dispatch = useAppDispatch()
@@ -476,6 +476,35 @@ function FullPageQuoteStepper({ quote, onSaved }) {
     }
     return 18 // Default 18% GST as requested
   })
+
+  // Track real edits so the leave-form confirm only appears when work would be lost.
+  const dirtySignature = JSON.stringify({
+    person_id: formData.person_id || '',
+    customer_company: formData.customer_company || '',
+    customer_name: formData.customer_name || '',
+    customer_phone: formData.customer_phone || '',
+    customer_email: formData.customer_email || '',
+    customer_address: formData.customer_address || '',
+    quote_number: formData.quote_number || '',
+    issue_date: formData.issue_date || '',
+    valid_until: formData.valid_until || '',
+    status: formData.status || '',
+    notes: formData.notes || '',
+    gstRate,
+    items: lineItems.map(it => ({
+      product_id: it.product_id || '',
+      name: it.name || '',
+      quantity: it.quantity ?? '',
+      rate: it.rate ?? '',
+      discount: it.discount ?? '',
+    })),
+  })
+  const [pristineSignature] = useState(dirtySignature)
+  const isDirty = pristineSignature !== dirtySignature
+
+  useEffect(() => {
+    onDirtyChange?.(isDirty)
+  }, [isDirty, onDirtyChange])
 
   // Calculate totals whenever items or GST rate change
   useEffect(() => {
@@ -951,7 +980,7 @@ function FullPageQuoteStepper({ quote, onSaved }) {
             </div>
           </div>
 
-          <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 10 }}>
+          <div className="ws-quote-step-actions" style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 10 }}>
             <button
               type="button"
               className="attio-btn attio-btn-primary"
@@ -1002,9 +1031,9 @@ function FullPageQuoteStepper({ quote, onSaved }) {
             </button>
           </div>
 
-          <div style={{ background: 'transparent', overflow: 'visible' }}>
-            <div style={{ overflow: 'visible' }}>
-              <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: 680 }}>
+          <div className="ws-quote-items-wrap" style={{ background: 'transparent', overflow: 'visible' }}>
+            <div className="ws-quote-items-scroll" style={{ overflow: 'visible' }}>
+              <table className="ws-quote-items-table" style={{ width: '100%', borderCollapse: 'collapse', minWidth: 680 }}>
                 <thead>
                   <tr style={{
                     background: 'transparent', color: '#64748b', fontSize: '0.75rem',
@@ -1051,7 +1080,7 @@ function FullPageQuoteStepper({ quote, onSaved }) {
                           background: 'transparent'
                         }}
                       >
-                        <td style={{ padding: '14px 12px 14px 0', verticalAlign: 'middle' }}>
+                        <td className="ws-quote-item-td ws-quote-item-td--product" style={{ padding: '14px 12px 14px 0', verticalAlign: 'middle' }}>
                           <SearchableProductSelect
                             products={products}
                             value={item.product_id}
@@ -1060,7 +1089,7 @@ function FullPageQuoteStepper({ quote, onSaved }) {
                           />
                         </td>
 
-                        <td style={{ padding: '14px 12px', verticalAlign: 'middle' }}>
+                        <td className="ws-quote-item-td ws-quote-item-td--qty" style={{ padding: '14px 12px', verticalAlign: 'middle' }}>
                           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
                             <input
                               type="number"
@@ -1086,7 +1115,7 @@ function FullPageQuoteStepper({ quote, onSaved }) {
                           </div>
                         </td>
 
-                        <td style={{ padding: '14px 12px', verticalAlign: 'middle', textAlign: 'right' }}>
+                        <td className="ws-quote-item-td ws-quote-item-td--price" style={{ padding: '14px 12px', verticalAlign: 'middle', textAlign: 'right' }}>
                           <span style={{
                             fontSize: '0.84rem', fontWeight: 500,
                             color: '#475569', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap'
@@ -1095,7 +1124,7 @@ function FullPageQuoteStepper({ quote, onSaved }) {
                           </span>
                         </td>
 
-                        <td style={{ padding: '14px 0 14px 12px', verticalAlign: 'middle', textAlign: 'right' }}>
+                        <td className="ws-quote-item-td ws-quote-item-td--total" style={{ padding: '14px 0 14px 12px', verticalAlign: 'middle', textAlign: 'right' }}>
                           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 12 }}>
                             <span style={{ fontWeight: 600, color: '#0f172a', fontSize: '0.88rem', whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>
                               ₹{(Number.parseFloat(item.amount) || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
@@ -1184,7 +1213,7 @@ function FullPageQuoteStepper({ quote, onSaved }) {
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
           {/* Summary */}
           <div style={{ display: 'flex', flexDirection: 'column', gap: 12, paddingTop: 4 }}>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, background: '#f8fafc', padding: '10px 12px', borderRadius: 6, border: '1px solid #e2e8f0' }}>
+            <div className="ws-quote-summary" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, background: '#f8fafc', padding: '10px 12px', borderRadius: 6, border: '1px solid #e2e8f0' }}>
               <div>
                 <span style={{ fontSize: '0.7rem', color: '#64748b', fontWeight: 600 }}>Customer</span>
                 <p style={{ margin: '1px 0 0', fontWeight: 700, color: '#0f172a', fontSize: '0.85rem' }}>{formData.customer_name}</p>
@@ -1726,6 +1755,7 @@ export default function Quotes() {
   const [loading, setLoading] = useState(true)
   const [isFormOpen, setIsFormOpen] = useState(false)
   const [editingQuote, setEditingQuote] = useState(null)
+  const [quoteFormDirty, setQuoteFormDirty] = useState(false)
   const [viewingQuote, setViewingQuote] = useState(null)
   const [confirmDelete, setConfirmDelete] = useState({ isOpen: false, id: null, number: '' })
 
@@ -1886,6 +1916,7 @@ export default function Quotes() {
     }
     setIsFormOpen(false)
     setEditingQuote(null)
+    setQuoteFormDirty(false)
     void fetchQuotes(page)
   }
 
@@ -1964,10 +1995,13 @@ export default function Quotes() {
                     label: 'Quotes',
                     icon: <QuotesIcon size={15} />,
                     onClick: () => {
-                      const shouldClose = window.confirm('Leave this quote form? Unsaved changes will be lost.')
-                      if (!shouldClose) return
+                      if (quoteFormDirty) {
+                        const shouldClose = window.confirm('Leave this quote form? Unsaved changes will be lost.')
+                        if (!shouldClose) return
+                      }
                       setIsFormOpen(false)
                       setEditingQuote(null)
+                      setQuoteFormDirty(false)
                     },
                   },
                   { label: editingQuote?.quote_number || (editingQuote ? 'Edit Quote' : 'New Quote') },
@@ -1980,7 +2014,8 @@ export default function Quotes() {
                             {isFormOpen || editingQuote ? (
                               <FullPageQuoteStepper
                                 quote={editingQuote}
-                                onBack={() => { setIsFormOpen(false); setEditingQuote(null); void fetchQuotes(page, true) }}
+                                onDirtyChange={setQuoteFormDirty}
+                                onBack={() => { setIsFormOpen(false); setEditingQuote(null); setQuoteFormDirty(false); void fetchQuotes(page, true) }}
                                 onSaved={handleSaveQuote}
                               />
                             ) : (
@@ -2017,7 +2052,7 @@ export default function Quotes() {
                                     {canCreate && (
                                       <button
                                         className="attio-btn attio-btn-primary"
-                                        onClick={() => setIsFormOpen(true)}
+                                        onClick={() => { setQuoteFormDirty(false); setIsFormOpen(true) }}
                                       >
                                         <Plus size={14} /> Create Quote
                                       </button>
@@ -2251,7 +2286,7 @@ export default function Quotes() {
                                                     </button>
                                                     {canEdit && row.status !== 'Accepted' && (
                                                       <EditIconButton
-                                                        onClick={() => setEditingQuote(row)}
+                                                        onClick={() => { setQuoteFormDirty(false); setEditingQuote(row) }}
                                                         title="Edit & Resend Quote"
                                                       />
                                                     )}
@@ -2299,6 +2334,7 @@ export default function Quotes() {
                           onEdit={canEdit ? () => {
                             const q = viewingQuote
                             setViewingQuote(null)
+                            setQuoteFormDirty(false)
                             setEditingQuote(q)
                           } : undefined}
                           onStatusChange={canEdit ? handleUpdateStatus : undefined}

@@ -478,7 +478,7 @@ export default function Signup() {
                 style={inviteEmail ? { background: '#f8fafc', color: '#0f172a', fontWeight: 600 } : {}}
               />
 
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+              <div className="ws-auth-grid-2" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
                 <Input
                   name="firstName"
                   placeholder="First name"
@@ -884,7 +884,7 @@ export default function Signup() {
 
             <div className="ws-step4-divider"><span>Personal & Business identity</span></div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+            <div className="ws-auth-grid-2" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
               <div className="ws-form-field">
                 <label className="ws-field-label">First name <span style={{ color: '#dc2626' }}>*</span></label>
                 <Input name="firstName" type="text" placeholder="Enter first name" icon={User}

@@ -88,7 +88,7 @@ function QuickAddPersonModal({ onClose, onSaved }) {
   }
   return (
     <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, background: 'rgba(0,0,0,0.4)', zIndex: 100, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-      <div style={{ background: '#fff', borderRadius: '12px', width: '100%', maxWidth: 400, padding: 24, boxShadow: '0 10px 25px rgba(0,0,0,0.1)' }}>
+      <div className="ws-quickadd-modal" style={{ background: '#fff', borderRadius: '12px', width: '100%', maxWidth: 400, padding: 24, boxShadow: '0 10px 25px rgba(0,0,0,0.1)' }}>
         <h3 style={{ margin: '0 0 16px', fontSize: '1.125rem', fontWeight: 600 }}>Quick Add Person</h3>
         <form onSubmit={handleSubmit}>
           <div style={{ marginBottom: 16 }}>
@@ -166,10 +166,10 @@ function QuickAddProductModal({ onClose, onSaved }) {
 
   return (
     <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, background: 'rgba(0,0,0,0.4)', zIndex: 100, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-      <div style={{ background: '#fff', borderRadius: '12px', width: '100%', maxWidth: 480, padding: 24, boxShadow: '0 10px 25px rgba(0,0,0,0.1)', maxHeight: '90vh', overflowY: 'auto' }}>
+      <div className="ws-quickadd-modal" style={{ background: '#fff', borderRadius: '12px', width: '100%', maxWidth: 480, padding: 24, boxShadow: '0 10px 25px rgba(0,0,0,0.1)', maxHeight: '90vh', overflowY: 'auto' }}>
         <h3 style={{ margin: '0 0 16px', fontSize: '1.125rem', fontWeight: 600 }}>Quick Add Product</h3>
         <form onSubmit={handleSubmit}>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14 }}>
+          <div className="ws-quickadd-grid" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14 }}>
             <div style={{ gridColumn: 'span 2' }}>
               <label style={S.label}>Product Name <span style={{ color: '#dc2626' }}>*</span></label>
               <input value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} style={S.input} />
@@ -1276,7 +1276,7 @@ export default function BillForm() {
           )}
 
           {step === 2 && (
-            <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) 300px', gap: 28, alignItems: 'start', width: '100%' }}>
+            <div className="ws-bill-layout" style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) 300px', gap: 28, alignItems: 'start', width: '100%' }}>
               <div style={{ background: '#fff', overflow: 'hidden' }}>
                 <div style={{ padding: '6px 0 10px', borderBottom: '1px solid #f1f5f9', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                   <p style={{ fontWeight: 600, color: '#111827', fontSize: '0.875rem', margin: 0 }}>Payment & Tax Details</p>
@@ -1303,7 +1303,7 @@ export default function BillForm() {
                       </div>
                     ) : (
                       <>
-                        <div style={{ display: 'grid', gridTemplateColumns: '1fr auto', gap: 8, alignItems: 'center' }}>
+                        <div className="ws-bill-cust-row" style={{ display: 'grid', gridTemplateColumns: '1fr auto', gap: 8, alignItems: 'center' }}>
                           <div ref={custDropdownRef} style={{ position: 'relative', width: '100%' }}>
                             {(() => {
                               let triggerBorder = '#cbd5e1'
@@ -1573,7 +1573,7 @@ export default function BillForm() {
 
                 </div>
 
-                <div style={{ display: 'flex', justifyContent: 'flex-end', paddingTop: 12, borderTop: '1px solid #f1f5f9' }}>
+                <div className="ws-bill-step-actions" style={{ display: 'flex', justifyContent: 'flex-end', paddingTop: 12, borderTop: '1px solid #f1f5f9' }}>
                   <button
                     type="button"
                     className="btn-blue"
@@ -1585,7 +1585,7 @@ export default function BillForm() {
                 </div>
               </div>
 
-              <aside style={{ borderLeft: '1px solid #f1f5f9', paddingLeft: 24, display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <aside className="ws-bill-side" style={{ borderLeft: '1px solid #f1f5f9', paddingLeft: 24, display: 'flex', flexDirection: 'column', gap: 12 }}>
                 <div style={{ padding: '6px 0 10px', borderBottom: '1px solid #f1f5f9', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                   <p style={{ fontWeight: 600, color: '#0f172a', fontSize: '0.875rem', margin: 0 }}>Live Snapshot</p>
                   <span style={{
@@ -1719,7 +1719,7 @@ export default function BillForm() {
                 </div>
 
                 {/* Totals */}
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxWidth: 340, marginLeft: 'auto', padding: '14px 0', borderTop: '1px solid #f1f5f9' }}>
+                <div className="ws-bill-summary-totals" style={{ display: 'flex', flexDirection: 'column', gap: 6, maxWidth: 340, marginLeft: 'auto', padding: '14px 0', borderTop: '1px solid #f1f5f9' }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.84rem', color: '#475569' }}>
                     <span>Subtotal</span>
                     <span style={{ fontWeight: 500, color: '#0f172a', fontVariantNumeric: 'tabular-nums' }}>{INR(grossSubtotal)}</span>
@@ -1754,7 +1754,7 @@ export default function BillForm() {
                   </div>
                 </div>
 
-                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, paddingTop: 14, borderTop: '1px solid #f1f5f9' }}>
+                <div className="ws-bill-step-actions" style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, paddingTop: 14, borderTop: '1px solid #f1f5f9' }}>
                   <button
                     type="button"
                     onClick={() => setStep(2)}

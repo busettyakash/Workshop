@@ -314,7 +314,7 @@ const calcMaxStock = (prod, itemUnit) => {
   }
 }
 
-function FullPageQuoteStepper({ quote, onSaved, onDirtyChange }) {
+function FullPageQuoteStepper({ quote, onSaved }) {
   const [currentQuoteId, setCurrentQuoteId] = useState(quote?.id || null)
   const isEdit = Boolean(quote?.id || currentQuoteId)
   const dispatch = useAppDispatch()
@@ -476,35 +476,6 @@ function FullPageQuoteStepper({ quote, onSaved, onDirtyChange }) {
     }
     return 18 // Default 18% GST as requested
   })
-
-  // Track real edits so the leave-form confirm only appears when work would be lost.
-  const dirtySignature = JSON.stringify({
-    person_id: formData.person_id || '',
-    customer_company: formData.customer_company || '',
-    customer_name: formData.customer_name || '',
-    customer_phone: formData.customer_phone || '',
-    customer_email: formData.customer_email || '',
-    customer_address: formData.customer_address || '',
-    quote_number: formData.quote_number || '',
-    issue_date: formData.issue_date || '',
-    valid_until: formData.valid_until || '',
-    status: formData.status || '',
-    notes: formData.notes || '',
-    gstRate,
-    items: lineItems.map(it => ({
-      product_id: it.product_id || '',
-      name: it.name || '',
-      quantity: it.quantity ?? '',
-      rate: it.rate ?? '',
-      discount: it.discount ?? '',
-    })),
-  })
-  const [pristineSignature] = useState(dirtySignature)
-  const isDirty = pristineSignature !== dirtySignature
-
-  useEffect(() => {
-    onDirtyChange?.(isDirty)
-  }, [isDirty, onDirtyChange])
 
   // Calculate totals whenever items or GST rate change
   useEffect(() => {
@@ -1755,7 +1726,6 @@ export default function Quotes() {
   const [loading, setLoading] = useState(true)
   const [isFormOpen, setIsFormOpen] = useState(false)
   const [editingQuote, setEditingQuote] = useState(null)
-  const [quoteFormDirty, setQuoteFormDirty] = useState(false)
   const [viewingQuote, setViewingQuote] = useState(null)
   const [confirmDelete, setConfirmDelete] = useState({ isOpen: false, id: null, number: '' })
 
@@ -1916,7 +1886,6 @@ export default function Quotes() {
     }
     setIsFormOpen(false)
     setEditingQuote(null)
-    setQuoteFormDirty(false)
     void fetchQuotes(page)
   }
 
@@ -1995,13 +1964,8 @@ export default function Quotes() {
                     label: 'Quotes',
                     icon: <QuotesIcon size={15} />,
                     onClick: () => {
-                      if (quoteFormDirty) {
-                        const shouldClose = window.confirm('Leave this quote form? Unsaved changes will be lost.')
-                        if (!shouldClose) return
-                      }
                       setIsFormOpen(false)
                       setEditingQuote(null)
-                      setQuoteFormDirty(false)
                     },
                   },
                   { label: editingQuote?.quote_number || (editingQuote ? 'Edit Quote' : 'New Quote') },
@@ -2014,8 +1978,7 @@ export default function Quotes() {
                             {isFormOpen || editingQuote ? (
                               <FullPageQuoteStepper
                                 quote={editingQuote}
-                                onDirtyChange={setQuoteFormDirty}
-                                onBack={() => { setIsFormOpen(false); setEditingQuote(null); setQuoteFormDirty(false); void fetchQuotes(page, true) }}
+                                onBack={() => { setIsFormOpen(false); setEditingQuote(null); void fetchQuotes(page, true) }}
                                 onSaved={handleSaveQuote}
                               />
                             ) : (
@@ -2052,7 +2015,7 @@ export default function Quotes() {
                                     {canCreate && (
                                       <button
                                         className="attio-btn attio-btn-primary"
-                                        onClick={() => { setQuoteFormDirty(false); setIsFormOpen(true) }}
+                                        onClick={() => setIsFormOpen(true)}
                                       >
                                         <Plus size={14} /> Create Quote
                                       </button>
@@ -2286,7 +2249,7 @@ export default function Quotes() {
                                                     </button>
                                                     {canEdit && row.status !== 'Accepted' && (
                                                       <EditIconButton
-                                                        onClick={() => { setQuoteFormDirty(false); setEditingQuote(row) }}
+                                                        onClick={() => setEditingQuote(row)}
                                                         title="Edit & Resend Quote"
                                                       />
                                                     )}
@@ -2334,7 +2297,6 @@ export default function Quotes() {
                           onEdit={canEdit ? () => {
                             const q = viewingQuote
                             setViewingQuote(null)
-                            setQuoteFormDirty(false)
                             setEditingQuote(q)
                           } : undefined}
                           onStatusChange={canEdit ? handleUpdateStatus : undefined}

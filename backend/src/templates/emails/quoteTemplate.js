@@ -86,23 +86,23 @@ function buildQuoteItemRow(li, idx, catalogMap, totalsContext = {}) {
 
   return `
     <tr>
-      <td style="padding:8px 6px; font-size:10px; font-weight:600; color:#475569; border:1px solid #cbd5e1; font-family:monospace; line-height:1.35; vertical-align:top;">${escapeHtml(hsnCode)}</td>
-      <td style="padding:8px 6px; font-size:11px; border:1px solid #cbd5e1; line-height:1.35; vertical-align:top; word-break:break-word;">
-        <div style="font-weight:700; color:#0f172a;">${escapeHtml(prodName)}</div>
-        ${subtext ? `<div style="font-size:10px; color:#64748b; margin-top:2px;">${escapeHtml(subtext)}</div>` : ''}
+      <td style="padding:8px 8px; font-size:11px; color:#475569; border-bottom:1px solid #e2e8f0; font-family:monospace; line-height:1.35; vertical-align:top;">${escapeHtml(hsnCode)}</td>
+      <td style="padding:8px 8px; font-size:12px; border-bottom:1px solid #e2e8f0; line-height:1.35; vertical-align:top; word-break:break-word;">
+        <div style="font-weight:600; color:#0f172a;">${escapeHtml(prodName)}</div>
+        ${subtext ? `<div style="font-size:11px; color:#64748b; margin-top:2px;">${escapeHtml(subtext)}</div>` : ''}
       </td>
-      <td align="center" style="padding:8px 6px; font-size:11px; font-weight:600; color:#0f172a; border:1px solid #cbd5e1; text-align:center; line-height:1.35; vertical-align:top;">
+      <td align="center" style="padding:8px 8px; font-size:12px; font-weight:500; color:#0f172a; border-bottom:1px solid #e2e8f0; text-align:center; line-height:1.35; vertical-align:top;">
         ${escapeHtml(displayQty ? `${displayQty} ${displayUnit}` : displayUnit)}
       </td>
-      <td align="right" style="padding:8px 6px; font-size:11px; border:1px solid #cbd5e1; text-align:right; line-height:1.35; vertical-align:top;">
-        <div style="font-weight:700; color:#0f172a;">₹${(hasBenchmark ? benchmarkRate : price).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
-        ${benchmarkLabel ? `<div style="font-size:9.5px; color:#64748b; font-weight:500; margin-top:2px;">${escapeHtml(benchmarkLabel)}</div>` : ''}
+      <td align="right" style="padding:8px 8px; font-size:12px; border-bottom:1px solid #e2e8f0; text-align:right; line-height:1.35; vertical-align:top;">
+        <div style="font-weight:500; color:#0f172a;">₹${(hasBenchmark ? benchmarkRate : price).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
+        ${benchmarkLabel ? `<div style="font-size:10px; color:#64748b; margin-top:2px;">${escapeHtml(benchmarkLabel)}</div>` : ''}
       </td>
-      <td align="center" style="padding:8px 6px; font-size:11px; font-weight:700; color:#0f172a; border:1px solid #cbd5e1; text-align:center; line-height:1.35; vertical-align:top;">₹${lineTotalGross.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
-      <td align="right" style="padding:8px 6px; font-size:11px; font-weight:700; color:${itemDisc > 0.01 ? '#dc2626' : '#64748b'}; border:1px solid #cbd5e1; text-align:right; line-height:1.35; vertical-align:top;">
+      <td align="right" style="padding:8px 8px; font-size:12px; font-weight:500; color:#0f172a; border-bottom:1px solid #e2e8f0; text-align:right; line-height:1.35; vertical-align:top;">₹${lineTotalGross.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
+      <td align="right" style="padding:8px 8px; font-size:12px; font-weight:500; color:${itemDisc > 0.01 ? '#dc2626' : '#94a3b8'}; border-bottom:1px solid #e2e8f0; text-align:right; line-height:1.35; vertical-align:top;">
         ${itemDisc > 0.01 ? `- ₹${itemDisc.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : '—'}
       </td>
-      <td align="right" style="padding:8px 6px; font-size:10px; color:#475569; border:1px solid #cbd5e1; text-align:right; line-height:1.35; vertical-align:top;">${taxAmt > 0 ? `CGST (${halfTaxRate}%) + SGST (${halfTaxRate}%)` : '-'}</td>
+      <td align="right" style="padding:8px 8px; font-size:11px; color:#475569; border-bottom:1px solid #e2e8f0; text-align:right; line-height:1.35; vertical-align:top;">${taxAmt > 0 ? `CGST ${halfTaxRate}% + SGST ${halfTaxRate}%` : '—'}</td>
     </tr>
   `
 }
@@ -111,12 +111,30 @@ function buildQuoteItemRows(items, catalogMap, lineDiscounts, totalDiscount, gro
   if (items.length === 0) {
     return `
       <tr>
-        <td colspan="7" align="center" style="padding:20px; text-align:center; color:#94a3b8; border:1px solid #cbd5e1;">No line items found</td>
+        <td colspan="7" align="center" style="padding:20px; text-align:center; color:#94a3b8; border-bottom:1px solid #e2e8f0;">No line items found</td>
       </tr>
     `
   }
   const totalsContext = { items, lineDiscounts, totalDiscount, grossSubtotal, taxAmt, halfTaxRate }
   return items.map((li, idx) => buildQuoteItemRow(li, idx, catalogMap, totalsContext)).join('')
+}
+
+function parseTemplateFieldEntries(rawTemplateFields) {
+  let tf = rawTemplateFields
+  if (typeof tf === 'string') {
+    try { tf = JSON.parse(tf) } catch { tf = null }
+  }
+  if (!tf || typeof tf !== 'object' || Array.isArray(tf)) return []
+  return Object.entries(tf)
+    .filter(([, v]) => String(v ?? '').trim())
+    .map(([k, v]) => {
+      const label = String(k)
+        .replace(/_/g, ' ')
+        .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+        .replace(/\b\w/g, (c) => c.toUpperCase())
+        .trim()
+      return { label, value: String(v).trim() }
+    })
 }
 
 export const getQuoteEmailTemplate = ({ quote, _itemsHtml, acceptUrl, declineUrl, issueDateFmt, validUntilFmt, catalogMap = {}, shop = {} }) => {
@@ -140,18 +158,25 @@ export const getQuoteEmailTemplate = ({ quote, _itemsHtml, acceptUrl, declineUrl
   } = computeQuoteTotals(quote, items)
 
   const quoteId = quote.quote_number || `QT-${quote.id}`
-
   const companyName = shop?.shop_name || quote.shop_name || ''
   const companyGstin = shop?.gstin || quote.shop_gstin || ''
   const companyPhone = shop?.phone || quote.shop_phone || ''
   const companyAddress = shop?.address || quote.shop_address || ''
   const customerName = quote.customer_name || ''
   const customerAddress = quote.customer_address || ''
-  const gstinDotPrefix = companyPhone ? '· ' : ''
-  const supplierFallbackBreak = (companyPhone || companyAddress) ? '<br />' : ''
-
-  // Generate table rows matching PDF layout
+  const customerGstin = quote.customer_gstin || ''
   const rowsHtml = buildQuoteItemRows(items, catalogMap, lineDiscounts, totalDiscount, grossSubtotal, taxAmt, halfTaxRate)
+  const extraFieldEntries = parseTemplateFieldEntries(quote.template_fields)
+  const hasTax = taxAmt > 0
+  const hasDisc = totalDiscount > 0
+
+  const addressExtraFieldsHtml = extraFieldEntries.length > 0
+    ? `<div style="margin-top:12px; padding-top:10px; border-top:1px solid #f1f5f9; font-size:12px; color:#475569; line-height:1.6;">
+        ${extraFieldEntries.map(({ label, value }) => (
+      `<span style="display:inline-block; margin-right:18px; margin-bottom:2px;"><span style="color:#64748b;">${escapeHtml(label)}:</span> <strong style="color:#0f172a; font-weight:600;">${escapeHtml(value)}</strong></span>`
+    )).join('')}
+      </div>`
+    : ''
 
   return `
     <!DOCTYPE html>
@@ -174,108 +199,73 @@ export const getQuoteEmailTemplate = ({ quote, _itemsHtml, acceptUrl, declineUrl
           }
         </style>
       </head>
-      <body style="margin:0; padding:0; background:#f1f5f9; font-family:'Inter','Segoe UI',Arial,sans-serif; color:#0f172a;">
-        <table width="100%" border="0" cellspacing="0" cellpadding="0" style="background:#f1f5f9; padding:20px 10px;">
+      <body style="margin:0; padding:0; background:#f8fafc; font-family:'Inter','Segoe UI',Arial,sans-serif; color:#0f172a;">
+        <table width="100%" border="0" cellspacing="0" cellpadding="0" style="background:#f8fafc; padding:24px 12px;">
           <tr>
             <td align="center">
-              <table width="100%" border="0" cellspacing="0" cellpadding="0" style="max-width:800px; margin:0 auto; background:#ffffff; border:1px solid #cbd5e1; border-radius:12px; overflow:hidden; text-align:left;">
-                
-                <!-- ── TOP BLUE BANNER (MATCHING PDF & IMAGE 3/4 DESIGN) ── -->
+              <table width="100%" border="0" cellspacing="0" cellpadding="0" style="max-width:760px; margin:0 auto; background:#ffffff; border:1px solid #e2e8f0; border-radius:8px; text-align:left;">
                 <tr>
-                  <td style="background-color:#2563eb; background: radial-gradient(circle at 100% 0%, rgba(255,255,255,0.16) 0, rgba(255,255,255,0.16) 130px, transparent 131px), radial-gradient(circle at 75% 100%, rgba(255,255,255,0.10) 0, rgba(255,255,255,0.10) 80px, transparent 81px), linear-gradient(135deg,#1e3a8a 0%,#2563eb 60%,#3d68f5 100%); padding:32px 36px; color:#ffffff; position:relative; overflow:hidden;">
-                    <table width="100%" border="0" cellspacing="0" cellpadding="0" style="position:relative; z-index:2;">
+                  <td style="padding:28px 32px;">
+
+                    <!-- Simple Page Header -->
+                    <table width="100%" border="0" cellspacing="0" cellpadding="0" style="border-bottom:1px solid #e2e8f0; padding-bottom:18px; margin-bottom:20px;">
                       <tr>
                         <td align="left" valign="top">
-                          <div style="font-size:24px; font-weight:800; color:#ffffff; margin-bottom:6px; letter-spacing:-0.03em;">${escapeHtml(companyName)}</div>
-                          <div style="font-size:12px; color:rgba(255,255,255,0.78); line-height:1.6;">
+                          <div style="font-size:20px; font-weight:700; color:#0f172a; margin-bottom:4px;">${escapeHtml(companyName)}</div>
+                          <div style="font-size:12px; color:#64748b; line-height:1.55;">
                             ${companyAddress ? `${escapeHtml(companyAddress)}<br />` : ''}
-                            ${companyPhone ? `Phone: ${formatNonClickablePhone(companyPhone)} ` : ''}
-                            ${companyGstin ? `${gstinDotPrefix}GSTIN: ${escapeHtml(companyGstin.toUpperCase())}` : ''}
-                            ${companyGstin ? '' : `${supplierFallbackBreak}Official Supplier &amp; Goods Provider`}
+                            ${companyPhone ? `Phone: ${formatNonClickablePhone(companyPhone)}` : ''}
+                            ${companyPhone && companyGstin ? ' · ' : ''}
+                            ${companyGstin ? `GSTIN: ${escapeHtml(companyGstin.toUpperCase())}` : ''}
                           </div>
                         </td>
                         <td align="right" valign="top" style="text-align:right;">
-                          <div style="font-size:11px; font-weight:800; color:rgba(255,255,255,0.7); letter-spacing:0.18em; text-transform:uppercase; margin-bottom:4px;">QUOTATION</div>
-                          <div style="font-size:28px; font-weight:900; color:#ffffff; line-height:1.1; margin-bottom:6px;">${escapeHtml(quoteId)}</div>
-                          <div style="font-size:12px; color:rgba(255,255,255,0.85); line-height:1.6;">
-                            Date: <strong>${escapeHtml(issueDateFmt)}</strong><br />
-                            Valid Until: <strong>${escapeHtml(validUntilFmt)}</strong><br />
-                            ${quote.status === 'Accepted' ? `
-                              <span style="display:inline-block; padding:3px 10px; border-radius:12px; font-size:10px; font-weight:800; text-transform:uppercase; background:#dcfce7; color:#15803d; margin-top:4px;">ACCEPTED</span>
-                            ` : ''}
+                          <div style="font-size:11px; font-weight:600; color:#64748b; letter-spacing:0.06em; text-transform:uppercase; margin-bottom:2px;">Quotation</div>
+                          <div style="font-size:20px; font-weight:700; color:#0f172a; margin-bottom:4px;">${escapeHtml(quoteId)}</div>
+                          <div style="font-size:12px; color:#64748b; line-height:1.55;">
+                            Date: <strong style="color:#0f172a; font-weight:500;">${escapeHtml(issueDateFmt)}</strong><br />
+                            Valid until: <strong style="color:#0f172a; font-weight:500;">${escapeHtml(validUntilFmt)}</strong>
+                            ${quote.status === 'Accepted' ? '<br /><span style="display:inline-block; margin-top:4px; padding:2px 8px; border-radius:4px; font-size:10px; font-weight:600; background:#dcfce7; color:#15803d;">Accepted</span>' : ''}
                           </div>
                         </td>
                       </tr>
                     </table>
-                  </td>
-                </tr>
 
-                <!-- ── DOCUMENT BODY ── -->
-                <tr>
-                  <td style="padding:28px 36px;">
-
-                    <!-- 1. QUOTATION DETAILS -->
-                    <div style="font-size:12px; font-weight:800; color:#334155; text-transform:uppercase; letter-spacing:0.05em; margin:0 0 10px; border-bottom:1px solid #e2e8f0; padding-bottom:4px;">1. QUOTATION DETAILS</div>
-                    <table width="100%" border="0" cellspacing="0" cellpadding="0" style="background:#f8fafc; border:1px solid #cbd5e1; border-radius:6px; margin-bottom:20px; border-collapse:collapse;">
+                    <!-- Address Details (includes template fields inline) -->
+                    <div style="font-size:12px; font-weight:600; color:#334155; margin:0 0 10px;">Address Details</div>
+                    <table width="100%" border="0" cellspacing="0" cellpadding="0" style="margin-bottom:22px; border-collapse:collapse;">
                       <tr>
-                        <td width="25%" style="padding:12px 14px; border-right:1px solid #e2e8f0;">
-                          <div style="font-size:10px; font-weight:700; color:#64748b; text-transform:uppercase; margin-bottom:2px;">QUOTATION NO</div>
-                          <div style="font-size:12px; font-weight:700; color:#0f172a;">${escapeHtml(quoteId)}</div>
+                        <td width="48%" valign="top" style="padding:0 16px 0 0; font-size:12px; color:#475569; line-height:1.6;">
+                          <div style="font-size:11px; font-weight:600; color:#64748b; margin-bottom:4px;">From</div>
+                          <div style="font-size:13.5px; font-weight:600; color:#0f172a; margin-bottom:2px;">${escapeHtml(companyName)}</div>
+                          ${companyGstin ? `<div>GSTIN: ${escapeHtml(companyGstin.toUpperCase())}</div>` : ''}
+                          ${companyAddress ? `<div>${escapeHtml(companyAddress)}</div>` : ''}
+                          ${companyPhone ? `<div>Phone: ${formatNonClickablePhone(companyPhone)}</div>` : ''}
                         </td>
-                        <td width="25%" style="padding:12px 14px; border-right:1px solid #e2e8f0;">
-                          <div style="font-size:10px; font-weight:700; color:#64748b; text-transform:uppercase; margin-bottom:2px;">GENERATED DATE</div>
-                          <div style="font-size:12px; font-weight:700; color:#0f172a;">${escapeHtml(issueDateFmt)}</div>
-                        </td>
-                        <td width="25%" style="padding:12px 14px; border-right:1px solid #e2e8f0;">
-                          <div style="font-size:10px; font-weight:700; color:#64748b; text-transform:uppercase; margin-bottom:2px;">VALID UNTIL</div>
-                          <div style="font-size:12px; font-weight:700; color:#0f172a;">${escapeHtml(validUntilFmt)}</div>
-                        </td>
-                        <td width="25%" style="padding:12px 14px;">
-                          <div style="font-size:10px; font-weight:700; color:#64748b; text-transform:uppercase; margin-bottom:2px;">DOCUMENT TYPE</div>
-                          <div style="font-size:12px; font-weight:700; color:#0f172a;">Commercial Quotation</div>
-                        </td>
-                      </tr>
-                    </table>
-
-                    <!-- 2. ADDRESS DETAILS -->
-                    <div style="font-size:12px; font-weight:800; color:#334155; text-transform:uppercase; letter-spacing:0.05em; margin:0 0 10px; border-bottom:1px solid #e2e8f0; padding-bottom:4px;">2. ADDRESS DETAILS</div>
-                    <table width="100%" border="0" cellspacing="0" cellpadding="0" style="margin-bottom:20px; border-collapse:collapse;">
-                      <tr>
-                        <td width="49%" valign="top" style="border:1px solid #cbd5e1; border-radius:6px; padding:14px; background:#ffffff;">
-                          <div style="font-size:11px; font-weight:800; color:#475569; text-transform:uppercase; border-bottom:1px solid #f1f5f9; padding-bottom:6px; margin-bottom:8px;">FROM (SUPPLIER)</div>
-                          <div style="font-size:14px; font-weight:800; color:#0f172a; margin-bottom:4px;">${escapeHtml(companyName)}</div>
-                          <div style="font-size:12px; color:#475569; line-height:1.6;">
-                            ${companyGstin ? `<div><strong>GSTIN:</strong> ${escapeHtml(companyGstin.toUpperCase())}</div>` : ''}
-                            ${companyAddress ? `<div style="margin-top:4px;"><strong style="color:#0f172a;">:: Dispatch From ::</strong><br />${escapeHtml(companyAddress)}</div>` : ''}
-                            ${companyPhone ? `<div style="margin-top:4px;">Phone: ${formatNonClickablePhone(companyPhone)}</div>` : ''}
-                            ${!companyGstin && !companyAddress && !companyPhone ? '<div style="color:#64748b;">Official Registered Supplier</div>' : ''}
-                          </div>
-                        </td>
-                        <td width="2%">&nbsp;</td>
-                        <td width="49%" valign="top" style="border:1px solid #cbd5e1; border-radius:6px; padding:14px; background:#ffffff;">
-                          <div style="font-size:11px; font-weight:800; color:#475569; text-transform:uppercase; border-bottom:1px solid #f1f5f9; padding-bottom:6px; margin-bottom:8px;">TO (BUYER)</div>
-                          <div style="font-size:14px; font-weight:800; color:#0f172a; margin-bottom:4px;">${escapeHtml(customerName || '—')}</div>
-                          <div style="font-size:12px; color:#475569; line-height:1.6;">
-                            ${quote.customer_company ? `<div style="margin-top:2px;">${escapeHtml(quote.customer_company)}</div>` : ''}
-                            ${customerAddress ? `<div style="margin-top:4px;"><strong style="color:#0f172a;">:: Ship To ::</strong><br />${escapeHtml(customerAddress)}</div>` : ''}
-                            ${quote.customer_phone ? `<div style="margin-top:4px;">Phone: ${formatNonClickablePhone(quote.customer_phone)}</div>` : ''}
-                          </div>
+                        <td width="48%" valign="top" style="padding:0 0 0 16px; border-left:1px solid #e2e8f0; font-size:12px; color:#475569; line-height:1.6;">
+                          <div style="font-size:11px; font-weight:600; color:#64748b; margin-bottom:4px;">To</div>
+                          <div style="font-size:13.5px; font-weight:600; color:#0f172a; margin-bottom:2px;">${escapeHtml(customerName || '—')}</div>
+                          ${quote.customer_company ? `<div>${escapeHtml(quote.customer_company)}</div>` : ''}
+                          ${customerGstin ? `<div>GSTIN: ${escapeHtml(customerGstin.toUpperCase())}</div>` : ''}
+                          ${customerAddress ? `<div>${escapeHtml(customerAddress)}</div>` : ''}
+                          ${quote.customer_phone ? `<div>Phone: ${formatNonClickablePhone(quote.customer_phone)}</div>` : ''}
                         </td>
                       </tr>
                     </table>
+                    ${addressExtraFieldsHtml}
 
-                    <!-- 3. GOODS DETAILS TABLE -->
-                    <div style="font-size:12px; font-weight:800; color:#334155; text-transform:uppercase; letter-spacing:0.05em; margin:0 0 10px; border-bottom:1px solid #e2e8f0; padding-bottom:4px;">3. GOODS DETAILS</div>
-                    <table width="100%" border="0" cellspacing="0" cellpadding="0" style="width:100%; table-layout:fixed; border-collapse:collapse; border:1px solid #cbd5e1; margin-bottom:16px; background:#ffffff;">
+                    <!-- Goods Table -->
+                    <div style="font-size:12px; font-weight:600; color:#334155; margin:20px 0 8px;">Items</div>
+                    <table width="100%" border="0" cellspacing="0" cellpadding="0" style="width:100%; border-collapse:collapse; margin-bottom:18px; background:#ffffff;">
                       <thead>
-                        <tr style="background:#f8fafc;">
-                          <th style="width:12%; padding:8px 6px; font-size:9.5px; font-weight:800; color:#475569; text-transform:uppercase; letter-spacing:0.03em; border:1px solid #cbd5e1; text-align:left;">HSN CODE</th>
-                          <th style="width:22%; padding:8px 6px; font-size:9.5px; font-weight:800; color:#475569; text-transform:uppercase; letter-spacing:0.03em; border:1px solid #cbd5e1; text-align:left;">PRODUCT NAME &amp; DESC.</th>
-                          <th style="width:12%; padding:8px 6px; font-size:9.5px; font-weight:800; color:#475569; text-transform:uppercase; letter-spacing:0.03em; border:1px solid #cbd5e1; text-align:center;">QUANTITY</th>
-                          <th style="width:12%; padding:8px 6px; font-size:9.5px; font-weight:800; color:#475569; text-transform:uppercase; letter-spacing:0.03em; border:1px solid #cbd5e1; text-align:right;">RATE</th>
-                          <th style="width:13%; padding:8px 6px; font-size:9.5px; font-weight:800; color:#475569; text-transform:uppercase; letter-spacing:0.03em; border:1px solid #cbd5e1; text-align:center;">GROSS SUBTOTAL</th>
-                          <th style="width:12%; padding:8px 6px; font-size:9.5px; font-weight:800; color:#475569; text-transform:uppercase; letter-spacing:0.03em; border:1px solid #cbd5e1; text-align:right;">DISCOUNT</th>
-                          <th style="width:17%; padding:8px 6px; font-size:9.5px; font-weight:800; color:#475569; text-transform:uppercase; letter-spacing:0.03em; border:1px solid #cbd5e1; text-align:right;">TAX RATE (C+S+I)</th>
+                        <tr style="border-top:1px solid #cbd5e1; border-bottom:1px solid #cbd5e1; background:#f8fafc;">
+                          <th style="width:12%; padding:8px; font-size:11px; font-weight:600; color:#475569; text-align:left;">HSN</th>
+                          <th style="width:24%; padding:8px; font-size:11px; font-weight:600; color:#475569; text-align:left;">Item</th>
+                          <th style="width:12%; padding:8px; font-size:11px; font-weight:600; color:#475569; text-align:center;">Qty</th>
+                          <th style="width:12%; padding:8px; font-size:11px; font-weight:600; color:#475569; text-align:right;">Rate</th>
+                          <th style="width:13%; padding:8px; font-size:11px; font-weight:600; color:#475569; text-align:right;">Amount</th>
+                          <th style="width:11%; padding:8px; font-size:11px; font-weight:600; color:#475569; text-align:right;">Discount</th>
+                          <th style="width:16%; padding:8px; font-size:11px; font-weight:600; color:#475569; text-align:right;">Tax</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -283,127 +273,72 @@ export const getQuoteEmailTemplate = ({ quote, _itemsHtml, acceptUrl, declineUrl
                       </tbody>
                     </table>
 
-                    <!-- ── TOTALS SUMMARY ROW GRID (EXACT) ── -->
-                    ${(() => {
-      const hasTax = taxAmt > 0
-      const hasDisc = totalDiscount > 0
-      let w = '50%'
-      if (hasTax && hasDisc) w = '16.66%'
-      else if (hasTax) w = '25%'
-      else if (hasDisc) w = '33.33%'
+                    <!-- Simple Right-Aligned Totals -->
+                    <table width="100%" border="0" cellspacing="0" cellpadding="0" style="margin-bottom:24px;">
+                      <tr>
+                        <td width="55%">&nbsp;</td>
+                        <td width="45%">
+                          <table width="100%" border="0" cellspacing="0" cellpadding="0" style="font-size:12.5px; color:#475569; border-collapse:collapse;">
+                            ${hasDisc ? `
+                            <tr>
+                              <td style="padding:4px 0;">Gross Subtotal</td>
+                              <td align="right" style="padding:4px 0; color:#0f172a;">₹${grossSubtotal.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
+                            </tr>
+                            <tr>
+                              <td style="padding:4px 0; color:#dc2626;">Discount</td>
+                              <td align="right" style="padding:4px 0; color:#dc2626;">- ₹${totalDiscount.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
+                            </tr>
+                            ` : ''}
+                            <tr>
+                              <td style="padding:4px 0;">Taxable Amount</td>
+                              <td align="right" style="padding:4px 0; color:#0f172a;">₹${subtotal.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
+                            </tr>
+                            ${hasTax ? `
+                            <tr>
+                              <td style="padding:4px 0;">CGST (${halfTaxRate}%)</td>
+                              <td align="right" style="padding:4px 0; color:#0f172a;">₹${cgst.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
+                            </tr>
+                            <tr>
+                              <td style="padding:4px 0;">SGST (${halfTaxRate}%)</td>
+                              <td align="right" style="padding:4px 0; color:#0f172a;">₹${sgst.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
+                            </tr>
+                            ` : ''}
+                            <tr>
+                              <td style="padding:10px 0 4px; border-top:1px solid #cbd5e1; font-size:14px; font-weight:700; color:#0f172a;">Total Amount</td>
+                              <td align="right" style="padding:10px 0 4px; border-top:1px solid #cbd5e1; font-size:15px; font-weight:700; color:#0f172a;">₹${totalAmount.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
+                            </tr>
+                          </table>
+                        </td>
+                      </tr>
+                    </table>
 
-      return `
-                      <table width="100%" border="0" cellspacing="0" cellpadding="0" style="border:1px solid #cbd5e1; background:#f8fafc; margin-bottom:24px; text-align:center; border-collapse:collapse; table-layout:fixed;">
-                        <tr>
-                          ${hasDisc ? `
-                          <td width="${w}" style="padding:10px 4px; border-right:1px solid #cbd5e1;">
-                            <div style="font-size:9px; font-weight:800; color:#64748b; text-transform:uppercase; white-space:nowrap; overflow:hidden;">GROSS SUBTOTAL</div>
-                            <div style="font-size:11.5px; font-weight:800; color:#0f172a; margin-top:2px; white-space:nowrap; overflow:hidden;">₹${grossSubtotal.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
-                          </td>
-                          <td width="${w}" style="padding:10px 4px; border-right:1px solid #cbd5e1; background:#fef2f2;">
-                            <div style="font-size:9px; font-weight:800; color:#991b1b; text-transform:uppercase; white-space:nowrap; overflow:hidden;">TOTAL DISCOUNT</div>
-                            <div style="font-size:11.5px; font-weight:800; color:#dc2626; margin-top:2px; white-space:nowrap; overflow:hidden">- ₹${totalDiscount.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
-                          </td>
-                          ` : ''}
-                          <td width="${w}" style="padding:10px 4px; border-right:1px solid #cbd5e1;">
-                            <div style="font-size:9px; font-weight:800; color:#64748b; text-transform:uppercase; white-space:nowrap; overflow:hidden;">TOT. TAX'BLE AMT</div>
-                            <div style="font-size:11.5px; font-weight:800; color:#0f172a; margin-top:2px; white-space:nowrap; overflow:hidden;">₹${subtotal.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
-                          </td>
-                          ${hasTax ? `
-                          <td width="${w}" style="padding:10px 4px; border-right:1px solid #cbd5e1;">
-                            <div style="font-size:9px; font-weight:800; color:#64748b; text-transform:uppercase; white-space:nowrap; overflow:hidden;">CGST AMT</div>
-                            <div style="font-size:11.5px; font-weight:800; color:#0f172a; margin-top:2px; white-space:nowrap; overflow:hidden;">₹${cgst.toFixed(2)}</div>
-                          </td>
-                          <td width="${w}" style="padding:10px 4px; border-right:1px solid #cbd5e1;">
-                            <div style="font-size:9px; font-weight:800; color:#64748b; text-transform:uppercase; white-space:nowrap; overflow:hidden;">SGST AMT</div>
-                            <div style="font-size:11.5px; font-weight:800; color:#0f172a; margin-top:2px; white-space:nowrap; overflow:hidden;">₹${sgst.toFixed(2)}</div>
-                          </td>
-                          ` : ''}
-                          <td width="${w}" style="padding:10px 4px; background:#0f172a; color:#ffffff;">
-                            <div style="font-size:9px; font-weight:800; color:#94a3b8; text-transform:uppercase; white-space:nowrap; overflow:hidden;">TOTAL QUOTE.AMT</div>
-                            <div style="font-size:12.5px; font-weight:900; color:#ffffff; margin-top:2px; white-space:nowrap; overflow:hidden;">₹${totalAmount.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
-                            <div style="font-size:8.5px; font-weight:600; color:${hasTax ? '#86efac' : '#cbd5e1'}; margin-top:2px; white-space:nowrap;">${hasTax ? 'Incl. Tax' : 'No Tax'}</div>
-                          </td>
-                        </tr>
-                      </table>
-                      `
-    })()}
-
-                    <!-- ── INTERACTIVE ACCEPT & REJECT BUTTONS ── -->
-                    <div style="text-align:center; padding:16px 0; margin-bottom:20px;">
-                      <p style="font-size:13.5px; font-weight:700; color:#0f172a; margin:0 0 14px; text-align:center;">Respond to this quotation with one click:</p>
+                    <!-- Accept & Reject Actions -->
+                    <div style="text-align:center; padding:18px 0 12px; border-top:1px solid #e2e8f0; margin-bottom:12px;">
+                      <p style="font-size:13px; color:#334155; margin:0 0 12px;">Please respond to this quotation:</p>
                       <table border="0" cellspacing="0" cellpadding="0" align="center" style="margin:0 auto;">
                         <tr>
-                          <td align="center" style="padding:0 8px;">
-                            <a href="${escapeHtml(acceptUrl)}" target="_blank" style="background:#16a34a; color:#ffffff; text-decoration:none; padding:12px 26px; border-radius:6px; font-weight:800; font-size:13.5px; display:inline-block; line-height:20px; box-shadow:0 3px 10px rgba(22,163,74,0.25);">
-                              ✓ Accept Quotation
+                          <td align="center" style="padding:0 6px;">
+                            <a href="${escapeHtml(acceptUrl)}" target="_blank" style="background:#16a34a; color:#ffffff; text-decoration:none; padding:10px 22px; border-radius:6px; font-weight:600; font-size:13px; display:inline-block;">
+                              Accept Quotation
                             </a>
                           </td>
-                          <td align="center" style="padding:0 8px;">
-                            <a href="${escapeHtml(declineUrl)}" target="_blank" style="background:#dc2626; color:#ffffff; text-decoration:none; padding:12px 26px; border-radius:6px; font-weight:800; font-size:13.5px; display:inline-block; line-height:20px; box-shadow:0 3px 10px rgba(220,38,38,0.25);">
-                              ✕ Reject Quotation
+                          <td align="center" style="padding:0 6px;">
+                            <a href="${escapeHtml(declineUrl)}" target="_blank" style="background:#ffffff; color:#dc2626; border:1px solid #dc2626; text-decoration:none; padding:9px 22px; border-radius:6px; font-weight:600; font-size:13px; display:inline-block;">
+                              Decline Quotation
                             </a>
                           </td>
                         </tr>
                       </table>
                     </div>
 
-                    ${quote.notes ? `<div style="background:#fafafa; border-left:3px solid #2563eb; border-radius:6px; padding:12px 16px; font-size:12.5px; color:#475467; line-height:1.5; margin-bottom:20px;"><strong style="color:#1e293b;">Notes:</strong> ${escapeHtml(quote.notes)}</div>` : ''}
+                    ${quote.notes ? `<div style="margin-top:14px; padding-top:12px; border-top:1px solid #f1f5f9; font-size:12px; color:#64748b; line-height:1.5;"><strong style="color:#334155;">Notes:</strong> ${escapeHtml(quote.notes)}</div>` : ''}
 
-                    <!-- BARCODE AT BOTTOM (MATCHING IMAGE 2) -->
-                    <div style="text-align:center; margin:20px 0 10px;">
-                      <svg width="220" height="40" viewBox="0 0 220 40">
-                        <rect x="0" y="0" width="3" height="30" fill="#0f172a" />
-                        <rect x="5" y="0" width="2" height="30" fill="#0f172a" />
-                        <rect x="10" y="0" width="4" height="30" fill="#0f172a" />
-                        <rect x="17" y="0" width="1" height="30" fill="#0f172a" />
-                        <rect x="21" y="0" width="3" height="30" fill="#0f172a" />
-                        <rect x="27" y="0" width="2" height="30" fill="#0f172a" />
-                        <rect x="32" y="0" width="5" height="30" fill="#0f172a" />
-                        <rect x="40" y="0" width="2" height="30" fill="#0f172a" />
-                        <rect x="45" y="0" width="3" height="30" fill="#0f172a" />
-                        <rect x="51" y="0" width="1" height="30" fill="#0f172a" />
-                        <rect x="55" y="0" width="4" height="30" fill="#0f172a" />
-                        <rect x="62" y="0" width="2" height="30" fill="#0f172a" />
-                        <rect x="67" y="0" width="3" height="30" fill="#0f172a" />
-                        <rect x="73" y="0" width="5" height="30" fill="#0f172a" />
-                        <rect x="81" y="0" width="1" height="30" fill="#0f172a" />
-                        <rect x="85" y="0" width="3" height="30" fill="#0f172a" />
-                        <rect x="91" y="0" width="2" height="30" fill="#0f172a" />
-                        <rect x="96" y="0" width="4" height="30" fill="#0f172a" />
-                        <rect x="103" y="0" width="1" height="30" fill="#0f172a" />
-                        <rect x="107" y="0" width="3" height="30" fill="#0f172a" />
-                        <rect x="113" y="0" width="2" height="30" fill="#0f172a" />
-                        <rect x="118" y="0" width="5" height="30" fill="#0f172a" />
-                        <rect x="126" y="0" width="2" height="30" fill="#0f172a" />
-                        <rect x="131" y="0" width="3" height="30" fill="#0f172a" />
-                        <rect x="137" y="0" width="1" height="30" fill="#0f172a" />
-                        <rect x="141" y="0" width="4" height="30" fill="#0f172a" />
-                        <rect x="148" y="0" width="2" height="30" fill="#0f172a" />
-                        <rect x="153" y="0" width="3" height="30" fill="#0f172a" />
-                        <rect x="159" y="0" width="5" height="30" fill="#0f172a" />
-                        <rect x="167" y="0" width="1" height="30" fill="#0f172a" />
-                        <rect x="171" y="0" width="3" height="30" fill="#0f172a" />
-                        <rect x="177" y="0" width="2" height="30" fill="#0f172a" />
-                        <rect x="182" y="0" width="4" height="30" fill="#0f172a" />
-                        <rect x="189" y="0" width="1" height="30" fill="#0f172a" />
-                        <rect x="193" y="0" width="3" height="30" fill="#0f172a" />
-                        <rect x="199" y="0" width="2" height="30" fill="#0f172a" />
-                        <rect x="204" y="0" width="5" height="30" fill="#0f172a" />
-                        <rect x="212" y="0" width="2" height="30" fill="#0f172a" />
-                        <rect x="217" y="0" width="3" height="30" fill="#0f172a" />
-                      </svg>
-                      <div style="font-size:10px; color:#64748b; font-family:monospace; margin-top:2px;">${escapeHtml(quoteId.replace(/\D/g, '') || '112157195020')}</div>
-                    </div>
-
-                    <!-- Disclaimer Footer -->
-                    <div style="border-top:1px solid #e2e8f0; padding-top:14px; text-align:center; font-size:11px; color:#94a3b8;">
-                      Official Commercial Quotation generated by <strong>Workshop</strong>
+                    <div style="margin-top:20px; padding-top:12px; border-top:1px solid #e2e8f0; text-align:center; font-size:11px; color:#94a3b8;">
+                      Generated by Workshop
                     </div>
 
                   </td>
                 </tr>
-
               </table>
             </td>
           </tr>

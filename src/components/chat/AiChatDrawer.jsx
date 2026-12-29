@@ -1,13 +1,29 @@
 import React, { useState, useRef, useEffect } from 'react'
 import { useNavigate, useLocation } from 'react-router'
-import { Sparkles, X, Send, Plus, Maximize2, Loader2 } from 'lucide-react'
+import { X, Send, Plus, Maximize2, Check, Square } from 'lucide-react'
 import { useAppDispatch, useAppSelector } from '../../redux/hooks'
 import { selectChatOpen, setChatOpen } from '../../redux/slices/uiSlice'
 import { selectUser } from '../../redux/slices/authSlice'
 import { streamChat } from '../../api/chatStream'
 import { isRequestCanceled } from '../../hooks/useDebouncedValue'
-import LogoLoader from '../ui/LogoLoader'
+import ThinkingLoader from '../ui/ThinkingLoader'
 import './AiChatDrawer.css'
+
+function OrchestratorMark() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true" style={{ flexShrink: 0 }}>
+      <rect x="1.5" y="1.5" width="3" height="3" rx="0.8" fill="#6366f1" />
+      <rect x="5.5" y="1.5" width="3" height="3" rx="0.8" fill="#a5b4fc" />
+      <rect x="9.5" y="1.5" width="3" height="3" rx="0.8" fill="#6366f1" />
+      <rect x="1.5" y="5.5" width="3" height="3" rx="0.8" fill="#a5b4fc" />
+      <rect x="5.5" y="5.5" width="3" height="3" rx="0.8" fill="#6366f1" />
+      <rect x="9.5" y="5.5" width="3" height="3" rx="0.8" fill="#c7d2fe" />
+      <rect x="1.5" y="9.5" width="3" height="3" rx="0.8" fill="#6366f1" />
+      <rect x="5.5" y="9.5" width="3" height="3" rx="0.8" fill="#c7d2fe" />
+      <rect x="9.5" y="9.5" width="3" height="3" rx="0.8" fill="#6366f1" />
+    </svg>
+  )
+}
 
 const SUGGESTIONS = [
   'Summarize unpaid bills & revenues',
@@ -29,6 +45,7 @@ export default function AiChatDrawer() {
   const [messages, setMessages] = useState([])
   const [input, setInput] = useState('')
   const [loading, setLoading] = useState(false)
+  const [isStreaming, setIsStreaming] = useState(false)
   const [conversationId, setConversationId] = useState(() => `drawer_${Date.now()}`)
   const scrollRef = useRef(null)
   const inputRef = useRef(null)
@@ -46,6 +63,7 @@ export default function AiChatDrawer() {
       setMessages([])
       setInput('')
       setLoading(false)
+      setIsStreaming(false)
       setConversationId(`drawer_${Date.now()}`)
     }
   }, [authIdentity])
@@ -80,9 +98,11 @@ export default function AiChatDrawer() {
     setMessages(updated)
     if (!textToSend) setInput('')
     setLoading(true)
+    setIsStreaming(true)
 
     const reqSeq = requestSeqRef.current
     const reqIdentity = activeIdentityRef.current
+    const startedAt = performance.now()
     const controller = new AbortController()
     abortControllerRef.current = controller
 
@@ -98,6 +118,7 @@ export default function AiChatDrawer() {
         signal: controller.signal,
         onDelta: (partialContent) => {
           if (requestSeqRef.current !== reqSeq || activeIdentityRef.current !== reqIdentity) return
+          const elapsedSec = ((performance.now() - startedAt) / 1000).toFixed(1)
           if (!streamedMessageAdded) {
             streamedMessageAdded = true
             setLoading(false)
@@ -105,10 +126,11 @@ export default function AiChatDrawer() {
               id: aiMsgId,
               role: 'assistant',
               content: partialContent,
-              time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+              duration: `${elapsedSec}s`,
+              time: new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
             }])
           } else {
-            setMessages(prev => prev.map(m => m.id === aiMsgId ? { ...m, content: partialContent } : m))
+            setMessages(prev => prev.map(m => m.id === aiMsgId ? { ...m, content: partialContent, duration: `${elapsedSec}s` } : m))
           }
         }
       })
@@ -116,11 +138,13 @@ export default function AiChatDrawer() {
       if (requestSeqRef.current !== reqSeq || activeIdentityRef.current !== reqIdentity) return
 
       if (!streamedMessageAdded) {
+        const elapsedSec = ((performance.now() - startedAt) / 1000).toFixed(1)
         const aiMsg = {
           id: aiMsgId,
           role: 'assistant',
           content: finalContent || 'I processed your request.',
-          time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+          duration: `${elapsedSec}s`,
+          time: new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
         }
         setMessages(prev => [...prev, aiMsg])
       }
@@ -140,6 +164,7 @@ export default function AiChatDrawer() {
       }
       if (requestSeqRef.current === reqSeq && activeIdentityRef.current === reqIdentity) {
         setLoading(false)
+        setIsStreaming(false)
       }
     }
   }
@@ -342,16 +367,8 @@ export default function AiChatDrawer() {
         {/* Header */}
         <div className="ws-ai-drawer-header">
           <div className="ws-ai-drawer-header-left">
-            <div className="ws-ai-drawer-icon">
-              <Sparkles size={18} />
-            </div>
-            <div>
-              <div className="ws-ai-drawer-title">Workshop AI</div>
-              <div className="ws-ai-drawer-status">
-                <span className="ws-ai-status-dot" />
-                <span>Assistant Ready</span>
-              </div>
-            </div>
+            <OrchestratorMark />
+            <div className="ws-ai-drawer-title">Workshop AI</div>
           </div>
 
           <div className="ws-ai-drawer-header-actions">
@@ -386,12 +403,9 @@ export default function AiChatDrawer() {
         <div className="ws-ai-drawer-messages" ref={scrollRef}>
           {messages.length === 0 ? (
             <div className="ws-ai-empty-state">
-              <div className="ws-ai-empty-icon">
-                <Sparkles size={24} />
-              </div>
-              <div className="ws-ai-empty-title">How can I help you today?</div>
+              <div className="ws-ai-empty-title">How can I help?</div>
               <div className="ws-ai-empty-subtitle">
-                Ask anything about your invoices, inventory, quotations, customers, or reports.
+                Ask about invoices, inventory, quotations, customers, or reports.
               </div>
 
               <div className="ws-ai-suggestions-list">
@@ -409,48 +423,85 @@ export default function AiChatDrawer() {
             </div>
           ) : (
             messages.map((m) => (
-              <div key={m.id} className={`ws-ai-msg ${m.role}`}>
-                <div className="ws-ai-msg-bubble">
-                  {m.role === 'assistant' ? renderMarkdown(m.content) : m.content}
+              m.role === 'user' ? (
+                <div key={m.id} className="ws-ai-msg user">
+                  <div className="ws-ai-msg-pill">{m.content}</div>
                 </div>
-                <div className="ws-ai-msg-time">{m.time}</div>
-              </div>
+              ) : (
+                <div key={m.id} className="ws-ai-msg assistant">
+                  <div className="ws-ai-meta-row">
+                    <OrchestratorMark />
+                    <span className="ws-ai-meta-name">Workshop AI</span>
+                    <span className="ws-ai-meta-time">{m.time}</span>
+                  </div>
+                  {m.duration && (
+                    <div className="ws-ai-trace-row">
+                      <Check size={12} strokeWidth={2.4} className="ws-ai-trace-check" aria-hidden="true" />
+                      <span>Completed · {m.duration}</span>
+                    </div>
+                  )}
+                  <div className="ws-ai-assistant-body">
+                    {renderMarkdown(m.content)}
+                  </div>
+                </div>
+              )
             ))
           )}
 
           {loading && (
-            <div className="ws-ai-thinking">
-              <LogoLoader size={20} label="Loading reply" />
-              <span>Workshop AI is thinking</span>
-              <div className="ws-ai-typing-dot" />
-              <div className="ws-ai-typing-dot" />
-              <div className="ws-ai-typing-dot" />
+            <div className="ws-ai-msg assistant">
+              <div className="ws-ai-meta-row">
+                <OrchestratorMark />
+                <span className="ws-ai-meta-name">Workshop AI</span>
+                <span className="ws-ai-meta-time">Now</span>
+              </div>
+              <ThinkingLoader size="sm" variant="plain" loop />
             </div>
           )}
         </div>
 
         {/* Input Bar */}
         <div className="ws-ai-drawer-footer">
-          <div className="ws-ai-input-wrap">
-            <textarea
-              ref={inputRef}
-              className="ws-ai-textarea"
-              placeholder="Ask Workshop AI anything..."
-              rows={1}
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              onKeyDown={handleKeyDown}
-            />
-            <button
-              type="button"
-              className="ws-ai-send-btn"
-              disabled={loading || !input.trim()}
-              onClick={() => handleSend()}
-              title="Send message"
-            >
-              {loading ? <Loader2 size={15} style={{ animation: 'spin 1s linear infinite' }} /> : <Send size={14} />}
-            </button>
-          </div>
+          {isStreaming ? (
+            <div className="ws-ai-stop-wrap">
+              <button
+                type="button"
+                className="ws-ai-stop-btn"
+                onClick={() => {
+                  requestSeqRef.current += 1
+                  const activeController = abortControllerRef.current
+                  abortControllerRef.current = null
+                  activeController?.abort()
+                  setLoading(false)
+                  setIsStreaming(false)
+                }}
+              >
+                <Square size={10} fill="currentColor" aria-hidden="true" />
+                <span>Stop</span>
+              </button>
+            </div>
+          ) : (
+            <div className="ws-ai-input-wrap">
+              <textarea
+                ref={inputRef}
+                className="ws-ai-textarea"
+                placeholder="Ask Workshop AI anything..."
+                rows={1}
+                value={input}
+                onChange={(e) => setInput(e.target.value)}
+                onKeyDown={handleKeyDown}
+              />
+              <button
+                type="button"
+                className="ws-ai-send-btn"
+                disabled={!input.trim()}
+                onClick={() => handleSend()}
+                title="Send message"
+              >
+                <Send size={13} />
+              </button>
+            </div>
+          )}
         </div>
       </div>
     </>

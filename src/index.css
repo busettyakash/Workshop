@@ -72,7 +72,28 @@
             html body table th.ws-th-draggable.ws-th-drop-target {
               background: #eff6ff !important;
               color: #1d4ed8 !important;
-              box-shadow: inset 2px 0 0 #2563eb, inset -2px 0 0 #2563eb !important;
+              position: relative;
+            }
+
+            html body table th.ws-th-draggable.ws-th-drop-before::after,
+            html body table th.ws-th-draggable.ws-th-drop-after::after {
+              content: '';
+              position: absolute;
+              top: 0;
+              bottom: 0;
+              width: 4px;
+              border-radius: 999px;
+              background: #2563eb;
+              z-index: 25;
+              pointer-events: none;
+            }
+
+            html body table th.ws-th-draggable.ws-th-drop-before::after {
+              left: -2px;
+            }
+
+            html body table th.ws-th-draggable.ws-th-drop-after::after {
+              right: -2px;
             }
 
             .ws-col-drag-ghost {

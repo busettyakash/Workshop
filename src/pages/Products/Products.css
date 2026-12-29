@@ -231,8 +231,8 @@
   margin: 0;
   flex-shrink: 0;
   vertical-align: middle;
-  border: 1px solid #d1d5db;
-  border-radius: 4px;
+  border: 1px solid #8c95a3;
+  border-radius: 5px;
   background: #ffffff;
   cursor: pointer;
   display: inline-flex;
@@ -255,16 +255,16 @@
 
 /* Product Avatar Badge */
 .attio-avatar {
-  width: 15px;
-  height: 15px;
-  min-width: 15px;
-  min-height: 15px;
-  border-radius: 3.5px;
+  width: 20px;
+  height: 20px;
+  min-width: 20px;
+  min-height: 20px;
+  border-radius: 5px;
   display: flex;
   align-items: center;
   justify-content: center;
   font-weight: 600;
-  font-size: 0.58rem;
+  font-size: 0.7rem;
   color: #ffffff !important;
   flex-shrink: 0;
   line-height: 1;
@@ -686,20 +686,20 @@
 
 @media (prefers-reduced-motion: reduce) {
 
-    .bulk-floating-bar,
-    .product-compare-floating-bar {
-      animation: none;
-    }
+  .bulk-floating-bar,
+  .product-compare-floating-bar {
+    animation: none;
+  }
 
-    .attio-input-search,
-    .attio-btn,
-    .attio-page-btn,
-    .crm-product-card,
-      .crm-stepper-btn,
-      .crm-view-btn {
-        transition: none;
-      }
-    }
+  .attio-input-search,
+  .attio-btn,
+  .attio-page-btn,
+  .crm-product-card,
+  .crm-stepper-btn,
+  .crm-view-btn {
+    transition: none;
+  }
+}
 
 /* Compact 100%-zoom layout for Payments */
 .ws-payments-table {

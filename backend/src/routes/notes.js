@@ -3,7 +3,7 @@ import { query } from '../lib/db.js'
 import { requireAuth } from '../middleware/auth.js'
 import redis from '../lib/redis.js'
 import { apiLimiter } from '../middleware/rateLimit.js'
-import { getCached, setCached, deleteCachedPattern } from '../lib/fastCache.js'
+import { getCached, setCached, deleteCachedPattern, getMemoryCache, setMemoryCache, clearMemoryCachePrefix } from '../lib/fastCache.js'
 import { ensureSchemaOnce } from '../lib/schemaReady.js'
 
 const router = Router()
@@ -11,21 +11,12 @@ router.use(apiLimiter)
 router.use(requireAuth)
 
 const clearNotesCache = async (userId) => {
+  clearMemoryCachePrefix(`notes:${userId}:`)
   await deleteCachedPattern(redis, `notes:${userId}:*`).catch(() => {})
 }
 
 const ensureTable = () =>
-  ensureSchemaOnce('notes:schema_ready:v1', async () => {
-    const checkRes = await query(`
-      SELECT COUNT(*) AS cols
-      FROM information_schema.columns
-      WHERE table_schema = 'public'
-        AND table_name = 'notes'
-        AND column_name IN ('attachment_name', 'attachment_data')
-    `).catch(() => ({ rows: [] }))
-
-    if (Number(checkRes.rows[0]?.cols) === 2) return
-
+  ensureSchemaOnce('notes:schema_ready:v2', async () => {
     await query(`
       CREATE TABLE IF NOT EXISTS notes (
         id               SERIAL PRIMARY KEY,
@@ -37,11 +28,11 @@ const ensureTable = () =>
         created_at       TIMESTAMPTZ DEFAULT NOW(),
         updated_at       TIMESTAMPTZ DEFAULT NOW()
       );
-      CREATE INDEX IF NOT EXISTS notes_user_id_idx ON notes (user_id);
+      CREATE INDEX IF NOT EXISTS idx_notes_user_updated ON notes (user_id, updated_at DESC);
       ALTER TABLE notes ADD COLUMN IF NOT EXISTS attachment_name TEXT;
       ALTER TABLE notes ADD COLUMN IF NOT EXISTS attachment_data TEXT;
     `)
-  }, 'Notes Table Init')
+  })
 
 router.use((_req, _res, next) => {
   void ensureTable()
@@ -60,8 +51,13 @@ router.get('/', async (req, res) => {
 
   try {
     if (cacheKey) {
+      const memCached = getMemoryCache(cacheKey)
+      if (memCached) return res.json(memCached)
       const cached = await getCached(redis, cacheKey, 350)
-      if (cached) return res.json(cached)
+      if (cached) {
+        setMemoryCache(cacheKey, cached, 60)
+        return res.json(cached)
+      }
     }
 
     if (isSummary) {
@@ -77,7 +73,10 @@ router.get('/', async (req, res) => {
       const total = rows[0]?._total ?? 0
       const cleanRows = rows.map(({ _total, ...rest }) => rest)
       const summaryPayload = { data: cleanRows, total }
-      if (cacheKey) void setCached(redis, cacheKey, summaryPayload, 60)
+      if (cacheKey) {
+        setMemoryCache(cacheKey, summaryPayload, 60)
+        void setCached(redis, cacheKey, summaryPayload, 60)
+      }
       return res.json(summaryPayload)
     }
 

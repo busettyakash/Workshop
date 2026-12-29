@@ -45,7 +45,7 @@ export const WORKSHOP_TOOLS = [
   {
     name: 'query_business_data',
     title: 'Query Workshop Business Data',
-    description: 'Read live Workshop datasets across all modules: products, import_stock, bills, orders, quotes, people, notes, deals, revenue_summary, top_products, and quotes_summary. Use "import_stock" for purchased stock batches, supplier payments, or money owed to suppliers; use "bills" for customer sales invoices. Present all returned details clearly in plain text or a table and include the bottom follow-up message returned by the tool.',
+    description: 'Read live Workshop datasets across all modules: products, import_stock, bills, orders, quotes, people, notes, deals, revenue_summary, top_products, quotes_summary, and recent_activity. Use "recent_activity" for what changed recently (sales revenue up/down vs previous billing day, pending bills change, and products whose price increased or decreased). Use "import_stock" for purchased stock batches, supplier payments, or money owed to suppliers; use "bills" for customer sales invoices. Present all returned details clearly in plain text or a table and include the bottom follow-up message returned by the tool.',
     annotations: { readOnlyHint: true },
     schema: {
       dataset: z.enum([
@@ -59,8 +59,9 @@ export const WORKSHOP_TOOLS = [
         'deals',
         'revenue_summary',
         'top_products',
-        'quotes_summary'
-      ]).describe('Dataset to query. Use "import_stock" for purchased stock, supplier payments, or supplier balances. Use "bills" for customer sales invoices.'),
+        'quotes_summary',
+        'recent_activity'
+      ]).describe('Dataset to query. Use "recent_activity" for what changed recently (sales revenue, pending bills, price increases/decreases). Use "import_stock" for purchased stock, supplier payments, or supplier balances. Use "bills" for customer sales invoices.'),
       search: z.string().optional().describe('Optional keyword to search across names, SKUs, bill numbers, or titles'),
       status: z.string().optional().describe('Optional status filter (e.g. active, paid, unpaid, pending, accepted)'),
       limit: z.number().int().min(1).max(50).optional().describe('Max rows to return (1-50, default 20)')

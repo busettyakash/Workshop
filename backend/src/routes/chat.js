@@ -3,6 +3,7 @@ import { requireAuth } from '../middleware/auth.js'
 import { apiLimiter } from '../middleware/rateLimit.js'
 import redis from '../lib/redis.js'
 import { query } from '../lib/db.js'
+import { ensureSchemaOnce } from '../lib/schemaReady.js'
 import crypto from 'crypto'
 import insforge from '../lib/insforge.js'
 import { getCached, setCached, deleteCachedPattern, clearMemoryCachePrefix, deleteCached } from '../lib/fastCache.js'
@@ -16,6 +17,14 @@ import { WORKSHOP_CHAT_TOOLS } from '../lib/workshopToolCatalog.js'
 const router = Router()
 router.use(apiLimiter)
 router.use(requireAuth)
+router.use((_req, _res, next) => {
+  ensureSchemaOnce('chat_sessions_idx_v1', async () => {
+    await query('CREATE INDEX IF NOT EXISTS idx_chat_sessions_user_updated ON chat_sessions (user_id, updated_at DESC)')
+  }).catch((err) => {
+    console.warn('[Chat Sessions Index Setup Warning]', err.message)
+  })
+  next()
+})
 
 function getGeminiApiKey() {
   return String(process.env.GEMINI_API_KEY || '').trim()
@@ -66,12 +75,6 @@ async function handleDealP2PChat(conversationId, userId, lastMsg) {
       const notifTitle = `New message from ${senderName}`
       const notifBody = `New message in deal "${deal.title}": ${lastMsg}`
       const notifLink = deal.user_id === targetUserId ? `/deals/edit/${deal.id}` : `/deals/review/${deal.id}`
-
-      await query(
-        `INSERT INTO notifications (user_id, title, body, type, read, link, created_at)
-         VALUES ($1, $2, $3, 'info', false, $4, NOW())`,
-        [targetUserId, notifTitle, notifBody, notifLink]
-      )
 
       await insforge.realtime.publish(`notifications:${targetUserId}`, {
         event: 'new_notification',

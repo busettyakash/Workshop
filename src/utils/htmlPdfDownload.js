@@ -26,7 +26,7 @@ export function isMobileDownloadDevice() {
 /**
  * Render a complete HTML document to an A4 portrait PDF Blob.
  */
-export async function renderHtmlToA4PdfBlob(html) {
+export async function renderHtmlToA4PdfBlob(html, { fast = false } = {}) {
   const [{ default: html2canvas }, { jsPDF }] = await Promise.all([
     import('html2canvas'),
     import('jspdf'),
@@ -89,18 +89,20 @@ export async function renderHtmlToA4PdfBlob(html) {
     iframe.style.height = `${contentHeight}px`
 
     const renderOpts = {
-      scale: 2,
+      scale: fast ? 1.5 : 2,
       useCORS: true,
       backgroundColor: '#ffffff',
       windowWidth: CONTENT_WIDTH_PX,
       windowHeight: contentHeight,
     }
-    // foreignObjectRendering keeps text spacing exact, but not every browser supports it.
     let canvas = null
-    try {
-      canvas = await html2canvas(target, { ...renderOpts, foreignObjectRendering: true })
-    } catch {
-      canvas = null
+    if (!fast) {
+      // foreignObjectRendering keeps text spacing exact, but not every browser supports it.
+      try {
+        canvas = await html2canvas(target, { ...renderOpts, foreignObjectRendering: true })
+      } catch {
+        canvas = null
+      }
     }
     if (!canvas?.width || !canvas?.height) {
       canvas = await html2canvas(target, renderOpts)

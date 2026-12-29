@@ -199,9 +199,9 @@ export function useColumnReorder(tableId, columns) {
       if (fromIdx === -1 || toIdx === -1 || fromIdx === toIdx) return current
 
       const next = [...current]
-      const temp = next[fromIdx]
-      next[fromIdx] = next[toIdx]
-      next[toIdx] = temp
+      const [moved] = next.splice(fromIdx, 1)
+      // Matches the edge indicator: dragging right inserts after target, dragging left inserts before target.
+      next.splice(toIdx, 0, moved)
 
       try {
         localStorage.setItem(getStorageKey(tableId), JSON.stringify(next))
@@ -316,6 +316,12 @@ export function useColumnReorder(tableId, columns) {
   const getHeaderDragProps = useCallback((col) => {
     const isDragging = draggingKey === col.key
     const isDropTarget = dropTargetKey === col.key && draggingKey !== col.key
+    const fromIdx = draggingKey ? columnOrder.indexOf(draggingKey) : -1
+    const toIdx = isDropTarget ? columnOrder.indexOf(col.key) : -1
+    let dropSideClass = ''
+    if (isDropTarget && fromIdx !== -1 && toIdx !== -1) {
+      dropSideClass = fromIdx < toIdx ? 'ws-th-drop-after' : 'ws-th-drop-before'
+    }
     return {
       'data-col-key': col.key,
       draggable: false,
@@ -328,11 +334,12 @@ export function useColumnReorder(tableId, columns) {
         'ws-th-draggable',
         isDragging ? 'ws-th-dragging' : '',
         isDropTarget ? 'ws-th-drop-target' : '',
+        dropSideClass,
       ]
         .filter(Boolean)
         .join(' '),
     }
-  }, [draggingKey, dropTargetKey, handlePointerDown])
+  }, [draggingKey, dropTargetKey, columnOrder, handlePointerDown])
 
   return {
     orderedColumns,

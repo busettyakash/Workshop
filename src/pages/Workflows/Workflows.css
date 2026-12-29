@@ -727,10 +727,11 @@
   background-color: #ffffff;
   background-image: radial-gradient(#e2e8f0 1px, transparent 1px);
   background-size: 20px 20px;
-  overflow: hidden;
+  overflow: auto;
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: center;
+  padding: 28px 24px 76px;
 }
 
 .ws-wfe-canvas-inner {

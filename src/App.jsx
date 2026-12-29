@@ -132,7 +132,7 @@ function AppRoutes() {
         <Route path="/unpaid"    element={<PrivateRoute module="unpaid"><Unpaid /></PrivateRoute>} />
         <Route path="/people"    element={<PrivateRoute module="people"><People /></PrivateRoute>} />
         <Route path="/people/add" element={<PrivateRoute module="people"><PersonForm /></PrivateRoute>} />
-        <Route path="/people/edit/:id" element={<PrivateRoute module="people"><PersonForm /></PrivateRoute>} />
+        <Route path="/people/edit" element={<PrivateRoute module="people"><PersonForm /></PrivateRoute>} />
         <Route path="/people/:id" element={<PrivateRoute module="people"><PersonOverview /></PrivateRoute>} />
 
         {/* 404 */}

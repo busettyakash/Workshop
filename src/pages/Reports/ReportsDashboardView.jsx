@@ -1,17 +1,23 @@
 import React, { useState, useMemo, useRef, useEffect } from 'react'
 import {
+  BalanceWalletIcon,
+  FilledCheckIcon,
+  FilledChartIcon,
+  FilledTargetIcon,
+} from '../../components/icons/SidebarIcons'
+import {
   SlidersHorizontal,
-  RefreshCw,
   Download,
   ChevronRight,
   AlertTriangle,
   ReceiptText,
   Package,
   FileText,
-  Wallet,
-  CheckCircle2,
-  BarChart3,
-  Target,
+  Search,
+  X,
+  ArrowUpDown,
+  ArrowUp,
+  ArrowDown,
 } from 'lucide-react'
 import '../Dashboard/Dashboard.css'
 import '../Products/Products.css'
@@ -76,6 +82,14 @@ function getAccountFontWeight(tab) {
   return 500
 }
 
+function getStatusSortRank(status) {
+  const s = String(status || '').trim().toLowerCase()
+  if (s === 'in stock' || s === 'paid' || s === 'accepted' || s === 'active') return 0
+  if (s === 'low stock' || s === 'pending' || s === 'draft' || s === 'sent') return 1
+  if (s === 'out of stock' || s === 'overdue' || s === 'unpaid' || s === 'declined') return 2
+  return 3
+}
+
 function getStatusPillTone(status) {
   const s = String(status || '').toLowerCase()
   if (s === 'unpaid' || s === 'overdue' || s === 'out of stock' || s === 'declined') return 'red'
@@ -95,7 +109,6 @@ export default function ReportsDashboardView({
   overview,
   loading = false,
   error = '',
-  onRefresh,
   onNavigateRoute,
   showFilterMenu,
   setShowFilterMenu,
@@ -104,7 +117,8 @@ export default function ReportsDashboardView({
   const [hoveredBucket, setHoveredBucket] = useState(null)
   const [statusTab, setStatusTab] = useState('All')
   const [secondaryFilter, setSecondaryFilter] = useState('All')
-  const [accountFilter, setAccountFilter] = useState('All')
+  const [searchQuery, setSearchQuery] = useState('')
+  const [statusSort, setStatusSort] = useState(null) // null | 'asc' | 'desc'
   const [pageSize, setPageSize] = useState(isLandingPreview ? 4 : 10)
   const [page, setPage] = useState(1)
   const filterWrapRef = useRef(null)
@@ -130,7 +144,8 @@ export default function ReportsDashboardView({
   const handleSwitchTab = (key) => {
     setStatusTab('All')
     setSecondaryFilter('All')
-    setAccountFilter('All')
+    setSearchQuery('')
+    setStatusSort(null)
     setPage(1)
     setHoveredBucket(null)
     onTabChange(key)
@@ -146,20 +161,26 @@ export default function ReportsDashboardView({
     return ['All', ...Array.from(new Set(rows.map(r => r.secondary).filter(Boolean))).sort((a, b) => a.localeCompare(b))]
   }, [tableData])
 
-  const accountOptions = useMemo(() => {
-    const rows = tableData?.rows || []
-    return ['All', ...Array.from(new Set(rows.map(r => r.account).filter(Boolean))).sort((a, b) => a.localeCompare(b))]
-  }, [tableData])
-
   const filteredRows = useMemo(() => {
     const rows = tableData?.rows || []
-    return rows.filter(r => {
+    const q = searchQuery.trim().toLowerCase()
+    const filtered = rows.filter(r => {
       if (statusTab !== 'All' && r.status !== statusTab) return false
       if (secondaryFilter !== 'All' && r.secondary !== secondaryFilter) return false
-      if (accountFilter !== 'All' && r.account !== accountFilter) return false
+      if (q) {
+        const hay = `${r.ref || ''} ${r.secondary || ''} ${r.account || ''} ${r.status || ''}`.toLowerCase()
+        if (!hay.includes(q)) return false
+      }
       return true
     })
-  }, [tableData, statusTab, secondaryFilter, accountFilter])
+    if (!statusSort) return filtered
+    const dir = statusSort === 'asc' ? 1 : -1
+    return [...filtered].sort((a, b) => {
+      const rankDiff = getStatusSortRank(a.status) - getStatusSortRank(b.status)
+      if (rankDiff !== 0) return rankDiff * dir
+      return String(a.status || '').localeCompare(String(b.status || '')) * dir
+    })
+  }, [tableData, statusTab, secondaryFilter, searchQuery, statusSort])
 
   const totalPages = Math.max(1, Math.ceil(filteredRows.length / pageSize))
   const safePage = Math.min(page, totalPages)
@@ -404,9 +425,7 @@ export default function ReportsDashboardView({
           <div className="ws-rep-card">
             <div className="ws-rep-kpi-top">
               <span className="ws-rep-kpi-label">{summary.card1.title}</span>
-              <span className="ws-rep-kpi-badge blue">
-                <Wallet size={16} aria-hidden="true" />
-              </span>
+              <BalanceWalletIcon size={18} />
             </div>
             <div className="ws-rep-kpi-split">
               <div>
@@ -428,9 +447,7 @@ export default function ReportsDashboardView({
           <div className="ws-rep-card">
             <div className="ws-rep-kpi-top">
               <span className="ws-rep-kpi-label">{summary.card2.title}</span>
-              <span className="ws-rep-kpi-badge green">
-                <CheckCircle2 size={16} aria-hidden="true" />
-              </span>
+              <FilledCheckIcon size={18} />
             </div>
             <div className="ws-rep-kpi-val">
               {activeTab === 'inventory' ? summary.card2.value.toLocaleString('en-IN') : formatCompactINR(summary.card2.value)}
@@ -454,9 +471,7 @@ export default function ReportsDashboardView({
           <div className="ws-rep-card">
             <div className="ws-rep-kpi-top">
               <span className="ws-rep-kpi-label">{summary.card3.title}</span>
-              <span className="ws-rep-kpi-badge violet">
-                <BarChart3 size={16} aria-hidden="true" />
-              </span>
+              <FilledChartIcon size={18} />
             </div>
             <div className="ws-rep-kpi-val">{summary.card3.value.toLocaleString('en-IN')}</div>
             <div className="ws-rep-kpi-caption">{summary.card3.sub}</div>
@@ -480,9 +495,7 @@ export default function ReportsDashboardView({
           <div className="ws-rep-card">
             <div className="ws-rep-kpi-top">
               <span className="ws-rep-kpi-label">{summary.card4.title}</span>
-              <span className="ws-rep-kpi-badge amber">
-                <Target size={16} aria-hidden="true" />
-              </span>
+              <FilledTargetIcon size={18} />
             </div>
             <div className={`ws-rep-kpi-val ${summary.card4.tone}`}>{summary.card4.pct}%</div>
             <div className="ws-rep-kpi-caption">{summary.card4.sub}</div>
@@ -511,17 +524,6 @@ export default function ReportsDashboardView({
                 <h3 className="ws-rep-card-title">{monthlyChart.title}</h3>
                 <p className="ws-rep-card-sub">{monthlyChart.subtitle}</p>
               </div>
-              {!isLandingPreview && onRefresh && (
-                <button
-                  type="button"
-                  className="ws-rep-mini-refresh"
-                  title="Refresh charts"
-                  aria-label="Refresh report data"
-                  onClick={onRefresh}
-                >
-                  <RefreshCw size={13} className={loading ? 'ws-rep-spin' : ''} aria-hidden="true" />
-                </button>
-              )}
             </div>
 
             <div className="ws-rep-chart-body">
@@ -674,17 +676,6 @@ export default function ReportsDashboardView({
                     </button>
                   ))}
                 </div>
-                {onRefresh && (
-                  <button
-                    type="button"
-                    className="ws-rep-mini-refresh"
-                    title="Refresh table"
-                    aria-label="Refresh table"
-                    onClick={onRefresh}
-                  >
-                    <RefreshCw size={13} className={loading ? 'ws-rep-spin' : ''} aria-hidden="true" />
-                  </button>
-                )}
               </div>
             )}
           </div>
@@ -717,21 +708,27 @@ export default function ReportsDashboardView({
                     <option key={opt} value={opt}>{opt === 'All' ? 'All categories' : opt}</option>
                   ))}
                 </select>
-                <select
-                  className="ws-rep-select"
-                  aria-label="Filter by account"
-                  value={accountFilter}
-                  onChange={e => { setAccountFilter(e.target.value); setPage(1) }}
-                >
-                  {accountOptions.map(opt => {
-                    const allLabel = activeTab === 'inventory' ? 'All SKUs' : 'All customers'
-                    return (
-                      <option key={opt} value={opt}>
-                        {opt === 'All' ? allLabel : opt}
-                      </option>
-                    )
-                  })}
-                </select>
+                <div className="ws-rep-search-wrap">
+                  <Search size={13} className="ws-rep-search-icon" aria-hidden="true" />
+                  <input
+                    type="text"
+                    className="ws-rep-search-input"
+                    aria-label={activeTab === 'inventory' ? 'Search product or SKU' : 'Search customer or reference'}
+                    placeholder={activeTab === 'inventory' ? 'Search product or SKU...' : 'Search customer or ref...'}
+                    value={searchQuery}
+                    onChange={e => { setSearchQuery(e.target.value); setPage(1) }}
+                  />
+                  {searchQuery && (
+                    <button
+                      type="button"
+                      className="ws-rep-search-clear"
+                      aria-label="Clear search"
+                      onClick={() => { setSearchQuery(''); setPage(1) }}
+                    >
+                      <X size={12} aria-hidden="true" />
+                    </button>
+                  )}
+                </div>
               </div>
             )}
           </div>
@@ -740,9 +737,55 @@ export default function ReportsDashboardView({
             <table className="attio-table ws-rep-table">
               <thead>
                 <tr>
-                  {orderedReportCols.map(col => (
-                    <th key={col.key} {...getHeaderDragProps(col)}>{col.label}</th>
-                  ))}
+                  {orderedReportCols.map(col => {
+                    const isStatusCol = col.key === 'status' || String(col.label || '').trim().toLowerCase() === 'status'
+                    if (isStatusCol) {
+                      let SortIcon = ArrowUpDown
+                      if (statusSort === 'asc') SortIcon = ArrowUp
+                      else if (statusSort === 'desc') SortIcon = ArrowDown
+                      const nextSort = (e) => {
+                        e.stopPropagation()
+                        setStatusSort(prev => {
+                          if (prev === null) return 'asc'
+                          if (prev === 'asc') return 'desc'
+                          return null
+                        })
+                        setPage(1)
+                      }
+                      const dragProps = getHeaderDragProps(col)
+                      return (
+                        <th
+                          key={col.key}
+                          {...dragProps}
+                          onPointerDown={(e) => {
+                            if (e.target.closest?.('.ws-rep-sort-btn')) return
+                            dragProps.onPointerDown?.(e)
+                          }}
+                          onClick={(e) => {
+                            if (e.target.closest?.('.ws-rep-sort-btn')) return
+                            nextSort(e)
+                          }}
+                          style={{ ...(dragProps.style || {}), cursor: 'pointer' }}
+                        >
+                          <button
+                            type="button"
+                            className={`ws-rep-sort-btn ${statusSort ? 'active' : ''}`}
+                            onPointerDown={(e) => e.stopPropagation()}
+                            onMouseDown={(e) => e.stopPropagation()}
+                            onClick={nextSort}
+                            title={statusSort === 'asc' ? 'Showing Paid / In Stock first (click for Unpaid / Out of Stock)' : 'Click to sort by status'}
+                            aria-label="Sort by status"
+                          >
+                            <span>{col.label}</span>
+                            <SortIcon size={13} aria-hidden="true" />
+                          </button>
+                        </th>
+                      )
+                    }
+                    return (
+                      <th key={col.key} {...getHeaderDragProps(col)}>{col.label}</th>
+                    )
+                  })}
                 </tr>
               </thead>
               <tbody>

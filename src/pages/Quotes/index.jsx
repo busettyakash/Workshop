@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useMemo } from 'react'
+import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react'
 import { useNavigate } from 'react-router'
 import Sidebar from '../../components/layout/Sidebar'
 import Topbar from '../../components/layout/Topbar'
@@ -8,6 +8,8 @@ import { setActiveNav, selectSidebarOpen, addToast, setSidebarOpen, isPhoneScree
 import { Plus, Filter, X, Trash2, Loader2, Search, Eye, CheckCircle2, AlertCircle, Send, ArrowRight, ArrowLeftRight } from 'lucide-react'
 import WorkflowJourneyHeader from '../../components/ui/WorkflowJourneyHeader'
 import { getAvatarColor, getSingleLetter } from '../../utils/tableHelpers'
+import { getManualTemplateFields, formatTemplateFieldLabel } from '../../utils/billTemplateRenderer'
+import InvoiceSummaryCard from '../../components/ui/InvoiceSummaryCard'
 import api from '../../api/client'
 import ExpandableSearch from '../../components/ui/ExpandableSearch'
 import ViewSettingsButton from '../../components/ui/ViewSettingsButton'
@@ -314,14 +316,15 @@ const calcMaxStock = (prod, itemUnit) => {
   }
 }
 
-function FullPageQuoteStepper({ quote, onSaved }) {
-  const [currentQuoteId, setCurrentQuoteId] = useState(quote?.id || null)
+function FullPageQuoteStepper({ quote, onSaved, savedDraft, onDraftChange, draftKey, sessionId }) {
+  const draft = savedDraft || null
+  const [currentQuoteId, setCurrentQuoteId] = useState(() => draft?.currentQuoteId ?? quote?.id ?? null)
   const isEdit = Boolean(quote?.id || currentQuoteId)
   const dispatch = useAppDispatch()
 
-  const [step, setStep] = useState(1) // Step 1: Customer, Step 2: Line Items, Step 3: Review & Send
+  const [step, setStep] = useState(() => draft?.step ?? 1) // Step 1: Customer, Step 2: Line Items, Step 3: Review & Send
 
-  const [formData, setFormData] = useState({
+  const [formData, setFormData] = useState(() => draft?.formData ?? ({
     quote_number: quote?.quote_number || `QT-${Date.now().toString().slice(-6)}`,
     shop_name: quote?.shop_name || 'Workshop Store',
     customer_company: quote?.customer_company || '',
@@ -330,21 +333,70 @@ function FullPageQuoteStepper({ quote, onSaved }) {
     customer_phone: quote?.customer_phone || '',
     customer_email: quote?.customer_email || '',
     customer_address: quote?.customer_address || '',
+    customer_gstin: quote?.customer_gstin || '',
     total_amount: quote?.total_amount || 0,
     tax_amount: quote?.tax_amount || 0,
     status: quote?.status || 'Draft',
     issue_date: quote?.issue_date ? String(quote.issue_date).split('T')[0] : new Date().toISOString().split('T')[0],
     valid_until: quote?.valid_until ? String(quote.valid_until).split('T')[0] : new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().split('T')[0],
     notes: quote?.notes || 'Validity: 30 days. Payment terms: Net 15 days.'
-  })
+  }))
 
   // Line items state
   const [lineItems, setLineItems] = useState(() => {
+    if (draft?.lineItems && Array.isArray(draft.lineItems) && draft.lineItems.length > 0) {
+      return draft.lineItems
+    }
     if (quote?.line_items && Array.isArray(quote.line_items) && quote.line_items.length > 0) {
       return quote.line_items
     }
     return [{ id: 1, product_id: '', name: '', quantity: 1, rate: 0, amount: 0 }]
   })
+
+  const [templateFields, setTemplateFields] = useState(() => {
+    const raw = draft?.templateFields ?? quote?.template_fields
+    if (raw && typeof raw === 'object' && !Array.isArray(raw)) return raw
+    if (typeof raw === 'string') {
+      try {
+        const parsed = JSON.parse(raw)
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed
+      } catch { /* ignore */ }
+    }
+    return {}
+  })
+  const [defaultTemplateHtml, setDefaultTemplateHtml] = useState('')
+  const [templateLoading, setTemplateLoading] = useState(true)
+  const [templateError, setTemplateError] = useState('')
+  const manualTemplateFields = useMemo(
+    () => (defaultTemplateHtml ? getManualTemplateFields(defaultTemplateHtml, { isQuote: true }) : []),
+    [defaultTemplateHtml]
+  )
+
+  const loadDefaultTemplate = useCallback(async () => {
+    setTemplateLoading(true)
+    setTemplateError('')
+    try {
+      const resTpl = await api.get('/bill-templates/default/active')
+      setDefaultTemplateHtml(resTpl?.data?.html || '')
+    } catch (err) {
+      if (err?.response?.status === 404) {
+        setDefaultTemplateHtml('')
+        return
+      }
+      setTemplateError('Failed to load bill template fields. Please retry before sending.')
+    } finally {
+      setTemplateLoading(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    void loadDefaultTemplate()
+  }, [loadDefaultTemplate])
+
+  useEffect(() => {
+    if (!onDraftChange) return
+    onDraftChange({ formData, lineItems, step, currentQuoteId, templateFields })
+  }, [formData, lineItems, step, currentQuoteId, templateFields, onDraftChange])
 
   const [people, setPeople] = useState([])
   const [products, setProducts] = useState([])
@@ -464,6 +516,10 @@ function FullPageQuoteStepper({ quote, onSaved }) {
   }, [])
 
   const [gstRate, setGstRate] = useState(() => {
+    const draftRate = draft?.formData?.tax_rate
+    if (draftRate !== undefined && draftRate !== null && draftRate !== '' && !Number.isNaN(Number.parseFloat(draftRate))) {
+      return Number.parseFloat(draftRate)
+    }
     if (quote?.tax_rate !== undefined && quote?.tax_rate !== null && !Number.isNaN(Number.parseFloat(quote.tax_rate))) {
       return Number.parseFloat(quote.tax_rate)
     }
@@ -505,7 +561,8 @@ function FullPageQuoteStepper({ quote, onSaved }) {
         customer_company: companyVal,
         customer_phone: p.phone || '',
         customer_email: p.email || '',
-        customer_address: p.address || ''
+        customer_address: p.address || '',
+        customer_gstin: p.gstin || ''
       }))
     }
   }
@@ -656,10 +713,22 @@ function FullPageQuoteStepper({ quote, onSaved }) {
   const saveQuoteAsync = async (overrideStatus = null) => {
     const custName = formData.customer_name?.trim() || 'Draft Customer'
     const newStatus = overrideStatus || formData.status || 'Draft'
+    const hasTemplateFieldsReady = !templateLoading && !templateError
+    const activeKeys = hasTemplateFieldsReady && Array.isArray(manualTemplateFields)
+      ? new Set(manualTemplateFields.map(f => (typeof f === 'string' ? f : f?.key)).filter(Boolean))
+      : null
+    const cleanedTemplateFields = {}
+    for (const [fieldKey, rawVal] of Object.entries(templateFields || {})) {
+      if (activeKeys && activeKeys.size > 0 && !activeKeys.has(fieldKey)) continue
+      const val = String(rawVal ?? '').trim()
+      if (val) cleanedTemplateFields[fieldKey] = val
+    }
+    const shouldIncludeTemplateFields = hasTemplateFieldsReady || Object.keys(cleanedTemplateFields).length > 0
     const payload = {
       ...formData,
       customer_name: custName,
       status: newStatus,
+      ...(shouldIncludeTemplateFields ? { template_fields: cleanedTemplateFields } : {}),
       line_items: lineItems.map(it => ({
         ...it,
         discount: Number.parseFloat(it.discount || 0),
@@ -668,10 +737,22 @@ function FullPageQuoteStepper({ quote, onSaved }) {
     }
     const targetId = currentQuoteId || quote?.id
     if (targetId) {
-      const res = await api.put(`/quotes/${targetId}`, payload)
-      if (res.data?.id) setCurrentQuoteId(res.data.id)
-      setFormData(prev => ({ ...prev, status: newStatus }))
-      return res.data
+      try {
+        const res = await api.put(`/quotes/${targetId}`, payload)
+        if (res.data?.id) setCurrentQuoteId(res.data.id)
+        setFormData(prev => ({ ...prev, status: newStatus }))
+        return res.data
+      } catch (err) {
+        // If a saved draft references a deleted quote ID, recover by creating a fresh quote
+        if (err?.response?.status === 404 && !quote?.id) {
+          setCurrentQuoteId(null)
+          const res = await api.post('/quotes', payload)
+          if (res.data?.id) setCurrentQuoteId(res.data.id)
+          setFormData(prev => ({ ...prev, status: newStatus }))
+          return res.data
+        }
+        throw err
+      }
     } else {
       const res = await api.post('/quotes', payload)
       if (res.data?.id) setCurrentQuoteId(res.data.id)
@@ -681,11 +762,12 @@ function FullPageQuoteStepper({ quote, onSaved }) {
   }
 
   const handleSaveDraft = async () => {
+    const originMeta = { draftKey, sessionId }
     setSubmitting(true)
     try {
       const targetStatus = isEdit ? (formData.status || 'Draft') : 'Draft'
       const saved = await saveQuoteAsync(targetStatus)
-      onSaved(saved)
+      onSaved(saved, originMeta)
     } catch {
       dispatch(addToast({ message: 'Failed to save quote', type: 'error' }))
     } finally {
@@ -694,11 +776,36 @@ function FullPageQuoteStepper({ quote, onSaved }) {
   }
 
   const handleSendEmail = async () => {
+    if (templateLoading || templateError) {
+      dispatch(addToast({ message: templateError || 'Please wait for template fields to finish loading.', type: 'error' }))
+      setStep(4)
+      return
+    }
     if (!formData.customer_name?.trim() || !formData.customer_email?.trim()) {
       dispatch(addToast({ message: 'Please provide customer email in Step 1 to send quotation', type: 'error' }))
       setStep(1)
       return
     }
+    const cleanTemplateFields = {}
+    let fieldCount = 0
+    for (const fieldKey of manualTemplateFields) {
+      const val = String(templateFields[fieldKey] ?? '').trim()
+      if (val.length > 500) {
+        dispatch(addToast({ message: `${formatTemplateFieldLabel(fieldKey)} cannot exceed 500 characters.`, type: 'error' }))
+        setStep(4)
+        return
+      }
+      if (val) {
+        fieldCount += 1
+        if (fieldCount > 40) {
+          dispatch(addToast({ message: 'A maximum of 40 template fields is allowed per quotation email.', type: 'error' }))
+          setStep(4)
+          return
+        }
+        cleanTemplateFields[fieldKey] = val
+      }
+    }
+    const originMeta = { draftKey, sessionId }
     setSendingEmail(true)
     setSendError(null)
     try {
@@ -707,13 +814,20 @@ function FullPageQuoteStepper({ quote, onSaved }) {
         : 'Draft'
       const saved = await saveQuoteAsync(preSendStatus)
       const { generateQuoteTemplatePdfBase64 } = await import('../../utils/quotePdfFromTemplate')
-      const pdfAttachment = await generateQuoteTemplatePdfBase64({ quote: saved, products })
-      await api.post(`/quotes/${saved.id}/send-email`, pdfAttachment || {})
+      const pdfAttachment = await generateQuoteTemplatePdfBase64({
+        quote: saved,
+        products,
+        customFields: cleanTemplateFields,
+      })
+      await api.post(`/quotes/${saved.id}/send-email`, {
+        ...(pdfAttachment || {}),
+        templateFields: cleanTemplateFields,
+      })
       const sentQuote = { ...saved, status: 'Sent' }
       setFormData(prev => ({ ...prev, status: 'Sent' }))
       setSendError(null)
       dispatch(addToast({ message: `Quotation email sent to ${formData.customer_email} with Accept/Reject links!`, type: 'success' }))
-      onSaved(sentQuote)
+      onSaved(sentQuote, originMeta)
     } catch (err) {
       const errMsg = err.response?.data?.error || err.response?.data?.message || 'Failed to send email'
       setSendError(errMsg)
@@ -775,8 +889,15 @@ function FullPageQuoteStepper({ quote, onSaved }) {
             id: 'review',
             stepNumber: 3,
             label: 'Review & Pricing',
-            done: areDraftStepsDone,
+            done: step > 3 || areDraftStepsDone,
             current: step === 3 && !areDraftStepsDone
+          },
+          {
+            id: 'template_send',
+            stepNumber: 4,
+            label: 'Template & Send',
+            done: areDraftStepsDone,
+            current: step === 4 && !areDraftStepsDone
           },
           {
             id: 'sent',
@@ -802,7 +923,8 @@ function FullPageQuoteStepper({ quote, onSaved }) {
         tabs={[
           { stepNumber: 1, label: 'Customer Details' },
           { stepNumber: 2, label: 'Products & Line Items' },
-          { stepNumber: 3, label: 'Review & Pricing' }
+          { stepNumber: 3, label: 'Review & Pricing' },
+          { stepNumber: 4, label: 'Template & Send' }
         ]}
         primaryAction={isQuoteAccepted ? undefined : {
           label: quoteSaveLabel,
@@ -896,6 +1018,18 @@ function FullPageQuoteStepper({ quote, onSaved }) {
                 value={formData.customer_address}
                 onChange={(e) => setFormData(p => ({ ...p, customer_address: e.target.value }))}
                 style={{ width: '100%', height: 32, padding: '0 8px', borderRadius: 5, border: '1px solid #cbd5e1', fontSize: '0.78rem' }}
+              />
+            </div>
+
+            <div>
+              <label htmlFor="qt-customer-gstin" style={{ display: 'block', fontSize: '0.72rem', fontWeight: 600, color: '#475569', marginBottom: 3 }}>Customer GST Number (GSTIN)</label>
+              <input
+                id="qt-customer-gstin"
+                type="text"
+                placeholder="e.g. 22AAAAA0000A1Z5"
+                value={formData.customer_gstin || ''}
+                onChange={(e) => setFormData(p => ({ ...p, customer_gstin: e.target.value.trim().toUpperCase().slice(0, 15) }))}
+                style={{ width: '100%', height: 32, padding: '0 8px', borderRadius: 5, border: '1px solid #cbd5e1', fontSize: '0.78rem', textTransform: 'uppercase' }}
               />
             </div>
 
@@ -1276,16 +1410,143 @@ function FullPageQuoteStepper({ quote, onSaved }) {
               </div>
             </div>
 
-            {/* Terms & Notes */}
-            <div>
-              <label style={{ display: 'block', fontSize: '0.72rem', fontWeight: 600, color: '#475569', marginBottom: 2 }}>Terms & Conditions / Notes</label>
-              <textarea
-                value={formData.notes}
-                onChange={(e) => setFormData(p => ({ ...p, notes: e.target.value }))}
-                rows={2}
-                style={{ width: '100%', padding: '6px 8px', borderRadius: 5, border: '1px solid #cbd5e1', fontSize: '0.75rem' }}
-              />
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingTop: 10, borderTop: '1px solid #f1f5f9' }}>
+              <button
+                type="button"
+                onClick={() => setStep(2)}
+                style={{ height: 32, padding: '0 14px', borderRadius: 7, border: '1px solid #cbd5e1', background: '#fff', color: '#475569', fontSize: '0.78rem', fontWeight: 500, cursor: 'pointer', fontFamily: 'inherit' }}
+              >
+                ← Back
+              </button>
+              <button
+                type="button"
+                className="btn-blue"
+                onClick={() => setStep(4)}
+                style={{ height: 32, padding: '0 16px', borderRadius: 7, fontSize: '0.78rem', display: 'inline-flex', alignItems: 'center', gap: 6 }}
+              >
+                Next: Template & Send <ArrowRight size={14} />
+              </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* ── STEP 4: Invoice Summary, Template Fields & Send Email ── */}
+      {step === 4 && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 14, fontFamily: "var(--font-body, 'Inter', sans-serif)" }}>
+          <InvoiceSummaryCard
+            total={Number.parseFloat(formData.total_amount || 0)}
+            subtotal={Number.parseFloat(formData.subtotal || 0)}
+            discount={Number.parseFloat(formData.discount || 0)}
+            taxRate={Number.parseFloat(formData.tax_rate || 0)}
+            taxAmount={Number.parseFloat(formData.tax_amount || 0)}
+            statusLabel={formData.status || 'Draft'}
+            invoiceNumber={formData.quote_number || quote?.quote_number || ''}
+            dueDate={formData.valid_until || ''}
+            fromName={formData.shop_name || ''}
+            fromDetails={[formData.shop_phone, formData.shop_email, formData.shop_address].filter(Boolean)}
+            toName={formData.customer_name || 'Customer'}
+            toDetails={[
+              formData.customer_gstin ? `GSTIN: ${formData.customer_gstin}` : '',
+              formData.customer_phone,
+              formData.customer_email,
+              formData.customer_address,
+            ].filter(Boolean)}
+            extraTerms={manualTemplateFields
+              .filter((k) => String(templateFields[k] ?? '').trim())
+              .map((k) => ({ label: formatTemplateFieldLabel(k), value: String(templateFields[k]).trim() }))}
+            items={lineItems}
+            notes={formData.notes || ''}
+          />
+
+          {/* Template Fields from default bill template (included in generated email PDF) */}
+          <div style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: 10, padding: 14 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
+              <div>
+                <div style={{ fontSize: '0.84rem', fontWeight: 600, color: '#0f172a' }}>
+                  Template Fields <span style={{ color: '#64748b', fontWeight: 400, fontSize: '0.74rem' }}>(included in generated email PDF)</span>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setStep(3)}
+                style={{ height: 28, padding: '0 10px', borderRadius: 6, border: '1px solid #cbd5e1', background: '#fff', color: '#475569', fontSize: '0.74rem', fontWeight: 500, cursor: 'pointer', fontFamily: 'inherit' }}
+              >
+                ← Back to Review
+              </button>
+            </div>
+
+            {templateLoading ? (
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.78rem', color: '#64748b' }}>
+                <Loader2 size={14} className="ws-chat-loader-spin" />
+                <span>Loading template fields…</span>
+              </div>
+            ) : templateError ? (
+              <div role="alert" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, padding: '8px 12px', borderRadius: 7, background: '#fef2f2', border: '1px solid #fecaca', color: '#b91c1c', fontSize: '0.78rem' }}>
+                <span>{templateError}</span>
+                <button
+                  type="button"
+                  onClick={() => void loadDefaultTemplate()}
+                  style={{ border: '1px solid #fca5a5', background: '#fff', color: '#b91c1c', borderRadius: 6, padding: '3px 10px', fontSize: '0.74rem', fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit' }}
+                >
+                  Retry
+                </button>
+              </div>
+            ) : manualTemplateFields.length > 0 ? (
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(175px, 1fr))', gap: '8px 10px' }}>
+                {manualTemplateFields.map((fieldKey) => {
+                  const label = formatTemplateFieldLabel(fieldKey)
+                  return (
+                    <div key={fieldKey}>
+                      <label htmlFor={`qt-tpl-field-${fieldKey}`} style={{ display: 'block', fontSize: '0.72rem', fontWeight: 500, color: '#475569', marginBottom: 2 }}>
+                        {label}
+                      </label>
+                      <input
+                        id={`qt-tpl-field-${fieldKey}`}
+                        type="text"
+                        maxLength={500}
+                        value={templateFields[fieldKey] ?? ''}
+                        onChange={(e) => setTemplateFields((prev) => ({ ...prev, [fieldKey]: e.target.value }))}
+                        placeholder={`Enter ${label.toLowerCase()}...`}
+                        style={{
+                          width: '100%',
+                          height: 30,
+                          padding: '0 8px',
+                          borderRadius: 6,
+                          border: '1px solid #cbd5e1',
+                          fontSize: '0.75rem',
+                          color: '#0f172a',
+                          boxSizing: 'border-box',
+                        }}
+                      />
+                    </div>
+                  )
+                })}
+              </div>
+            ) : (
+              <p style={{ margin: 0, fontSize: '0.78rem', color: '#64748b' }}>
+                No extra template fields configured on the default bill template.
+              </p>
+            )}
+
+            {/* Live summary of filled fields */}
+            {manualTemplateFields.some((k) => String(templateFields[k] ?? '').trim()) && (
+              <div style={{ marginTop: 12, paddingTop: 10, borderTop: '1px solid #f1f5f9' }}>
+                <div style={{ fontSize: '0.7rem', fontWeight: 600, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: 6 }}>
+                  Filled Details Preview
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '6px 14px' }}>
+                  {manualTemplateFields
+                    .filter((k) => String(templateFields[k] ?? '').trim())
+                    .map((k) => (
+                      <div key={k} style={{ fontSize: '0.76rem', color: '#475569' }}>
+                        <span>{formatTemplateFieldLabel(k)}:</span>{' '}
+                        <strong style={{ color: '#0f172a', fontWeight: 600 }}>{String(templateFields[k]).trim()}</strong>
+                      </div>
+                    ))}
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Workflow Action Panel */}
@@ -1374,14 +1635,14 @@ function FullPageQuoteStepper({ quote, onSaved }) {
                           type="button"
                           className="attio-btn"
                           onClick={handleSendEmail}
-                          disabled={submitting || sendingEmail}
+                          disabled={submitting || sendingEmail || templateLoading || Boolean(templateError)}
                           style={{
                             height: 32, fontSize: '0.78rem', padding: '0 14px',
-                            background: '#2563eb',
+                            background: (templateLoading || templateError) ? '#94a3b8' : '#2563eb',
                             color: '#fff',
-                            borderColor: '#2563eb',
+                            borderColor: (templateLoading || templateError) ? '#94a3b8' : '#2563eb',
                             fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: 5,
-                            cursor: 'pointer'
+                            cursor: (submitting || sendingEmail || templateLoading || templateError) ? 'not-allowed' : 'pointer'
                           }}
                         >
                           {sendingEmail ? <Loader2 size={14} className="ws-chat-loader-spin" /> : <Send size={14} />}
@@ -1726,6 +1987,29 @@ export default function Quotes() {
   const [loading, setLoading] = useState(true)
   const [isFormOpen, setIsFormOpen] = useState(false)
   const [editingQuote, setEditingQuote] = useState(null)
+  const [formSession, setFormSession] = useState(0)
+  const formSessionRef = useRef(0)
+  const [quoteDrafts, setQuoteDrafts] = useState({})
+  const quoteDraftsRef = useRef({})
+  const workspaceKey = (() => {
+    try { return sessionStorage.getItem('ws_active_workspace_id') || 'default' } catch { return 'default' }
+  })()
+  const activeDraftKey = `${workspaceKey}:${editingQuote?.id ? `edit:${editingQuote.id}` : 'new'}`
+  const newDraftKey = `${workspaceKey}:new`
+  const activeDraftKeyRef = useRef(activeDraftKey)
+  useEffect(() => {
+    activeDraftKeyRef.current = activeDraftKey
+  }, [activeDraftKey])
+  const handleDraftChange = useCallback((snapshot) => {
+    quoteDraftsRef.current[activeDraftKey] = snapshot
+  }, [activeDraftKey])
+  const closeQuoteForm = useCallback(() => {
+    formSessionRef.current += 1
+    setFormSession(formSessionRef.current)
+    setQuoteDrafts({ ...quoteDraftsRef.current })
+    setIsFormOpen(false)
+    setEditingQuote(null)
+  }, [])
   const [viewingQuote, setViewingQuote] = useState(null)
   const [confirmDelete, setConfirmDelete] = useState({ isOpen: false, id: null, number: '' })
 
@@ -1880,12 +2164,34 @@ export default function Quotes() {
     }
   }
 
-  const handleSaveQuote = (savedQuote) => {
+  const handleSaveQuote = (savedQuote, meta) => {
+    const isSameSession = !meta || meta.sessionId === formSessionRef.current
+    const savedKey = meta?.draftKey || activeDraftKeyRef.current
+    if (isSameSession) {
+      delete quoteDraftsRef.current[savedKey]
+      if (savedQuote?.id) {
+        delete quoteDraftsRef.current[`${workspaceKey}:edit:${savedQuote.id}`]
+        if (String(quoteDraftsRef.current[newDraftKey]?.currentQuoteId ?? '') === String(savedQuote.id)) {
+          delete quoteDraftsRef.current[newDraftKey]
+        }
+      }
+      setQuoteDrafts({ ...quoteDraftsRef.current })
+      formSessionRef.current += 1
+      setFormSession(formSessionRef.current)
+      setIsFormOpen(false)
+      setEditingQuote(null)
+    } else if (savedQuote?.id && savedKey && quoteDraftsRef.current[savedKey]) {
+      // Record the created quote ID on the originating retained draft without
+      // overwriting any newer edits or closing the currently active session.
+      quoteDraftsRef.current[savedKey] = {
+        ...quoteDraftsRef.current[savedKey],
+        currentQuoteId: savedQuote.id,
+      }
+      setQuoteDrafts({ ...quoteDraftsRef.current })
+    }
     if (savedQuote?.id) {
       setSelectedQuotes(prev => prev.map(q => q.id === savedQuote.id ? { ...q, ...savedQuote } : q))
     }
-    setIsFormOpen(false)
-    setEditingQuote(null)
     void fetchQuotes(page)
   }
 
@@ -1960,436 +2266,446 @@ export default function Quotes() {
           breadcrumbs={
             isFormOpen || editingQuote
               ? [
-                  {
-                    label: 'Quotes',
-                    icon: <QuotesIcon size={15} />,
-                    onClick: () => {
-                      setIsFormOpen(false)
-                      setEditingQuote(null)
-                    },
-                  },
-                  { label: editingQuote?.quote_number || (editingQuote ? 'Edit Quote' : 'New Quote') },
-                ]
+                {
+                  label: 'Quotes',
+                  icon: <QuotesIcon size={15} />,
+                  onClick: closeQuoteForm,
+                },
+                { label: editingQuote?.quote_number || (editingQuote ? 'Edit Quote' : 'New Quote') },
+              ]
               : null
           }
         />
-                        <main className="ws-dash-body">
-                          <div className="attio-products-container">
-                            {isFormOpen || editingQuote ? (
-                              <FullPageQuoteStepper
-                                quote={editingQuote}
-                                onBack={() => { setIsFormOpen(false); setEditingQuote(null); void fetchQuotes(page, true) }}
-                                onSaved={handleSaveQuote}
+        <main className="ws-dash-body">
+          <div className="attio-products-container">
+            {isFormOpen || editingQuote ? (
+              <FullPageQuoteStepper
+                key={`${activeDraftKey}:${formSession}`}
+                quote={editingQuote}
+                draftKey={activeDraftKey}
+                sessionId={formSession}
+                savedDraft={quoteDrafts[activeDraftKey]}
+                onDraftChange={handleDraftChange}
+                onBack={() => { closeQuoteForm(); void fetchQuotes(page, true) }}
+                onSaved={handleSaveQuote}
+              />
+            ) : (
+              <>
+                {/* Top Toolbar */}
+                <div className="ws-unified-page-header">
+                  <div className="ws-unified-header-left">
+                    <span className="ws-unified-header-title">Quotes</span>
+                    <span className="ws-unified-header-badge">{total} quotes</span>
+                  </div>
+                  <div className="ws-unified-header-actions">
+                    <ExpandableSearch
+                      placeholder="Search quote # or customer..."
+                      value={search}
+                      onChange={(e) => { setSearch(e.target.value); setPage(1); }}
+                    />
+
+                    <ViewSettingsButton ref={viewSettingsRef} active={Boolean(showFilterBar || filterStatus)}>
+                      <div className="ws-vs-title">View settings</div>
+                      <div className="ws-vs-row">
+                        <span className="ws-vs-label">Filters</span>
+                        <button
+                          type="button"
+                          className="ws-vs-action-btn"
+                          onClick={() => setShowFilterBar(prev => !prev)}
+                        >
+                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                            <Filter size={13} /> {showFilterBar ? 'Hide filters' : 'Show filters'}
+                          </span>
+                        </button>
+                      </div>
+                    </ViewSettingsButton>
+
+                    {canCreate && (
+                      <button
+                        className="attio-btn attio-btn-primary"
+                        onClick={() => {
+                          formSessionRef.current += 1
+                          setFormSession(formSessionRef.current)
+                          setIsFormOpen(true)
+                        }}
+                      >
+                        <Plus size={14} /> Create Quote
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {/* Expandable Filter Box */}
+                {showFilterBar && (
+                  <div className="attio-filter-box" style={{ flexWrap: 'wrap', gap: 10 }}>
+                    <FilterRuleBar
+                      fields={quotesFilterFields}
+                      rules={filterRules}
+                      onLastDelete={() => { setShowFilterBar(false); viewSettingsRef.current?.open() }}
+                      onChange={(next) => {
+                        const sRule = Array.isArray(next) ? next.find(r => r?.field === 'status' && r.operator === 'is' && String(r.value ?? '').trim()) : null
+                        const nextStatus = sRule ? String(sRule.value).trim() : ''
+                        setFilterRules(next)
+                        if (nextStatus !== filterStatus) { setFilterStatus(nextStatus); setPage(1) }
+                      }}
+                      searchPlaceholder="Search quote fields..."
+                      valuePlaceholder="enter value..."
+                    />
+                  </div>
+                )}
+
+                {/* CRM Table Card Box */}
+                <div className="attio-table-card">
+                  <div className="attio-table-wrap">
+                    {loading && (
+                      <LogoLoader className="ws-logo-loader-section" size={36} label="Loading quotes..." showLabel />
+                    )}
+                    {!loading && quotes.length === 0 && (
+                      <div style={{ padding: 50, textAlign: 'center', color: '#9ca3af' }}>
+                        No quotes found. Click "+ Create Quote" to create your first quote.
+                      </div>
+                    )}
+                    {!loading && quotes.length > 0 && isQuotesFiltered && displayedQuotes.length === 0 && (
+                      <NoFilterMatches
+                        entity="quotes"
+                        onClear={() => {
+                          setFilterRules([])
+                          if (filterStatus !== '') setFilterStatus('')
+                          setPage(1)
+                        }}
+                      />
+                    )}
+                    {!loading && quotes.length > 0 && (!isQuotesFiltered || displayedQuotes.length > 0) && (
+                      <table className="attio-table">
+                        <thead>
+                          <tr>
+                            <th style={{ width: 28, textAlign: 'left', paddingLeft: 4 }}>
+                              <input
+                                type="checkbox"
+                                className="attio-chk"
+                                checked={allSelectedOnPage}
+                                onChange={handleToggleSelectAll}
+                                title="Select all on this page"
                               />
-                            ) : (
-                              <>
-                                {/* Top Toolbar */}
-                                <div className="ws-unified-page-header">
-                                  <div className="ws-unified-header-left">
-                                    <span className="ws-unified-header-title">Quotes</span>
-                                    <span className="ws-unified-header-badge">{total} quotes</span>
-                                  </div>
-                                  <div className="ws-unified-header-actions">
-                                    <ExpandableSearch
-                                      placeholder="Search quote # or customer..."
-                                      value={search}
-                                      onChange={(e) => { setSearch(e.target.value); setPage(1); }}
-                                    />
+                            </th>
+                            {orderedQuoteCols.map(col => (
+                              <th key={col.key} {...getHeaderDragProps(col)}>{col.label}</th>
+                            ))}
+                            <th style={{ textAlign: 'right' }}>Actions</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {displayedQuotes.map(row => {
+                            const stBadge = getStatusBadge(row.status)
+                            const issueStr = row.issue_date ? String(row.issue_date).split('T')[0] : '—'
+                            const validStr = row.valid_until ? String(row.valid_until).split('T')[0] : '—'
+                            const isClosed = row.status === 'Accepted' || row.status === 'Declined' || row.status === 'Rejected'
+                            const isSelected = selectedQuotes.some(sq => sq.id === row.id)
 
-                                    <ViewSettingsButton ref={viewSettingsRef} active={Boolean(showFilterBar || filterStatus)}>
-                                      <div className="ws-vs-title">View settings</div>
-                                      <div className="ws-vs-row">
-                                        <span className="ws-vs-label">Filters</span>
-                                        <button
-                                          type="button"
-                                          className="ws-vs-action-btn"
-                                          onClick={() => setShowFilterBar(prev => !prev)}
-                                        >
-                                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                                            <Filter size={13} /> {showFilterBar ? 'Hide filters' : 'Show filters'}
+                            const renderQuoteCell = (colKey) => {
+                              switch (colKey) {
+                                case 'quote_number':
+                                  return (
+                                    <td key={colKey}>
+                                      <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                                        <span style={{ fontFamily: 'var(--font-mono)', fontWeight: 600, color: '#1e293b', fontSize: '0.84rem', letterSpacing: '-0.01em' }}>
+                                          {row.quote_number}
+                                        </span>
+                                        {row.status === 'Accepted' && (
+                                          <span style={{ fontSize: '0.72rem', fontWeight: 700, color: '#2563eb' }}>
+                                            {row.order_number || `ORD-${row.quote_number ? row.quote_number.replace(/^QT-?/i, '') : row.id}`}
                                           </span>
-                                        </button>
+                                        )}
                                       </div>
-                                    </ViewSettingsButton>
+                                    </td>
+                                  )
+                                case 'customer':
+                                  return (
+                                    <td key={colKey}>
+                                      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                                        <div className="attio-avatar" style={{ background: getAvatarColor(row.customer_name) }}>
+                                          {getSingleLetter(row.customer_name)}
+                                        </div>
+                                        <div>
+                                          <div style={{ fontWeight: 600, color: '#1e293b' }}>{row.customer_name}</div>
+                                          {row.customer_phone && <div style={{ fontSize: '0.72rem', color: '#64748b' }}>{row.customer_phone}</div>}
+                                        </div>
+                                      </div>
+                                    </td>
+                                  )
+                                case 'shop_company':
+                                  return (
+                                    <td key={colKey}>
+                                      <div style={{ fontSize: '0.8125rem' }}>
+                                        <div style={{ fontWeight: 600, color: '#1e40af' }}>
+                                          From: {row.shop_name || 'Workshop Store'}
+                                        </div>
+                                        <div style={{ fontSize: '0.75rem', color: '#475467' }}>
+                                          To: {row.customer_company || row.customer_name}
+                                        </div>
+                                      </div>
+                                    </td>
+                                  )
+                                case 'total_amount':
+                                  return (
+                                    <td key={colKey}>
+                                      <span style={{ fontWeight: 700, color: '#0f172a' }}>
+                                        ₹{Number.parseFloat(row.total_amount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                      </span>
+                                    </td>
+                                  )
+                                case 'created_by':
+                                  return (
+                                    <td key={colKey}>
+                                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, whiteSpace: 'nowrap' }}>
+                                        <span style={{ fontWeight: 600, fontSize: '0.80rem', color: '#1e293b' }}>
+                                          {row.created_by_name || 'Admin'}
+                                        </span>
+                                        {(row.created_by_name || 'Admin').toLowerCase().trim() !== (row.created_by_role || 'Admin').toLowerCase().trim() && (
+                                          <span style={{
+                                            fontSize: '0.70rem',
+                                            fontWeight: 500,
+                                            color: (row.created_by_role || 'Admin').toLowerCase() === 'member' ? '#2563eb' : '#64748b'
+                                          }}>
+                                            ({(row.created_by_role || '').toLowerCase() === 'member' ? 'Member' : 'Admin'})
+                                          </span>
+                                        )}
+                                      </div>
+                                    </td>
+                                  )
+                                case 'issue_date':
+                                  return (
+                                    <td key={colKey}>
+                                      <span style={{ fontSize: '0.8125rem', color: '#475467' }}>
+                                        {issueStr}
+                                      </span>
+                                    </td>
+                                  )
+                                case 'valid_until':
+                                  return (
+                                    <td key={colKey}>
+                                      <span style={{ fontSize: '0.8125rem', color: '#475467' }}>
+                                        {validStr}
+                                      </span>
+                                    </td>
+                                  )
+                                case 'status':
+                                  return (
+                                    <td key={colKey}>
+                                      <span style={{
+                                        background: stBadge.bg,
+                                        color: stBadge.text,
+                                        border: `1px solid ${stBadge.border}`,
+                                        padding: '3px 10px',
+                                        borderRadius: '6px',
+                                        fontSize: '0.75rem',
+                                        fontWeight: 600,
+                                        display: 'inline-block'
+                                      }}>
+                                        {stBadge.label}
+                                      </span>
+                                    </td>
+                                  )
+                                case 'deal_closed':
+                                  return (
+                                    <td key={colKey}>
+                                      {isClosed ? (
+                                        <span style={{
+                                          background: '#fee2e2',
+                                          color: '#dc2626',
+                                          border: '1px solid #fecaca',
+                                          padding: '3px 10px',
+                                          borderRadius: '6px',
+                                          fontSize: '0.75rem',
+                                          fontWeight: 700,
+                                          display: 'inline-flex',
+                                          alignItems: 'center',
+                                          gap: 4
+                                        }}>
+                                          ✓ Deal Closed
+                                        </span>
+                                      ) : (
+                                        <span style={{ color: '#94a3b8', fontSize: '0.78rem', fontWeight: 500 }}>
+                                          Open
+                                        </span>
+                                      )}
+                                    </td>
+                                  )
+                                default:
+                                  return null
+                              }
+                            }
 
-                                    {canCreate && (
+                            return (
+                              <tr key={row.id} style={{ background: isSelected ? '#f0f5ff' : undefined }}>
+                                <td style={{ textAlign: 'left', paddingLeft: 4 }}>
+                                  <input
+                                    type="checkbox"
+                                    className="attio-chk"
+                                    checked={isSelected}
+                                    onChange={() => handleToggleSelectRow(row)}
+                                    title="Select quote"
+                                  />
+                                </td>
+                                {orderedQuoteCols.map(col => renderQuoteCell(col.key))}
+                                <td style={{ textAlign: 'right' }}>
+                                  <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+
+                                    <button
+                                      className="ws-table-btn ws-table-btn--secondary"
+                                      style={{ padding: '3px 8px', gap: 4, display: 'inline-flex', alignItems: 'center' }}
+                                      onClick={() => setViewingQuote(row)}
+                                      title="View Quote Details"
+                                    >
+                                      <Eye size={12} /> View
+                                    </button>
+                                    {canEdit && row.status !== 'Accepted' && (
+                                      <EditIconButton
+                                        onClick={() => {
+                                          formSessionRef.current += 1
+                                          setFormSession(formSessionRef.current)
+                                          setEditingQuote(row)
+                                        }}
+                                        title="Edit & Resend Quote"
+                                      />
+                                    )}
+                                    {canDelete && (
                                       <button
-                                        className="attio-btn attio-btn-primary"
-                                        onClick={() => setIsFormOpen(true)}
+                                        className="ws-table-btn ws-table-btn--danger"
+                                        style={{ padding: '3px 8px', color: '#dc2626' }}
+                                        onClick={() => setConfirmDelete({ isOpen: true, id: row.id, number: row.quote_number })}
+                                        title="Delete Quote"
                                       >
-                                        <Plus size={14} /> Create Quote
+                                        <Trash2 size={12} />
                                       </button>
                                     )}
                                   </div>
-                                </div>
+                                </td>
+                              </tr>
+                            )
+                          })}
+                        </tbody>
+                      </table>
+                    )}
+                  </div>
 
-                                {/* Expandable Filter Box */}
-                                {showFilterBar && (
-                                  <div className="attio-filter-box" style={{ flexWrap: 'wrap', gap: 10 }}>
-                                    <FilterRuleBar
-                                      fields={quotesFilterFields}
-                                      rules={filterRules}
-                                      onLastDelete={() => { setShowFilterBar(false); viewSettingsRef.current?.open() }}
-                                      onChange={(next) => {
-                                        const sRule = Array.isArray(next) ? next.find(r => r?.field === 'status' && r.operator === 'is' && String(r.value ?? '').trim()) : null
-                                        const nextStatus = sRule ? String(sRule.value).trim() : ''
-                                        setFilterRules(next)
-                                        if (nextStatus !== filterStatus) { setFilterStatus(nextStatus); setPage(1) }
-                                      }}
-                                      searchPlaceholder="Search quote fields..."
-                                      valuePlaceholder="enter value..."
-                                    />
-                                  </div>
-                                )}
+                  {/* Table Footer */}
+                  <TablePagination
+                    page={page}
+                    setPage={setPage}
+                    total={total}
+                    limit={limit}
+                    getPageNumbers={getPageNumbers}
+                    totalPages={totalPages}
+                  />
+                </div>
+              </>
+            )}
+          </div>
+        </main>
+      </div>
 
-                                {/* CRM Table Card Box */}
-                                <div className="attio-table-card">
-                                  <div className="attio-table-wrap">
-                                    {loading && (
-                                      <LogoLoader className="ws-logo-loader-section" size={36} label="Loading quotes..." showLabel />
-                                    )}
-                                    {!loading && quotes.length === 0 && (
-                                      <div style={{ padding: 50, textAlign: 'center', color: '#9ca3af' }}>
-                                        No quotes found. Click "+ Create Quote" to create your first quote.
-                                      </div>
-                                    )}
-                                    {!loading && quotes.length > 0 && isQuotesFiltered && displayedQuotes.length === 0 && (
-                                      <NoFilterMatches
-                                        entity="quotes"
-                                        onClear={() => {
-                                          setFilterRules([])
-                                          if (filterStatus !== '') setFilterStatus('')
-                                          setPage(1)
-                                        }}
-                                      />
-                                    )}
-                                    {!loading && quotes.length > 0 && (!isQuotesFiltered || displayedQuotes.length > 0) && (
-                                      <table className="attio-table">
-                                        <thead>
-                                          <tr>
-                                            <th style={{ width: 28, textAlign: 'left', paddingLeft: 4 }}>
-                                              <input
-                                                type="checkbox"
-                                                className="attio-chk"
-                                                checked={allSelectedOnPage}
-                                                onChange={handleToggleSelectAll}
-                                                title="Select all on this page"
-                                              />
-                                            </th>
-                                            {orderedQuoteCols.map(col => (
-                                              <th key={col.key} {...getHeaderDragProps(col)}>{col.label}</th>
-                                            ))}
-                                            <th style={{ textAlign: 'right' }}>Actions</th>
-                                          </tr>
-                                        </thead>
-                                        <tbody>
-                                          {displayedQuotes.map(row => {
-                                            const stBadge = getStatusBadge(row.status)
-                                            const issueStr = row.issue_date ? String(row.issue_date).split('T')[0] : '—'
-                                            const validStr = row.valid_until ? String(row.valid_until).split('T')[0] : '—'
-                                            const isClosed = row.status === 'Accepted' || row.status === 'Declined' || row.status === 'Rejected'
-                                            const isSelected = selectedQuotes.some(sq => sq.id === row.id)
+      {/* View Quote Modal — Dedicated Quotation Summary */}
+      {viewingQuote && (
+        <QuotePreviewModal
+          quote={viewingQuote}
+          onClose={() => setViewingQuote(null)}
+          onEdit={canEdit ? () => {
+            const q = viewingQuote
+            setViewingQuote(null)
+            setEditingQuote(q)
+          } : undefined}
+          onStatusChange={canEdit ? handleUpdateStatus : undefined}
+        />
+      )}
 
-                                            const renderQuoteCell = (colKey) => {
-                                              switch (colKey) {
-                                                case 'quote_number':
-                                                  return (
-                                                    <td key={colKey}>
-                                                      <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-                                                        <span style={{ fontFamily: 'var(--font-mono)', fontWeight: 600, color: '#1e293b', fontSize: '0.84rem', letterSpacing: '-0.01em' }}>
-                                                          {row.quote_number}
-                                                        </span>
-                                                        {row.status === 'Accepted' && (
-                                                          <span style={{ fontSize: '0.72rem', fontWeight: 700, color: '#2563eb' }}>
-                                                            {row.order_number || `ORD-${row.quote_number ? row.quote_number.replace(/^QT-?/i, '') : row.id}`}
-                                                          </span>
-                                                        )}
-                                                      </div>
-                                                    </td>
-                                                  )
-                                                case 'customer':
-                                                  return (
-                                                    <td key={colKey}>
-                                                      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                                                        <div className="attio-avatar" style={{ background: getAvatarColor(row.customer_name) }}>
-                                                          {getSingleLetter(row.customer_name)}
-                                                        </div>
-                                                        <div>
-                                                          <div style={{ fontWeight: 600, color: '#1e293b' }}>{row.customer_name}</div>
-                                                          {row.customer_phone && <div style={{ fontSize: '0.72rem', color: '#64748b' }}>{row.customer_phone}</div>}
-                                                        </div>
-                                                      </div>
-                                                    </td>
-                                                  )
-                                                case 'shop_company':
-                                                  return (
-                                                    <td key={colKey}>
-                                                      <div style={{ fontSize: '0.8125rem' }}>
-                                                        <div style={{ fontWeight: 600, color: '#1e40af' }}>
-                                                          From: {row.shop_name || 'Workshop Store'}
-                                                        </div>
-                                                        <div style={{ fontSize: '0.75rem', color: '#475467' }}>
-                                                          To: {row.customer_company || row.customer_name}
-                                                        </div>
-                                                      </div>
-                                                    </td>
-                                                  )
-                                                case 'total_amount':
-                                                  return (
-                                                    <td key={colKey}>
-                                                      <span style={{ fontWeight: 700, color: '#0f172a' }}>
-                                                        ₹{Number.parseFloat(row.total_amount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                                                      </span>
-                                                    </td>
-                                                  )
-                                                case 'created_by':
-                                                  return (
-                                                    <td key={colKey}>
-                                                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, whiteSpace: 'nowrap' }}>
-                                                        <span style={{ fontWeight: 600, fontSize: '0.80rem', color: '#1e293b' }}>
-                                                          {row.created_by_name || 'Admin'}
-                                                        </span>
-                                                        {(row.created_by_name || 'Admin').toLowerCase().trim() !== (row.created_by_role || 'Admin').toLowerCase().trim() && (
-                                                          <span style={{
-                                                            fontSize: '0.70rem',
-                                                            fontWeight: 500,
-                                                            color: (row.created_by_role || 'Admin').toLowerCase() === 'member' ? '#2563eb' : '#64748b'
-                                                          }}>
-                                                            ({(row.created_by_role || '').toLowerCase() === 'member' ? 'Member' : 'Admin'})
-                                                          </span>
-                                                        )}
-                                                      </div>
-                                                    </td>
-                                                  )
-                                                case 'issue_date':
-                                                  return (
-                                                    <td key={colKey}>
-                                                      <span style={{ fontSize: '0.8125rem', color: '#475467' }}>
-                                                        {issueStr}
-                                                      </span>
-                                                    </td>
-                                                  )
-                                                case 'valid_until':
-                                                  return (
-                                                    <td key={colKey}>
-                                                      <span style={{ fontSize: '0.8125rem', color: '#475467' }}>
-                                                        {validStr}
-                                                      </span>
-                                                    </td>
-                                                  )
-                                                case 'status':
-                                                  return (
-                                                    <td key={colKey}>
-                                                      <span style={{
-                                                        background: stBadge.bg,
-                                                        color: stBadge.text,
-                                                        border: `1px solid ${stBadge.border}`,
-                                                        padding: '3px 10px',
-                                                        borderRadius: '6px',
-                                                        fontSize: '0.75rem',
-                                                        fontWeight: 600,
-                                                        display: 'inline-block'
-                                                      }}>
-                                                        {stBadge.label}
-                                                      </span>
-                                                    </td>
-                                                  )
-                                                case 'deal_closed':
-                                                  return (
-                                                    <td key={colKey}>
-                                                      {isClosed ? (
-                                                        <span style={{
-                                                          background: '#fee2e2',
-                                                          color: '#dc2626',
-                                                          border: '1px solid #fecaca',
-                                                          padding: '3px 10px',
-                                                          borderRadius: '6px',
-                                                          fontSize: '0.75rem',
-                                                          fontWeight: 700,
-                                                          display: 'inline-flex',
-                                                          alignItems: 'center',
-                                                          gap: 4
-                                                        }}>
-                                                          ✓ Deal Closed
-                                                        </span>
-                                                      ) : (
-                                                        <span style={{ color: '#94a3b8', fontSize: '0.78rem', fontWeight: 500 }}>
-                                                          Open
-                                                        </span>
-                                                      )}
-                                                    </td>
-                                                  )
-                                                default:
-                                                  return null
-                                              }
-                                            }
+      {showCompareModal && (
+        <QuoteComparisonModal
+          quotes={selectedQuotes}
+          onClose={() => setShowCompareModal(false)}
+          onRemoveQuote={handleRemoveFromCompare}
+          onClearAll={handleClearSelection}
+        />
+      )}
 
-                                            return (
-                                              <tr key={row.id} style={{ background: isSelected ? '#f0f5ff' : undefined }}>
-                                                <td style={{ textAlign: 'left', paddingLeft: 4 }}>
-                                                  <input
-                                                    type="checkbox"
-                                                    className="attio-chk"
-                                                    checked={isSelected}
-                                                    onChange={() => handleToggleSelectRow(row)}
-                                                    title="Select quote"
-                                                  />
-                                                </td>
-                                                {orderedQuoteCols.map(col => renderQuoteCell(col.key))}
-                                                <td style={{ textAlign: 'right' }}>
-                                                  <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+      {/* Floating Action Pill when quotes are selected */}
+      {selectedQuotes.length > 0 && (
+        <div className="product-compare-floating-bar">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <span style={{
+              background: '#2563eb',
+              color: '#ffffff',
+              borderRadius: '50%',
+              width: 22,
+              height: 22,
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              fontSize: '0.75rem',
+              fontWeight: 700
+            }}>
+              {selectedQuotes.length}
+            </span>
+            <span style={{ fontWeight: 500 }}>
+              quote{selectedQuotes.length > 1 ? 's' : ''} selected
+            </span>
+          </div>
 
-                                                    <button
-                                                      className="ws-table-btn ws-table-btn--secondary"
-                                                      style={{ padding: '3px 8px', gap: 4, display: 'inline-flex', alignItems: 'center' }}
-                                                      onClick={() => setViewingQuote(row)}
-                                                      title="View Quote Details"
-                                                    >
-                                                      <Eye size={12} /> View
-                                                    </button>
-                                                    {canEdit && row.status !== 'Accepted' && (
-                                                      <EditIconButton
-                                                        onClick={() => setEditingQuote(row)}
-                                                        title="Edit & Resend Quote"
-                                                      />
-                                                    )}
-                                                    {canDelete && (
-                                                      <button
-                                                        className="ws-table-btn ws-table-btn--danger"
-                                                        style={{ padding: '3px 8px', color: '#dc2626' }}
-                                                        onClick={() => setConfirmDelete({ isOpen: true, id: row.id, number: row.quote_number })}
-                                                        title="Delete Quote"
-                                                      >
-                                                        <Trash2 size={12} />
-                                                      </button>
-                                                    )}
-                                                  </div>
-                                                </td>
-                                              </tr>
-                                            )
-                                          })}
-                                        </tbody>
-                                      </table>
-                                    )}
-                                  </div>
+          <div style={{ width: 1, height: 18, background: '#334155' }} />
 
-                                  {/* Table Footer */}
-                                  <TablePagination
-                                    page={page}
-                                    setPage={setPage}
-                                    total={total}
-                                    limit={limit}
-                                    getPageNumbers={getPageNumbers}
-                                    totalPages={totalPages}
-                                  />
-                                </div>
-                              </>
-                            )}
-                          </div>
-                        </main>
-                      </div>
+          {selectedQuotes.length >= 2 ? (
+            <button
+              onClick={() => setShowCompareModal(true)}
+              style={{
+                background: '#2563eb',
+                color: '#ffffff',
+                border: 'none',
+                padding: '6px 16px',
+                borderRadius: 20,
+                fontWeight: 600,
+                fontSize: '0.82rem',
+                cursor: 'pointer',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 6,
+                boxShadow: '0 2px 6px rgba(37, 99, 235, 0.4)',
+                transition: 'all 0.15s'
+              }}
+            >
+              <ArrowLeftRight size={14} /> Compare Quotes
+            </button>
+          ) : (
+            <span style={{ color: '#94a3b8', fontSize: '0.8rem' }}>
+              Select 1 more quote to compare
+            </span>
+          )}
 
-                      {/* View Quote Modal — Dedicated Quotation Summary */}
-                      {viewingQuote && (
-                        <QuotePreviewModal
-                          quote={viewingQuote}
-                          onClose={() => setViewingQuote(null)}
-                          onEdit={canEdit ? () => {
-                            const q = viewingQuote
-                            setViewingQuote(null)
-                            setEditingQuote(q)
-                          } : undefined}
-                          onStatusChange={canEdit ? handleUpdateStatus : undefined}
-                        />
-                      )}
+          <button
+            onClick={handleClearSelection}
+            style={{
+              background: 'transparent',
+              border: 'none',
+              color: '#94a3b8',
+              fontSize: '0.8rem',
+              cursor: 'pointer',
+              padding: '2px 6px',
+              textDecoration: 'underline'
+            }}
+            onMouseEnter={(e) => { e.currentTarget.style.color = '#ffffff' }}
+            onMouseLeave={(e) => { e.currentTarget.style.color = '#94a3b8' }}
+          >
+            Deselect all
+          </button>
+        </div>
+      )}
 
-                      {showCompareModal && (
-                        <QuoteComparisonModal
-                          quotes={selectedQuotes}
-                          onClose={() => setShowCompareModal(false)}
-                          onRemoveQuote={handleRemoveFromCompare}
-                          onClearAll={handleClearSelection}
-                        />
-                      )}
-
-                      {/* Floating Action Pill when quotes are selected */}
-                      {selectedQuotes.length > 0 && (
-                        <div className="product-compare-floating-bar">
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                            <span style={{
-                              background: '#2563eb',
-                              color: '#ffffff',
-                              borderRadius: '50%',
-                              width: 22,
-                              height: 22,
-                              display: 'inline-flex',
-                              alignItems: 'center',
-                              justifyContent: 'center',
-                              fontSize: '0.75rem',
-                              fontWeight: 700
-                            }}>
-                              {selectedQuotes.length}
-                            </span>
-                            <span style={{ fontWeight: 500 }}>
-                              quote{selectedQuotes.length > 1 ? 's' : ''} selected
-                            </span>
-                          </div>
-
-                          <div style={{ width: 1, height: 18, background: '#334155' }} />
-
-                          {selectedQuotes.length >= 2 ? (
-                            <button
-                              onClick={() => setShowCompareModal(true)}
-                              style={{
-                                background: '#2563eb',
-                                color: '#ffffff',
-                                border: 'none',
-                                padding: '6px 16px',
-                                borderRadius: 20,
-                                fontWeight: 600,
-                                fontSize: '0.82rem',
-                                cursor: 'pointer',
-                                display: 'inline-flex',
-                                alignItems: 'center',
-                                gap: 6,
-                                boxShadow: '0 2px 6px rgba(37, 99, 235, 0.4)',
-                                transition: 'all 0.15s'
-                              }}
-                            >
-                              <ArrowLeftRight size={14} /> Compare Quotes
-                            </button>
-                          ) : (
-                            <span style={{ color: '#94a3b8', fontSize: '0.8rem' }}>
-                              Select 1 more quote to compare
-                            </span>
-                          )}
-
-                          <button
-                            onClick={handleClearSelection}
-                            style={{
-                              background: 'transparent',
-                              border: 'none',
-                              color: '#94a3b8',
-                              fontSize: '0.8rem',
-                              cursor: 'pointer',
-                              padding: '2px 6px',
-                              textDecoration: 'underline'
-                            }}
-                            onMouseEnter={(e) => { e.currentTarget.style.color = '#ffffff' }}
-                            onMouseLeave={(e) => { e.currentTarget.style.color = '#94a3b8' }}
-                          >
-                            Deselect all
-                          </button>
-                        </div>
-                      )}
-
-                      <ConfirmModal
-                        isOpen={confirmDelete.isOpen}
-                        title="Delete Quote"
-                        message={`Are you sure you want to delete quote ${confirmDelete.number}? This action cannot be undone.`}
-                        onConfirm={handleDelete}
-                        onCancel={() => setConfirmDelete({ isOpen: false, id: null, number: '' })}
-                      />
-                    </div>
-                    )
+      <ConfirmModal
+        isOpen={confirmDelete.isOpen}
+        title="Delete Quote"
+        message={`Are you sure you want to delete quote ${confirmDelete.number}? This action cannot be undone.`}
+        onConfirm={handleDelete}
+        onCancel={() => setConfirmDelete({ isOpen: false, id: null, number: '' })}
+      />
+    </div>
+  )
 }

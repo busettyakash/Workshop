@@ -214,6 +214,109 @@ const DATASET_HANDLERS = {
     "SELECT status, COUNT(*) AS count, SUM(total_amount) AS total_value FROM quotes WHERE (user_id::text = $1::text OR user_id = 'default-user' OR $1 = 'default-user') GROUP BY status",
     [userId]
   ),
+  recent_activity: async (userId, _sp, _st, limit, req) => {
+    const canReadBilling = !req || hasWorkspacePermission(req, 'billing', 'read') || hasWorkspacePermission(req, 'reports', 'read')
+    const canReadProducts = !req || hasWorkspacePermission(req, 'products', 'read') || hasWorkspacePermission(req, 'reports', 'read')
+
+    const tasks = []
+    let billingRows = []
+    let productRows = []
+
+    if (canReadBilling) {
+      tasks.push(
+        query(
+          `SELECT
+             (created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date AS day,
+             COUNT(*) FILTER (WHERE LOWER(COALESCE(status, '')) <> 'cancelled')::int AS total_bills,
+             COALESCE(SUM(amount) FILTER (WHERE LOWER(COALESCE(status, '')) <> 'cancelled'), 0)::numeric(12,2) AS total_revenue,
+             COUNT(*) FILTER (WHERE status = 'paid')::int AS paid_count,
+             COUNT(*) FILTER (WHERE status = 'unpaid')::int AS pending_count
+           FROM bills
+           WHERE (user_id::text = $1::text OR user_id = 'default-user' OR $1 = 'default-user')
+           GROUP BY day
+           ORDER BY day DESC
+           LIMIT 7`,
+          [userId]
+        ).then((r) => { billingRows = r.rows || [] })
+      )
+    }
+
+    if (canReadProducts) {
+      tasks.push(
+        query(
+          `SELECT id, name, sku, category, price, updated_price, updated_price_date, updated_at, unit
+           FROM products
+           WHERE (user_id::text = $1::text OR user_id = 'default-user' OR $1 = 'default-user')
+             AND updated_price IS NOT NULL
+             AND updated_price <> price
+           ORDER BY updated_at DESC NULLS LAST, id DESC
+           LIMIT $2`,
+          [userId, limit]
+        ).then((r) => { productRows = r.rows || [] })
+      )
+    }
+
+    await Promise.all(tasks)
+
+    const todayRow = billingRows[0] || null
+    const prevRow = billingRows[1] || null
+    const currRev = Number(todayRow?.total_revenue || 0)
+    const prevRev = Number(prevRow?.total_revenue || 0)
+    const currPending = Number(todayRow?.pending_count || 0)
+    const prevPending = Number(prevRow?.pending_count || 0)
+    const revenueChangePct = prevRev > 0 ? Math.round(((currRev - prevRev) / prevRev) * 1000) / 10 : null
+
+    const priceIncreased = []
+    const priceDecreased = []
+    for (const p of productRows) {
+      const base = Number.parseFloat(p.price || 0)
+      const updated = Number.parseFloat(p.updated_price || 0)
+      if (!Number.isFinite(base) || !Number.isFinite(updated) || updated === base) continue
+      const diff = Math.round((updated - base) * 100) / 100
+      const entry = {
+        id: p.id,
+        name: p.name,
+        category: p.category,
+        base_price: base,
+        updated_price: updated,
+        difference: diff,
+        unit: p.unit,
+        updated_at: p.updated_price_date || p.updated_at,
+      }
+      if (updated > base) priceIncreased.push(entry)
+      else priceDecreased.push(entry)
+    }
+
+    return {
+      rows: [
+        {
+          sales_revenue: canReadBilling ? {
+            latest_day: todayRow?.day || null,
+            latest_revenue: currRev,
+            latest_bills: Number(todayRow?.total_bills || 0),
+            previous_day: prevRow?.day || null,
+            previous_revenue: prevRev,
+            change_percent: revenueChangePct,
+          } : null,
+          pending_bills: canReadBilling ? {
+            grouping: 'by_creation_date',
+            latest_day: todayRow?.day || null,
+            latest_day_pending: currPending,
+            previous_day: prevRow?.day || null,
+            previous_day_pending: prevPending,
+            change: currPending - prevPending,
+          } : null,
+          price_changes: canReadProducts ? {
+            total_changed: priceIncreased.length + priceDecreased.length,
+            increased_count: priceIncreased.length,
+            decreased_count: priceDecreased.length,
+            increased_products: priceIncreased,
+            decreased_products: priceDecreased,
+          } : null,
+        }
+      ],
+    }
+  },
 }
 
 const DATASET_READ_PERMISSIONS = {
@@ -228,6 +331,7 @@ const DATASET_READ_PERMISSIONS = {
   revenue_summary: ['reports', 'billing'],
   top_products: ['reports', 'products'],
   quotes_summary: ['reports', 'quotes'],
+  recent_activity: ['dashboard', 'reports', 'billing', 'products'],
 }
 
 function hasDatasetReadAccess(req, dataset) {
@@ -265,7 +369,7 @@ export async function queryBusinessData(args, userId, req) {
     }
   }
 
-  const res = await handler(userId, searchPattern, status, limit)
+  const res = await handler(userId, searchPattern, status, limit, req)
   return { success: true, count: res.rows?.length || 0, data: res.rows || [] }
 }
 

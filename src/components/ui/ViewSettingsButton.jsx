@@ -25,6 +25,7 @@ const ViewSettingsButton = forwardRef(function ViewSettingsButton({
   useEffect(() => {
     if (!open) return undefined
     const handleOutside = (e) => {
+      if (e.target?.closest?.('.ui-dpkc__panel')) return
       if (wrapRef.current && !wrapRef.current.contains(e.target)) {
         setOpen(false)
       }

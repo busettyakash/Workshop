@@ -18,10 +18,10 @@ const ensureTable = async () => {
     SELECT COUNT(*) AS p_cols
     FROM information_schema.columns
     WHERE table_schema = 'public' AND table_name = 'people'
-      AND column_name IN ('user_id','company','company_name','address','created_by_name','created_by_email','created_by_role')
+      AND column_name IN ('user_id','company','company_name','address','gstin','created_by_name','created_by_email','created_by_role')
   `).catch(() => ({ rows: [] }))
 
-  if (Number(checkRes.rows[0]?.p_cols) === 7) {
+  if (Number(checkRes.rows[0]?.p_cols) === 8) {
     return
   }
 
@@ -35,6 +35,7 @@ const ensureTable = async () => {
       status       TEXT DEFAULT 'active',
       notes        TEXT,
       address      TEXT,
+      gstin        TEXT,
       user_id      TEXT,
       created_at   TIMESTAMPTZ DEFAULT NOW(),
       updated_at   TIMESTAMPTZ DEFAULT NOW()
@@ -43,6 +44,7 @@ const ensureTable = async () => {
     ALTER TABLE people ADD COLUMN IF NOT EXISTS company TEXT;
     ALTER TABLE people ADD COLUMN IF NOT EXISTS company_name TEXT;
     ALTER TABLE people ADD COLUMN IF NOT EXISTS address TEXT;
+    ALTER TABLE people ADD COLUMN IF NOT EXISTS gstin TEXT;
     ALTER TABLE people ADD COLUMN IF NOT EXISTS created_by_name VARCHAR(255);
     ALTER TABLE people ADD COLUMN IF NOT EXISTS created_by_email VARCHAR(255);
     ALTER TABLE people ADD COLUMN IF NOT EXISTS created_by_role VARCHAR(50);
@@ -51,7 +53,7 @@ const ensureTable = async () => {
 
 router.use(async (_req, _res, next) => {
   try {
-    await ensureSchemaOnce('people', ensureTable)
+    await ensureSchemaOnce('people_gstin_v1', ensureTable)
     next()
   } catch (err) {
     next(err)
@@ -181,11 +183,13 @@ router.get('/', async (req, res) => {
 /* POST /api/people */
 router.post('/', async (req, res) => {
   const userId = req.workspaceId
-  const { name, email, phone, persona, status, notes, company, company_name, address } = req.body
+  const { name, email, phone, persona, status, notes, company, company_name, address, gstin } = req.body
   if (!name) return res.status(400).json({ error: 'name is required' })
   const normalizedPersona = String(persona || 'Lead').trim().toLowerCase()
+  const isCustOrVendor = normalizedPersona === 'customer' || normalizedPersona === 'vendor'
   const trimmedAddress = String(address || '').trim()
-  if ((normalizedPersona === 'customer' || normalizedPersona === 'vendor') && !trimmedAddress) {
+  const normalizedGstin = isCustOrVendor ? String(gstin || '').trim().toUpperCase().slice(0, 15) : ''
+  if (isCustOrVendor && !trimmedAddress) {
     return res.status(400).json({ error: 'Address is required for Customer and Vendor' })
   }
   const compVal = company || company_name || ''
@@ -196,9 +200,9 @@ router.post('/', async (req, res) => {
   const creatorRole = req.memberRole?.toLowerCase() === 'member' ? 'Member' : 'Admin'
   try {
     const { rows } = await query(
-      `INSERT INTO people (name, email, phone, persona, status, notes, company, company_name, address, user_id, created_by_name, created_by_email, created_by_role, created_at, updated_at)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,NOW(),NOW()) RETURNING *`,
-      [name, email || '', phone || '', persona || 'Lead', status || 'active', notes || '', compVal, compVal, trimmedAddress, userId, creatorName, creatorEmail, creatorRole]
+      `INSERT INTO people (name, email, phone, persona, status, notes, company, company_name, address, gstin, user_id, created_by_name, created_by_email, created_by_role, created_at, updated_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,NOW(),NOW()) RETURNING *`,
+      [name, email || '', phone || '', persona || 'Lead', status || 'active', notes || '', compVal, compVal, trimmedAddress, normalizedGstin, userId, creatorName, creatorEmail, creatorRole]
     )
     await clearPeopleCache(userId)
     res.status(201).json(rows[0])
@@ -352,19 +356,21 @@ router.get('/:id', async (req, res) => {
 /* PUT /api/people/:id */
 router.put('/:id', async (req, res) => {
   const userId = req.workspaceId
-  const { name, email, phone, persona, status, notes, company, company_name, address } = req.body
+  const { name, email, phone, persona, status, notes, company, company_name, address, gstin } = req.body
   if (!name) return res.status(400).json({ error: 'name is required' })
   const normalizedPersona = String(persona || 'Lead').trim().toLowerCase()
+  const isCustOrVendor = normalizedPersona === 'customer' || normalizedPersona === 'vendor'
   const trimmedAddress = String(address || '').trim()
-  if ((normalizedPersona === 'customer' || normalizedPersona === 'vendor') && !trimmedAddress) {
+  const normalizedGstin = isCustOrVendor ? String(gstin || '').trim().toUpperCase().slice(0, 15) : ''
+  if (isCustOrVendor && !trimmedAddress) {
     return res.status(400).json({ error: 'Address is required for Customer and Vendor' })
   }
   const compVal = company || company_name || ''
   try {
     const { rows } = await query(
-      `UPDATE people SET name=$1, email=$2, phone=$3, persona=$4, status=$5, notes=$6, company=$7, company_name=$8, address=$9, updated_at=NOW()
-       WHERE id=$10 AND user_id = $11 RETURNING *`,
-      [name, email || '', phone || '', persona || 'Lead', status || 'active', notes || '', compVal, compVal, trimmedAddress, req.params.id, userId]
+      `UPDATE people SET name=$1, email=$2, phone=$3, persona=$4, status=$5, notes=$6, company=$7, company_name=$8, address=$9, gstin=$10, updated_at=NOW()
+       WHERE id=$11 AND user_id = $12 RETURNING *`,
+      [name, email || '', phone || '', persona || 'Lead', status || 'active', notes || '', compVal, compVal, trimmedAddress, normalizedGstin, req.params.id, userId]
     )
     if (!rows.length) return res.status(404).json({ error: 'Person not found' })
     await clearPeopleCache(userId)

@@ -35,6 +35,7 @@ export default function People() {
     { key: 'name', label: 'Name', dragLabel: 'Name' },
     { key: 'email', label: 'Email', dragLabel: 'Email' },
     { key: 'phone', label: 'Phone', dragLabel: 'Phone' },
+    { key: 'gstin', label: 'GST Number', dragLabel: 'GST Number' },
     { key: 'persona', label: 'Persona', dragLabel: 'Persona' },
     { key: 'status', label: 'Status', dragLabel: 'Status' },
     { key: 'created_by', label: 'Created By', dragLabel: 'Created By' },
@@ -62,6 +63,7 @@ export default function People() {
       name: (row) => row.name || '',
       email: (row) => row.email || '',
       phone: (row) => row.phone || '',
+      gstin: (row) => row.gstin || '',
       persona: (row) => row.persona || 'Lead',
       status: (row) => row.status || '',
       created_by: (row) => row.created_by_name || 'Admin',
@@ -321,6 +323,12 @@ export default function People() {
                                     <span style={{ fontSize: '0.82rem', color: 'var(--color-gray-600)' }}>{row.phone || '—'}</span>
                                   </td>
                                 )
+                              case 'gstin':
+                                return (
+                                  <td key={colKey}>
+                                    <span style={{ fontSize: '0.82rem', color: 'var(--color-gray-600)' }}>{row.gstin || '—'}</span>
+                                  </td>
+                                )
                               case 'persona':
                                 return (
                                   <td key={colKey}>
@@ -406,7 +414,7 @@ export default function People() {
                                   <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
                                     {canEdit && (
                                       <EditIconButton
-                                        onClick={() => navigate(`/people/edit/${row.id}`)}
+                                        onClick={() => navigate('/people/edit', { state: { personId: row.id } })}
                                         title="Edit Person"
                                       />
                                     )}

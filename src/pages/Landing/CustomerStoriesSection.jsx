@@ -105,17 +105,25 @@ export default function CustomerStoriesSection() {
 
         <div className="ws-cs-stage">
           <blockquote className="ws-cs-quote" aria-live="off">
-            <span>“</span>
-            {shownWords.map((word, i) => (
-              <React.Fragment key={`${active.id}-${i}`}>
-                {i > 0 && ' '}
-                <span className={word.isHighlight ? 'ws-cs-highlight' : 'ws-cs-word'}>
-                  {word.text}
-                </span>
-              </React.Fragment>
-            ))}
-            {isComplete && <span>”</span>}
-            {!prefersReducedMotion && <span className="ws-cs-caret" aria-hidden="true" />}
+            <span className="ws-cs-quote-ghost" aria-hidden="true">
+              <span>“</span>
+              {active.before}{' '}
+              <span>{active.highlight}</span>
+              <span>”</span>
+            </span>
+            <span className="ws-cs-quote-live">
+              <span>“</span>
+              {shownWords.map((word, i) => (
+                <React.Fragment key={`${active.id}-${i}`}>
+                  {i > 0 && ' '}
+                  <span className={word.isHighlight ? 'ws-cs-highlight' : 'ws-cs-word'}>
+                    {word.text}
+                  </span>
+                </React.Fragment>
+              ))}
+              {isComplete && <span>”</span>}
+              {!prefersReducedMotion && <span className="ws-cs-caret" aria-hidden="true" />}
+            </span>
           </blockquote>
         </div>
 

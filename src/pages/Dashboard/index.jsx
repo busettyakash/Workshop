@@ -7,11 +7,12 @@ import { useAuth } from '../../hooks/useAuth'
 import { useAppDispatch, useAppSelector } from '../../redux/hooks'
 import { addToast, setActiveNav, selectSidebarOpen } from '../../redux/slices/uiSlice'
 import { useLocation, useNavigate, Link } from 'react-router'
-import { ArrowUp, Plus, Star, Clock, Trash2, MoreVertical, GraduationCap } from 'lucide-react'
+import { ArrowUp, Plus, Star, Clock, Trash2, MoreVertical, GraduationCap, Copy, Check, Volume2, ThumbsUp, ThumbsDown, RefreshCw } from 'lucide-react'
 import { getRandomString } from '../../utils/cryptoUtils'
 import { hasModulePermission, getFirstAccessibleRoute } from '../../utils/permissionUtils'
 import WelcomeModal from '../../components/ui/WelcomeModal'
 import LogoLoader from '../../components/ui/LogoLoader'
+import ThinkingLoader from '../../components/ui/ThinkingLoader'
 import './Dashboard.css'
 
 const cleanChatTitle = (title) => {
@@ -85,9 +86,13 @@ export default function Dashboard() {
 
   // ── Chat State ──
   const [messages, setMessages] = useState([])
+  const [copiedMsgKey, setCopiedMsgKey] = useState(null)
+  const [speakingMsgKey, setSpeakingMsgKey] = useState(null)
+  const [msgFeedback, setMsgFeedback] = useState({})
   const [inputText, setInputText] = useState('')
   const [homeInputText, setHomeInputText] = useState('')
   const [isLoading, setIsLoading] = useState(false)
+  const [isStreaming, setIsStreaming] = useState(false)
   const [sessionLoading, setSessionLoading] = useState(false)
   const [currentSessionId, setCurrentSessionId] = useState(null)
   const [conversationId, setConversationId] = useState(() => `conv_${Date.now()}_${getRandomString(6)}`)
@@ -398,7 +403,7 @@ export default function Dashboard() {
 
   const sendMessage = async (overrideText, customOpts = {}) => {
     const text = (overrideText || inputText).trim()
-    if (!text || isLoading) return
+    if (!text || isLoading || isStreaming) return
 
     const isNew = Boolean(customOpts.isNewChat)
     const activeConvId = customOpts.conversationId || (isNew ? `conv_${Date.now()}_${getRandomString(6)}` : conversationId)
@@ -416,6 +421,7 @@ export default function Dashboard() {
     setMessages(updated)
     if (!overrideText) setInputText('')
     setIsLoading(true)
+    setIsStreaming(true)
 
     const trimmedTitle = text.length > 35 ? `${text.slice(0, 35)}…` : text
     let currentTitle = isNew ? trimmedTitle : chatTitle
@@ -483,6 +489,7 @@ export default function Dashboard() {
       dispatch(addToast({ message: 'AI response failed. Please try again.', type: 'error' }))
     } finally {
       setIsLoading(false)
+      setIsStreaming(false)
     }
   }
 
@@ -684,234 +691,234 @@ export default function Dashboard() {
           <>
             <Topbar />
             <main className="ws-dash-body" style={{ background: '#ffffff', display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
-                <div style={{ maxWidth: 880, width: '100%', padding: '32px 20px 60px', boxSizing: 'border-box' }}>
+              <div style={{ maxWidth: 880, width: '100%', padding: '32px 20px 60px', boxSizing: 'border-box' }}>
 
-                  {/* Greeting + Day Quote */}
-                  <div style={{ marginBottom: 20 }}>
-                      <h1 className="ws-home-greeting" style={{ textAlign: 'left', margin: 0, fontSize: '1.85rem', fontWeight: 700, color: '#0f172a', letterSpacing: '-0.025em', display: 'flex', alignItems: 'center', gap: 10 }}>
-                        <span aria-hidden="true" style={{ display: 'inline-flex', lineHeight: 1, flexShrink: 0 }}><DailyBoltIcon /></span>
-                        <span>{dailyHeader.day}, {userFullName}</span>
-                      </h1>
-                      <p style={{ margin: '6px 0 0', fontSize: '0.94rem', color: '#64748b' }}>
-                        {dailyHeader.quote}
-                      </p>
-                  </div>
-
-                  {/* Recent Chat Indicator Pill */}
-                  {sessions.length > 0 && (
-                    <div style={{ display: 'flex', alignItems: 'center', marginBottom: 12 }}>
-                      <button
-                        type="button"
-                        style={{
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          gap: 8,
-                          padding: '5px 12px',
-                          background: '#f8fafc',
-                          border: '1px solid #e2e8f0',
-                          borderRadius: 999,
-                          fontSize: '0.78rem',
-                          color: '#475569',
-                          cursor: 'pointer',
-                          transition: 'all 0.15s ease',
-                          maxWidth: '100%'
-                        }}
-                        onClick={() => navigate(`/dashboard?session=${sessions[0].id}`)}
-                        onMouseEnter={e => {
-                          e.currentTarget.style.borderColor = '#cbd5e1'
-                          e.currentTarget.style.background = '#f1f5f9'
-                        }}
-                        onMouseLeave={e => {
-                          e.currentTarget.style.borderColor = '#e2e8f0'
-                          e.currentTarget.style.background = '#f8fafc'
-                        }}
-                        title="Open recent chat conversation"
-                      >
-                        <span style={{ color: '#64748b', fontWeight: 500 }}>Recent chat:</span>
-                        <span style={{ color: '#0f172a', fontWeight: 600, maxWidth: 380, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                          {cleanChatTitle(sessions[0].title)}
-                        </span>
-                      </button>
-                    </div>
-                  )}
-
-                  {/* Central AI Command Bar */}
-                  <div
-                    className="ws-chat-input-wrapper"
-                    style={{
-                      width: '100%',
-                      maxWidth: 'none',
-                      margin: '0 0 14px 0',
-                      boxSizing: 'border-box',
-                      borderRadius: 14,
-                      border: '1px solid #e2e8f0',
-                      background: '#ffffff',
-                      boxShadow: '0 2px 6px rgba(15,23,42,0.03), 0 8px 24px rgba(15,23,42,0.04)',
-                      padding: '16px 16px 12px',
-                    }}
-                  >
-                    <textarea
-                      className="ws-chat-textarea"
-                      placeholder="Ask about overdue invoices, low stock, or draft a quote..."
-                      value={homeInputText}
-                      onChange={e => setHomeInputText(e.target.value)}
-                      onKeyDown={e => handleKey(e, 'home')}
-                      rows={2}
-                      style={{ minHeight: 50, fontSize: '0.92rem' }}
-                    />
-                    <div className="ws-chat-input-controls" style={{ marginTop: 8, justifyContent: 'flex-end' }}>
-                      <button
-                        type="button"
-                        className={`ws-chat-send-btn ${homeInputText.trim() ? 'active' : ''}`}
-                        onClick={handleHomeSend}
-                        disabled={!homeInputText.trim()}
-                        title="Start new chat"
-                        aria-label="Send prompt"
-                      >
-                        <ArrowUp size={16} />
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* Quick-Action Prompt Chips */}
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 38 }}>
-                    {[
-                      { label: 'Overdue GST bills', prompt: 'Show all overdue GST invoices and pending amounts.' },
-                      { label: 'Low-stock items', prompt: 'Which products are running low on stock right now?' },
-                      { label: 'Today’s sales', prompt: 'Summarize today’s billed sales and collections.' },
-                      { label: 'Draft quotation', prompt: 'Help me draft a new customer quotation.' },
-                      { label: 'Supplier dues', prompt: 'List suppliers with pending payment balances.' },
-                      { label: 'Top margin items', prompt: 'Which products have the highest profit margin?' },
-                    ].map((chip) => (
-                      <button
-                        key={chip.label}
-                        type="button"
-                        onClick={() => setHomeInputText(chip.prompt)}
-                        style={{
-                          padding: '6px 13px',
-                          borderRadius: 999,
-                          border: '1px solid #e2e8f0',
-                          background: '#ffffff',
-                          color: '#334155',
-                          fontSize: '0.78rem',
-                          fontWeight: 500,
-                          cursor: 'pointer',
-                          fontFamily: 'inherit',
-                          transition: 'border-color 0.15s ease, background 0.15s ease, color 0.15s ease',
-                        }}
-                        onMouseEnter={e => {
-                          e.currentTarget.style.borderColor = '#2563eb'
-                          e.currentTarget.style.background = '#eff6ff'
-                          e.currentTarget.style.color = '#1d4ed8'
-                        }}
-                        onMouseLeave={e => {
-                          e.currentTarget.style.borderColor = '#e2e8f0'
-                          e.currentTarget.style.background = '#ffffff'
-                          e.currentTarget.style.color = '#334155'
-                        }}
-                      >
-                        {chip.label}
-                      </button>
-                    ))}
-                  </div>
-
-
-                  {/* ── Notes Section ── */}
-                  {canAccessNotes && (
-                    <section style={{ display: 'flex', flexDirection: 'column', width: '100%', marginBottom: 36 }}>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
-                        <h2 style={{ fontSize: '0.92rem', fontWeight: 600, color: '#4b5563', margin: 0, display: 'flex', alignItems: 'center', gap: 7 }}>
-                          Notes
-                          {!notesLoading && <span style={{ fontSize: '0.75rem', fontWeight: 550, color: '#9ca3af', marginLeft: 6 }}>{totalNotesCount}</span>}
-                        </h2>
-                        <Link to="/notes" style={{ fontSize: '0.8rem', fontWeight: 600, color: '#3d68f5', textDecoration: 'none' }}>View all</Link>
-                      </div>
-
-                      {notesLoading && (
-                        <div style={{ display: 'flex', justifyContent: 'center', padding: '24px 0' }}>
-                          <LogoLoader size={28} label="Loading notes" />
-                        </div>
-                      )}
-                      {!notesLoading && recentNotes.length === 0 && (
-                        <div style={{ padding: '28px 20px', background: '#fff', border: '1px solid #e5e7eb', borderRadius: 12, textAlign: 'center' }}>
-                          <p style={{ fontSize: '0.85rem', fontWeight: 600, color: '#111827', margin: '0 0 4px' }}>No notes yet</p>
-                          <p style={{ fontSize: '0.78rem', color: '#6b7280', margin: '0 0 14px' }}>Capture ideas, meeting notes and more</p>
-                          <Link to="/notes" style={{ display: 'inline-flex', alignItems: 'center', gap: 5, padding: '6px 14px', background: '#2563eb', color: '#fff', borderRadius: 7, fontSize: '0.8rem', fontWeight: 600, textDecoration: 'none' }}>
-                            <Plus size={13} /> New note
-                          </Link>
-                        </div>
-                      )}
-                      {!notesLoading && recentNotes.length > 0 && (
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                          {recentNotes.map(note => (
-                            <Link key={note.id} to="/notes" style={{ textDecoration: 'none', display: 'block' }}>
-                              <div style={{ padding: '12px 16px', background: '#fff', border: '1px solid #e5e7eb', borderRadius: 10, transition: 'border-color 0.1s, box-shadow 0.1s' }}
-                                onMouseEnter={e => { e.currentTarget.style.borderColor = '#3d68f5'; e.currentTarget.style.boxShadow = '0 0 0 3px rgba(61,104,245,0.06)' }}
-                                onMouseLeave={e => { e.currentTarget.style.borderColor = '#e5e7eb'; e.currentTarget.style.boxShadow = 'none' }}
-                              >
-                                <div style={{ fontSize: '0.845rem', fontWeight: 600, color: '#111827', marginBottom: 3 }}>{note.title}</div>
-                                {note.body && <div style={{ fontSize: '0.78rem', color: '#6b7280', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{note.body}</div>}
-                              </div>
-                            </Link>
-                          ))}
-                        </div>
-                      )}
-                    </section>
-                  )}
-
-                  {/* ── Emails Section ── */}
-                  {canAccessEmails && (
-                    <section style={{ display: 'flex', flexDirection: 'column', width: '100%', marginBottom: 20 }}>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
-                        <h2 style={{ fontSize: '0.92rem', fontWeight: 600, color: '#4b5563', margin: 0, display: 'flex', alignItems: 'center', gap: 7 }}>
-                          Emails
-                          {!emailsLoading && <span style={{ fontSize: '0.75rem', fontWeight: 550, color: '#9ca3af', marginLeft: 6 }}>{totalEmailsCount}</span>}
-                        </h2>
-                        <Link to="/emails" style={{ fontSize: '0.8rem', fontWeight: 600, color: '#3d68f5', textDecoration: 'none' }}>View all</Link>
-                      </div>
-
-                      {emailsLoading && (
-                        <div style={{ display: 'flex', justifyContent: 'center', padding: '24px 0' }}>
-                          <LogoLoader size={28} label="Loading emails" />
-                        </div>
-                      )}
-                      {!emailsLoading && recentEmails.length === 0 && (
-                        <div style={{ padding: '28px 20px', background: '#fff', border: '1px solid #e5e7eb', borderRadius: 12, textAlign: 'center' }}>
-                          <p style={{ fontSize: '0.85rem', fontWeight: 600, color: '#111827', margin: '0 0 4px' }}>No emails yet</p>
-                          <p style={{ fontSize: '0.78rem', color: '#6b7280', margin: '0 0 14px' }}>Compose your first email or wait for replies</p>
-                          <Link to="/emails?compose=true" style={{ display: 'inline-flex', alignItems: 'center', gap: 5, padding: '7px 16px', background: '#2563eb', color: '#fff', borderRadius: 7, fontSize: '0.8rem', fontWeight: 600, textDecoration: 'none', transition: 'background 0.15s' }}>
-                            <Plus size={13} /> Compose
-                          </Link>
-                        </div>
-                      )}
-                      {!emailsLoading && recentEmails.length > 0 && (
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                          {recentEmails.map(email => (
-                            <Link key={email.id} to="/emails" style={{ textDecoration: 'none', display: 'block' }}>
-                              <div style={{ padding: '12px 16px', background: email.is_read ? '#fff' : '#f8faff', border: `1px solid ${email.is_read ? '#e5e7eb' : '#c7d7fd'}`, borderRadius: 10, display: 'flex', gap: 12, alignItems: 'flex-start', transition: 'border-color 0.1s, box-shadow 0.1s' }}
-                                onMouseEnter={e => { e.currentTarget.style.boxShadow = '0 0 0 3px rgba(61,104,245,0.06)' }}
-                                onMouseLeave={e => { e.currentTarget.style.boxShadow = 'none' }}
-                              >
-                                {!email.is_read && <div style={{ width: 7, height: 7, borderRadius: '50%', background: '#3d68f5', flexShrink: 0, marginTop: 5 }} />}
-                                <div style={{ flex: 1, minWidth: 0 }}>
-                                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 2 }}>
-                                    <span style={{ fontSize: '0.84rem', fontWeight: email.is_read ? 500 : 700, color: '#111827' }}>{email.from_name || email.from_email}</span>
-                                    <span style={{ fontSize: '0.72rem', color: '#9ca3af', flexShrink: 0, marginLeft: 10 }}>
-                                      {new Date(email.created_at).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short' })}
-                                    </span>
-                                  </div>
-                                  <div style={{ fontSize: '0.8rem', color: '#374151', fontWeight: email.is_read ? 400 : 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{email.subject}</div>
-                                  {email.preview && <div style={{ fontSize: '0.76rem', color: '#6b7280', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', marginTop: 1 }}>{email.preview}</div>}
-                                </div>
-                              </div>
-                            </Link>
-                          ))}
-                        </div>
-                      )}
-                    </section>
-                  )}
-
+                {/* Greeting + Day Quote */}
+                <div style={{ marginBottom: 20 }}>
+                  <h1 className="ws-home-greeting" style={{ textAlign: 'left', margin: 0, fontSize: '1.85rem', fontWeight: 700, color: '#0f172a', letterSpacing: '-0.025em', display: 'flex', alignItems: 'center', gap: 10 }}>
+                    <span aria-hidden="true" style={{ display: 'inline-flex', lineHeight: 1, flexShrink: 0 }}><DailyBoltIcon /></span>
+                    <span>{dailyHeader.day}, {userFullName}</span>
+                  </h1>
+                  <p style={{ margin: '6px 0 0', fontSize: '0.94rem', color: '#64748b' }}>
+                    {dailyHeader.quote}
+                  </p>
                 </div>
+
+                {/* Recent Chat Indicator Pill */}
+                {sessions.length > 0 && (
+                  <div style={{ display: 'flex', alignItems: 'center', marginBottom: 12 }}>
+                    <button
+                      type="button"
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 8,
+                        padding: '5px 12px',
+                        background: '#f8fafc',
+                        border: '1px solid #e2e8f0',
+                        borderRadius: 999,
+                        fontSize: '0.78rem',
+                        color: '#475569',
+                        cursor: 'pointer',
+                        transition: 'all 0.15s ease',
+                        maxWidth: '100%'
+                      }}
+                      onClick={() => navigate(`/dashboard?session=${sessions[0].id}`)}
+                      onMouseEnter={e => {
+                        e.currentTarget.style.borderColor = '#cbd5e1'
+                        e.currentTarget.style.background = '#f1f5f9'
+                      }}
+                      onMouseLeave={e => {
+                        e.currentTarget.style.borderColor = '#e2e8f0'
+                        e.currentTarget.style.background = '#f8fafc'
+                      }}
+                      title="Open recent chat conversation"
+                    >
+                      <span style={{ color: '#64748b', fontWeight: 500 }}>Recent chat:</span>
+                      <span style={{ color: '#0f172a', fontWeight: 600, maxWidth: 380, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {cleanChatTitle(sessions[0].title)}
+                      </span>
+                    </button>
+                  </div>
+                )}
+
+                {/* Central AI Command Bar */}
+                <div
+                  className="ws-chat-input-wrapper"
+                  style={{
+                    width: '100%',
+                    maxWidth: 'none',
+                    margin: '0 0 14px 0',
+                    boxSizing: 'border-box',
+                    borderRadius: 14,
+                    border: '1px solid #e2e8f0',
+                    background: '#ffffff',
+                    boxShadow: '0 2px 6px rgba(15,23,42,0.03), 0 8px 24px rgba(15,23,42,0.04)',
+                    padding: '16px 16px 12px',
+                  }}
+                >
+                  <textarea
+                    className="ws-chat-textarea"
+                    placeholder="Ask about overdue invoices, low stock, or draft a quote..."
+                    value={homeInputText}
+                    onChange={e => setHomeInputText(e.target.value)}
+                    onKeyDown={e => handleKey(e, 'home')}
+                    rows={2}
+                    style={{ minHeight: 50, fontSize: '0.92rem' }}
+                  />
+                  <div className="ws-chat-input-controls" style={{ marginTop: 8, justifyContent: 'flex-end' }}>
+                    <button
+                      type="button"
+                      className={`ws-chat-send-btn ${homeInputText.trim() ? 'active' : ''}`}
+                      onClick={handleHomeSend}
+                      disabled={!homeInputText.trim()}
+                      title="Start new chat"
+                      aria-label="Send prompt"
+                    >
+                      <ArrowUp size={16} />
+                    </button>
+                  </div>
+                </div>
+
+                {/* Quick-Action Prompt Chips */}
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 38 }}>
+                  {[
+                    { label: 'Overdue GST bills', prompt: 'Show all overdue GST invoices and pending amounts.' },
+                    { label: 'Low-stock items', prompt: 'Which products are running low on stock right now?' },
+                    { label: 'Today’s sales', prompt: 'Summarize today’s billed sales and collections.' },
+                    { label: 'Draft quotation', prompt: 'Help me draft a new customer quotation.' },
+                    { label: 'Supplier dues', prompt: 'List suppliers with pending payment balances.' },
+                    { label: 'Top margin items', prompt: 'Which products have the highest profit margin?' },
+                  ].map((chip) => (
+                    <button
+                      key={chip.label}
+                      type="button"
+                      onClick={() => setHomeInputText(chip.prompt)}
+                      style={{
+                        padding: '6px 13px',
+                        borderRadius: 999,
+                        border: '1px solid #e2e8f0',
+                        background: '#ffffff',
+                        color: '#334155',
+                        fontSize: '0.78rem',
+                        fontWeight: 500,
+                        cursor: 'pointer',
+                        fontFamily: 'inherit',
+                        transition: 'border-color 0.15s ease, background 0.15s ease, color 0.15s ease',
+                      }}
+                      onMouseEnter={e => {
+                        e.currentTarget.style.borderColor = '#2563eb'
+                        e.currentTarget.style.background = '#eff6ff'
+                        e.currentTarget.style.color = '#1d4ed8'
+                      }}
+                      onMouseLeave={e => {
+                        e.currentTarget.style.borderColor = '#e2e8f0'
+                        e.currentTarget.style.background = '#ffffff'
+                        e.currentTarget.style.color = '#334155'
+                      }}
+                    >
+                      {chip.label}
+                    </button>
+                  ))}
+                </div>
+
+
+                {/* ── Notes Section ── */}
+                {canAccessNotes && (
+                  <section style={{ display: 'flex', flexDirection: 'column', width: '100%', marginBottom: 36 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
+                      <h2 style={{ fontSize: '0.92rem', fontWeight: 600, color: '#4b5563', margin: 0, display: 'flex', alignItems: 'center', gap: 7 }}>
+                        Notes
+                        {!notesLoading && <span style={{ fontSize: '0.75rem', fontWeight: 550, color: '#9ca3af', marginLeft: 6 }}>{totalNotesCount}</span>}
+                      </h2>
+                      <Link to="/notes" style={{ fontSize: '0.8rem', fontWeight: 600, color: '#3d68f5', textDecoration: 'none' }}>View all</Link>
+                    </div>
+
+                    {notesLoading && (
+                      <div style={{ display: 'flex', justifyContent: 'center', padding: '24px 0' }}>
+                        <LogoLoader size={28} label="Loading notes" />
+                      </div>
+                    )}
+                    {!notesLoading && recentNotes.length === 0 && (
+                      <div style={{ padding: '28px 20px', background: '#fff', border: '1px solid #e5e7eb', borderRadius: 12, textAlign: 'center' }}>
+                        <p style={{ fontSize: '0.85rem', fontWeight: 600, color: '#111827', margin: '0 0 4px' }}>No notes yet</p>
+                        <p style={{ fontSize: '0.78rem', color: '#6b7280', margin: '0 0 14px' }}>Capture ideas, meeting notes and more</p>
+                        <Link to="/notes" style={{ display: 'inline-flex', alignItems: 'center', gap: 5, padding: '6px 14px', background: '#2563eb', color: '#fff', borderRadius: 7, fontSize: '0.8rem', fontWeight: 600, textDecoration: 'none' }}>
+                          <Plus size={13} /> New note
+                        </Link>
+                      </div>
+                    )}
+                    {!notesLoading && recentNotes.length > 0 && (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                        {recentNotes.map(note => (
+                          <Link key={note.id} to="/notes" style={{ textDecoration: 'none', display: 'block' }}>
+                            <div style={{ padding: '12px 16px', background: '#fff', border: '1px solid #e5e7eb', borderRadius: 10, transition: 'border-color 0.1s, box-shadow 0.1s' }}
+                              onMouseEnter={e => { e.currentTarget.style.borderColor = '#3d68f5'; e.currentTarget.style.boxShadow = '0 0 0 3px rgba(61,104,245,0.06)' }}
+                              onMouseLeave={e => { e.currentTarget.style.borderColor = '#e5e7eb'; e.currentTarget.style.boxShadow = 'none' }}
+                            >
+                              <div style={{ fontSize: '0.845rem', fontWeight: 600, color: '#111827', marginBottom: 3 }}>{note.title}</div>
+                              {note.body && <div style={{ fontSize: '0.78rem', color: '#6b7280', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{note.body}</div>}
+                            </div>
+                          </Link>
+                        ))}
+                      </div>
+                    )}
+                  </section>
+                )}
+
+                {/* ── Emails Section ── */}
+                {canAccessEmails && (
+                  <section style={{ display: 'flex', flexDirection: 'column', width: '100%', marginBottom: 20 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
+                      <h2 style={{ fontSize: '0.92rem', fontWeight: 600, color: '#4b5563', margin: 0, display: 'flex', alignItems: 'center', gap: 7 }}>
+                        Emails
+                        {!emailsLoading && <span style={{ fontSize: '0.75rem', fontWeight: 550, color: '#9ca3af', marginLeft: 6 }}>{totalEmailsCount}</span>}
+                      </h2>
+                      <Link to="/emails" style={{ fontSize: '0.8rem', fontWeight: 600, color: '#3d68f5', textDecoration: 'none' }}>View all</Link>
+                    </div>
+
+                    {emailsLoading && (
+                      <div style={{ display: 'flex', justifyContent: 'center', padding: '24px 0' }}>
+                        <LogoLoader size={28} label="Loading emails" />
+                      </div>
+                    )}
+                    {!emailsLoading && recentEmails.length === 0 && (
+                      <div style={{ padding: '28px 20px', background: '#fff', border: '1px solid #e5e7eb', borderRadius: 12, textAlign: 'center' }}>
+                        <p style={{ fontSize: '0.85rem', fontWeight: 600, color: '#111827', margin: '0 0 4px' }}>No emails yet</p>
+                        <p style={{ fontSize: '0.78rem', color: '#6b7280', margin: '0 0 14px' }}>Compose your first email or wait for replies</p>
+                        <Link to="/emails?compose=true" style={{ display: 'inline-flex', alignItems: 'center', gap: 5, padding: '7px 16px', background: '#2563eb', color: '#fff', borderRadius: 7, fontSize: '0.8rem', fontWeight: 600, textDecoration: 'none', transition: 'background 0.15s' }}>
+                          <Plus size={13} /> Compose
+                        </Link>
+                      </div>
+                    )}
+                    {!emailsLoading && recentEmails.length > 0 && (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                        {recentEmails.map(email => (
+                          <Link key={email.id} to="/emails" style={{ textDecoration: 'none', display: 'block' }}>
+                            <div style={{ padding: '12px 16px', background: email.is_read ? '#fff' : '#f8faff', border: `1px solid ${email.is_read ? '#e5e7eb' : '#c7d7fd'}`, borderRadius: 10, display: 'flex', gap: 12, alignItems: 'flex-start', transition: 'border-color 0.1s, box-shadow 0.1s' }}
+                              onMouseEnter={e => { e.currentTarget.style.boxShadow = '0 0 0 3px rgba(61,104,245,0.06)' }}
+                              onMouseLeave={e => { e.currentTarget.style.boxShadow = 'none' }}
+                            >
+                              {!email.is_read && <div style={{ width: 7, height: 7, borderRadius: '50%', background: '#3d68f5', flexShrink: 0, marginTop: 5 }} />}
+                              <div style={{ flex: 1, minWidth: 0 }}>
+                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 2 }}>
+                                  <span style={{ fontSize: '0.84rem', fontWeight: email.is_read ? 500 : 700, color: '#111827' }}>{email.from_name || email.from_email}</span>
+                                  <span style={{ fontSize: '0.72rem', color: '#9ca3af', flexShrink: 0, marginLeft: 10 }}>
+                                    {new Date(email.created_at).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short' })}
+                                  </span>
+                                </div>
+                                <div style={{ fontSize: '0.8rem', color: '#374151', fontWeight: email.is_read ? 400 : 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{email.subject}</div>
+                                {email.preview && <div style={{ fontSize: '0.76rem', color: '#6b7280', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', marginTop: 1 }}>{email.preview}</div>}
+                              </div>
+                            </div>
+                          </Link>
+                        ))}
+                      </div>
+                    )}
+                  </section>
+                )}
+
+              </div>
             </main>
           </>
         )}
@@ -1172,27 +1179,111 @@ export default function Dashboard() {
 
               {!sessionLoading && messages.length > 0 && (
                 <div style={{ maxWidth: 920, width: '100%', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 16 }}>
-                  {messages.map((msg, idx) => (
-                    <div key={msg.id || `msg-${idx}`} style={{ display: 'flex', justifyContent: msg.role === 'user' ? 'flex-end' : 'flex-start' }}>
-                      <div style={{
-                        maxWidth: msg.role === 'assistant' ? '92%' : '80%',
-                        padding: '10px 14px',
-                        borderRadius: 12,
-                        background: msg.role === 'user' ? '#0f172a' : '#f1f5f9',
-                        color: msg.role === 'user' ? '#ffffff' : '#0f172a',
-                        fontSize: '0.85rem',
-                        lineHeight: 1.6,
-                        minWidth: 0,
-                        overflow: 'hidden'
-                      }}>
-                        {msg.role === 'assistant' ? renderMarkdown(msg.content) : renderContent(msg.content)}
+                  {messages.map((msg, idx) => {
+                    const msgKey = msg.id || `msg-${idx}`
+                    const isUser = msg.role === 'user'
+                    const feedback = msgFeedback[msgKey]
+                    let prevUserIdx = -1
+                    if (!isUser) {
+                      for (let j = idx - 1; j >= 0; j -= 1) {
+                        if (messages[j]?.role === 'user') {
+                          prevUserIdx = j
+                          break
+                        }
+                      }
+                    }
+                    const prevUserPrompt = prevUserIdx >= 0 ? (messages[prevUserIdx]?.content || '') : ''
+                    return (
+                      <div key={msgKey} style={{ display: 'flex', flexDirection: 'column', alignItems: isUser ? 'flex-end' : 'flex-start', gap: 6 }}>
+                        <div style={{
+                          maxWidth: isUser ? '80%' : '92%',
+                          padding: '10px 14px',
+                          borderRadius: isUser ? 16 : 12,
+                          background: isUser ? '#0f172a' : '#f1f5f9',
+                          color: isUser ? '#ffffff' : '#0f172a',
+                          fontSize: '0.85rem',
+                          lineHeight: 1.6,
+                          minWidth: 0,
+                          overflow: 'hidden'
+                        }}>
+                          {isUser ? renderContent(msg.content) : renderMarkdown(msg.content)}
+                        </div>
+                        {!isUser && (
+                          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 2, paddingLeft: 2 }}>
+                            <button
+                              type="button"
+                              title="Copy"
+                              aria-label="Copy message"
+                              onClick={() => {
+                                navigator.clipboard?.writeText(String(msg.content || '')).catch(() => { })
+                                setCopiedMsgKey(msgKey)
+                                setTimeout(() => setCopiedMsgKey(prev => (prev === msgKey ? null : prev)), 1500)
+                              }}
+                              style={{ width: 26, height: 26, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', border: 'none', borderRadius: 6, background: 'transparent', color: copiedMsgKey === msgKey ? '#16a34a' : '#64748b', cursor: 'pointer' }}
+                            >
+                              {copiedMsgKey === msgKey ? <Check size={14} /> : <Copy size={14} />}
+                            </button>
+                            <button
+                              type="button"
+                              title={speakingMsgKey === msgKey ? 'Stop reading' : 'Read aloud'}
+                              aria-label={speakingMsgKey === msgKey ? 'Stop reading aloud' : 'Read message aloud'}
+                              onClick={() => {
+                                if (!window.speechSynthesis) return
+                                if (speakingMsgKey === msgKey) {
+                                  window.speechSynthesis.cancel()
+                                  setSpeakingMsgKey(null)
+                                  return
+                                }
+                                window.speechSynthesis.cancel()
+                                const utter = new SpeechSynthesisUtterance(String(msg.content || ''))
+                                utter.onend = () => setSpeakingMsgKey(null)
+                                utter.onerror = () => setSpeakingMsgKey(null)
+                                setSpeakingMsgKey(msgKey)
+                                window.speechSynthesis.speak(utter)
+                              }}
+                              style={{ width: 26, height: 26, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', border: 'none', borderRadius: 6, background: 'transparent', color: speakingMsgKey === msgKey ? '#2563eb' : '#64748b', cursor: 'pointer' }}
+                            >
+                              <Volume2 size={14} />
+                            </button>
+                            <button
+                              type="button"
+                              title="Good response"
+                              aria-label="Good response"
+                              onClick={() => setMsgFeedback(prev => ({ ...prev, [msgKey]: prev[msgKey] === 'up' ? null : 'up' }))}
+                              style={{ width: 26, height: 26, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', border: 'none', borderRadius: 6, background: 'transparent', color: feedback === 'up' ? '#16a34a' : '#64748b', cursor: 'pointer' }}
+                            >
+                              <ThumbsUp size={14} />
+                            </button>
+                            <button
+                              type="button"
+                              title="Bad response"
+                              aria-label="Bad response"
+                              onClick={() => setMsgFeedback(prev => ({ ...prev, [msgKey]: prev[msgKey] === 'down' ? null : 'down' }))}
+                              style={{ width: 26, height: 26, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', border: 'none', borderRadius: 6, background: 'transparent', color: feedback === 'down' ? '#dc2626' : '#64748b', cursor: 'pointer' }}
+                            >
+                              <ThumbsDown size={14} />
+                            </button>
+                            <button
+                              type="button"
+                              title="Regenerate"
+                              aria-label="Regenerate response"
+                              disabled={isLoading || isStreaming || !prevUserPrompt}
+                              onClick={() => {
+                                if (!prevUserPrompt || isLoading || isStreaming || prevUserIdx < 0) return
+                                void sendMessage(prevUserPrompt, { messages: messages.slice(0, prevUserIdx) })
+                              }}
+                              style={{ width: 26, height: 26, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', border: 'none', borderRadius: 6, background: 'transparent', color: '#64748b', cursor: isLoading || isStreaming || !prevUserPrompt ? 'not-allowed' : 'pointer', opacity: isLoading || isStreaming || !prevUserPrompt ? 0.45 : 1 }}
+                            >
+                              <RefreshCw size={14} />
+                            </button>
+                          </div>
+                        )}
                       </div>
-                    </div>
-                  ))}
+                    )
+                  })}
                   {isLoading && (
-                    <div style={{ display: 'flex', gap: 6, alignItems: 'center', padding: '10px 14px', borderRadius: 12, background: '#f1f5f9', width: 'fit-content' }}>
-                      <LogoLoader size={20} label="Loading reply" />
-                      <span style={{ fontSize: '0.8rem', color: '#64748b' }}>Thinking...</span>
+                    <div style={{ display: 'flex', alignItems: 'center' }}>
+                      <ThinkingLoader size="md" variant="pill" loop />
                     </div>
                   )}
                   <div ref={messagesEndRef} />

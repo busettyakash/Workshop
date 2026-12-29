@@ -29,6 +29,23 @@ export const authLimiter = rateLimit({
   },
 })
 
+// Tighter per-IP limiter for credential and OTP verification/sending endpoints
+export const strictAuthLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000, // 15 minutes
+  max: process.env.NODE_ENV === 'development' ? 10000 : 15,
+  standardHeaders: true,
+  legacyHeaders: false,
+  skip: (req) => {
+    if (process.env.NODE_ENV === 'development') return true
+    if (req.method === 'GET') return true
+    return false
+  },
+  message: {
+    message: 'Too many login or verification attempts. Please try again in 15 minutes.',
+    error: 'Too many login or verification attempts. Please try again in 15 minutes.',
+  },
+})
+
 // Limiter for email/notification-sending routes
 export const emailLimiter = rateLimit({
   windowMs: 15 * 60 * 1000, // 15 minutes

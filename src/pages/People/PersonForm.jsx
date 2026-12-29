@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react'
-import { useNavigate, useParams, useSearchParams } from 'react-router'
+import { useNavigate, useLocation, useSearchParams } from 'react-router'
 import Sidebar from '../../components/layout/Sidebar'
 import Topbar from '../../components/layout/Topbar'
 import { PeopleIcon } from '../../components/icons/SidebarIcons'
@@ -105,7 +105,9 @@ const S = {
 }
 
 export default function PersonForm() {
-  const { id } = useParams()
+  const location = useLocation()
+  const isEditRoute = location.pathname === '/people/edit'
+  const id = location.state?.personId || null
   const [searchParams] = useSearchParams()
   const returnUrl = searchParams.get('returnUrl')
   const defaultPersona = searchParams.get('persona') || 'Lead'
@@ -115,13 +117,13 @@ export default function PersonForm() {
 
   const canEdit = canEditModule('people')
 
-  const [loading, setLoading] = useState(!!id)
+  const [loading, setLoading] = useState(Boolean(id))
   const [saving, setSaving] = useState(false)
   const [errors, setErrors] = useState({})
   const [focus, setFocus] = useState(null)
 
   const [form, setForm] = useState({
-    name: '', company: '', email: '', phone: '', address: '', persona: defaultPersona, status: 'active', notes: ''
+    name: '', company: '', email: '', phone: '', address: '', gstin: '', persona: defaultPersona, status: 'active', notes: ''
   })
   const isCustomerOrVendor = ['customer', 'vendor'].includes(String(form.persona || '').toLowerCase())
 
@@ -131,9 +133,13 @@ export default function PersonForm() {
       navigate('/people', { replace: true })
       return
     }
+    if (isEditRoute && !id) {
+      navigate('/people', { replace: true })
+      return
+    }
     dispatch(setActiveNav('People'))
     if (id) fetchPerson()
-  }, [id, dispatch, canEdit])
+  }, [id, isEditRoute, dispatch, canEdit, navigate])
 
   const fetchPerson = async () => {
     try {
@@ -146,6 +152,7 @@ export default function PersonForm() {
           email: item.email || '',
           phone: item.phone || '',
           address: item.address || '',
+          gstin: item.gstin || '',
           persona: item.persona || 'Lead',
           status: item.status || 'active',
           notes: item.notes || ''
@@ -179,7 +186,12 @@ export default function PersonForm() {
 
     setSaving(true)
     try {
-      const payload = { ...form, company_name: form.company, address: isCustomerOrVendor ? form.address.trim() : '' }
+      const payload = {
+        ...form,
+        company_name: form.company,
+        address: isCustomerOrVendor ? form.address.trim() : '',
+        gstin: isCustomerOrVendor ? String(form.gstin || '').trim().toUpperCase().slice(0, 15) : '',
+      }
       if (id) {
         await api.put(`/people/${id}`, payload)
         dispatch(addToast({ message: 'Person updated successfully!', type: 'success' }))
@@ -266,20 +278,40 @@ export default function PersonForm() {
                 </div>
 
                 {isCustomerOrVendor && (
-                  <div style={{ marginBottom: 16 }}>
-                    <label style={S.label}>Address <span style={{ color: '#dc2626' }}>*</span></label>
-                    <textarea
-                      name="address"
-                      value={form.address}
-                      onChange={handleChange}
-                      placeholder="Street, City, State, Pincode"
-                      rows={3}
-                      style={{ ...inp('address'), height: 'auto', padding: '10px 12px', resize: 'vertical' }}
-                      onFocus={() => setFocus('address')}
-                      onBlur={() => setFocus(null)}
-                    />
-                    {errors.address && <span style={S.error}>{errors.address}</span>}
-                  </div>
+                  <>
+                    <div style={{ marginBottom: 16 }}>
+                      <label htmlFor="person-gstin" style={S.label}>GST Number (GSTIN)</label>
+                      <input
+                        id="person-gstin"
+                        name="gstin"
+                        type="text"
+                        value={form.gstin}
+                        onChange={(e) => {
+                          const val = e.target.value.trim().toUpperCase().slice(0, 15)
+                          setForm(prev => ({ ...prev, gstin: val }))
+                          if (errors.gstin) setErrors(prev => ({ ...prev, gstin: '' }))
+                        }}
+                        placeholder="e.g. 22AAAAA0000A1Z5 (optional)"
+                        style={{ ...inp('gstin'), textTransform: 'uppercase' }}
+                        onFocus={() => setFocus('gstin')}
+                        onBlur={() => setFocus(null)}
+                      />
+                    </div>
+                    <div style={{ marginBottom: 16 }}>
+                      <label style={S.label}>Address <span style={{ color: '#dc2626' }}>*</span></label>
+                      <textarea
+                        name="address"
+                        value={form.address}
+                        onChange={handleChange}
+                        placeholder="Street, City, State, Pincode"
+                        rows={3}
+                        style={{ ...inp('address'), height: 'auto', padding: '10px 12px', resize: 'vertical' }}
+                        onFocus={() => setFocus('address')}
+                        onBlur={() => setFocus(null)}
+                      />
+                      {errors.address && <span style={S.error}>{errors.address}</span>}
+                    </div>
+                  </>
                 )}
 
                 <div>

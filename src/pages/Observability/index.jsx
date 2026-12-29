@@ -587,14 +587,88 @@ export default function ObservabilityPage() {
                                       No SQL queries executed for this request (served from cache or non-DB route).
                                     </div>
                                   ) : (
-                                    queries.map((q, idx) => (
-                                      <div key={`${rowId}-q-${q.durationMs}-${q.ok ? '1' : '0'}-${idx}-${(q.sql || '').slice(0, 20)}`} className="ws-obs-query-item">
-                                        <span className="ws-obs-query-sql">{q.sql || '(query text unavailable)'}</span>
-                                        <span className={q.ok ? getDurationClass(q.durationMs) : 'ws-obs-pill ws-obs-pill-err'}>
-                                          {q.ok ? `${q.durationMs}ms` : `ERR · ${q.durationMs}ms`}
-                                        </span>
-                                      </div>
-                                    ))
+                                    (() => {
+                                      const totalTimelineMs = Math.max(
+                                        Number(reqItem.durationMs) || 1,
+                                        queries.reduce((sum, q) => sum + (Number(q.durationMs) || 0), 0),
+                                        1
+                                      )
+                                      let offsetMs = 0
+                                      const bars = queries.map((q, idx) => {
+                                        const dur = Math.max(0, Number(q.durationMs) || 0)
+                                        const startPct = (offsetMs / totalTimelineMs) * 100
+                                        const widthPct = Math.max(2, (dur / totalTimelineMs) * 100)
+                                        offsetMs += dur
+                                        const sqlClean = String(q.sql || 'Query').trim()
+                                        const opWord = (sqlClean.split(/\s+/)[0] || 'SQL').toUpperCase()
+                                        let barColor = 'blue'
+                                        if (!q.ok) barColor = 'red'
+                                        else if (opWord === 'INSERT' || opWord === 'UPDATE' || opWord === 'DELETE') barColor = 'amber'
+                                        else if (dur > 200) barColor = 'purple'
+                                        else if (opWord === 'BEGIN' || opWord === 'COMMIT' || opWord === 'ROLLBACK') barColor = 'teal'
+                                        return {
+                                          key: `${rowId}-q-${dur}-${q.ok ? '1' : '0'}-${idx}`,
+                                          idx,
+                                          q,
+                                          dur,
+                                          startPct: Math.min(startPct, 98),
+                                          widthPct: Math.min(widthPct, 100 - Math.min(startPct, 98)),
+                                          opWord,
+                                          barColor,
+                                          sqlClean,
+                                        }
+                                      })
+                                      return (
+                                        <div className="ws-obs-trace">
+                                          <div className="ws-obs-trace-head">
+                                            <span className="ws-obs-trace-meta">
+                                              <strong>{reqItem.method}</strong> {reqItem.path || reqItem.route} · {queries.length} steps
+                                            </span>
+                                            <span className="ws-obs-mono ws-obs-trace-total">
+                                              DB {reqItem.dbDurationMs}ms / {reqItem.durationMs}ms total
+                                            </span>
+                                          </div>
+                                          <div className="ws-obs-trace-ruler">
+                                            <span>0ms</span>
+                                            <span>{Math.round(totalTimelineMs * 0.25)}ms</span>
+                                            <span>{Math.round(totalTimelineMs * 0.5)}ms</span>
+                                            <span>{Math.round(totalTimelineMs * 0.75)}ms</span>
+                                            <span>{Math.round(totalTimelineMs)}ms</span>
+                                          </div>
+                                          <div className="ws-obs-trace-lanes">
+                                            {bars.map((b) => (
+                                              <div key={b.key} className="ws-obs-trace-lane" title={b.sqlClean}>
+                                                <div className="ws-obs-trace-label">
+                                                  <span className={`ws-obs-trace-dot ws-obs-dot-${b.barColor}`} />
+                                                  <span className="ws-obs-trace-op">{b.idx + 1}. {b.opWord}</span>
+                                                </div>
+                                                <div className="ws-obs-trace-track">
+                                                  <div
+                                                    className={`ws-obs-trace-bar ws-obs-bar-${b.barColor}`}
+                                                    style={{ left: `${b.startPct}%`, width: `${b.widthPct}%` }}
+                                                  >
+                                                    <span>{b.q.ok ? `${b.dur}ms` : `ERR ${b.dur}ms`}</span>
+                                                  </div>
+                                                </div>
+                                              </div>
+                                            ))}
+                                          </div>
+                                          <div className="ws-obs-trace-steps">
+                                            {bars.map((b) => (
+                                              <div key={`${b.key}-sql`} className="ws-obs-query-item">
+                                                <span className="ws-obs-query-sql">
+                                                  <strong style={{ color: '#64748b', marginRight: 6 }}>{b.idx + 1}.</strong>
+                                                  {b.sqlClean}
+                                                </span>
+                                                <span className={b.q.ok ? getDurationClass(b.dur) : 'ws-obs-pill ws-obs-pill-err'}>
+                                                  {b.q.ok ? `${b.dur}ms` : `ERR · ${b.dur}ms`}
+                                                </span>
+                                              </div>
+                                            ))}
+                                          </div>
+                                        </div>
+                                      )
+                                    })()
                                   )}
                                 </td>
                               </tr>

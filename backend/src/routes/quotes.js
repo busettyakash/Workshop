@@ -30,23 +30,26 @@ async function initSchema() {
     SELECT
       (SELECT COUNT(*) FROM information_schema.columns
        WHERE table_schema = 'public' AND table_name = 'quotes'
-         AND column_name IN ('tax_rate','order_number','customer_address','created_by_name','created_by_email','created_by_role')) AS q_cols,
+         AND column_name IN ('tax_rate','order_number','customer_address','customer_gstin','template_fields','created_by_name','created_by_email','created_by_role')) AS q_cols,
       (SELECT COUNT(*) FROM information_schema.columns
        WHERE table_schema = 'public' AND table_name = 'bill_items'
          AND column_name IN ('product_name','line_total')) AS bi_cols,
       (SELECT COUNT(*) FROM information_schema.columns
        WHERE table_schema = 'public' AND table_name = 'bills'
-         AND column_name IN ('order_number','tax_rate','tax_amount')) AS b_col,
+         AND column_name IN ('order_number','tax_rate','tax_amount','template_fields')) AS b_col,
       (SELECT COUNT(*) FROM information_schema.columns
        WHERE table_schema = 'public' AND table_name = 'emails'
          AND column_name = 'to_email') AS e_col,
       (SELECT COUNT(*) FROM information_schema.columns
        WHERE table_schema = 'public' AND table_name = 'people'
-         AND column_name = 'address') AS ppl_addr_col
+         AND column_name IN ('address','gstin')) AS ppl_addr_col,
+      (SELECT COUNT(*) FROM pg_indexes
+       WHERE schemaname = 'public'
+         AND indexname IN ('idx_people_user_lower_email','idx_people_user_lower_name','idx_workflows_user_live_updated')) AS perf_idxs
   `).catch(() => ({ rows: [] }))
 
   const row = checkRes.rows[0]
-  if (Number(row?.q_cols) === 6 && Number(row?.bi_cols) === 2 && Number(row?.b_col) === 3 && Number(row?.e_col) === 1 && Number(row?.ppl_addr_col) === 1) {
+  if (Number(row?.q_cols) === 8 && Number(row?.bi_cols) === 2 && Number(row?.b_col) === 4 && Number(row?.e_col) === 1 && Number(row?.ppl_addr_col) === 2 && Number(row?.perf_idxs) === 3) {
     return
   }
 
@@ -66,21 +69,28 @@ async function initSchema() {
     ALTER TABLE quotes ADD COLUMN IF NOT EXISTS tax_rate NUMERIC(5,2);
     ALTER TABLE quotes ADD COLUMN IF NOT EXISTS order_number VARCHAR(50);
     ALTER TABLE quotes ADD COLUMN IF NOT EXISTS customer_address TEXT;
+    ALTER TABLE quotes ADD COLUMN IF NOT EXISTS customer_gstin TEXT;
+    ALTER TABLE quotes ADD COLUMN IF NOT EXISTS template_fields JSONB DEFAULT '{}'::jsonb;
     ALTER TABLE quotes ADD COLUMN IF NOT EXISTS created_by_name VARCHAR(255);
     ALTER TABLE quotes ADD COLUMN IF NOT EXISTS created_by_email VARCHAR(255);
     ALTER TABLE quotes ADD COLUMN IF NOT EXISTS created_by_role VARCHAR(50);
     ALTER TABLE bills ADD COLUMN IF NOT EXISTS order_number VARCHAR(50);
     ALTER TABLE bills ADD COLUMN IF NOT EXISTS tax_rate NUMERIC(5,2) DEFAULT 0;
     ALTER TABLE bills ADD COLUMN IF NOT EXISTS tax_amount NUMERIC(12,2) DEFAULT 0;
+    ALTER TABLE bills ADD COLUMN IF NOT EXISTS template_fields JSONB DEFAULT '{}'::jsonb;
     ALTER TABLE emails ADD COLUMN IF NOT EXISTS to_email TEXT;
     ALTER TABLE people ADD COLUMN IF NOT EXISTS address TEXT;
+    ALTER TABLE people ADD COLUMN IF NOT EXISTS gstin TEXT;
     CREATE INDEX IF NOT EXISTS idx_quotes_user_created ON quotes (user_id, created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_quotes_number ON quotes (quote_number);
+    CREATE INDEX IF NOT EXISTS idx_people_user_lower_email ON people (user_id, LOWER(email));
+    CREATE INDEX IF NOT EXISTS idx_people_user_lower_name ON people (user_id, LOWER(name));
+    CREATE INDEX IF NOT EXISTS idx_workflows_user_live_updated ON workflows (user_id, is_live DESC, updated_at DESC);
   `)
 }
 router.use(async (_req, _res, next) => {
   try {
-    await ensureSchemaOnce('quotes', initSchema)
+    await ensureSchemaOnce('quotes_gstin_tf_idx_v2', initSchema)
     next()
   } catch (err) {
     next(err)
@@ -581,6 +591,7 @@ router.get('/', async (req, res) => {
       `SELECT quotes.*,
         COUNT(*) OVER()::int AS _total,
         COALESCE(NULLIF(TRIM(quotes.customer_address), ''), cp.address, '') AS customer_address,
+        COALESCE(NULLIF(TRIM(quotes.customer_gstin), ''), cp.gstin, '') AS customer_gstin,
         sp.gstin AS shop_gstin,
         sp.phone AS shop_phone,
         sp.address AS shop_address,
@@ -594,11 +605,11 @@ router.get('/', async (req, res) => {
        FROM quotes
        LEFT JOIN shop_profiles sp ON quotes.user_id::text = sp.user_id::text
        LEFT JOIN LATERAL (
-         SELECT address FROM people p
+         SELECT address, gstin FROM people p
          WHERE p.user_id::text = quotes.user_id::text
            AND (
              (NULLIF(TRIM(quotes.customer_email), '') IS NOT NULL AND LOWER(p.email) = LOWER(quotes.customer_email))
-             OR LOWER(p.name) = LOWER(quotes.customer_name)
+             OR (NULLIF(TRIM(quotes.customer_email), '') IS NULL AND LOWER(p.name) = LOWER(quotes.customer_name))
            )
          LIMIT 1
        ) cp ON true
@@ -890,9 +901,23 @@ async function resolveCustomerForQuote(quote, userId) {
   let customerId = quote.person_id || null
   if (customerId) return customerId
 
+  const effectiveUser = userId || 'default-user'
+  const cleanEmail = String(quote.customer_email || '').trim().toLowerCase()
+  const cleanName = String(quote.customer_name || '').trim().toLowerCase()
+
   const personRes = await query(
-    'SELECT id FROM people WHERE (name ILIKE $1 OR email ILIKE $2) AND (user_id::text = $3::text OR user_id = \'default-user\') LIMIT 1',
-    [quote.customer_name || '', quote.customer_email || 'xyz', userId || 'default-user']
+    `SELECT id FROM people
+     WHERE (user_id::text = $1::text OR user_id = 'default-user')
+       AND (
+         ($2 <> '' AND LOWER(email) = $2)
+         OR (
+           $3 <> '' AND LOWER(name) = $3
+           AND ($2 = '' OR NULLIF(TRIM(email), '') IS NULL)
+         )
+       )
+     ORDER BY CASE WHEN $2 <> '' AND LOWER(email) = $2 THEN 0 ELSE 1 END
+     LIMIT 1`,
+    [effectiveUser, cleanEmail, cleanName]
   ).catch(() => ({ rows: [] }))
 
   if (personRes.rows.length > 0) {
@@ -900,8 +925,8 @@ async function resolveCustomerForQuote(quote, userId) {
   }
 
   const newPerson = await query(
-    `INSERT INTO people (name, phone, email, address, persona, user_id) VALUES ($1, $2, $3, $4, 'Customer', $5) RETURNING id`,
-    [quote.customer_name || 'Customer', quote.customer_phone || '', quote.customer_email || '', quote.customer_address || '', userId || 'default-user']
+    `INSERT INTO people (name, phone, email, address, gstin, persona, user_id) VALUES ($1, $2, $3, $4, $5, 'Customer', $6) RETURNING id`,
+    [quote.customer_name || 'Customer', quote.customer_phone || '', quote.customer_email || '', quote.customer_address || '', String(quote.customer_gstin || '').trim().toUpperCase().slice(0, 15) || null, userId || 'default-user']
   ).catch(e => {
     console.error('[Person Insert Error]', e.message)
     return { rows: [] }
@@ -939,19 +964,26 @@ async function insertBillItemsForConvertedQuote(billId, items) {
 async function handleQuoteAcceptedResponse(quote, generatedOrderNum, precomputedBillNum = null) {
   let createdBill = null
   try {
-    const customerId = await resolveCustomerForQuote(quote, quote.user_id)
     const items = parseQuoteLineItems(quote.line_items)
-    const catalogMap = await getProductHsnMap(quote.user_id)
+    const [customerId, catalogMap, autoBillNum] = await Promise.all([
+      resolveCustomerForQuote(quote, quote.user_id),
+      getProductHsnMap(quote.user_id),
+      precomputedBillNum ? Promise.resolve(precomputedBillNum) : generateWorkspaceBillNumber(quote.user_id, 6),
+    ])
     const enrichedItems = enrichItemsWithCache(items, catalogMap)
-    const autoBillNum = precomputedBillNum || await generateWorkspaceBillNumber(quote.user_id, 6)
 
     const lineSum = enrichedItems.reduce((acc, it) => acc + (Number.parseFloat(it.quantity || 1) * Number.parseFloat(it.rate || it.price || 0)), 0)
     const quoteTotal = Number.parseFloat(quote.total_amount || 0)
     const numericDiscount = lineSum > quoteTotal ? (lineSum - quoteTotal) : 0
 
+    const templateFieldsJson = JSON.stringify(
+      quote.template_fields && typeof quote.template_fields === 'object' && !Array.isArray(quote.template_fields)
+        ? quote.template_fields
+        : {}
+    )
     const billRes = await query(
-      `INSERT INTO bills (customer_id, bill_number, order_number, items, amount, discount, tax_rate, tax_amount, status, due_date, notes, user_id, paid_at, created_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'unpaid', NOW() + INTERVAL '15 days', $9, $10, NULL, NOW())
+      `INSERT INTO bills (customer_id, bill_number, order_number, items, amount, discount, tax_rate, tax_amount, status, due_date, notes, user_id, template_fields, paid_at, created_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'unpaid', NOW() + INTERVAL '15 days', $9, $10, $11::jsonb, NULL, NOW())
        RETURNING *`,
       [
         customerId,
@@ -963,19 +995,20 @@ async function handleQuoteAcceptedResponse(quote, generatedOrderNum, precomputed
         Number.parseFloat(quote.tax_rate || 0),
         Number.parseFloat(quote.tax_amount || 0),
         `Generated from Quotation #${quote.quote_number} (Order ${generatedOrderNum})`,
-        quote.user_id || 'default-user'
+        quote.user_id || 'default-user',
+        templateFieldsJson
       ]
     )
 
     const bill = billRes.rows[0]
     createdBill = bill
     await insertBillItemsForConvertedQuote(bill.id, items)
-    await clearBillingCache(quote.user_id)
-    await clearQuoteCache(quote.user_id)
-
-    await decreaseProductStockForQuote(items, quote.user_id, quote.quote_number || quote.id)
-
-    const isEmailEnabled = await isEmailStepActiveInWorkflow(quote.user_id)
+    const [, isEmailEnabled] = await Promise.all([
+      decreaseProductStockForQuote(items, quote.user_id, quote.quote_number || quote.id),
+      isEmailStepActiveInWorkflow(quote.user_id),
+      clearBillingCache(quote.user_id),
+      clearQuoteCache(quote.user_id),
+    ])
     const isServerless = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME || process.env.RENDER || process.env.PREVIEW)
     await enqueueQuoteWorkflow(
       quote.user_id || 'default-user',
@@ -1100,19 +1133,27 @@ async function convertQuoteToBillRecord(quote, userId) {
   const quoteTotal = Number.parseFloat(quote.total_amount || 0)
   const numericDiscount = lineSum > quoteTotal ? (lineSum - quoteTotal) : 0
 
+  const templateFieldsJson = JSON.stringify(
+    quote.template_fields && typeof quote.template_fields === 'object' && !Array.isArray(quote.template_fields)
+      ? quote.template_fields
+      : {}
+  )
+  const orderNum = quote.order_number || `ORD-${quote.quote_number ? quote.quote_number.replace(/^QT-?/i, '') : quote.id}`
   const billRes = await query(
-    `INSERT INTO bills (customer_id, items, amount, discount, tax_rate, tax_amount, status, due_date, notes, user_id, paid_at, created_at)
-     VALUES ($1, $2, $3, $4, $5, $6, 'unpaid', NOW() + INTERVAL '15 days', $7, $8, NULL, NOW())
+    `INSERT INTO bills (customer_id, order_number, items, amount, discount, tax_rate, tax_amount, status, due_date, notes, user_id, template_fields, paid_at, created_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, 'unpaid', NOW() + INTERVAL '15 days', $8, $9, $10::jsonb, NULL, NOW())
      RETURNING *`,
     [
       customerId,
+      orderNum,
       JSON.stringify(items),
       quoteTotal,
       numericDiscount,
       Number.parseFloat(quote.tax_rate || 0),
       Number.parseFloat(quote.tax_amount || 0),
       `Generated from Quotation #${quote.quote_number}`,
-      userId
+      userId,
+      templateFieldsJson
     ]
   )
 
@@ -1120,7 +1161,6 @@ async function convertQuoteToBillRecord(quote, userId) {
   const createdItems = await insertBillItemsForConvertedQuote(bill.id, items)
   await clearBillingCache(userId)
 
-  const orderNum = quote.order_number || `ORD-${quote.quote_number ? quote.quote_number.replace(/^QT-?/i, '') : quote.id}`
   await query("UPDATE quotes SET status = 'Accepted', order_number = $1, updated_at = NOW() WHERE id = $2", [orderNum, quote.id])
 
   await decreaseProductStockForQuote(items, userId, quote.quote_number || quote.id)
@@ -1316,6 +1356,35 @@ router.post('/:id/send-email', emailLimiter, async (req, res) => {
     }
 
     quote = quoteRes.rows[0]
+    const rawTplFields = req.body?.templateFields
+    if (rawTplFields !== undefined && rawTplFields !== null) {
+      if (typeof rawTplFields !== 'object' || Array.isArray(rawTplFields)) {
+        return res.status(400).json({ error: 'templateFields must be an object' })
+      }
+      const entries = Object.entries(rawTplFields)
+      const sanitizedTpl = {}
+      let count = 0
+      for (const [k, v] of entries) {
+        const cleanKey = String(k || '').trim()
+        if (cleanKey.length > 80) {
+          return res.status(400).json({ error: `Template field name "${cleanKey.slice(0, 40)}…" exceeds 80 characters` })
+        }
+        const rawVal = String(v ?? '').trim()
+        if (rawVal.length > 500) {
+          return res.status(400).json({ error: `Template field "${cleanKey || 'field'}" exceeds 500 characters` })
+        }
+        if (cleanKey && rawVal) {
+          count += 1
+          if (count > 40) {
+            return res.status(400).json({ error: 'A maximum of 40 template fields is allowed per quotation email' })
+          }
+          sanitizedTpl[cleanKey] = rawVal
+        }
+      }
+      if (Object.keys(sanitizedTpl).length > 0) {
+        quote = { ...quote, template_fields: sanitizedTpl }
+      }
+    }
     let cachePdfPromise = Promise.resolve()
     const rawPdfBase64 = typeof req.body?.pdfBase64 === 'string' ? req.body.pdfBase64.trim() : ''
     if (rawPdfBase64 && rawPdfBase64.length <= 2_000_000 && /^[A-Za-z0-9+/=]+$/.test(rawPdfBase64)) {
@@ -1347,6 +1416,69 @@ router.post('/:id/send-email', emailLimiter, async (req, res) => {
   }
 })
 
+function validateQuoteTemplateFields(rawTplFields) {
+  if (rawTplFields === undefined || rawTplFields === null) {
+    return { ok: true, value: undefined }
+  }
+  if (typeof rawTplFields !== 'object' || Array.isArray(rawTplFields)) {
+    return { ok: false, error: 'template_fields must be an object' }
+  }
+  const sanitized = {}
+  let count = 0
+  for (const [k, v] of Object.entries(rawTplFields)) {
+    const cleanKey = String(k || '').trim()
+    if (cleanKey.length > 80) {
+      return { ok: false, error: `Template field name "${cleanKey.slice(0, 40)}…" exceeds 80 characters` }
+    }
+    const rawVal = String(v ?? '').trim()
+    if (rawVal.length > 500) {
+      return { ok: false, error: `Template field "${cleanKey || 'field'}" exceeds 500 characters` }
+    }
+    if (cleanKey && rawVal) {
+      count += 1
+      if (count > 40) {
+        return { ok: false, error: 'A maximum of 40 template fields is allowed per quotation' }
+      }
+      sanitized[cleanKey] = rawVal
+    }
+  }
+  return { ok: true, value: sanitized }
+}
+
+function validateQuoteNumericFields({ total_amount, tax_amount, tax_rate, line_items }) {
+  for (const [val, label] of [
+    [total_amount, 'total_amount'],
+    [tax_amount, 'tax_amount'],
+    [tax_rate, 'tax_rate'],
+  ]) {
+    if (val !== undefined && val !== null && val !== '') {
+      const parsed = Number.parseFloat(val)
+      if (!Number.isFinite(parsed) || parsed < 0) {
+        return { ok: false, error: `${label} must be a non-negative number` }
+      }
+      if (label === 'tax_rate' && parsed > 100) {
+        return { ok: false, error: 'tax_rate cannot exceed 100%' }
+      }
+    }
+  }
+  if (Array.isArray(line_items)) {
+    for (const item of line_items) {
+      const qty = Number.parseFloat(item?.quantity ?? item?.qty ?? 1)
+      if (!Number.isFinite(qty) || qty <= 0) {
+        return { ok: false, error: 'Each quote item quantity must be greater than zero' }
+      }
+      const rawPrice = item?.price ?? item?.rate ?? item?.unit_price
+      if (rawPrice !== undefined && rawPrice !== null && rawPrice !== '') {
+        const price = Number.parseFloat(rawPrice)
+        if (!Number.isFinite(price) || price < 0) {
+          return { ok: false, error: 'Each quote item price must be a non-negative number' }
+        }
+      }
+    }
+  }
+  return { ok: true }
+}
+
 /* ── POST /api/quotes ── */
 router.post('/', async (req, res) => {
   try {
@@ -1359,6 +1491,8 @@ router.post('/', async (req, res) => {
       customer_phone,
       customer_email,
       customer_address = '',
+      customer_gstin = '',
+      template_fields,
       total_amount,
       tax_amount,
       tax_rate = 18,
@@ -1368,6 +1502,17 @@ router.post('/', async (req, res) => {
       notes = '',
       line_items = []
     } = req.body
+
+    const numCheck = validateQuoteNumericFields({ total_amount, tax_amount, tax_rate, line_items })
+    if (!numCheck.ok) {
+      return res.status(400).json({ error: numCheck.error })
+    }
+
+    const tplCheck = validateQuoteTemplateFields(template_fields)
+    if (!tplCheck.ok) {
+      return res.status(400).json({ error: tplCheck.error })
+    }
+    const templateFieldsJson = JSON.stringify(tplCheck.value || {})
 
     let finalShopName = shop_name
     if (!finalShopName || finalShopName === 'Workshop Store') {
@@ -1407,6 +1552,7 @@ router.post('/', async (req, res) => {
         : (status || existingQuoteRes.rows[0].status)
       const fallbackOrderNum = requestedOrderNum || `ORD-${crypto.randomInt(10000, 100000)}`
 
+      const normalizedCustomerGstin = String(customer_gstin || '').trim().toUpperCase().slice(0, 15)
       const updateRes = await query(
         `UPDATE quotes SET
           shop_name = COALESCE($1, shop_name),
@@ -1415,6 +1561,8 @@ router.post('/', async (req, res) => {
           customer_phone = $4,
           customer_email = $5,
           customer_address = $6,
+          customer_gstin = $17,
+          template_fields = $18::jsonb,
           total_amount = $7,
           tax_amount = $8,
           tax_rate = $9,
@@ -1430,24 +1578,25 @@ router.post('/', async (req, res) => {
         [
           finalShopName, customer_company, customer_name, customer_phone, customer_email, customer_address,
           Number.parseFloat(total_amount || 0), Number.parseFloat(tax_amount || 0), Number.parseFloat(tax_rate || 0),
-          targetStatus, issue_date, valid_until || null, notes, itemsJson, existingId, fallbackOrderNum
+          targetStatus, issue_date, valid_until || null, notes, itemsJson, existingId, fallbackOrderNum, normalizedCustomerGstin, templateFieldsJson
         ]
       )
       quoteRecord = updateRes.rows[0]
     } else {
+      const normalizedCustomerGstin = String(customer_gstin || '').trim().toUpperCase().slice(0, 15)
       const orderNum = requestedOrderNum || `ORD-${crypto.randomInt(10000, 100000)}`
       const result = await query(
         `INSERT INTO quotes (
-          quote_number, order_number, shop_name, customer_company, customer_name, customer_phone, customer_email, customer_address,
+          quote_number, order_number, shop_name, customer_company, customer_name, customer_phone, customer_email, customer_address, customer_gstin, template_fields,
           total_amount, tax_amount, tax_rate, status, issue_date, valid_until, 
           notes, line_items, user_id, created_by_name, created_by_email, created_by_role
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $22::jsonb, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)
         RETURNING *`,
         [
-          qNum, orderNum, finalShopName, customer_company, customer_name, customer_phone, customer_email, customer_address,
+          qNum, orderNum, finalShopName, customer_company, customer_name, customer_phone, customer_email, customer_address, normalizedCustomerGstin,
           Number.parseFloat(total_amount || 0), Number.parseFloat(tax_amount || 0), Number.parseFloat(tax_rate || 0),
           status, issue_date, valid_until || null, notes, itemsJson, userId,
-          creatorName, creatorEmail, creatorRole
+          creatorName, creatorEmail, creatorRole, templateFieldsJson
         ]
       )
       quoteRecord = result.rows[0]
@@ -1496,9 +1645,14 @@ async function handleQuoteUpdateAccepted(updatedQuote, userId, precomputedBillNu
 
   if (recheckBillRes.rows.length === 0) {
     const quoteTotal = Number.parseFloat(updatedQuote.total_amount || 0)
+    const templateFieldsJson = JSON.stringify(
+      updatedQuote.template_fields && typeof updatedQuote.template_fields === 'object' && !Array.isArray(updatedQuote.template_fields)
+        ? updatedQuote.template_fields
+        : {}
+    )
     await query(
-      `INSERT INTO bills (bill_number, order_number, items, amount, tax_rate, tax_amount, status, due_date, notes, user_id, created_at)
-       VALUES ($1, $2, $3, $4, $5, $6, 'unpaid', NOW() + INTERVAL '15 days', $7, $8, NOW())`,
+      `INSERT INTO bills (bill_number, order_number, items, amount, tax_rate, tax_amount, status, due_date, notes, user_id, template_fields, created_at)
+       VALUES ($1, $2, $3, $4, $5, $6, 'unpaid', NOW() + INTERVAL '15 days', $7, $8, $9::jsonb, NOW())`,
       [
         autoBillNum,
         orderNum,
@@ -1507,7 +1661,8 @@ async function handleQuoteUpdateAccepted(updatedQuote, userId, precomputedBillNu
         Number.parseFloat(updatedQuote.tax_rate || 0),
         Number.parseFloat(updatedQuote.tax_amount || 0),
         `Generated from Quotation #${updatedQuote.quote_number} (Order ${orderNum})`,
-        userId
+        userId,
+        templateFieldsJson
       ]
     ).catch(() => ({ rows: [] }))
     await clearBillingCache(userId)
@@ -1538,17 +1693,18 @@ router.get('/:id', async (req, res, next) => {
     const { rows } = await query(
       `SELECT quotes.*,
          COALESCE(NULLIF(TRIM(quotes.customer_address), ''), cp.address, '') AS customer_address,
+         COALESCE(NULLIF(TRIM(quotes.customer_gstin), ''), cp.gstin, '') AS customer_gstin,
          sp.gstin AS shop_gstin,
          sp.phone AS shop_phone,
          sp.address AS shop_address
        FROM quotes
        LEFT JOIN shop_profiles sp ON quotes.user_id::text = sp.user_id::text
        LEFT JOIN LATERAL (
-         SELECT address FROM people p
+         SELECT address, gstin FROM people p
          WHERE p.user_id::text = quotes.user_id::text
            AND (
              (NULLIF(TRIM(quotes.customer_email), '') IS NOT NULL AND LOWER(p.email) = LOWER(quotes.customer_email))
-             OR LOWER(p.name) = LOWER(quotes.customer_name)
+             OR (NULLIF(TRIM(quotes.customer_email), '') IS NULL AND LOWER(p.name) = LOWER(quotes.customer_name))
            )
          LIMIT 1
        ) cp ON true
@@ -1580,6 +1736,8 @@ router.put('/:id', requirePermission('quotes', 'edit'), async (req, res) => {
       customer_phone,
       customer_email,
       customer_address,
+      customer_gstin,
+      template_fields,
       total_amount,
       tax_amount,
       tax_rate,
@@ -1609,6 +1767,17 @@ router.put('/:id', requirePermission('quotes', 'edit'), async (req, res) => {
 
     const itemsJson = line_items !== undefined ? JSON.stringify(line_items) : null
 
+    const numCheck = validateQuoteNumericFields({ total_amount, tax_amount, tax_rate, line_items })
+    if (!numCheck.ok) {
+      return res.status(400).json({ error: numCheck.error })
+    }
+
+    const tplCheck = validateQuoteTemplateFields(template_fields)
+    if (!tplCheck.ok) {
+      return res.status(400).json({ error: tplCheck.error })
+    }
+    const templateFieldsJson = tplCheck.value !== undefined ? JSON.stringify(tplCheck.value) : null
+    const normalizedCustomerGstin = customer_gstin !== undefined ? String(customer_gstin || '').trim().toUpperCase().slice(0, 15) : null
     const result = await query(
       `UPDATE quotes SET
         quote_number = COALESCE($1, quote_number),
@@ -1618,6 +1787,8 @@ router.put('/:id', requirePermission('quotes', 'edit'), async (req, res) => {
         customer_phone = COALESCE($5, customer_phone),
         customer_email = COALESCE($6, customer_email),
         customer_address = COALESCE($7, customer_address),
+        customer_gstin = COALESCE($18, customer_gstin),
+        template_fields = COALESCE($19::jsonb, template_fields),
         total_amount = COALESCE($8, total_amount),
         tax_amount = COALESCE($9, tax_amount),
         tax_rate = COALESCE($10, tax_rate),
@@ -1634,7 +1805,7 @@ router.put('/:id', requirePermission('quotes', 'edit'), async (req, res) => {
         total_amount !== undefined ? Number.parseFloat(total_amount) : null,
         tax_amount !== undefined ? Number.parseFloat(tax_amount) : null,
         tax_rate !== undefined ? Number.parseFloat(tax_rate) : null,
-        status, issue_date, valid_until, notes, itemsJson, id, userId
+        status, issue_date, valid_until, notes, itemsJson, id, userId, normalizedCustomerGstin, templateFieldsJson
       ]
     )
 
@@ -1710,9 +1881,14 @@ router.patch('/:id/status', requirePermission('quotes', 'edit'), async (req, res
       if (recheckBillRes.rows.length === 0) {
         const billNumToInsert = autoBillNum || await generateWorkspaceBillNumber(userId, 6)
         const quoteTotal = Number.parseFloat(quote.total_amount || 0)
+        const templateFieldsJson = JSON.stringify(
+          quote.template_fields && typeof quote.template_fields === 'object' && !Array.isArray(quote.template_fields)
+            ? quote.template_fields
+            : {}
+        )
         await query(
-          `INSERT INTO bills (bill_number, order_number, items, amount, tax_rate, tax_amount, status, due_date, notes, user_id, created_at)
-           VALUES ($1, $2, $3, $4, $5, $6, 'unpaid', NOW() + INTERVAL '15 days', $7, $8, NOW())`,
+          `INSERT INTO bills (bill_number, order_number, items, amount, tax_rate, tax_amount, status, due_date, notes, user_id, template_fields, created_at)
+           VALUES ($1, $2, $3, $4, $5, $6, 'unpaid', NOW() + INTERVAL '15 days', $7, $8, $9::jsonb, NOW())`,
           [
             billNumToInsert,
             orderNum,
@@ -1721,7 +1897,8 @@ router.patch('/:id/status', requirePermission('quotes', 'edit'), async (req, res
             Number.parseFloat(quote.tax_rate || 0),
             Number.parseFloat(quote.tax_amount || 0),
             `Generated from Quotation #${quote.quote_number} (Order ${orderNum})`,
-            userId
+            userId,
+            templateFieldsJson
           ]
         ).catch((err) => {
           console.error('[Quotes PATCH Status Bill Creation Error]', err.message)

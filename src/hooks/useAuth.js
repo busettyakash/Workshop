@@ -24,6 +24,7 @@ export const useAuth = () => {
     firstName,
     lastName,
     fullName,
+    avatarUrl:       user?.avatarUrl || user?.avatar_url || user?.picture || '',
     initials:        getInitials(fullName || user?.shopName || 'WS'),
   }
 }

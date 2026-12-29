@@ -206,7 +206,7 @@ function normalizeImportStockSort(sort) {
   return 'default'
 }
 
-async function fetchImportStockCursor(res, { userId, searchPattern, statusFilter, sortMode, limit, cursor, cacheKey }) {
+async function fetchImportStockCursor(res, { userId, searchPattern, statusFilter, createdDateFilter, paymentDateFilter, sortMode, limit, cursor, cacheKey }) {
   const cursorCreatedAt = cursor.created_at || null
   const cursorId = cursor.id || null
   const { rows } = await query(
@@ -216,6 +216,12 @@ async function fetchImportStockCursor(res, { userId, searchPattern, statusFilter
        WHERE i.user_id = $1
          AND ($2::text IS NULL OR i.name ILIKE $2 OR i.sku ILIKE $2 OR i.hsn_code ILIKE $2 OR i.buyer_name ILIKE $2)
          AND ($3::text IS NULL OR i.status = $3)
+         AND ($8::date IS NULL OR (i.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date = $8::date)
+         AND ($9::date IS NULL OR EXISTS (
+           SELECT 1 FROM import_stock_payments ip_f
+           WHERE ip_f.import_stock_id = i.id AND ip_f.user_id = i.user_id
+             AND COALESCE((ip_f.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date, ip_f.payment_date) = $9::date
+         ))
          AND ($4::timestamptz IS NULL OR $5::integer IS NULL OR (i.created_at, i.id) < ($4, $5))
        ORDER BY
          CASE WHEN $6::text = 'name_asc' THEN i.name END ASC,
@@ -240,6 +246,8 @@ async function fetchImportStockCursor(res, { userId, searchPattern, statusFilter
        COALESCE(pay_agg.payments_total, 0) AS payments_total,
        COALESCE(pay_agg.payments_count, 0) AS payments_count,
        pay_agg.last_payment_mode,
+       pay_agg.last_payment_at,
+       pay_agg.last_payment_date,
        CASE WHEN i.status = 'added' THEN COALESCE(p.stock, i.stock) ELSE i.stock END AS stock,
        CASE WHEN i.status = 'added' THEN COALESCE(p.loose_kg, i.loose_kg) ELSE i.loose_kg END AS loose_kg,
        CASE WHEN i.status = 'added' THEN COALESCE(p.unit_name, i.unit_name) ELSE i.unit_name END AS unit_name,
@@ -259,6 +267,8 @@ async function fetchImportStockCursor(res, { userId, searchPattern, statusFilter
        SELECT
          COALESCE(SUM(amount), 0) AS payments_total,
          COUNT(*)::int AS payments_count,
+         MAX(created_at) AS last_payment_at,
+         MAX(payment_date) AS last_payment_date,
          (
            SELECT payment_mode
            FROM import_stock_payments ip2
@@ -283,7 +293,7 @@ async function fetchImportStockCursor(res, { userId, searchPattern, statusFilter
        CASE WHEN $6::text = 'name_desc' THEN i.name END DESC,
        CASE WHEN $6::text = 'default' THEN i.created_at END DESC,
        i.id DESC`,
-    [userId, searchPattern, statusFilter, cursorCreatedAt, cursorId, sortMode, limit + 1]
+    [userId, searchPattern, statusFilter, cursorCreatedAt, cursorId, sortMode, limit + 1, createdDateFilter, paymentDateFilter]
   )
   const hasNextPage = rows.length > limit
   if (hasNextPage) rows.pop()
@@ -296,7 +306,7 @@ async function fetchImportStockCursor(res, { userId, searchPattern, statusFilter
   return res.json(responsePayload)
 }
 
-async function fetchImportStockOffset(res, { userId, searchPattern, statusFilter, sortMode, limit, offset, page, cacheKey }) {
+async function fetchImportStockOffset(res, { userId, searchPattern, statusFilter, createdDateFilter, paymentDateFilter, sortMode, limit, offset, page, cacheKey }) {
   const [rowsRes, countRes] = await Promise.all([
     query(
       `WITH page_rows AS (
@@ -305,6 +315,12 @@ async function fetchImportStockOffset(res, { userId, searchPattern, statusFilter
          WHERE i.user_id = $1
            AND ($2::text IS NULL OR i.name ILIKE $2 OR i.sku ILIKE $2 OR i.hsn_code ILIKE $2 OR i.buyer_name ILIKE $2)
            AND ($3::text IS NULL OR i.status = $3)
+           AND ($7::date IS NULL OR (i.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date = $7::date)
+           AND ($8::date IS NULL OR EXISTS (
+             SELECT 1 FROM import_stock_payments ip_f
+             WHERE ip_f.import_stock_id = i.id AND ip_f.user_id = i.user_id
+               AND COALESCE((ip_f.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date, ip_f.payment_date) = $8::date
+           ))
          ORDER BY
            CASE WHEN $4::text = 'name_asc' THEN i.name END ASC,
            CASE WHEN $4::text = 'name_desc' THEN i.name END DESC,
@@ -328,6 +344,8 @@ async function fetchImportStockOffset(res, { userId, searchPattern, statusFilter
          COALESCE(pay_agg.payments_total, 0) AS payments_total,
          COALESCE(pay_agg.payments_count, 0) AS payments_count,
          pay_agg.last_payment_mode,
+       pay_agg.last_payment_at,
+       pay_agg.last_payment_date,
          CASE WHEN i.status = 'added' THEN COALESCE(p.stock, i.stock) ELSE i.stock END AS stock,
          CASE WHEN i.status = 'added' THEN COALESCE(p.loose_kg, i.loose_kg) ELSE i.loose_kg END AS loose_kg,
          CASE WHEN i.status = 'added' THEN COALESCE(p.unit_name, i.unit_name) ELSE i.unit_name END AS unit_name,
@@ -347,6 +365,8 @@ async function fetchImportStockOffset(res, { userId, searchPattern, statusFilter
          SELECT
            COALESCE(SUM(amount), 0) AS payments_total,
            COUNT(*)::int AS payments_count,
+           MAX(created_at) AS last_payment_at,
+           MAX(payment_date) AS last_payment_date,
            (
              SELECT payment_mode
              FROM import_stock_payments ip2
@@ -371,14 +391,20 @@ async function fetchImportStockOffset(res, { userId, searchPattern, statusFilter
          CASE WHEN $4::text = 'name_desc' THEN i.name END DESC,
          CASE WHEN $4::text = 'default' THEN i.created_at END DESC,
          i.id DESC`,
-      [userId, searchPattern, statusFilter, sortMode, limit, offset]
+      [userId, searchPattern, statusFilter, sortMode, limit, offset, createdDateFilter, paymentDateFilter]
     ),
     query(
       `SELECT COUNT(*) FROM import_stock i
        WHERE i.user_id = $1
          AND ($2::text IS NULL OR i.name ILIKE $2 OR i.sku ILIKE $2 OR i.hsn_code ILIKE $2 OR i.buyer_name ILIKE $2)
-         AND ($3::text IS NULL OR i.status = $3)`,
-      [userId, searchPattern, statusFilter]
+         AND ($3::text IS NULL OR i.status = $3)
+         AND ($4::date IS NULL OR (i.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date = $4::date)
+         AND ($5::date IS NULL OR EXISTS (
+           SELECT 1 FROM import_stock_payments ip_f
+           WHERE ip_f.import_stock_id = i.id AND ip_f.user_id = i.user_id
+             AND COALESCE((ip_f.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date, ip_f.payment_date) = $5::date
+         ))`,
+      [userId, searchPattern, statusFilter, createdDateFilter, paymentDateFilter]
     )
   ])
 
@@ -409,12 +435,14 @@ async function fetchImportStockOffset(res, { userId, searchPattern, statusFilter
 router.get('/', async (req, res) => {
   const userId = req.workspaceId
   const { page, limit, offset, cursor } = parsePaginationParams(req.query, 20)
-  const { search, status, sort } = req.query
+  const { search, status, sort, createdDate, paymentDate } = req.query
+  const createdDateFilter = (typeof createdDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(createdDate.trim())) ? createdDate.trim() : null
+  const paymentDateFilter = (typeof paymentDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(paymentDate.trim())) ? paymentDate.trim() : null
 
   const searchPattern = search ? `%${search}%` : null
   const statusFilter = (status && status !== 'all') ? status : null
   const sortMode = normalizeImportStockSort(sort)
-  const cacheKey = `import_stock:${userId}:${JSON.stringify({ search, status, sort, page, limit, cursor })}`
+  const cacheKey = `import_stock:${userId}:${JSON.stringify({ search, status, sort, createdDate: createdDateFilter, paymentDate: paymentDateFilter, page, limit, cursor })}`
 
   try {
     const cached = await getCached(redis, cacheKey, 200)
@@ -423,9 +451,9 @@ router.get('/', async (req, res) => {
     }
 
     if (cursor) {
-      return await fetchImportStockCursor(res, { userId, searchPattern, statusFilter, sortMode, limit, cursor, cacheKey })
+      return await fetchImportStockCursor(res, { userId, searchPattern, statusFilter, createdDateFilter, paymentDateFilter, sortMode, limit, cursor, cacheKey })
     }
-    return await fetchImportStockOffset(res, { userId, searchPattern, statusFilter, sortMode, limit, offset, page, cacheKey })
+    return await fetchImportStockOffset(res, { userId, searchPattern, statusFilter, createdDateFilter, paymentDateFilter, sortMode, limit, offset, page, cacheKey })
   } catch (err) {
     console.error('%s GET / ERROR', LOG_PREFIX)
     return res.status(500).json({ error: err.message })
@@ -517,9 +545,25 @@ router.post('/', async (req, res) => {
   const { name, sku, category, price, buying_price, price_covers, updated_price, updated_price_date, stock, status, unit, unit_name, description, buyer_name, buyer_phone, buyer_city, buyer_state, note, add_stock_qty } = req.body
   const packageQtyVal = parsePackageQuantityInput(req.body, 1)
   console.log('%s POST / — creating stock item', LOG_PREFIX)
-  if (!name || !price) {
+  if (!name || price === undefined || price === null || price === '') {
     console.warn('%s POST / — VALIDATION FAILED: missing required fields', LOG_PREFIX)
     return res.status(400).json({ error: 'name and price are required' })
+  }
+  const parsedPrice = Number.parseFloat(price)
+  if (!Number.isFinite(parsedPrice) || parsedPrice < 0) {
+    return res.status(400).json({ error: 'price must be a non-negative number' })
+  }
+  if (buying_price !== undefined && buying_price !== null && buying_price !== '') {
+    const parsedBuying = Number.parseFloat(buying_price)
+    if (!Number.isFinite(parsedBuying) || parsedBuying < 0) {
+      return res.status(400).json({ error: 'buying_price must be a non-negative number' })
+    }
+  }
+  if (stock !== undefined && stock !== null && stock !== '') {
+    const parsedStock = Number.parseFloat(stock)
+    if (!Number.isFinite(parsedStock) || parsedStock < 0) {
+      return res.status(400).json({ error: 'stock must be a non-negative number' })
+    }
   }
   const creatorName = (req.user?.firstName || req.user?.first_name)
     ? `${req.user.firstName || req.user.first_name} ${req.user?.lastName || req.user?.last_name || ''}`.trim()
@@ -1206,16 +1250,39 @@ router.delete('/:id', async (req, res) => {
   const userId = req.workspaceId
   console.log('%s DELETE /:id', LOG_PREFIX)
   try {
-    await query(
+    const delRes = await query(
       `WITH deleted_stock AS (
          DELETE FROM import_stock WHERE id = $1 AND user_id = $2
+         RETURNING id, name, sku, status
+       ),
+       deleted_payments AS (
+         DELETE FROM import_stock_payments WHERE import_stock_id = $1 AND user_id = $2
        )
-       DELETE FROM import_stock_payments WHERE import_stock_id = $1 AND user_id = $2`,
+       UPDATE products p
+       SET status = 'inactive', updated_at = NOW()
+       FROM deleted_stock ds
+       WHERE p.user_id = $2
+         AND LOWER(COALESCE(ds.status, '')) = 'added'
+         AND (
+           (ds.sku IS NOT NULL AND ds.sku <> '' AND ds.sku <> 'N/A' AND p.sku = ds.sku)
+           OR LOWER(TRIM(p.name)) = LOWER(TRIM(ds.name))
+         )
+         AND NOT EXISTS (
+           SELECT 1 FROM import_stock i2
+           WHERE i2.user_id = $2
+             AND i2.id <> ds.id
+             AND (
+               (p.sku IS NOT NULL AND p.sku <> '' AND p.sku <> 'N/A' AND i2.sku = p.sku)
+               OR LOWER(TRIM(i2.name)) = LOWER(TRIM(p.name))
+             )
+         )
+       RETURNING p.id`,
       [req.params.id, userId]
     )
-    await clearImportStockCache(userId, { includeProducts: false })
-    console.log('%s DELETE /:id — SUCCESS', LOG_PREFIX)
-    res.json({ message: 'Import stock deleted' })
+    const deactivatedCount = delRes.rowCount || 0
+    await clearImportStockCache(userId, { includeProducts: deactivatedCount > 0 })
+    console.log('%s DELETE /:id — SUCCESS (deactivated=%d)', LOG_PREFIX, deactivatedCount)
+    res.json({ message: 'Import stock deleted', deactivatedProducts: deactivatedCount })
   } catch (err) {
     console.error('%s DELETE /:id ERROR', LOG_PREFIX)
     res.status(500).json({ error: err.message })

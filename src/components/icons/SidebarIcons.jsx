@@ -320,3 +320,74 @@ export function PaymentsIcon({ size = 18, className = "" }) {
     </svg>
   )
 }
+
+/** Balance Overview: Coral-red wallet glyph for Billing & Reports stat cards */
+export function BalanceWalletIcon({ size = 18, className = "" }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 18 18" fill="none" className={className} aria-hidden="true">
+      <path d="M4.2 5.2l7.4-1.7a1.3 1.3 0 0 1 1.6 1.27V5.4H4.2a1.2 1.2 0 0 1 0-.2z" fill="#e5532d" opacity="0.82" />
+      <rect x="2.2" y="5" width="13.6" height="9.8" rx="2.6" fill="#e5532d" />
+      <rect x="9.6" y="8.6" width="4.4" height="2.6" rx="1.3" fill="#ffffff" />
+      <circle cx="11.1" cy="9.9" r="0.65" fill="#e5532d" />
+    </svg>
+  )
+}
+
+export function FilledClockIcon({ size = 18, className = "" }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 18 18" fill="none" className={className} aria-hidden="true">
+      <circle cx="9" cy="9" r="7" fill="#d97706" />
+      <path d="M9 5.3v3.9l2.6 1.6" stroke="#ffffff" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  )
+}
+
+export function FilledTrendIcon({ size = 18, className = "" }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 18 18" fill="none" className={className} aria-hidden="true">
+      <rect x="2" y="2.5" width="14" height="13" rx="3" fill="#2563eb" />
+      <path d="M5 11.4l2.7-2.7 2 1.9L13 6.8" stroke="#ffffff" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+      <path d="M10.6 6.8H13v2.4" stroke="#ffffff" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  )
+}
+
+export function FilledReceiptIcon({ size = 18, className = "" }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 18 18" fill="none" className={className} aria-hidden="true">
+      <path d="M4.2 2.4h9.6a1.1 1.1 0 0 1 1.1 1.1v11.6c0 .4-.45.62-.77.38l-1.58-1.18a.7.7 0 0 0-.84 0l-1.29.96a.7.7 0 0 1-.84 0l-1.29-.96a.7.7 0 0 0-.84 0l-1.29.96a.7.7 0 0 1-.84 0l-1.58-1.18a.7.7 0 0 0-.11-.07V3.5a1.1 1.1 0 0 1 1.1-1.1z" fill="#475569" />
+      <rect x="6" y="6.1" width="6" height="1.4" rx="0.7" fill="#ffffff" />
+      <rect x="6" y="9" width="4.2" height="1.4" rx="0.7" fill="#ffffff" />
+    </svg>
+  )
+}
+
+export function FilledCheckIcon({ size = 18, className = "" }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 18 18" fill="none" className={className} aria-hidden="true">
+      <circle cx="9" cy="9" r="7" fill="#16a34a" />
+      <path d="M5.8 9.2l2.1 2.1 4.4-4.5" stroke="#ffffff" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  )
+}
+
+export function FilledChartIcon({ size = 18, className = "" }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 18 18" fill="none" className={className} aria-hidden="true">
+      <rect x="2" y="2.5" width="14" height="13" rx="3" fill="#7c3aed" />
+      <rect x="5" y="9.4" width="2" height="3.6" rx="0.8" fill="#ffffff" />
+      <rect x="8" y="6.2" width="2" height="6.8" rx="0.8" fill="#ffffff" />
+      <rect x="11" y="7.8" width="2" height="5.2" rx="0.8" fill="#ffffff" />
+    </svg>
+  )
+}
+
+export function FilledTargetIcon({ size = 18, className = "" }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 18 18" fill="none" className={className} aria-hidden="true">
+      <circle cx="9" cy="9" r="7" fill="#d97706" />
+      <circle cx="9" cy="9" r="4.1" fill="#ffffff" />
+      <circle cx="9" cy="9" r="2.1" fill="#d97706" />
+    </svg>
+  )
+}

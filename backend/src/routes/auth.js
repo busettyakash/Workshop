@@ -16,7 +16,7 @@ import {
 import jwt from 'jsonwebtoken'
 import { createHash, createPublicKey, randomInt, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto'
 import { requireAuth, requireOwnerOrAdmin, invalidateRevocationCheck } from '../middleware/auth.js'
-import { apiLimiter, authLimiter } from '../middleware/rateLimit.js'
+import { apiLimiter, authLimiter, strictAuthLimiter } from '../middleware/rateLimit.js'
 
 // ─────────────────────────────────────────────
 //  Constants & Security Config
@@ -129,7 +129,6 @@ async function ensureWorkspaceTable() {
     CREATE INDEX IF NOT EXISTS idx_workspace_members_member_email ON workspace_members (LOWER(member_email));
     CREATE INDEX IF NOT EXISTS idx_workspace_members_owner_id ON workspace_members (workspace_owner_id);
     CREATE INDEX IF NOT EXISTS idx_shop_profiles_email ON shop_profiles (LOWER(email));
-    CREATE INDEX IF NOT EXISTS idx_shop_profiles_user_id ON shop_profiles (user_id);
     CREATE INDEX IF NOT EXISTS idx_products_user_id ON products (user_id);
     CREATE INDEX IF NOT EXISTS idx_bills_user_id ON bills (user_id);
   `).catch(err => {
@@ -746,12 +745,6 @@ async function notifyInvitedUser({ inviteeEmail, senderName, role }) {
     const notifTitle = 'Workspace Invitation'
     const notifBody = `${senderName} has invited you to collaborate in their workspace as ${role}. Switch workspaces from the sidebar to get started.`
 
-    await query(
-      `INSERT INTO notifications (user_id, title, body, type, read, created_at)
-       VALUES ($1, $2, $3, 'info', false, NOW())`,
-      [userBId, notifTitle, notifBody]
-    )
-
     try {
       await insforge.realtime.publish(`notifications:${userBId}`, {
         event: 'new_notification',
@@ -761,7 +754,7 @@ async function notifyInvitedUser({ inviteeEmail, senderName, role }) {
       // Ignore realtime publish errors — user may be offline
     }
 
-    console.log('[Invite] In-app notification created for invited user')
+    console.log('[Invite] Realtime invite notification published')
   } catch (err) {
     console.error('[Invite] Failed to create in-app notification:', err.message)
   }
@@ -806,7 +799,7 @@ router.post('/check-email', async (req, res) => {
 })
 
 /* POST /api/auth/send-otp — Signup flow: email must NOT exist, then send OTP */
-router.post('/send-otp', async (req, res) => {
+router.post('/send-otp', strictAuthLimiter, async (req, res) => {
   const email = normalizeEmail(req.body?.email)
   if (!email) return res.status(400).json({ message: 'Email is required' })
 
@@ -829,7 +822,7 @@ router.post('/send-otp', async (req, res) => {
 })
 
 /* POST /api/auth/send-reset-otp — Forgot-password flow: email must exist, then send OTP */
-router.post('/send-reset-otp', async (req, res) => {
+router.post('/send-reset-otp', strictAuthLimiter, async (req, res) => {
   const email = normalizeEmail(req.body?.email)
   if (!email) return res.status(400).json({ message: 'Email is required' })
 
@@ -854,7 +847,7 @@ router.post('/send-reset-otp', async (req, res) => {
 })
 
 /* POST /api/auth/reset-password — Verify OTP and persist a new password */
-router.post('/reset-password', async (req, res) => {
+router.post('/reset-password', strictAuthLimiter, async (req, res) => {
   const email = normalizeEmail(req.body?.email)
   const otp = normalizeOtp(req.body?.otp)
   const { newPassword } = req.body
@@ -986,7 +979,7 @@ export async function consumeInviteGrantOnce(inviteToken, decodedInvite) {
 }
 
 /* POST /api/auth/verify-otp — Verify signup OTP and issue short-lived single-use verification grant */
-router.post('/verify-otp', async (req, res) => {
+router.post('/verify-otp', strictAuthLimiter, async (req, res) => {
   const email = normalizeEmail(req.body?.email)
   const otp = normalizeOtp(req.body?.otp)
   if (!email || !otp) return res.status(400).json({ message: 'Email and OTP are required' })
@@ -1343,7 +1336,7 @@ function replyInsforgeLoginFailure(res, { isInvitedMember, prof }) {
 }
 
 /* POST /api/auth/login — Authenticate and return a session token */
-router.post('/login', async (req, res) => {
+router.post('/login', strictAuthLimiter, async (req, res) => {
   const email = normalizeEmail(req.body?.email)
   const password = req.body?.password
   if (!email || typeof password !== 'string' || !password) {
@@ -1755,7 +1748,7 @@ async function buildAuthSessionResponse({
 }
 
 /* POST /api/auth/login-otp — Verify 6-digit email OTP and issue login session */
-router.post('/login-otp', authLimiter, async (req, res) => {
+router.post('/login-otp', strictAuthLimiter, async (req, res) => {
   const email = normalizeEmail(req.body?.email)
   const otp = normalizeOtp(req.body?.otp)
   if (!email || !otp) {
@@ -1818,7 +1811,7 @@ router.post('/login-otp', authLimiter, async (req, res) => {
 })
 
 /* POST /api/auth/send-login-otp — Passwordless login OTP: account must exist, then send OTP */
-router.post('/send-login-otp', authLimiter, async (req, res) => {
+router.post('/send-login-otp', strictAuthLimiter, async (req, res) => {
   const email = normalizeEmail(req.body?.email)
   if (!email) return res.status(400).json({ message: 'Email is required' })
 
@@ -2400,7 +2393,6 @@ router.delete('/members/:id', apiLimiter, requireAuth, requireOwnerOrAdmin, asyn
              OR EXISTS (SELECT 1 FROM people t WHERE t.user_id::text = sp.user_id::text)
              OR EXISTS (SELECT 1 FROM bills t WHERE t.user_id::text = sp.user_id::text)
              OR EXISTS (SELECT 1 FROM quotes t WHERE t.user_id::text = sp.user_id::text)
-             OR EXISTS (SELECT 1 FROM notifications t WHERE t.user_id::text = sp.user_id::text)
              OR EXISTS (SELECT 1 FROM workflows t WHERE t.user_id::text = sp.user_id::text)
              OR EXISTS (SELECT 1 FROM workflow_runs t WHERE t.user_id::text = sp.user_id::text)
              OR EXISTS (SELECT 1 FROM workflow_outbox t WHERE t.user_id::text = sp.user_id::text)
@@ -3088,8 +3080,7 @@ router.delete('/workspace', apiLimiter, requireAuth, async (req, res) => {
       const optionalTablesRes = await query(
         `SELECT table_schema || '.' || table_name AS tbl
          FROM information_schema.tables
-         WHERE (table_schema = 'auth' AND table_name IN ('user_providers', 'email_otps', 'users'))
-            OR (table_schema = 'public' AND table_name = 'notifications')`
+         WHERE (table_schema = 'auth' AND table_name IN ('user_providers', 'email_otps', 'users'))`
       ).catch(() => ({ rows: [] }))
       const existingTables = new Set((optionalTablesRes.rows || []).map(r => r.tbl))
       if (existingTables.has('auth.user_providers') && existingTables.has('auth.users')) {
@@ -3097,9 +3088,6 @@ router.delete('/workspace', apiLimiter, requireAuth, async (req, res) => {
       }
       if (existingTables.has('auth.email_otps')) {
         await query('DELETE FROM auth.email_otps WHERE LOWER(email) = LOWER($1)', [userEmail]).catch(() => { })
-      }
-      if (existingTables.has('public.notifications') && existingTables.has('auth.users')) {
-        await query('DELETE FROM notifications WHERE user_id IN (SELECT id FROM auth.users WHERE LOWER(email) = LOWER($1))', [userEmail]).catch(() => { })
       }
       if (existingTables.has('auth.users')) {
         await query('DELETE FROM auth.users WHERE LOWER(email) = LOWER($1)', [userEmail]).catch(() => { })

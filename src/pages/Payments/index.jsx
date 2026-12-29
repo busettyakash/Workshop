@@ -24,6 +24,7 @@ import LogoLoader from '../../components/ui/LogoLoader'
 import TablePagination from '../../components/ui/TablePagination'
 import ExpandableSearch from '../../components/ui/ExpandableSearch'
 import ViewSettingsButton from '../../components/ui/ViewSettingsButton'
+import DatePicker from '../../components/ui/DatePicker'
 import FilterRuleBar from '../../components/ui/FilterRuleBar'
 import NoFilterMatches from '../../components/ui/NoFilterMatches'
 import { applyFilterRules, deriveFilterFields, hasActiveFilterRules } from '../../components/ui/filterRuleUtils'
@@ -70,7 +71,32 @@ function computeRowFinancials(row) {
     paymentStatus,
     paymentsCount: Number.parseInt(row.payments_count || 0, 10) || 0,
     lastPaymentMode: row.last_payment_mode || row.payment_mode || null,
+    lastPaymentAt: row.last_payment_at || null,
+    lastPaymentDate: row.last_payment_date || null,
   }
+}
+
+function formatLastPayment(fin) {
+  const raw = fin?.lastPaymentAt || fin?.lastPaymentDate
+  if (!raw) return '—'
+  const dt = new Date(raw)
+  if (Number.isNaN(dt.getTime())) return '—'
+  if (fin?.lastPaymentAt) {
+    return dt.toLocaleString('en-IN', {
+      timeZone: 'Asia/Kolkata',
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    })
+  }
+  return dt.toLocaleDateString('en-IN', {
+    timeZone: 'Asia/Kolkata',
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+  })
 }
 
 function getPaymentBadgeStyle(status) {
@@ -115,8 +141,9 @@ export default function PurchasePayments() {
     { key: 'paid', label: 'Paid', dragLabel: 'Paid' },
     { key: 'balance_due', label: 'Balance Due', dragLabel: 'Balance Due' },
     { key: 'status', label: 'Status', dragLabel: 'Status' },
+    { key: 'last_payment', label: 'Last Payment', dragLabel: 'Last Payment' },
   ], [])
-  const { orderedColumns: orderedCols, getHeaderDragProps } = useColumnReorder('purchase-payments-v3', paymentColumns)
+  const { orderedColumns: orderedCols, getHeaderDragProps } = useColumnReorder('purchase-payments-v4', paymentColumns)
 
   const [records, setRecords] = useState([])
   const [loading, setLoading] = useState(true)
@@ -129,14 +156,16 @@ export default function PurchasePayments() {
   const debouncedSearch = useDebouncedValue(search, 300)
   const [sort, setSort] = useState('') // '', 'name_asc', 'name_desc'
   const [showFilterBar, setShowFilterBar] = useState(false)
+  const [filterDate, setFilterDate] = useState('')
   const [filterRules, setFilterRules] = useState([])
   const viewSettingsRef = useRef(null)
 
   const fetchPayments = useCallback(async (currentPage = page, searchQuery = debouncedSearch, signal = null) => {
     setLoading(true)
     try {
+      const dateParam = filterDate ? `&paymentDate=${encodeURIComponent(filterDate)}` : ''
       const res = await api.get(
-        `/import-stock?page=${currentPage}&limit=${limit}&search=${encodeURIComponent(searchQuery)}&sort=${sort}&status=all`,
+        `/import-stock?page=${currentPage}&limit=${limit}&search=${encodeURIComponent(searchQuery)}&sort=${sort}&status=all${dateParam}`,
         signal ? { signal } : {}
       )
       setRecords(res.data?.data || [])
@@ -149,7 +178,7 @@ export default function PurchasePayments() {
         setLoading(false)
       }
     }
-  }, [page, debouncedSearch, limit, sort, dispatch])
+  }, [page, debouncedSearch, limit, sort, filterDate, dispatch])
 
   useEffect(() => {
     if (!canRead) {
@@ -182,6 +211,10 @@ export default function PurchasePayments() {
       paid: (r) => r.fin?.paidAmount ?? '',
       balance_due: (r) => r.fin?.balanceDue ?? '',
       status: (r) => r.fin?.paymentStatus ?? '',
+      last_payment: (r) => {
+        const val = formatLastPayment(r.fin)
+        return val === '—' ? '' : val
+      },
     }
     return deriveFilterFields(
       filteredRows,
@@ -314,7 +347,7 @@ export default function PurchasePayments() {
                   onChange={(e) => { setSearch(e.target.value); setPage(1) }}
                 />
 
-                <ViewSettingsButton ref={viewSettingsRef} active={Boolean(sort || showFilterBar)}>
+                <ViewSettingsButton ref={viewSettingsRef} active={Boolean(sort || showFilterBar || filterDate)}>
                   <div className="ws-vs-title">View settings</div>
                   <div className="ws-vs-row">
                     <span className="ws-vs-label">Sort</span>
@@ -345,6 +378,35 @@ export default function PurchasePayments() {
                         <Filter size={13} /> {showFilterBar ? 'Hide filters' : 'Show filters'}
                       </span>
                     </button>
+                  </div>
+                  <div className="ws-vs-row">
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                      <span className="ws-vs-label">Last payment</span>
+                      {filterDate && (
+                        <button
+                          type="button"
+                          onClick={() => setFilterDate('')}
+                          style={{
+                            border: 'none',
+                            background: 'transparent',
+                            padding: 0,
+                            fontSize: '0.72rem',
+                            fontWeight: 500,
+                            color: '#2563eb',
+                            cursor: 'pointer',
+                          }}
+                        >
+                          Clear
+                        </button>
+                      )}
+                    </div>
+                    <DatePicker
+                      value={filterDate}
+                      onChange={(_d, isoStr) => { setFilterDate(isoStr); setPage(1) }}
+                      placeholder="Select date"
+                      size="sm"
+                      aria-label="Last payment date"
+                    />
                   </div>
                 </ViewSettingsButton>
 
@@ -595,6 +657,24 @@ export default function PurchasePayments() {
                                   <span style={{ background: badge.bg, color: badge.textCol, border: `1px solid ${badge.borderCol}`, padding: '2px 8px', borderRadius: 4, fontSize: '0.72rem', fontWeight: 600, display: 'inline-block' }}>
                                     {row.fin.paymentStatus}
                                   </span>
+                                </td>
+                              )
+                            case 'last_payment':
+                              return (
+                                <td
+                                  key={colKey}
+                                  style={{
+                                    fontFamily: "'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif",
+                                    fontSize: '13.5px',
+                                    fontWeight: 500,
+                                    lineHeight: '20px',
+                                    letterSpacing: '-0.011em',
+                                    color: '#1c1d21',
+                                    whiteSpace: 'nowrap',
+                                    fontVariantNumeric: 'tabular-nums',
+                                  }}
+                                >
+                                  {formatLastPayment(row.fin)}
                                 </td>
                               )
                             default:

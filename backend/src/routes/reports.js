@@ -28,20 +28,15 @@ function ensureSalesReportIndexes() {
               'idx_import_stock_user_created_at_text',
               'idx_import_stock_payments_user_import_text',
               'idx_stock_history_sales_lookup',
-              'idx_stock_history_sales_lookup_text',
-              'idx_bills_user_created_at_text',
               'idx_bill_items_bill_id',
               'idx_products_user_name_lower'
             )
         `)
-        if (Number(idxCheck.rows[0]?.cnt) === 8) return
+        if (Number(idxCheck.rows[0]?.cnt) === 5) return
         await Promise.all([
           query('CREATE INDEX IF NOT EXISTS idx_import_stock_user_created_at ON import_stock (user_id, created_at DESC)'),
-          query('CREATE INDEX IF NOT EXISTS idx_import_stock_user_created_at_text ON import_stock ((user_id::text), created_at DESC)'),
           query('CREATE INDEX IF NOT EXISTS idx_import_stock_payments_user_import_text ON import_stock_payments ((user_id::text), import_stock_id)'),
           query('CREATE INDEX IF NOT EXISTS idx_stock_history_sales_lookup ON product_stock_history (user_id, source, change_type, created_at, product_id)'),
-          query('CREATE INDEX IF NOT EXISTS idx_stock_history_sales_lookup_text ON product_stock_history ((user_id::text), source, change_type, created_at, product_id)'),
-          query('CREATE INDEX IF NOT EXISTS idx_bills_user_created_at_text ON bills ((user_id::text), created_at DESC)'),
           query('CREATE INDEX IF NOT EXISTS idx_bill_items_bill_id ON bill_items (bill_id)'),
           query('CREATE INDEX IF NOT EXISTS idx_products_user_name_lower ON products ((user_id::text), (LOWER(TRIM(name))))')
         ])

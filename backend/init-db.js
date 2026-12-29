@@ -204,6 +204,8 @@ async function createTables() {
 
       ALTER TABLE people ADD COLUMN IF NOT EXISTS company TEXT;
       ALTER TABLE people ADD COLUMN IF NOT EXISTS company_name TEXT;
+      ALTER TABLE people ADD COLUMN IF NOT EXISTS address TEXT;
+      ALTER TABLE people ADD COLUMN IF NOT EXISTS gstin TEXT;
       ALTER TABLE people ADD COLUMN IF NOT EXISTS created_by_name VARCHAR(255);
       ALTER TABLE people ADD COLUMN IF NOT EXISTS created_by_email VARCHAR(255);
       ALTER TABLE people ADD COLUMN IF NOT EXISTS created_by_role VARCHAR(50);
@@ -224,22 +226,15 @@ async function createTables() {
       );
 
       ALTER TABLE bills ADD COLUMN IF NOT EXISTS discount DECIMAL(10, 2) DEFAULT 0;
+      ALTER TABLE bills ADD COLUMN IF NOT EXISTS tax_rate NUMERIC(5, 2) DEFAULT 0;
+      ALTER TABLE bills ADD COLUMN IF NOT EXISTS tax_amount NUMERIC(12, 2) DEFAULT 0;
+      ALTER TABLE bills ADD COLUMN IF NOT EXISTS template_fields JSONB DEFAULT '{}'::jsonb;
       ALTER TABLE bills ADD COLUMN IF NOT EXISTS user_id TEXT;
       ALTER TABLE bills ADD COLUMN IF NOT EXISTS bill_number VARCHAR(50);
       ALTER TABLE bills ADD COLUMN IF NOT EXISTS order_number VARCHAR(50);
       ALTER TABLE bills ADD COLUMN IF NOT EXISTS created_by_name VARCHAR(255);
       ALTER TABLE bills ADD COLUMN IF NOT EXISTS created_by_email VARCHAR(255);
       ALTER TABLE bills ADD COLUMN IF NOT EXISTS created_by_role VARCHAR(50);
-
-      CREATE TABLE IF NOT EXISTS notifications (
-        id SERIAL PRIMARY KEY,
-        user_id UUID NOT NULL,
-        title VARCHAR(255) NOT NULL,
-        body TEXT,
-        type VARCHAR(50) DEFAULT 'info',
-        read BOOLEAN DEFAULT false,
-        created_at TIMESTAMP DEFAULT NOW()
-      );
 
       CREATE TABLE IF NOT EXISTS workflows (
         id SERIAL PRIMARY KEY,
@@ -282,8 +277,7 @@ async function createTables() {
         updated_at TIMESTAMP DEFAULT NOW()
       );
 
-      CREATE INDEX IF NOT EXISTS idx_chat_sessions_user_id ON chat_sessions(user_id);
-      CREATE INDEX IF NOT EXISTS idx_chat_sessions_conversation_id ON chat_sessions(conversation_id);
+      CREATE INDEX IF NOT EXISTS idx_chat_sessions_user_updated ON chat_sessions(user_id, updated_at DESC);
       CREATE TABLE IF NOT EXISTS quotes (
         id SERIAL PRIMARY KEY,
         quote_number VARCHAR(50) NOT NULL,
@@ -304,6 +298,9 @@ async function createTables() {
 
       ALTER TABLE quotes ADD COLUMN IF NOT EXISTS shop_name VARCHAR(255) DEFAULT 'Workshop Store';
       ALTER TABLE quotes ADD COLUMN IF NOT EXISTS customer_company VARCHAR(255);
+      ALTER TABLE quotes ADD COLUMN IF NOT EXISTS customer_address TEXT;
+      ALTER TABLE quotes ADD COLUMN IF NOT EXISTS customer_gstin TEXT;
+      ALTER TABLE quotes ADD COLUMN IF NOT EXISTS template_fields JSONB DEFAULT '{}'::jsonb;
       ALTER TABLE quotes ADD COLUMN IF NOT EXISTS tax_rate NUMERIC(5,2);
       ALTER TABLE quotes ADD COLUMN IF NOT EXISTS order_number VARCHAR(50);
       ALTER TABLE quotes ADD COLUMN IF NOT EXISTS created_by_name VARCHAR(255);
@@ -460,9 +457,9 @@ async function createTables() {
     const allTables = [
       'bill_items', 'shop_profiles', 'bill_templates', 'workspace_members',
       'products', 'product_price_history', 'product_stock_history', 'import_stock', 'import_stock_payments',
-      'people', 'bills', 'notifications',
+      'people', 'bills',
       'workflows', 'workflow_runs', 'chat_sessions', 'notes', 'emails', 'uoms', 'quotes',
-      'workflow_outbox'
+      'quote_pdf_cache', 'workflow_outbox'
     ];
 
     console.log('Enforcing Row Level Security (RLS) and policies on all tables...');
@@ -664,13 +661,13 @@ async function createTables() {
       "CREATE INDEX IF NOT EXISTS idx_workflow_runs_wf_created ON workflow_runs(workflow_id, created_at DESC)",
       "CREATE INDEX IF NOT EXISTS idx_workflow_runs_executing_created ON workflow_runs(created_at) WHERE status = 'Executing'",
 
-      // bill_templates, uoms, notifications, chat_sessions, notes, emails
+      // bill_templates, uoms, chat_sessions, notes, emails
       "CREATE INDEX IF NOT EXISTS idx_bill_templates_user_created ON bill_templates(user_id, created_at DESC)",
       "CREATE INDEX IF NOT EXISTS idx_bill_templates_user_default ON bill_templates(user_id, is_default)",
       "CREATE INDEX IF NOT EXISTS idx_uoms_user_text_id ON uoms((user_id::text), id ASC)",
-      "CREATE INDEX IF NOT EXISTS idx_notifications_user_id ON notifications(user_id)",
       "CREATE INDEX IF NOT EXISTS idx_chat_sessions_user_updated ON chat_sessions(user_id, updated_at DESC)",
       "CREATE INDEX IF NOT EXISTS idx_notes_user_updated ON notes(user_id, updated_at DESC)",
+      "CREATE INDEX IF NOT EXISTS idx_emails_user_dir_created ON emails(user_id, direction, created_at DESC)",
       "CREATE INDEX IF NOT EXISTS idx_notes_title_trgm ON notes USING gin (title gin_trgm_ops)",
       "CREATE INDEX IF NOT EXISTS idx_notes_body_trgm ON notes USING gin (body gin_trgm_ops)",
       "CREATE INDEX IF NOT EXISTS idx_emails_from_name_trgm ON emails USING gin (from_name gin_trgm_ops)",
@@ -715,6 +712,7 @@ async function createTables() {
     }
 
     await pool.query('DROP TABLE IF EXISTS bill_template_memory').catch(() => { });
+    await pool.query('DROP TABLE IF EXISTS notifications').catch(() => { });
 
     // ── Backfill initial & imported stock history for any existing products missing added event ──
     try {

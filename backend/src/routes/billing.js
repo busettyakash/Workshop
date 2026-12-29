@@ -1,13 +1,13 @@
 import { Router } from 'express'
 import pool, { query } from '../lib/db.js'
 import { ensureSchemaOnce } from '../lib/schemaReady.js'
-import { requireAuth } from '../middleware/auth.js'
+import { requireAuth, requirePermission } from '../middleware/auth.js'
 import { apiLimiter } from '../middleware/rateLimit.js'
 import redis from '../lib/redis.js'
-import { getCached, setCached, deleteCachedPattern, clearMemoryCachePrefix, flushCacheTasks, withTimeout } from '../lib/fastCache.js'
+import { getCached, setCached, deleteCachedPattern, getMemoryCache, setMemoryCache, clearMemoryCachePrefix, flushCacheTasks, withTimeout } from '../lib/fastCache.js'
 import { getProductHsnMap, enrichItemsWithCache } from '../lib/productCache.js'
 import { clearProductsCache } from './products.js'
-import { deductStockForItemsBatch, insertBillItemsBatch } from '../lib/batchHelpers.js'
+import { deductStockForItemsBatch, insertBillItemsBatch, restoreStockForItemsBatch } from '../lib/batchHelpers.js'
 import { generateWorkspaceBillNumber } from '../lib/invoicePrefix.js'
 
 export async function clearBillingCache(userId) {
@@ -63,7 +63,10 @@ async function ensureBillingSchema() {
          AND column_name = 'address') AS sp_col,
       (SELECT COUNT(*) FROM information_schema.columns
        WHERE table_schema = 'public' AND table_name = 'people'
-         AND column_name = 'address') AS ppl_col,
+         AND column_name IN ('address','gstin')) AS ppl_col,
+      (SELECT COUNT(*) FROM information_schema.columns
+       WHERE table_schema = 'public' AND table_name = 'quotes'
+         AND column_name IN ('template_fields', 'customer_gstin')) AS q_tf_col,
       (SELECT COUNT(*) FROM information_schema.columns
        WHERE table_schema = 'public' AND table_name = 'products'
          AND column_name = 'loose_kg') AS p_col,
@@ -73,7 +76,7 @@ async function ensureBillingSchema() {
   `).catch(() => ({ rows: [] }))
 
   const row = checkRes.rows[0]
-  if (Number(row?.b_cols) === 6 && Number(row?.b_extra) === 1 && Number(row?.sp_col) === 1 && Number(row?.ppl_col) === 1 && Number(row?.p_col) === 1 && Number(row?.b_idxs) === 2) {
+  if (Number(row?.b_cols) === 6 && Number(row?.b_extra) === 1 && Number(row?.sp_col) === 1 && Number(row?.ppl_col) === 2 && Number(row?.q_tf_col) === 2 && Number(row?.p_col) === 1 && Number(row?.b_idxs) === 2) {
     return
   }
 
@@ -81,6 +84,9 @@ async function ensureBillingSchema() {
     ALTER TABLE bill_items ALTER COLUMN quantity TYPE NUMERIC(10, 2) USING quantity::numeric(10, 2);
     ALTER TABLE shop_profiles ADD COLUMN IF NOT EXISTS address TEXT;
     ALTER TABLE people ADD COLUMN IF NOT EXISTS address TEXT;
+    ALTER TABLE people ADD COLUMN IF NOT EXISTS gstin TEXT;
+    ALTER TABLE quotes ADD COLUMN IF NOT EXISTS template_fields JSONB DEFAULT '{}'::jsonb;
+    ALTER TABLE quotes ADD COLUMN IF NOT EXISTS customer_gstin TEXT;
     ALTER TABLE bills ADD COLUMN IF NOT EXISTS bill_number VARCHAR(50);
     ALTER TABLE bills ADD COLUMN IF NOT EXISTS created_by_name VARCHAR(255);
     ALTER TABLE bills ADD COLUMN IF NOT EXISTS created_by_email VARCHAR(255);
@@ -91,7 +97,6 @@ async function ensureBillingSchema() {
     ALTER TABLE bills DROP CONSTRAINT IF EXISTS bills_customer_id_fkey;
     ALTER TABLE products ADD COLUMN IF NOT EXISTS loose_kg NUMERIC(10, 2) DEFAULT 0;
     CREATE INDEX IF NOT EXISTS idx_bills_user_id_status ON bills (user_id, status);
-    CREATE INDEX IF NOT EXISTS idx_bills_user_id_created_at ON bills (user_id, created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_bills_user_id_text_created_at ON bills ((user_id::text), created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_bill_items_bill_id ON bill_items (bill_id);
     CREATE INDEX IF NOT EXISTS idx_products_user_id_name ON products (user_id, name);
@@ -101,7 +106,7 @@ async function ensureBillingSchema() {
 
 router.use(async (_req, _res, next) => {
   try {
-    await ensureSchemaOnce('billing', ensureBillingSchema)
+    await ensureSchemaOnce('billing_gstin_tf_v2', ensureBillingSchema)
     next()
   } catch (err) {
     next(err)
@@ -479,8 +484,13 @@ router.get('/', async (req, res) => {
 
   try {
     if (cacheKey) {
+      const memCached = getMemoryCache(cacheKey)
+      if (memCached) return res.json(memCached)
       const cached = await getCached(redis, cacheKey, 200)
-      if (cached) return res.json(cached)
+      if (cached) {
+        setMemoryCache(cacheKey, cached, 60)
+        return res.json(cached)
+      }
     }
 
     if (cursor) {
@@ -514,8 +524,13 @@ router.get('/summary', async (req, res) => {
     : null
   try {
     if (cacheKey) {
+      const memCached = getMemoryCache(cacheKey)
+      if (memCached) return res.json(memCached)
       const cached = await getCached(redis, cacheKey, 200)
-      if (cached) return res.json(cached)
+      if (cached) {
+        setMemoryCache(cacheKey, cached, 60)
+        return res.json(cached)
+      }
     }
     const [, searchPattern, exactDate, yearInt, monthInt, startDateVal, endDateVal, gstFilter] = buildBillingFilterValues(req.query, false)
     let rangeStartDate = null
@@ -545,15 +560,20 @@ router.get('/summary', async (req, res) => {
       monthOnly = monthInt
     }
 
+    const peopleJoinSql = searchPattern ? 'LEFT JOIN people p ON b.customer_id = p.id' : ''
+    const searchFilterSql = searchPattern
+      ? 'AND (COALESCE(p.name, \'\') ILIKE $2 OR COALESCE(b.bill_number, \'\') ILIKE $2 OR COALESCE(b.order_number, \'\') ILIKE $2 OR CAST(b.id AS TEXT) ILIKE $2)'
+      : 'AND $2::text IS NULL'
+
     const summaryRes = await query(
       `WITH base_bills AS (
          SELECT b.id, LOWER(COALESCE(b.status, 'unpaid')) AS status, b.amount, b.discount, b.tax_amount, b.tax_rate, b.order_number
          FROM bills b
-         LEFT JOIN people p ON b.customer_id = p.id
+         ${peopleJoinSql}
          WHERE (b.user_id::text = $1::text OR b.user_id = 'default-user' OR $1 = 'default-user')
-           AND ($2::text IS NULL OR COALESCE(p.name, '') ILIKE $2 OR COALESCE(b.bill_number, '') ILIKE $2 OR COALESCE(b.order_number, '') ILIKE $2 OR CAST(b.id AS TEXT) ILIKE $2)
-           AND ($3::date IS NULL OR (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date >= $3::date)
-           AND ($4::date IS NULL OR (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date < $4::date)
+           ${searchFilterSql}
+           AND ($3::date IS NULL OR (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date >= $3)
+           AND ($4::date IS NULL OR (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date < $4)
            AND ($5::integer IS NULL OR EXTRACT(MONTH FROM (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')) = $5)
        ),
        classified AS (
@@ -585,10 +605,10 @@ router.get('/summary', async (req, res) => {
        SELECT c.status,
               COUNT(*) AS count,
               COALESCE(SUM(c.amount), 0) AS total,
-              COUNT(*) FILTER (WHERE c.is_gst_bill) AS gst_count,
-              COALESCE(SUM(c.amount) FILTER (WHERE c.is_gst_bill), 0) AS gst_total,
-              COUNT(*) FILTER (WHERE NOT c.is_gst_bill) AS non_gst_count,
-              COALESCE(SUM(c.amount) FILTER (WHERE NOT c.is_gst_bill), 0) AS non_gst_total
+              COUNT(*) FILTER (WHERE c.is_gst_bill AND LOWER(COALESCE(c.status, '')) <> 'cancelled') AS gst_count,
+              COALESCE(SUM(c.amount) FILTER (WHERE c.is_gst_bill AND LOWER(COALESCE(c.status, '')) <> 'cancelled'), 0) AS gst_total,
+              COUNT(*) FILTER (WHERE NOT c.is_gst_bill AND LOWER(COALESCE(c.status, '')) <> 'cancelled') AS non_gst_count,
+              COALESCE(SUM(c.amount) FILTER (WHERE NOT c.is_gst_bill AND LOWER(COALESCE(c.status, '')) <> 'cancelled'), 0) AS non_gst_total
        FROM classified c
        WHERE ($6::text IS NULL OR ($6 = 'gst' AND c.is_gst_bill) OR ($6 = 'non_gst' AND NOT c.is_gst_bill))
        GROUP BY c.status`,
@@ -628,14 +648,19 @@ router.get('/daily-stats', async (req, res) => {
 
   try {
     if (cacheKey) {
+      const memCached = getMemoryCache(cacheKey)
+      if (memCached) return res.json(memCached)
       const cached = await getCached(redis, cacheKey, 200)
-      if (cached) return res.json(cached)
+      if (cached) {
+        setMemoryCache(cacheKey, cached, 60)
+        return res.json(cached)
+      }
     }
     const { rows } = await query(
       `SELECT
          (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date AS day,
-         COUNT(*) AS total_bills,
-         COALESCE(SUM(b.amount), 0) AS total_revenue,
+         COUNT(*) FILTER (WHERE LOWER(COALESCE(b.status, '')) <> 'cancelled') AS total_bills,
+         COALESCE(SUM(b.amount) FILTER (WHERE LOWER(COALESCE(b.status, '')) <> 'cancelled'), 0) AS total_revenue,
          COUNT(*) FILTER (WHERE b.status = 'paid') AS paid_count,
          COALESCE(SUM(b.amount) FILTER (WHERE b.status = 'paid'), 0) AS paid_revenue,
          COUNT(*) FILTER (WHERE b.status = 'unpaid') AS pending_count,
@@ -647,9 +672,10 @@ router.get('/daily-stats', async (req, res) => {
          WHERE bi.bill_id = b.id
        ) bi_tot ON true
        LEFT JOIN LATERAL (
-         SELECT COALESCE(q.tax_amount, 0) AS quote_tax_amount, COALESCE(q.tax_rate, 0) AS quote_tax_rate
+         SELECT COALESCE(q.tax_amount, 0) AS quote_tax_amount, COALESCE(q.tax_rate, 0) AS quote_tax_rate, q.template_fields AS quote_template_fields
          FROM quotes q
          WHERE b.order_number IS NOT NULL AND b.order_number <> '' AND q.order_number = b.order_number
+           AND q.user_id::text = b.user_id::text
          LIMIT 1
        ) qt_gst ON true
        WHERE (b.user_id::text = $1::text OR b.user_id = 'default-user' OR $1 = 'default-user')
@@ -689,7 +715,10 @@ router.get('/daily-stats', async (req, res) => {
        ORDER BY (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date DESC`,
       [userId, startDateVal, endDateVal, yearInt, monthInt, useDefaultRange, gstFilter]
     )
-    if (cacheKey) void setCached(redis, cacheKey, rows, 60)
+    if (cacheKey) {
+      setMemoryCache(cacheKey, rows, 60)
+      void setCached(redis, cacheKey, rows, 60)
+    }
     res.json(rows)
   } catch (err) {
     res.status(500).json({ error: err.message })
@@ -710,12 +739,14 @@ router.get('/:id', async (req, res) => {
          COALESCE(p.phone, '') AS customer_phone,
          COALESCE(p.email, '') AS customer_email,
          COALESCE(p.address, '') AS customer_address,
+         COALESCE(NULLIF(qt_gst.quote_customer_gstin, ''), NULLIF(p.gstin, ''), '') AS customer_gstin,
          COALESCE(p.company_name, p.company, '') AS customer_company,
          sp.shop_name,
          sp.gstin AS shop_gstin,
          sp.phone AS shop_phone,
          sp.address AS shop_address,
          sp.email AS shop_email,
+         COALESCE(NULLIF(b.template_fields, '{}'::jsonb), qt_gst.quote_template_fields, '{}'::jsonb) AS template_fields,
          COALESCE(NULLIF(b.tax_rate, 0), NULLIF(qt_gst.quote_tax_rate, 0), 0) AS effective_tax_rate,
          COALESCE(
            NULLIF(b.tax_amount, 0),
@@ -746,9 +777,10 @@ router.get('/:id', async (req, res) => {
          WHERE bi.bill_id = b.id
        ) bi_tot ON true
        LEFT JOIN LATERAL (
-         SELECT COALESCE(q.tax_amount, 0) AS quote_tax_amount, COALESCE(q.tax_rate, 0) AS quote_tax_rate
+         SELECT COALESCE(q.tax_amount, 0) AS quote_tax_amount, COALESCE(q.tax_rate, 0) AS quote_tax_rate, q.template_fields AS quote_template_fields, q.customer_gstin AS quote_customer_gstin
          FROM quotes q
          WHERE b.order_number IS NOT NULL AND b.order_number <> '' AND q.order_number = b.order_number
+           AND q.user_id::text = b.user_id::text
          LIMIT 1
        ) qt_gst ON true
        WHERE b.id=$1 AND (b.user_id::text = $2::text OR b.user_id = 'default-user' OR $2 = 'default-user')`,
@@ -762,37 +794,49 @@ router.get('/:id', async (req, res) => {
   }
 })
 
-function calculateBillAmount(items, amount, discount, taxRate = 0) {
-  const computedAmount = (items || []).reduce((acc, item) => {
-    const qty = Number.parseFloat(item.qty || 1)
-    const price = Number.parseFloat(item.price || 0)
-    const itemDisc = Number.parseFloat(item.discount || 0)
-    return acc + Math.max(0, (qty * price) - itemDisc)
-  }, 0)
-  if (amount !== undefined) return Number.parseFloat(amount)
-  const taxableBase = Math.max(0, computedAmount - Number.parseFloat(discount || 0))
-  const rate = Math.max(0, Number.parseFloat(taxRate || 0) || 0)
-  return Number((taxableBase + (taxableBase * (rate / 100))).toFixed(2))
+function badRequestError(message) {
+  const err = new Error(message)
+  err.statusCode = 400
+  return err
 }
 
-function resolveBillTaxFields(items, rawTaxRate, rawTaxAmount, discount) {
-  const parsedTaxRate = Math.max(0, Number.parseFloat(rawTaxRate || 0) || 0)
-  if (rawTaxAmount !== undefined && rawTaxAmount !== null && rawTaxAmount !== '') {
-    const parsedAmt = Math.max(0, Number.parseFloat(rawTaxAmount) || 0)
-    return { taxRate: parsedTaxRate, taxAmount: Number(parsedAmt.toFixed(2)) }
+function parseFiniteNonNegative(val, label) {
+  if (val === undefined || val === null || val === '') return 0
+  const parsed = Number.parseFloat(val)
+  if (!Number.isFinite(parsed) || parsed < 0) {
+    throw badRequestError(`${label} must be a non-negative number`)
   }
-  if (parsedTaxRate <= 0) {
-    return { taxRate: 0, taxAmount: 0 }
+  return parsed
+}
+
+function computeBillTotals(items, discount, rawTaxRate, rawTaxAmount) {
+  if (!Array.isArray(items) || items.length === 0) {
+    throw badRequestError('At least one line item is required')
   }
-  const itemsTotal = (items || []).reduce((acc, item) => {
-    const qty = Number.parseFloat(item.qty || item.quantity || 1)
-    const price = Number.parseFloat(item.price || item.rate || 0)
-    const itemDisc = Number.parseFloat(item.discount || 0)
+  const itemsSubtotal = items.reduce((acc, item) => {
+    const rawQty = item?.qty ?? item?.quantity ?? 1
+    const qty = Number.parseFloat(rawQty)
+    if (!Number.isFinite(qty) || qty <= 0) {
+      throw badRequestError('Each item quantity must be greater than zero')
+    }
+    const price = parseFiniteNonNegative(item?.price ?? item?.rate, 'Item price')
+    const itemDisc = parseFiniteNonNegative(item?.discount, 'Item discount')
     return acc + Math.max(0, (qty * price) - itemDisc)
   }, 0)
-  const taxableBase = Math.max(0, itemsTotal - Math.max(0, Number.parseFloat(discount || 0) || 0))
-  const computedTax = (taxableBase * parsedTaxRate) / 100
-  return { taxRate: parsedTaxRate, taxAmount: Number(computedTax.toFixed(2)) }
+  const orderDiscount = parseFiniteNonNegative(discount, 'Discount')
+  const taxRate = parseFiniteNonNegative(rawTaxRate, 'Tax rate')
+  if (taxRate > 100) {
+    throw badRequestError('Tax rate cannot exceed 100%')
+  }
+  const taxableBase = Math.max(0, itemsSubtotal - orderDiscount)
+  let taxAmount = 0
+  if (rawTaxAmount !== undefined && rawTaxAmount !== null && rawTaxAmount !== '') {
+    taxAmount = Number(parseFiniteNonNegative(rawTaxAmount, 'Tax amount').toFixed(2))
+  } else if (taxRate > 0) {
+    taxAmount = Number(((taxableBase * taxRate) / 100).toFixed(2))
+  }
+  const finalAmount = Number((taxableBase + taxAmount).toFixed(2))
+  return { finalAmount, taxRate, taxAmount, orderDiscount }
 }
 
 async function generateUniqueBillNumber(customBillNum, userId) {
@@ -873,10 +917,15 @@ async function insertBillItems(billId, items, dbQuery = query) {
  * Shared by POST /api/billing and the AI/MCP create_bill tool.
  */
 export async function createBillWithItems({ userId, user = null, memberRole = null, payload = {} }) {
-  const { customer_id, bill_number: customBillNum, items, amount, due_date, notes, discount, status, tax_rate, tax_amount, template_fields } = payload
+  const { customer_id, bill_number: customBillNum, items, due_date, notes, discount, status, tax_rate, tax_amount, template_fields } = payload
   const cleanTemplateFields = (template_fields && typeof template_fields === 'object' && !Array.isArray(template_fields)) ? template_fields : {}
 
-  const finalAmount = calculateBillAmount(items, amount, discount, tax_rate)
+  const {
+    finalAmount,
+    taxRate: finalTaxRate,
+    taxAmount: finalTaxAmount,
+    orderDiscount,
+  } = computeBillTotals(items, discount, tax_rate, tax_amount)
   const parsedCustomerId = Number.isInteger(Number(customer_id)) && Number(customer_id) > 0 ? Number.parseInt(customer_id, 10) : null
   const [billNumber, catalogMap] = await Promise.all([
     generateUniqueBillNumber(customBillNum, userId),
@@ -892,9 +941,7 @@ export async function createBillWithItems({ userId, user = null, memberRole = nu
   const creatorRole = String(memberRole || '').toLowerCase() === 'member' ? 'Member' : 'Admin'
 
   const lineDiscountsSum = (items || []).reduce((acc, it) => acc + (Number.parseFloat(it.discount) || 0), 0)
-  const orderDiscount = Number.parseFloat(discount || 0)
   const finalDiscount = orderDiscount >= lineDiscountsSum ? orderDiscount : (orderDiscount + lineDiscountsSum)
-  const { taxRate: finalTaxRate, taxAmount: finalTaxAmount } = resolveBillTaxFields(items, tax_rate, tax_amount, discount)
 
   let client
   let hasTxError = false
@@ -980,6 +1027,9 @@ router.post('/', async (req, res) => {
     })
     return res.status(201).json(billRecord)
   } catch (err) {
+    if (err.statusCode === 400) {
+      return res.status(400).json({ error: err.message })
+    }
     console.error('[Create Bill Error]', err)
     return res.status(500).json({ error: 'Failed to create bill: ' + err.message })
   }
@@ -1023,15 +1073,24 @@ router.patch('/:id/template-fields', async (req, res) => {
     return res.status(400).json({ error: 'Too many template fields (maximum 100)' })
   }
 
+  const hasControlChar = (str) => {
+    for (let i = 0; i < str.length; i += 1) {
+      const code = str.charCodeAt(i)
+      if (code <= 31 || code === 127) return true
+    }
+    return false
+  }
+  const FORBIDDEN_TEMPLATE_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
   const sanitizedFields = {}
   for (const [key, val] of entries) {
-    if (!/^\w{1,64}$/.test(key)) {
+    const cleanKey = String(key || '').trim()
+    if (!cleanKey || cleanKey.length > 80 || hasControlChar(cleanKey) || FORBIDDEN_TEMPLATE_KEYS.has(cleanKey)) {
       return res.status(400).json({ error: `Invalid template field key: ${key}` })
     }
     if (val !== null && val !== undefined && typeof val === 'object') {
-      return res.status(400).json({ error: `Template field "${key}" must be a primitive value` })
+      return res.status(400).json({ error: `Template field "${cleanKey}" must be a primitive value` })
     }
-    sanitizedFields[key] = val === null || val === undefined ? '' : String(val).slice(0, 500)
+    sanitizedFields[cleanKey] = val === null || val === undefined ? '' : String(val).slice(0, 500)
   }
 
   try {
@@ -1050,24 +1109,176 @@ router.patch('/:id/template-fields', async (req, res) => {
   }
 })
 
-/* DELETE /api/billing/:id */
-router.delete('/:id', async (req, res) => {
-  const userId = req.workspaceId
+async function loadBillItemsForRestore(billRow, dbQuery) {
+  let items = billRow?.items
+  if (typeof items === 'string') {
+    try { items = JSON.parse(items) } catch { items = [] }
+  }
+  if (Array.isArray(items) && items.length > 0) return items
+  const res = await dbQuery(
+    `SELECT product_id, product_name AS name, quantity AS qty, price
+     FROM bill_items
+     WHERE bill_id = $1`,
+    [billRow.id]
+  ).catch(() => ({ rows: [] }))
+  return (res?.rows || []).map(row => ({ ...row, unitMissing: true }))
+}
+
+async function setupWorkspaceClient(userId) {
+  const client = await pool.connect()
   try {
-    const { rows } = await query(
-      `DELETE FROM bills WHERE id = $1 AND (user_id::text = $2::text OR user_id = 'default-user' OR $2 = 'default-user') RETURNING id, bill_number`,
+    if (userId) {
+      await client.query(`SELECT set_config('app.current_user_id', $1, false), set_config('app.bypass_rls', 'off', false)`, [String(userId)])
+    } else {
+      await client.query(`SELECT set_config('app.current_user_id', '', false), set_config('app.bypass_rls', 'on', false)`)
+    }
+    client.currentUserId = userId ? String(userId) : null
+    client.bypassRls = !userId
+    return client
+  } catch (err) {
+    client.release(err)
+    throw err
+  }
+}
+
+/* PATCH /api/billing/:id/cancel */
+router.patch('/:id/cancel', requirePermission('billing', 'edit'), async (req, res, next) => {
+  const userId = req.workspaceId
+  let client
+  let hasTxError = false
+  try {
+    client = await setupWorkspaceClient(userId)
+    await client.query('BEGIN')
+    const txQuery = (text, params) => client.query(text, params)
+    const { rows } = await txQuery(
+      `SELECT id, bill_number, order_number, status, items
+       FROM bills
+       WHERE id = $1 AND user_id::text = $2::text
+       FOR UPDATE`,
       [req.params.id, userId]
     )
-    if (!rows.length) return res.status(404).json({ error: 'Bill not found' })
+    if (!rows.length) {
+      await client.query('ROLLBACK')
+      return res.status(404).json({ error: 'Bill not found' })
+    }
+    const bill = rows[0]
+    const invoiceNum = bill.bill_number || `INV-${String(bill.id).padStart(5, '0')}`
+    if (String(bill.status || '').toLowerCase() === 'cancelled') {
+      await client.query('COMMIT')
+      return res.json({ message: `Bill ${invoiceNum} is already cancelled`, id: bill.id, bill_number: invoiceNum, status: 'cancelled' })
+    }
+
+    const itemsToRestore = await loadBillItemsForRestore(bill, txQuery)
+    let linkedQuoteRef = null
+    let linkedQuoteId = null
+    if (bill.order_number) {
+      const qRes = await txQuery(
+        `SELECT id, quote_number FROM quotes WHERE order_number = $1 AND user_id::text = $2::text LIMIT 1`,
+        [bill.order_number, userId]
+      )
+      linkedQuoteRef = qRes.rows[0]?.quote_number || bill.order_number
+      linkedQuoteId = qRes.rows[0]?.id ?? null
+    }
+    await restoreStockForItemsBatch({
+      items: itemsToRestore,
+      userId,
+      source: 'Bill Cancelled',
+      sourceRef: invoiceNum,
+      billId: bill.id,
+      orderNumber: linkedQuoteRef,
+      quoteId: linkedQuoteId,
+      actionLabel: `cancelled bill ${invoiceNum}`,
+      dbQuery: txQuery,
+    })
+
+    const updated = await txQuery(
+      `UPDATE bills SET status = 'cancelled', updated_at = NOW()
+       WHERE id = $1
+       RETURNING id, bill_number, status`,
+      [bill.id]
+    )
+    await client.query('COMMIT')
+
+    await Promise.allSettled([clearBillingCache(userId), clearProductsCache(userId)])
+    res.json({
+      ...updated.rows[0],
+      message: `Bill ${invoiceNum} cancelled and stock restored`,
+    })
+  } catch (err) {
+    hasTxError = true
+    if (client) await client.query('ROLLBACK').catch(() => { })
+    if (err?.statusCode === 409) {
+      return res.status(409).json({ error: err.message, unresolvedProducts: err.unresolvedProducts || [] })
+    }
+    return next(err)
+  } finally {
+    client?.release(hasTxError)
+  }
+})
+
+/* DELETE /api/billing/:id */
+router.delete('/:id', requirePermission('billing', 'delete'), async (req, res, next) => {
+  const userId = req.workspaceId
+  let client
+  let hasTxError = false
+  try {
+    client = await setupWorkspaceClient(userId)
+    await client.query('BEGIN')
+    const txQuery = (text, params) => client.query(text, params)
+    const { rows } = await txQuery(
+      `SELECT id, bill_number, order_number, status, items
+       FROM bills
+       WHERE id = $1 AND user_id::text = $2::text
+       FOR UPDATE`,
+      [req.params.id, userId]
+    )
+    if (!rows.length) {
+      await client.query('ROLLBACK')
+      return res.status(404).json({ error: 'Bill not found' })
+    }
 
     const deletedBill = rows[0]
     const invoiceNum = deletedBill.bill_number || `INV-${String(deletedBill.id).padStart(5, '0')}`
+    if (String(deletedBill.status || '').toLowerCase() !== 'cancelled') {
+      const itemsToRestore = await loadBillItemsForRestore(deletedBill, txQuery)
+      let linkedQuoteRef = null
+      let linkedQuoteId = null
+      if (deletedBill.order_number) {
+        const qRes = await txQuery(
+          `SELECT id, quote_number FROM quotes WHERE order_number = $1 AND user_id::text = $2::text LIMIT 1`,
+          [deletedBill.order_number, userId]
+        )
+        linkedQuoteRef = qRes.rows[0]?.quote_number || deletedBill.order_number
+        linkedQuoteId = qRes.rows[0]?.id ?? null
+      }
+      await restoreStockForItemsBatch({
+        items: itemsToRestore,
+        userId,
+        source: 'Bill Deleted',
+        sourceRef: invoiceNum,
+        billId: deletedBill.id,
+        orderNumber: linkedQuoteRef,
+        quoteId: linkedQuoteId,
+        actionLabel: `deleted bill ${invoiceNum}`,
+        dbQuery: txQuery,
+      })
+    }
 
-    await clearBillingCache(userId)
+    await txQuery(`DELETE FROM bills WHERE id = $1`, [deletedBill.id])
+    await client.query('COMMIT')
+
+    await Promise.allSettled([clearBillingCache(userId), clearProductsCache(userId)])
 
     res.json({ message: `Bill ${invoiceNum} deleted successfully`, bill_number: invoiceNum, id: deletedBill.id })
   } catch (err) {
-    res.status(500).json({ error: err.message })
+    hasTxError = true
+    if (client) await client.query('ROLLBACK').catch(() => { })
+    if (err?.statusCode === 409) {
+      return res.status(409).json({ error: err.message, unresolvedProducts: err.unresolvedProducts || [] })
+    }
+    return next(err)
+  } finally {
+    client?.release(hasTxError)
   }
 })
 

@@ -190,7 +190,7 @@ function normalizeProductSort(sort) {
   }
 }
 
-async function fetchProductsWithCursor(res, { userId, searchPattern, categoryFilter, finalStatus, limit, sortMode, cursor }) {
+async function fetchProductsWithCursor(res, { userId, searchPattern, categoryFilter, finalStatus, createdDateFilter, limit, sortMode, cursor }) {
   const cursorCreatedAt = cursor.created_at || null
   const cursorId = cursor.id || null
   const { rows } = await query(
@@ -215,6 +215,7 @@ async function fetchProductsWithCursor(res, { userId, searchPattern, categoryFil
        AND ($2::text IS NULL OR COALESCE(products.name, '') ILIKE $2 OR COALESCE(products.sku, '') ILIKE $2 OR COALESCE(products.hsn_code, '') ILIKE $2)
        AND ($3::text IS NULL OR products.category = $3)
        AND ($4::text IS NULL OR products.status = $4)
+       AND ($9::date IS NULL OR (products.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date = $9::date)
        AND ($5::timestamptz IS NULL OR $6::integer IS NULL OR (products.created_at, products.id) < ($5, $6))
      ORDER BY
        CASE WHEN $7::text = 'price_asc' THEN products.price END ASC,
@@ -224,7 +225,7 @@ async function fetchProductsWithCursor(res, { userId, searchPattern, categoryFil
        CASE WHEN $7::text = 'default' THEN products.created_at END DESC,
        products.id DESC
      LIMIT $8`,
-    [userId, searchPattern, categoryFilter, finalStatus, cursorCreatedAt, cursorId, sortMode, limit + 1]
+    [userId, searchPattern, categoryFilter, finalStatus, cursorCreatedAt, cursorId, sortMode, limit + 1, createdDateFilter]
   )
   const hasNextPage = rows.length > limit
   if (hasNextPage) rows.pop()
@@ -235,7 +236,7 @@ async function fetchProductsWithCursor(res, { userId, searchPattern, categoryFil
   return res.json({ data: rows.map(withPackageQuantity), limit, hasNextPage, nextCursor })
 }
 
-async function fetchProductsWithOffset({ userId, searchPattern, categoryFilter, finalStatus, page, limit, offset, sortMode }) {
+async function fetchProductsWithOffset({ userId, searchPattern, categoryFilter, finalStatus, createdDateFilter, page, limit, offset, sortMode }) {
   const { rows: rawRows } = await query(
     `SELECT products.*, 
        COALESCE(NULLIF(TRIM(products.unit_name), ''), uom_fb.name) AS unit_name,
@@ -259,6 +260,7 @@ async function fetchProductsWithOffset({ userId, searchPattern, categoryFilter, 
        AND ($2::text IS NULL OR COALESCE(products.name, '') ILIKE $2 OR COALESCE(products.sku, '') ILIKE $2 OR COALESCE(products.hsn_code, '') ILIKE $2)
        AND ($3::text IS NULL OR products.category = $3)
        AND ($4::text IS NULL OR products.status = $4)
+       AND ($8::date IS NULL OR (products.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date = $8::date)
      ORDER BY
        CASE WHEN $5::text = 'price_asc' THEN products.price END ASC,
        CASE WHEN $5::text = 'price_desc' THEN products.price END DESC,
@@ -267,7 +269,7 @@ async function fetchProductsWithOffset({ userId, searchPattern, categoryFilter, 
        CASE WHEN $5::text = 'default' THEN products.created_at END DESC,
        products.id DESC
      LIMIT $6 OFFSET $7`,
-    [userId, searchPattern, categoryFilter, finalStatus, sortMode, limit, offset]
+    [userId, searchPattern, categoryFilter, finalStatus, sortMode, limit, offset, createdDateFilter]
   )
 
   const total = rawRows.length > 0 ? Number.parseInt(rawRows[0]._total_count, 10) : 0
@@ -286,7 +288,8 @@ async function fetchProductsWithOffset({ userId, searchPattern, categoryFilter, 
 router.get('/', async (req, res) => {
   const userId = req.workspaceId
   const { page, limit, offset, cursor } = parsePaginationParams(req.query, 20)
-  const { search, category, status, sort, _t } = req.query
+  const { search, category, status, sort, createdDate, _t } = req.query
+  const createdDateFilter = (typeof createdDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(createdDate.trim())) ? createdDate.trim() : null
 
   const searchPattern = search?.trim() ? `%${search.trim()}%` : null
   const categoryFilter = category || null
@@ -294,7 +297,7 @@ router.get('/', async (req, res) => {
   const sortMode = normalizeProductSort(sort)
 
   // Cache non-search first-page results for 30s to avoid repeated DB hits
-  const canCache = !search && !cursor && page === 1 && !category && !_t
+  const canCache = !search && !cursor && page === 1 && !category && !createdDateFilter && !_t
   const cacheKey = canCache
     ? `products:list:${userId}:${finalStatus || 'active'}:${sort || 'default'}:${limit}`
     : null
@@ -309,9 +312,9 @@ router.get('/', async (req, res) => {
     }
 
     if (cursor) {
-      return await fetchProductsWithCursor(res, { userId, searchPattern, categoryFilter, finalStatus, limit, sortMode, cursor })
+      return await fetchProductsWithCursor(res, { userId, searchPattern, categoryFilter, finalStatus, createdDateFilter, limit, sortMode, cursor })
     }
-    const result = await fetchProductsWithOffset({ userId, searchPattern, categoryFilter, finalStatus, page, limit, offset, sortMode })
+    const result = await fetchProductsWithOffset({ userId, searchPattern, categoryFilter, finalStatus, createdDateFilter, page, limit, offset, sortMode })
 
     if (cacheKey && result) void setCached(redis, cacheKey, result, 30)
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate')
@@ -524,7 +527,21 @@ router.post('/', async (req, res) => {
   const userId = req.workspaceId
   const { name, sku, hsn_code, category, price, price_covers, updated_price, updated_price_date, stock, unit, unit_name, status, description, next_restock_time } = req.body
   const packageQty = parsePackageQuantityInput(req.body, 1)
-  if (!name || !price) return res.status(400).json({ error: 'name and price are required' })
+  if (!name || price === undefined || price === null || price === '') return res.status(400).json({ error: 'name and price are required' })
+  const parsedPrice = Number.parseFloat(price)
+  if (!Number.isFinite(parsedPrice) || parsedPrice < 0) return res.status(400).json({ error: 'price must be a non-negative number' })
+  if (stock !== undefined && stock !== null && stock !== '') {
+    const parsedStock = Number.parseFloat(stock)
+    if (!Number.isFinite(parsedStock) || parsedStock < 0) return res.status(400).json({ error: 'stock must be a non-negative number' })
+  }
+  if (updated_price !== undefined && updated_price !== null && updated_price !== '') {
+    const parsedUpdated = Number.parseFloat(updated_price)
+    if (!Number.isFinite(parsedUpdated) || parsedUpdated < 0) return res.status(400).json({ error: 'updated_price must be a non-negative number' })
+  }
+  if (price_covers !== undefined && price_covers !== null && price_covers !== '') {
+    const parsedCovers = Number.parseFloat(price_covers)
+    if (!Number.isFinite(parsedCovers) || parsedCovers < 0) return res.status(400).json({ error: 'price_covers must be a non-negative number' })
+  }
   const finalHsn = hsn_code || sku || '10064000'
   const creatorName = (req.user?.firstName || req.user?.first_name)
     ? `${req.user.firstName || req.user.first_name} ${req.user?.lastName || req.user?.last_name || ''}`.trim()

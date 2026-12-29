@@ -65,18 +65,14 @@ function ensureAuthIndexes() {
         `SELECT COUNT(*) AS cnt FROM pg_indexes
          WHERE schemaname = 'public'
            AND indexname IN (
-             'idx_shop_profiles_email_lower',
              'idx_shop_profiles_user_id_text',
-             'idx_removed_members_email_lower',
-             'idx_workspace_members_email_lower'
+             'idx_removed_members_email_lower'
            )`
       ).catch(() => ({ rows: [] }))
 
-      if (Number(idxRes.rows[0]?.cnt) < 4) {
-        await query('CREATE INDEX IF NOT EXISTS idx_shop_profiles_email_lower ON shop_profiles ((LOWER(email)))')
+      if (Number(idxRes.rows[0]?.cnt) < 2) {
         await query('CREATE INDEX IF NOT EXISTS idx_shop_profiles_user_id_text ON shop_profiles ((user_id::text))')
         await query('CREATE INDEX IF NOT EXISTS idx_removed_members_email_lower ON removed_members ((LOWER(email)))')
-        await query('CREATE INDEX IF NOT EXISTS idx_workspace_members_email_lower ON workspace_members ((LOWER(member_email)))')
       }
 
       setMemoryCache(cacheKey, '1', 3600)

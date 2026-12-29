@@ -63,11 +63,24 @@ function resolveUnit(rawUnit, packageQuantity, dbUnit, customUnitName = '') {
   let subtext = ''
   if (bw > 1) {
     subtext = innerUnit ? `${unitName} (${bw} ${innerUnit})` : unitName
+  } else if (unitName) {
+    subtext = unitName
   }
   return { displayUnit: unitName, subtext }
 }
 
-function buildQuoteTemplateData(quote, productsMap, shopProfile) {
+function parseObject(value) {
+  if (value && typeof value === 'object' && !Array.isArray(value)) return value
+  if (typeof value === 'string') {
+    try {
+      const parsed = JSON.parse(value)
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed
+    } catch { /* ignore */ }
+  }
+  return {}
+}
+
+function buildQuoteTemplateData(quote, productsMap, shopProfile, customFields = null) {
   const items = parseArray(quote?.line_items || quote?.items)
   const storedUser = (() => {
     try { return JSON.parse(sessionStorage.getItem('ws_user') || '{}') } catch { return {} }
@@ -229,6 +242,7 @@ function buildQuoteTemplateData(quote, productsMap, shopProfile) {
       invoiceId: quoteNumber,
       orderNumber: quote?.order_number || '',
       quoteNumber,
+      isQuote: true,
       date: fmtDate(quote?.issue_date || quote?.created_at),
       dueDate: fmtDate(quote?.valid_until),
       terms: quote?.valid_until ? `Valid until ${fmtDate(quote.valid_until)}` : 'Net 30 Days',
@@ -259,7 +273,7 @@ function buildQuoteTemplateData(quote, productsMap, shopProfile) {
       total: INR(totalAmount),
       notes: quote?.notes || '',
       billType: taxAmt > 0 ? 'gst' : 'non_gst',
-      customFields: {},
+      customFields: { ...parseObject(quote?.template_fields), ...parseObject(customFields) },
       items: resolvedItems,
     },
   }
@@ -273,6 +287,7 @@ async function renderHtmlToPdfBase64(renderedHtml) {
 
   const iframe = document.createElement('iframe')
   iframe.setAttribute('aria-hidden', 'true')
+  iframe.setAttribute('sandbox', 'allow-same-origin')
   iframe.style.position = 'fixed'
   iframe.style.left = '-10000px'
   iframe.style.top = '0'
@@ -366,7 +381,7 @@ async function renderHtmlToPdfBase64(renderedHtml) {
   }
 }
 
-export async function generateQuoteTemplatePdfBase64({ quote, products = [] }) {
+export async function generateQuoteTemplatePdfBase64({ quote, products = [], customFields = null }) {
   if (!quote) return null
   try {
     const [tplRes, profRes, prodsRes] = await Promise.all([
@@ -383,7 +398,7 @@ export async function generateQuoteTemplatePdfBase64({ quote, products = [] }) {
       fetchedProds = Array.isArray(prodsRes.data) ? prodsRes.data : (prodsRes.data.data || [])
     }
     const productsMap = buildProductsMap(fetchedProds.length > 0 ? fetchedProds : products)
-    const { quoteNumber, totalDiscount, data } = buildQuoteTemplateData(quote, productsMap, profRes?.data || null)
+    const { quoteNumber, totalDiscount, data } = buildQuoteTemplateData(quote, productsMap, profRes?.data || null, customFields)
     const renderedHtml = applyAutoDiscountRow(
       renderCustomBillTemplate(activeTemplateHtml, data),
       activeTemplateHtml,

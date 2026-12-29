@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react'
+import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react'
 import { useNavigate, useSearchParams } from 'react-router'
 import Sidebar from '../../components/layout/Sidebar'
 import Topbar from '../../components/layout/Topbar'
@@ -8,9 +8,12 @@ import { setActiveNav, selectSidebarOpen, addToast } from '../../redux/slices/ui
 import { Loader2, Plus, Minus, Trash2, Search, UserPlus, X, ChevronDown, ArrowRight, User } from 'lucide-react'
 import WorkflowJourneyHeader from '../../components/ui/WorkflowJourneyHeader'
 import LogoLoader from '../../components/ui/LogoLoader'
+import DatePicker from '../../components/ui/DatePicker'
+import InvoiceSummaryCard from '../../components/ui/InvoiceSummaryCard'
 import api from '../../api/client'
 import { getBillingPreferences, clearBillingViewCache, syncBillingPreferencesFromServer } from '../../utils/billingPreferences'
 import { clearCache } from '../../utils/apiCache'
+import { getManualTemplateFields, formatTemplateFieldLabel } from '../../utils/billTemplateRenderer'
 
 function getPackageQuantity(item, fallback = 1) {
   const parsed = Number.parseFloat(item?.package_quantity ?? item?.packageQuantity)
@@ -344,8 +347,40 @@ export default function BillForm() {
     notes: billingPrefs.footerNote
   }))
   const [lineItems, setLineItems] = useState([])
+  const [defaultTemplateHtml, setDefaultTemplateHtml] = useState('')
+  const [templateLoading, setTemplateLoading] = useState(true)
+  const [templateError, setTemplateError] = useState('')
+  const [templateFields, setTemplateFields] = useState({})
+  const templateReqIdRef = useRef(0)
+  const loadDefaultTemplate = useCallback(async () => {
+    const reqId = ++templateReqIdRef.current
+    setTemplateLoading(true)
+    setTemplateError('')
+    try {
+      const resTpl = await api.get('/bill-templates/default/active')
+      if (reqId !== templateReqIdRef.current) return
+      setDefaultTemplateHtml(resTpl?.data?.html || '')
+    } catch (err) {
+      if (reqId !== templateReqIdRef.current) return
+      // Distinguish genuine request failures from a successful response with no default template
+      if (err?.response?.status === 404) {
+        setDefaultTemplateHtml('')
+      } else {
+        setTemplateError('Failed to load default bill template fields.')
+      }
+    } finally {
+      if (reqId === templateReqIdRef.current) {
+        setTemplateLoading(false)
+      }
+    }
+  }, [])
+  const manualTemplateFields = useMemo(
+    () => (defaultTemplateHtml ? getManualTemplateFields(defaultTemplateHtml, {}) : []),
+    [defaultTemplateHtml]
+  )
 
   const [customers, setCustomers] = useState([])
+  const [shopProfile, setShopProfile] = useState(null)
   const [loadingCusts, setLoadingCusts] = useState(true)
   const [showCustDropdown, setShowCustDropdown] = useState(false)
   const [custSearch, setCustSearch] = useState('')
@@ -390,6 +425,8 @@ export default function BillForm() {
     let active = true
     dispatch(setActiveNav('Billing'))
     void fetchData()
+    // Load default bill template so any unfilled custom placeholders appear in Step 2
+    void loadDefaultTemplate()
     // syncBillingPreferencesFromServer() catches all errors and resolves to null, so this promise never rejects.
     const syncPromise = syncBillingPreferencesFromServer().then((prefs) => {
       if (active && prefs) {
@@ -402,14 +439,18 @@ export default function BillForm() {
     })
     billingSyncPromiseRef.current = syncPromise
     return () => { active = false }
-  }, [dispatch])
+  }, [dispatch, loadDefaultTemplate])
 
   const fetchData = async () => {
     try {
-      const [resCust, resProd] = await Promise.all([
+      const [resCust, resProd, resProfile] = await Promise.all([
         api.get('/people?persona=Customer&limit=20'),
-        api.get('/products?status=active&limit=20')
+        api.get('/products?status=active&limit=20'),
+        api.get('/auth/profile').catch(() => null),
       ])
+      if (resProfile?.data) {
+        setShopProfile(resProfile.data)
+      }
       const custs = resCust.data?.data || []
       const prods = resProd.data?.data || []
       setCustomers(custs)
@@ -682,11 +723,15 @@ export default function BillForm() {
 
   const handleSubmit = async (e) => {
     e.preventDefault()
+    if (templateLoading) {
+      dispatch(addToast({ message: 'Please wait for template fields to finish loading.', type: 'info' }))
+      return
+    }
     const err = {}
     const parsedDiscount = form.discount === '' ? 0 : Number(form.discount)
     if (!Number.isFinite(parsedDiscount) || parsedDiscount < 0) {
       err.discount = 'Discount cannot be negative'
-      setStep(2)
+      setStep(3)
       setErrors(err)
       return
     }
@@ -720,6 +765,11 @@ export default function BillForm() {
       const resolvedTaxAmount = netSubtotalSnapshot * (resolvedTaxRate / 100)
       const resolvedTotal = netSubtotalSnapshot + resolvedTaxAmount
       const totalDiscount = lineDiscountsSnapshot + orderDiscountSnapshot
+      const cleanTemplateFields = {}
+      for (const fieldKey of manualTemplateFields) {
+        const val = String(templateFields[fieldKey] ?? '').trim()
+        if (val) cleanTemplateFields[fieldKey] = val
+      }
       const payload = {
         bill_number: formSnapshot.bill_number ? formSnapshot.bill_number.trim() : undefined,
         customer_id: formSnapshot.customer_id || null,
@@ -730,6 +780,7 @@ export default function BillForm() {
         tax_rate: resolvedTaxRate,
         tax_amount: Number(resolvedTaxAmount.toFixed(2)),
         notes: resolvedNotes,
+        ...(Object.keys(cleanTemplateFields).length > 0 ? { template_fields: cleanTemplateFields } : {}),
         items: itemsSnapshot.map(li => ({
           product_id: li.product_id,
           name: li.name || li.product_name || li.productName || 'Product',
@@ -814,7 +865,7 @@ export default function BillForm() {
             onStepSelect={(nextStep) => {
               if (nextStep === 1) setStep(1)
               else if (nextStep === 2 && lineItems.length > 0) setStep(2)
-              else if (nextStep === 3 && lineItems.length > 0) setStep(3)
+              else if (nextStep === 3 && lineItems.length > 0 && !templateLoading) setStep(3)
             }}
             milestones={[
               { id: 'cart', stepNumber: 1, label: 'Products', done: step > 1, current: step === 1 },
@@ -1278,15 +1329,15 @@ export default function BillForm() {
           {step === 2 && (
             <div className="ws-bill-layout" style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) 300px', gap: 28, alignItems: 'start', width: '100%' }}>
               <div style={{ background: '#fff', overflow: 'hidden' }}>
-                <div style={{ padding: '6px 0 10px', borderBottom: '1px solid #f1f5f9', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <p style={{ fontWeight: 600, color: '#111827', fontSize: '0.875rem', margin: 0 }}>Payment & Tax Details</p>
+                <div style={{ padding: '4px 0 8px', borderBottom: '1px solid #f1f5f9', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <p style={{ fontWeight: 600, color: '#111827', fontSize: '0.85rem', margin: 0 }}>Payment & Tax Details</p>
                 </div>
-                <div className="ws-bill-pay-grid" style={{ padding: '16px 0', display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 }}>
+                <div className="ws-bill-pay-grid" style={{ padding: '10px 0', display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px 12px' }}>
 
-                  {/* Customer Selection (compact, no outer gray box) */}
-                  <div style={{ gridColumn: '1 / -1' }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
-                      <label style={{ ...S.label, fontSize: '0.78rem', fontWeight: 600, color: '#0f172a', margin: 0 }}>Select Customer</label>
+                  {/* Customer Selection (half width, compact) */}
+                  <div>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+                      <label style={{ ...S.label, fontSize: '0.74rem', fontWeight: 600, color: '#0f172a', margin: 0 }}>Select Customer</label>
                       <button
                         type="button"
                         onClick={() => navigate('/people/add?persona=Customer&returnUrl=/billing/add')}
@@ -1326,9 +1377,9 @@ export default function BillForm() {
                                   onClick={() => setShowCustDropdown(v => !v)}
                                   style={{
                                     width: '100%', boxSizing: 'border-box',
-                                    height: 36, padding: '0 12px',
+                                    height: 32, padding: '0 10px',
                                     border: `1px solid ${triggerBorder}`,
-                                    borderRadius: '8px', outline: 'none',
+                                    borderRadius: '7px', outline: 'none',
                                     cursor: 'pointer', display: 'flex',
                                     justifyContent: 'space-between', alignItems: 'center',
                                     background: triggerBg,
@@ -1447,7 +1498,7 @@ export default function BillForm() {
                               setShowCustDropdown(false)
                             }}
                             style={{
-                              height: 36, padding: '0 14px', borderRadius: '8px', fontSize: '0.8125rem', fontWeight: 600,
+                              height: 32, padding: '0 12px', borderRadius: '7px', fontSize: '0.78rem', fontWeight: 600,
                               cursor: 'pointer', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 6,
                               whiteSpace: 'nowrap',
                               background: form.customer_id === null ? '#2563eb' : '#ffffff',
@@ -1466,16 +1517,16 @@ export default function BillForm() {
 
                   {/* Status toggle */}
                   <div>
-                    <label style={{ ...S.label, fontSize: '0.78rem', marginBottom: 6 }}>Payment Status</label>
-                    <div style={{ display: 'flex', gap: 0, border: '1px solid #cbd5e1', borderRadius: '8px', overflow: 'hidden' }}>
+                    <label style={{ ...S.label, fontSize: '0.74rem', marginBottom: 4 }}>Payment Status</label>
+                    <div style={{ display: 'flex', gap: 0, border: '1px solid #cbd5e1', borderRadius: '7px', overflow: 'hidden' }}>
                       {['unpaid', 'paid'].map(s => (
                         <button
                           key={s}
                           type="button"
                           onClick={() => setForm(prev => ({ ...prev, status: s }))}
                           style={{
-                            flex: 1, height: 36, border: 'none', cursor: 'pointer', fontFamily: 'inherit',
-                            fontSize: '0.8125rem', fontWeight: 600, transition: 'all 0.15s',
+                            flex: 1, height: 32, border: 'none', cursor: 'pointer', fontFamily: 'inherit',
+                            fontSize: '0.78rem', fontWeight: 600, transition: 'all 0.15s',
                             background: form.status === s ? (s === 'paid' ? '#dcfce7' : '#fef3c7') : '#fff',
                             color: form.status === s ? (s === 'paid' ? '#15803d' : '#92400e') : '#6b7280',
                           }}
@@ -1486,90 +1537,146 @@ export default function BillForm() {
                     </div>
                   </div>
 
-                  {/* Bill Type (GST vs Non-GST) */}
-                  <div>
-                    <label style={{ ...S.label, fontSize: '0.78rem', marginBottom: 6 }}>Bill Type</label>
-                    <div style={{ display: 'flex', gap: 0, border: '1px solid #cbd5e1', borderRadius: '8px', overflow: 'hidden' }}>
-                      {[
-                        { key: 'non_gst', label: 'Non-GST Bill' },
-                        { key: 'gst', label: 'GST Bill' }
-                      ].map(opt => {
-                        const active = opt.key === 'gst' ? Number(form.tax_rate) > 0 : Number(form.tax_rate) === 0
-                        const activeBg = opt.key === 'gst' ? '#eff6ff' : '#f1f5f9'
-                        const activeColor = opt.key === 'gst' ? '#1d4ed8' : '#0f172a'
-                        return (
-                          <button
-                            key={opt.key}
-                            type="button"
-                            onClick={() => {
-                              if (opt.key === 'non_gst') {
-                                updateTaxRate(0)
-                              } else {
-                                updateTaxRate(prevTax => (Number(prevTax) > 0 ? prevTax : 18))
-                              }
-                            }}
-                            style={{
-                              flex: 1, height: 36, border: 'none', cursor: 'pointer', fontFamily: 'inherit',
-                              fontSize: '0.8125rem', fontWeight: 600, transition: 'all 0.15s',
-                              background: active ? activeBg : '#fff',
-                              color: active ? activeColor : '#6b7280',
-                            }}
-                          >
-                            {opt.label}
-                          </button>
-                        )
-                      })}
+                  {/* Compact row: Bill Type | GST Rate | Due Date */}
+                  <div style={{ gridColumn: '1 / -1', display: 'grid', gridTemplateColumns: form.status === 'unpaid' ? 'repeat(3, minmax(0, 1fr))' : 'repeat(2, minmax(0, 1fr))', gap: 10 }}>
+                    {/* Bill Type (GST vs Non-GST) */}
+                    <div>
+                      <label style={{ ...S.label, fontSize: '0.74rem', marginBottom: 4 }}>Bill Type</label>
+                      <div style={{ display: 'flex', gap: 0, border: '1px solid #cbd5e1', borderRadius: '7px', overflow: 'hidden' }}>
+                        {[
+                          { key: 'non_gst', label: 'Non-GST' },
+                          { key: 'gst', label: 'GST' }
+                        ].map(opt => {
+                          const active = opt.key === 'gst' ? Number(form.tax_rate) > 0 : Number(form.tax_rate) === 0
+                          const activeBg = opt.key === 'gst' ? '#eff6ff' : '#f1f5f9'
+                          const activeColor = opt.key === 'gst' ? '#1d4ed8' : '#0f172a'
+                          return (
+                            <button
+                              key={opt.key}
+                              type="button"
+                              onClick={() => {
+                                if (opt.key === 'non_gst') {
+                                  updateTaxRate(0)
+                                } else {
+                                  updateTaxRate(prevTax => (Number(prevTax) > 0 ? prevTax : 18))
+                                }
+                              }}
+                              style={{
+                                flex: 1, height: 32, border: 'none', cursor: 'pointer', fontFamily: 'inherit',
+                                fontSize: '0.78rem', fontWeight: 600, transition: 'all 0.15s',
+                                background: active ? activeBg : '#fff',
+                                color: active ? activeColor : '#6b7280',
+                              }}
+                            >
+                              {opt.label}
+                            </button>
+                          )
+                        })}
+                      </div>
                     </div>
+                    <div>
+                      <label style={{ ...S.label, fontSize: '0.74rem', marginBottom: 4 }}>GST Tax Rate</label>
+                      <select
+                        name="tax_rate"
+                        value={form.tax_rate}
+                        disabled={Number(form.tax_rate) === 0}
+                        onChange={e => updateTaxRate(Number.parseInt(e.target.value, 10))}
+                        style={{
+                          ...S.input,
+                          height: 32,
+                          padding: '0 8px',
+                          borderRadius: '7px',
+                          fontSize: '0.78rem',
+                          background: Number(form.tax_rate) === 0 ? '#f8fafc' : '#fff',
+                          color: Number(form.tax_rate) === 0 ? '#64748b' : '#111827',
+                          cursor: Number(form.tax_rate) === 0 ? 'not-allowed' : 'pointer'
+                        }}
+                      >
+                        <option value="0">0% (Non-GST Bill)</option>
+                        <option value="5">5% GST (CGST 2.5%, SGST 2.5%)</option>
+                        <option value="12">12% GST (CGST 6%, SGST 6%)</option>
+                        <option value="18">18% GST (CGST 9%, SGST 9%)</option>
+                        <option value="28">28% GST (CGST 14%, SGST 14%)</option>
+                      </select>
+                    </div>
+                    {form.status === 'unpaid' && (
+                      <div>
+                        <DatePicker
+                          name="due_date"
+                          label={<>Due Date <span style={{ color: '#dc2626' }}>*</span></>}
+                          value={form.due_date}
+                          onChange={(_date, isoStr) => handleChange({ target: { name: 'due_date', value: isoStr || '' } })}
+                          placeholder="Pick due date"
+                          error={errors.due_date}
+                          size="md"
+                          required
+                        />
+                      </div>
+                    )}
                   </div>
 
-                  {/* GST Selector */}
-                  <div>
-                    <label style={{ ...S.label, fontSize: '0.78rem', marginBottom: 6 }}>GST Tax Rate</label>
-                    <select
-                      name="tax_rate"
-                      value={form.tax_rate}
-                      disabled={Number(form.tax_rate) === 0}
-                      onChange={e => updateTaxRate(Number.parseInt(e.target.value, 10))}
-                      style={{
-                        ...S.input,
-                        height: 36,
-                        padding: '0 10px',
-                        borderRadius: '8px',
-                        fontSize: '0.8125rem',
-                        background: Number(form.tax_rate) === 0 ? '#f8fafc' : '#fff',
-                        color: Number(form.tax_rate) === 0 ? '#64748b' : '#111827',
-                        cursor: Number(form.tax_rate) === 0 ? 'not-allowed' : 'pointer'
-                      }}
-                    >
-                      <option value="0">0% (Non-GST Bill)</option>
-                      <option value="5">5% GST (CGST 2.5%, SGST 2.5%)</option>
-                      <option value="12">12% GST (CGST 6%, SGST 6%)</option>
-                      <option value="18">18% GST (CGST 9%, SGST 9%)</option>
-                      <option value="28">28% GST (CGST 14%, SGST 14%)</option>
-                    </select>
+                  {/* Notes / Terms (bound to form.notes so each invoice can override or clear preferences) */}
+                  <div style={{ gridColumn: '1 / -1' }}>
+                    <label htmlFor="bill-notes" style={{ ...S.label, fontSize: '0.74rem', marginBottom: 4 }}>Invoice Notes / Terms</label>
+                    <textarea id="bill-notes" name="notes" value={form.notes} onChange={handleChange} placeholder="Payment instructions, terms, etc." rows={1} style={{ ...inp('notes'), height: 'auto', minHeight: 32, padding: '6px 10px', borderRadius: '7px', fontSize: '0.78rem', resize: 'vertical' }} onFocus={() => setFocus('notes')} onBlur={() => setFocus(null)} />
                   </div>
 
-                  {/* Discount */}
-                  <div>
-                    <label style={{ ...S.label, fontSize: '0.78rem', marginBottom: 6 }}>Global Discount (₹)</label>
-                    <input name="discount" type="number" min="0" value={form.discount === 0 ? '' : form.discount} onChange={handleChange} placeholder="0" style={{ ...inp('discount'), height: 36, padding: '0 10px', borderRadius: '8px', fontSize: '0.8125rem' }} onFocus={() => setFocus('discount')} onBlur={() => setFocus(null)} />
-                    {errors.discount && <p style={{ color: '#dc2626', fontSize: '0.72rem', margin: '4px 0 0' }}>{errors.discount}</p>}
-                  </div>
-
-                  {/* Due date */}
-                  {form.status === 'unpaid' && (
-                    <div style={{ gridColumn: '1 / -1', maxWidth: 280 }}>
-                      <label style={{ ...S.label, fontSize: '0.78rem', marginBottom: 6 }}>Due Date <span style={{ color: '#dc2626' }}>*</span></label>
-                      <input name="due_date" type="date" value={form.due_date} onChange={handleChange} style={{ ...inp('due_date'), height: 36, padding: '0 10px', borderRadius: '8px', fontSize: '0.8125rem' }} onFocus={() => setFocus('due_date')} onBlur={() => setFocus(null)} />
-                      {errors.due_date && <span style={S.error}>{errors.due_date}</span>}
+                  {/* Custom Template Fields from the active default bill template */}
+                  {templateLoading && (
+                    <div style={{ gridColumn: '1 / -1', borderTop: '1px solid #f1f5f9', paddingTop: 10, fontSize: '0.76rem', color: '#64748b', display: 'flex', alignItems: 'center', gap: 6 }}>
+                      <Loader2 size={13} className="ws-chat-loader-spin" />
+                      <span>Loading template fields...</span>
                     </div>
                   )}
-
-                  {/* Notes */}
-                  <div style={{ gridColumn: '1 / -1' }}>
-                    <label style={{ ...S.label, fontSize: '0.78rem', marginBottom: 6 }}>Invoice Notes / Terms</label>
-                    <textarea name="notes" value={form.notes} onChange={handleChange} placeholder="Payment instructions, terms, etc." rows={2} style={{ ...inp('notes'), height: 'auto', padding: '8px 10px', borderRadius: '8px', fontSize: '0.8125rem', resize: 'vertical' }} onFocus={() => setFocus('notes')} onBlur={() => setFocus(null)} />
-                  </div>
+                  {!templateLoading && templateError && (
+                    <div role="alert" style={{ gridColumn: '1 / -1', borderTop: '1px solid #f1f5f9', paddingTop: 10, fontSize: '0.76rem', color: '#b91c1c', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+                      <span>{templateError}</span>
+                      <button
+                        type="button"
+                        onClick={() => void loadDefaultTemplate()}
+                        style={{ border: '1px solid #fca5a5', background: '#fef2f2', color: '#b91c1c', borderRadius: 6, padding: '3px 10px', fontSize: '0.74rem', fontWeight: 600, cursor: 'pointer' }}
+                      >
+                        Retry
+                      </button>
+                    </div>
+                  )}
+                  {!templateLoading && !templateError && manualTemplateFields.length > 0 && (
+                    <div style={{ gridColumn: '1 / -1', borderTop: '1px solid #f1f5f9', paddingTop: 10 }}>
+                      <div style={{ fontSize: '0.76rem', fontWeight: 600, color: '#0f172a', marginBottom: 8 }}>
+                        Template Fields
+                      </div>
+                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(175px, 1fr))', gap: '8px 10px' }}>
+                        {manualTemplateFields.map((fieldKey) => {
+                          const label = formatTemplateFieldLabel(fieldKey)
+                          const focusKey = `tpl:${fieldKey}`
+                          return (
+                            <div key={fieldKey}>
+                              <label htmlFor={`tpl-field-${fieldKey}`} style={{ ...S.label, fontSize: '0.73rem', marginBottom: 3 }}>
+                                {label}
+                              </label>
+                              <input
+                                id={`tpl-field-${fieldKey}`}
+                                type="text"
+                                value={templateFields[fieldKey] ?? ''}
+                                onChange={(e) => setTemplateFields((prev) => ({ ...prev, [fieldKey]: e.target.value }))}
+                                placeholder={`Enter ${label.toLowerCase()}...`}
+                                style={{
+                                  ...S.input,
+                                  ...(focus === focusKey ? S.inputFocus : {}),
+                                  height: 32,
+                                  padding: '0 8px',
+                                  borderRadius: '7px',
+                                  fontSize: '0.78rem',
+                                }}
+                                onFocus={() => setFocus(focusKey)}
+                                onBlur={() => setFocus(null)}
+                              />
+                            </div>
+                          )
+                        })}
+                      </div>
+                    </div>
+                  )}
 
                 </div>
 
@@ -1578,9 +1685,9 @@ export default function BillForm() {
                     type="button"
                     className="btn-blue"
                     onClick={() => setStep(3)}
-                    disabled={lineItems.length === 0}
+                    disabled={lineItems.length === 0 || templateLoading}
                   >
-                    Review Invoice Summary <ArrowRight size={14} />
+                    {templateLoading ? 'Loading Template...' : 'Review Invoice Summary'} <ArrowRight size={14} />
                   </button>
                 </div>
               </div>
@@ -1611,6 +1718,12 @@ export default function BillForm() {
                     <span>Subtotal</span>
                     <span style={{ fontWeight: 500, color: '#0f172a', fontVariantNumeric: 'tabular-nums' }}>{INR(grossSubtotal)}</span>
                   </div>
+                  {lineDiscounts > 0 && (
+                    <div style={{ display: 'flex', justifyContent: 'space-between', color: '#059669' }}>
+                      <span>Product Discounts</span>
+                      <span style={{ fontVariantNumeric: 'tabular-nums' }}>- {INR(lineDiscounts)}</span>
+                    </div>
+                  )}
                   {discountAmt > 0 && (
                     <div style={{ display: 'flex', justifyContent: 'space-between', color: '#059669' }}>
                       <span>Discount</span>
@@ -1618,10 +1731,16 @@ export default function BillForm() {
                     </div>
                   )}
                   {form.tax_rate > 0 && (
-                    <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                      <span>GST ({form.tax_rate}%)</span>
-                      <span style={{ fontVariantNumeric: 'tabular-nums' }}>{INR(cgst + sgst)}</span>
-                    </div>
+                    <>
+                      <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                        <span>CGST ({form.tax_rate / 2}%)</span>
+                        <span style={{ fontVariantNumeric: 'tabular-nums' }}>{INR(cgst)}</span>
+                      </div>
+                      <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                        <span>SGST ({form.tax_rate / 2}%)</span>
+                        <span style={{ fontVariantNumeric: 'tabular-nums' }}>{INR(sgst)}</span>
+                      </div>
+                    </>
                   )}
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingTop: 10, marginTop: 4, borderTop: '1px solid #e2e8f0', fontSize: '0.95rem', fontWeight: 700, color: '#0f172a' }}>
                     <span>Total</span>
@@ -1633,145 +1752,53 @@ export default function BillForm() {
           )}
 
           {step === 3 && (
-            <form onSubmit={handleSubmit} style={{ width: '100%' }}>
-              <div style={{ background: '#fff', overflow: 'hidden' }}>
-                <div style={{ padding: '6px 0 12px', borderBottom: '1px solid #f1f5f9', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                  <p style={{ fontWeight: 600, color: '#0f172a', fontSize: '1rem', margin: 0 }}>Invoice Summary</p>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                    <span style={{
-                      fontSize: '0.72rem',
-                      fontWeight: 600,
-                      padding: '3px 10px',
-                      borderRadius: 999,
-                      background: form.status === 'paid' ? '#dcfce7' : '#fef3c7',
-                      color: form.status === 'paid' ? '#15803d' : '#92400e',
-                      border: `1px solid ${form.status === 'paid' ? '#bbf7d0' : '#fde68a'}`
-                    }}>
-                      {form.status === 'paid' ? 'Paid' : 'Unpaid / Pending'}
-                    </span>
-                    <span style={{
-                      fontSize: '0.72rem',
-                      fontWeight: 600,
-                      padding: '3px 10px',
-                      borderRadius: 999,
-                      background: Number(form.tax_rate) > 0 ? '#eff6ff' : '#f1f5f9',
-                      color: Number(form.tax_rate) > 0 ? '#1d4ed8' : '#475569',
-                      border: `1px solid ${Number(form.tax_rate) > 0 ? '#bfdbfe' : '#e2e8f0'}`
-                    }}>
-                      {Number(form.tax_rate) > 0 ? `GST Bill (${form.tax_rate}%)` : 'Non-GST Bill'}
-                    </span>
-                  </div>
-                </div>
+            <form onSubmit={handleSubmit} style={{ width: '100%', display: 'flex', flexDirection: 'column', gap: 14, marginTop: 12 }}>
+              <InvoiceSummaryCard
+                total={total}
+                subtotal={grossSubtotal}
+                discount={lineDiscounts + discountAmt}
+                taxRate={Number(form.tax_rate || 0)}
+                taxAmount={cgst + sgst}
+                statusLabel={form.status === 'paid' ? 'Paid' : 'Pending'}
+                dueDate={form.status === 'unpaid' ? form.due_date : ''}
+                fromName={shopProfile?.shop_name || shopProfile?.shopName || shopProfile?.business_name || ''}
+                fromDetails={[
+                  shopProfile?.gstin ? `GSTIN: ${shopProfile.gstin}` : '',
+                  shopProfile?.phone || shopProfile?.shop_phone || '',
+                  shopProfile?.email || shopProfile?.shop_email || '',
+                  shopProfile?.address || shopProfile?.shop_address || '',
+                ].filter(Boolean)}
+                toName={selectedCustomer?.name || 'Walk-in Customer'}
+                toDetails={[
+                  selectedCustomer?.gstin ? `GSTIN: ${selectedCustomer.gstin}` : '',
+                  selectedCustomer?.phone,
+                  selectedCustomer?.email,
+                  selectedCustomer?.address,
+                ].filter(Boolean)}
+                extraTerms={manualTemplateFields
+                  .filter((k) => String(templateFields[k] ?? '').trim())
+                  .map((k) => ({ label: formatTemplateFieldLabel(k), value: String(templateFields[k]).trim() }))}
+                items={lineItems}
+                notes={form.notes || ''}
+              />
 
-                {/* Details Grid */}
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 16, padding: '16px 0', borderBottom: '1px solid #f1f5f9' }}>
-                  <div>
-                    <p style={{ fontSize: '0.68rem', color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.04em', fontWeight: 600, margin: '0 0 4px' }}>Customer</p>
-                    <p style={{ fontSize: '0.88rem', fontWeight: 600, color: '#0f172a', margin: 0 }}>{selectedCustomer?.name || 'Walk-in Customer'}</p>
-                    {selectedCustomer?.phone && <p style={{ fontSize: '0.78rem', color: '#475569', margin: '2px 0 0' }}>{selectedCustomer.phone}</p>}
-                    {selectedCustomer?.address && <p style={{ fontSize: '0.76rem', color: '#64748b', margin: '2px 0 0' }}>{selectedCustomer.address}</p>}
-                  </div>
-                  <div>
-                    <p style={{ fontSize: '0.68rem', color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.04em', fontWeight: 600, margin: '0 0 4px' }}>Billing Details</p>
-                    <p style={{ fontSize: '0.82rem', color: '#0f172a', margin: 0 }}>Items: <strong>{lineItems.length}</strong></p>
-                    {form.status === 'unpaid' && form.due_date && (
-                      <p style={{ fontSize: '0.8rem', color: '#475569', margin: '2px 0 0' }}>Due Date: <strong>{form.due_date}</strong></p>
-                    )}
-                  </div>
-                  {form.notes && (
-                    <div>
-                      <p style={{ fontSize: '0.68rem', color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.04em', fontWeight: 600, margin: '0 0 4px' }}>Notes / Terms</p>
-                      <p style={{ fontSize: '0.78rem', color: '#475569', margin: 0, lineHeight: 1.45 }}>{form.notes}</p>
-                    </div>
-                  )}
-                </div>
-
-                {/* Full Itemized Table */}
-                <div style={{ overflowX: 'auto', padding: '12px 0' }}>
-                  <table className="attio-table">
-                    <thead>
-                      <tr>
-                        <th>Item</th>
-                        <th style={{ textAlign: 'right' }}>Qty</th>
-                        <th style={{ textAlign: 'right' }}>Rate</th>
-                        <th style={{ textAlign: 'right' }}>Discount</th>
-                        <th style={{ textAlign: 'right' }}>Amount</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {lineItems.map((li, i) => {
-                        const qty = Number.parseFloat(li.qty || 1)
-                        const price = Number.parseFloat(li.price || 0)
-                        const disc = Number.parseFloat(li.discount || 0)
-                        const lineTotal = Math.max(0, (price * qty) - disc)
-                        return (
-                          <tr key={li.product_id || `sum-${i}`}>
-                            <td style={{ fontWeight: 600, color: '#0f172a' }}>{li.name}</td>
-                            <td style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{qty} {li.unit}</td>
-                            <td style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{INR(price)}</td>
-                            <td style={{ textAlign: 'right', color: disc > 0 ? '#059669' : '#94a3b8', fontVariantNumeric: 'tabular-nums' }}>{disc > 0 ? `- ${INR(disc)}` : '—'}</td>
-                            <td style={{ textAlign: 'right', fontWeight: 600, color: '#0f172a', fontVariantNumeric: 'tabular-nums' }}>{INR(lineTotal)}</td>
-                          </tr>
-                        )
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-
-                {/* Totals */}
-                <div className="ws-bill-summary-totals" style={{ display: 'flex', flexDirection: 'column', gap: 6, maxWidth: 340, marginLeft: 'auto', padding: '14px 0', borderTop: '1px solid #f1f5f9' }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.84rem', color: '#475569' }}>
-                    <span>Subtotal</span>
-                    <span style={{ fontWeight: 500, color: '#0f172a', fontVariantNumeric: 'tabular-nums' }}>{INR(grossSubtotal)}</span>
-                  </div>
-                  {lineDiscounts > 0 && (
-                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.84rem', color: '#059669' }}>
-                      <span>Product Discounts</span>
-                      <span style={{ fontVariantNumeric: 'tabular-nums' }}>- {INR(lineDiscounts)}</span>
-                    </div>
-                  )}
-                  {discountAmt > 0 && (
-                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.84rem', color: '#059669' }}>
-                      <span>Global Discount</span>
-                      <span style={{ fontVariantNumeric: 'tabular-nums' }}>- {INR(discountAmt)}</span>
-                    </div>
-                  )}
-                  {form.tax_rate > 0 && (
-                    <>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.82rem', color: '#64748b' }}>
-                        <span>CGST ({form.tax_rate / 2}%)</span>
-                        <span style={{ fontVariantNumeric: 'tabular-nums' }}>{INR(cgst)}</span>
-                      </div>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.82rem', color: '#64748b' }}>
-                        <span>SGST ({form.tax_rate / 2}%)</span>
-                        <span style={{ fontVariantNumeric: 'tabular-nums' }}>{INR(sgst)}</span>
-                      </div>
-                    </>
-                  )}
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '1.05rem', fontWeight: 700, color: '#0f172a', paddingTop: 10, borderTop: '1px solid #e2e8f0', marginTop: 4 }}>
-                    <span>Total Amount</span>
-                    <span style={{ fontSize: '1.25rem', color: '#2563eb', fontVariantNumeric: 'tabular-nums' }}>{INR(total)}</span>
-                  </div>
-                </div>
-
-                <div className="ws-bill-step-actions" style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, paddingTop: 14, borderTop: '1px solid #f1f5f9' }}>
-                  <button
-                    type="button"
-                    onClick={() => setStep(2)}
-                    style={{ height: 38, padding: '0 16px', border: '1px solid #e2e8f0', borderRadius: '8px', background: '#fff', color: '#475569', fontSize: '0.84rem', fontWeight: 500, cursor: 'pointer', fontFamily: 'inherit' }}
-                  >
-                    Edit Details
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={saving || lineItems.length === 0}
-                    className="btn-blue"
-                    style={{ height: 38, padding: '0 22px', justifyContent: 'center', background: (saving || lineItems.length === 0) ? '#9ca3af' : undefined, cursor: (saving || lineItems.length === 0) ? 'not-allowed' : 'pointer' }}
-                  >
-                    {saving && <Loader2 size={15} className="ws-chat-loader-spin" />}
-                    {saving ? 'Creating Invoice...' : 'Create Invoice'}
-                  </button>
-                </div>
+              <div className="ws-bill-step-actions" style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, width: '100%' }}>
+                <button
+                  type="button"
+                  onClick={() => setStep(2)}
+                  style={{ height: 32, padding: '0 14px', border: '1px solid #e2e8f0', borderRadius: '7px', background: '#fff', color: '#475569', fontSize: '0.78rem', fontWeight: 500, cursor: 'pointer', fontFamily: 'inherit' }}
+                >
+                  Edit Details
+                </button>
+                <button
+                  type="submit"
+                  disabled={saving || lineItems.length === 0}
+                  className="btn-blue"
+                  style={{ height: 32, padding: '0 16px', borderRadius: '7px', fontSize: '0.78rem', justifyContent: 'center', background: (saving || lineItems.length === 0) ? '#9ca3af' : undefined, cursor: (saving || lineItems.length === 0) ? 'not-allowed' : 'pointer' }}
+                >
+                  {saving && <Loader2 size={13} className="ws-chat-loader-spin" />}
+                  {saving ? 'Creating Invoice...' : 'Create Invoice'}
+                </button>
               </div>
             </form>
           )}

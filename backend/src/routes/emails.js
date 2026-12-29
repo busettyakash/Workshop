@@ -6,10 +6,23 @@ import { syncGmailInbox, gatherWorkshopMetadata, isEmailWorkshopRelated } from '
 import redis from '../lib/redis.js'
 import { apiLimiter } from '../middleware/rateLimit.js'
 import { getCached, setCached, deleteCachedPattern, getMemoryCache, setMemoryCache, clearMemoryCachePrefix } from '../lib/fastCache.js'
+import { ensureSchemaOnce } from '../lib/schemaReady.js'
 
 const router = Router()
 router.use(apiLimiter)
 router.use(requireAuth)
+
+const ensureEmailsIndexes = () =>
+  ensureSchemaOnce('emails_idx_v1', async () => {
+    await query('CREATE INDEX IF NOT EXISTS idx_emails_user_dir_created ON emails (user_id, direction, created_at DESC)')
+  })
+
+router.use((_req, _res, next) => {
+  ensureEmailsIndexes().catch((err) => {
+    console.warn('[Emails Index Setup Warning]', err.message)
+  })
+  next()
+})
 
 const escapeHtml = (unsafe) => {
   return String(unsafe)

@@ -1,4 +1,4 @@
-import React from 'react'
+import React, { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { MessageSquare } from 'lucide-react'
 import { ExpandSidebarIcon } from '../icons/SidebarIcons'
@@ -15,7 +15,12 @@ export default function Topbar({ breadcrumbs = null }) {
   const activeNav   = useAppSelector(selectActiveNav)
   const sidebarOpen = useAppSelector(selectSidebarOpen)
   const chatOpen    = useAppSelector(selectChatOpen)
-  const { initials, fullName } = useAuth()
+  const { initials, fullName, avatarUrl } = useAuth()
+  const [avatarFailed, setAvatarFailed] = useState(false)
+
+  useEffect(() => {
+    setAvatarFailed(false)
+  }, [avatarUrl])
 
   const handleMouseEnterZone = () => {
     if (topbarLeaveTimer) clearTimeout(topbarLeaveTimer)
@@ -110,8 +115,18 @@ export default function Topbar({ breadcrumbs = null }) {
             <span className="ws-topbar-chat-label">AI Chat</span>
           </button>
         )}
-        <div className="ws-topbar-avatar" title={fullName}>
-          {initials}
+        <div className="ws-topbar-avatar" title={fullName} style={avatarUrl && !avatarFailed ? { overflow: 'hidden', padding: 0, background: 'transparent' } : undefined}>
+          {avatarUrl && !avatarFailed ? (
+            <img
+              src={avatarUrl}
+              alt={fullName || 'Profile'}
+              referrerPolicy="no-referrer"
+              onError={() => setAvatarFailed(true)}
+              style={{ width: '100%', height: '100%', objectFit: 'cover', borderRadius: 'inherit', display: 'block' }}
+            />
+          ) : (
+            initials
+          )}
         </div>
       </div>
     </header>

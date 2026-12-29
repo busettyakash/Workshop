@@ -613,6 +613,7 @@ export default function Products() {
   const [filterCategory, setFilterCategory] = useState('')
   const [filterStatus, setFilterStatus] = useState('active') // default active
   const [showFilterBar, setShowFilterBar] = useState(false)
+  const [filterDate, setFilterDate] = useState('')
   const [filterRules, setFilterRules] = useState([])
   const viewSettingsRef = useRef(null)
   const fetchRequestRef = useRef(0)
@@ -661,8 +662,9 @@ export default function Products() {
     setLoading(true)
     try {
       const effectiveStatus = hasActiveStatusRule(filterRules) ? 'all' : filterStatus
+      const dateParam = filterDate ? `&createdDate=${encodeURIComponent(filterDate)}` : ''
       const res = await api.get(
-        `/products?page=${currentPage}&limit=${limit}&search=${encodeURIComponent(searchQuery)}&sort=${sort}&category=${filterCategory}&status=${effectiveStatus}`,
+        `/products?page=${currentPage}&limit=${limit}&search=${encodeURIComponent(searchQuery)}&sort=${sort}&category=${filterCategory}&status=${effectiveStatus}${dateParam}`,
         signal ? { signal } : {}
       )
       if (requestId !== fetchRequestRef.current) return
@@ -686,7 +688,7 @@ export default function Products() {
     const controller = new AbortController()
     void fetchProducts(page, debouncedSearch, controller.signal)
     return () => controller.abort()
-  }, [dispatch, page, debouncedSearch, sort, filterCategory, filterStatus, canRead])
+  }, [dispatch, page, debouncedSearch, sort, filterCategory, filterStatus, filterDate, canRead])
 
   const productColumns = React.useMemo(() => [
     { key: 'name', label: 'Product Name', dragLabel: 'Product Name' },
@@ -698,6 +700,7 @@ export default function Products() {
     { key: 'stock', label: 'Stock', dragLabel: 'Stock' },
     { key: 'status', label: 'Status', dragLabel: 'Status' },
     { key: 'created_by', label: 'Created By', dragLabel: 'Created By' },
+    { key: 'created_at', label: 'Created Date & Time', dragLabel: 'Created Date & Time' },
     { key: 'next_restock', label: 'Next Restock', dragLabel: 'Next Restock' },
     { key: 'barcode', label: 'Barcode', dragLabel: 'Barcode' },
   ], [])
@@ -734,6 +737,11 @@ export default function Products() {
       stock: (row) => formatStockDisplay(row.stock, getPackageQuantity(row, 1), row.unit, row.loose_kg, row.unit_name),
       status: (row) => row.status || '',
       created_by: (row) => row.created_by_name || 'Admin',
+      created_at: (row) => {
+        if (!row.created_at) return ''
+        const d = new Date(row.created_at)
+        return Number.isNaN(d.getTime()) ? '' : d.toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })
+      },
       next_restock: (row) => {
         const bwVal = getPackageQuantity(row, 1)
         const bwMultiplier = Math.max(bwVal, 1)
@@ -837,7 +845,7 @@ export default function Products() {
                   onChange={(e) => { setSearch(e.target.value); setPage(1); }}
                 />
 
-                <ViewSettingsButton ref={viewSettingsRef} active={Boolean(sort || showFilterBar || filterCategory || filterStatus !== 'active')}>
+                <ViewSettingsButton ref={viewSettingsRef} active={Boolean(sort || showFilterBar || filterCategory || filterStatus !== 'active' || filterDate)}>
                   <ViewSettingsControls
                     sortLabel={({ name_asc: 'A-Z', name_desc: 'Z-A' })[sort] || 'Default'}
                     onCycleSort={() => {
@@ -847,6 +855,9 @@ export default function Products() {
                     }}
                     showFilterBar={showFilterBar}
                     onToggleFilters={() => setShowFilterBar(prev => !prev)}
+                    dateLabel="Created date"
+                    dateValue={filterDate}
+                    onDateChange={(isoStr) => { setFilterDate(isoStr); setPage(1) }}
                   />
                 </ViewSettingsButton>
 
@@ -1049,6 +1060,36 @@ export default function Products() {
                                   </div>
                                 </td>
                               )
+                            case 'created_at': {
+                              const dt = row.created_at ? new Date(row.created_at) : null
+                              const formatted = dt && !Number.isNaN(dt.getTime())
+                                ? dt.toLocaleString('en-IN', {
+                                  timeZone: 'Asia/Kolkata',
+                                  day: '2-digit',
+                                  month: 'short',
+                                  year: 'numeric',
+                                  hour: '2-digit',
+                                  minute: '2-digit',
+                                })
+                                : '—'
+                              return (
+                                <td
+                                  key={colKey}
+                                  style={{
+                                    fontFamily: "'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif",
+                                    fontSize: '13.5px',
+                                    fontWeight: 500,
+                                    lineHeight: '20px',
+                                    letterSpacing: '-0.011em',
+                                    color: '#1c1d21',
+                                    whiteSpace: 'nowrap',
+                                    fontVariantNumeric: 'tabular-nums',
+                                  }}
+                                >
+                                  {formatted}
+                                </td>
+                              )
+                            }
                             case 'next_restock': {
                               const bwVal = getPackageQuantity(row, 1)
                               const bwMultiplier = Math.max(bwVal, 1)

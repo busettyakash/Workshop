@@ -97,8 +97,9 @@ export default function ImportStock() {
     { key: 'stock', label: 'Stock', dragLabel: 'Stock' },
     { key: 'status', label: 'Status', dragLabel: 'Status' },
     { key: 'created_by', label: 'Created By', dragLabel: 'Created By' },
+    { key: 'created_at', label: 'Created Date & Time', dragLabel: 'Created Date & Time' },
   ], [])
-  const { orderedColumns: orderedImportCols, getHeaderDragProps } = useColumnReorder('import-stock', importStockColumns)
+  const { orderedColumns: orderedImportCols, getHeaderDragProps } = useColumnReorder('import-stock-v2', importStockColumns)
 
   const [products, setProducts] = useState([])
   const [loading, setLoading] = useState(true)
@@ -121,6 +122,7 @@ export default function ImportStock() {
   const [sort, setSort] = useState('') // '' (default), 'name_asc', 'name_desc'
   const [filterStatus, setFilterStatus] = useState('all') // default all
   const [showFilterBar, setShowFilterBar] = useState(false)
+  const [filterDate, setFilterDate] = useState('')
   const [filterRules, setFilterRules] = useState([])
   const viewSettingsRef = useRef(null)
   const importStockFilterFields = useMemo(() => {
@@ -151,6 +153,11 @@ export default function ImportStock() {
       status: (row) => row.status || '',
       supplier: (row) => row.buyer_name || row.supplier_name || '',
       created_by: (row) => row.created_by_name || 'Admin',
+      created_at: (row) => {
+        if (!row.created_at) return ''
+        const d = new Date(row.created_at)
+        return Number.isNaN(d.getTime()) ? '' : d.toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })
+      },
     }
     return deriveFilterFields(
       products,
@@ -193,13 +200,14 @@ export default function ImportStock() {
     const controller = new AbortController()
     void fetchProducts(page, debouncedSearch, controller.signal)
     return () => controller.abort()
-  }, [dispatch, page, debouncedSearch, sort, filterStatus, location.key, canRead])
+  }, [dispatch, page, debouncedSearch, sort, filterStatus, filterDate, location.key, canRead])
 
   const fetchProducts = async (currentPage = page, searchQuery = debouncedSearch, signal = null) => {
     setLoading(true)
     try {
+      const dateParam = filterDate ? `&createdDate=${encodeURIComponent(filterDate)}` : ''
       const res = await api.get(
-        `/import-stock?page=${currentPage}&limit=${limit}&search=${encodeURIComponent(searchQuery)}&sort=${sort}&status=${filterStatus}`,
+        `/import-stock?page=${currentPage}&limit=${limit}&search=${encodeURIComponent(searchQuery)}&sort=${sort}&status=${filterStatus}${dateParam}`,
         signal ? { signal } : {}
       )
       setProducts(res.data?.data || [])
@@ -217,7 +225,8 @@ export default function ImportStock() {
     try {
       let exportItems = products
       try {
-        const res = await api.get(`/import-stock?page=1&limit=5000&search=${encodeURIComponent(search)}&sort=${sort}&status=${filterStatus}`)
+        const dateParam = filterDate ? `&createdDate=${encodeURIComponent(filterDate)}` : ''
+        const res = await api.get(`/import-stock?page=1&limit=5000&search=${encodeURIComponent(search)}&sort=${sort}&status=${filterStatus}${dateParam}`)
         if (res.data?.data && res.data.data.length > 0) {
           exportItems = res.data.data
         }
@@ -377,7 +386,7 @@ export default function ImportStock() {
                   onChange={(e) => { setSearch(e.target.value); setPage(1); }}
                 />
 
-                <ViewSettingsButton ref={viewSettingsRef} active={Boolean(sort || showFilterBar || filterStatus !== 'all')}>
+                <ViewSettingsButton ref={viewSettingsRef} active={Boolean(sort || showFilterBar || filterStatus !== 'all' || filterDate)}>
                   <ViewSettingsControls
                     sortLabel={({ name_asc: 'A-Z', name_desc: 'Z-A' })[sort] || 'Default'}
                     onCycleSort={() => {
@@ -387,6 +396,9 @@ export default function ImportStock() {
                     }}
                     showFilterBar={showFilterBar}
                     onToggleFilters={() => setShowFilterBar(prev => !prev)}
+                    dateLabel="Created date"
+                    dateValue={filterDate}
+                    onDateChange={(isoStr) => { setFilterDate(isoStr); setPage(1) }}
                   />
                 </ViewSettingsButton>
 
@@ -682,6 +694,36 @@ export default function ImportStock() {
                                   </div>
                                 </td>
                               )
+                            case 'created_at': {
+                              const dt = row.created_at ? new Date(row.created_at) : null
+                              const formatted = dt && !Number.isNaN(dt.getTime())
+                                ? dt.toLocaleString('en-IN', {
+                                  timeZone: 'Asia/Kolkata',
+                                  day: '2-digit',
+                                  month: 'short',
+                                  year: 'numeric',
+                                  hour: '2-digit',
+                                  minute: '2-digit',
+                                })
+                                : '—'
+                              return (
+                                <td
+                                  key={colKey}
+                                  style={{
+                                    fontFamily: "'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif",
+                                    fontSize: '13.5px',
+                                    fontWeight: 500,
+                                    lineHeight: '20px',
+                                    letterSpacing: '-0.011em',
+                                    color: '#1c1d21',
+                                    whiteSpace: 'nowrap',
+                                    fontVariantNumeric: 'tabular-nums',
+                                  }}
+                                >
+                                  {formatted}
+                                </td>
+                              )
+                            }
                             default:
                               return null
                           }
@@ -800,7 +842,7 @@ export default function ImportStock() {
       <ConfirmModal
         isOpen={confirmDelete.isOpen}
         title="Delete Stock Item"
-        message={`Are you sure you want to delete "${confirmDelete.name}" from staged stock?`}
+        message={`Are you sure you want to delete "${confirmDelete.name}" from staged stock? If this stock was already transferred to products and no other matching import batch remains, the linked product will be marked inactive.`}
         onConfirm={handleConfirmDelete}
         onCancel={() => setConfirmDelete({ isOpen: false, id: null, name: '' })}
       />

@@ -536,7 +536,7 @@ function ProductPriceHistoryDetail({ product, initialTab = 'price' }) {
                                 let unitLabel = ''
 
                                 if (notes) {
-                                  const matchUnit = notes.match(/(?:Deducted|Added|Adjusted|Imported)\s+\d+(?:\.\d+)?\s+([a-z]+)/i)
+                                  const matchUnit = notes.match(/(?:Deducted|Added|Adjusted|Imported|Restored)\s+\d+(?:\.\d+)?\s+([a-z]+)/i)
                                   if (matchUnit?.[1]) {
                                     const u = matchUnit[1].trim()
                                     if (!['for', 'from', 'to', 'of', 'in'].includes(u.toLowerCase())) {

@@ -276,7 +276,7 @@ export default function PersonOverview() {
                 <button
                   type="button"
                   className="ws-po-edit-btn"
-                  onClick={() => navigate(`/people/edit/${person.id}`)}
+                  onClick={() => navigate('/people/edit', { state: { personId: person.id } })}
                 >
                   <Edit3 size={13} /> Edit
                 </button>

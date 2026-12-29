@@ -1,7 +1,7 @@
 import React, { useRef, useState, useEffect, useMemo } from 'react'
 import { X, Printer } from 'lucide-react'
 import api from '../../api/client'
-import { applyAutoDiscountRow, renderCustomBillTemplate } from '../../utils/billTemplateRenderer'
+import { applyAutoDiscountRow, renderCustomBillTemplate, formatTemplateFieldLabel } from '../../utils/billTemplateRenderer'
 import LogoLoader from '../../components/ui/LogoLoader'
 import { getBillingPreferences } from '../../utils/billingPreferences'
 import { downloadPdfBlob, isMobileDownloadDevice, renderHtmlToA4PdfBlob } from '../../utils/htmlPdfDownload'
@@ -48,6 +48,8 @@ function resolvePackDisplay(rawUnit, qty, packageQuantity, dbUnit, isQuoteFlow =
   let sub = ''
   if (bw > 1) {
     sub = innerUnit ? `${unitName} (${bw} ${innerUnit})` : unitName
+  } else if (unitName) {
+    sub = unitName
   }
   return { displayQty: qty, displayUnit, subtext: sub }
 }
@@ -483,6 +485,7 @@ export default function BillPreview({ bill, quote, type, shopName, shopGstin, sh
       invoiceId: docId,
       orderNumber: orderId,
       quoteNumber: quoteNumFound,
+      isQuote,
       date: fmtDate(doc.issue_date || doc.created_at),
       dueDate: fmtDate(doc.due_date),
       terms: doc.due_date ? `Due ${fmtDate(doc.due_date)}` : (billingPrefs.paymentTerms || 'Due on Receipt'),
@@ -830,6 +833,22 @@ export default function BillPreview({ bill, quote, type, shopName, shopGstin, sh
                   </div>
 
                 </div>
+
+                {/* Custom / Additional Template Fields (if present on bill) */}
+                {customFields && Object.entries(customFields).some(([, v]) => String(v ?? '').trim()) && (
+                  <div className="eway-meta-grid" style={{ marginTop: 10 }}>
+                    {Object.entries(customFields)
+                      .filter(([, v]) => String(v ?? '').trim())
+                      .map(([k, v]) => (
+                        <div key={k} className="eway-meta-item">
+                          <label>
+                            {formatTemplateFieldLabel(k).toUpperCase()}
+                          </label>
+                          <span>{String(v)}</span>
+                        </div>
+                      ))}
+                  </div>
+                )}
 
                 {/* 3. Goods Details Table */}
                 <div className="section-title">3. GOODS DETAILS</div>

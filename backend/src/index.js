@@ -372,7 +372,10 @@ app.use((_req, res) => {
 /* ── Express Global Error Handler ── */
 app.use((err, _req, res, _next) => {
   console.error('[Express Unhandled Error]', err)
-  res.status(500).json({ error: err.message || 'Internal server error' })
+  const status = err.statusCode || err.status || 500
+  const isProd = process.env.NODE_ENV === 'production' || Boolean(process.env.VERCEL)
+  const message = status >= 500 && isProd ? 'Internal server error' : (err.message || 'Internal server error')
+  res.status(status).json({ error: message })
 })
 
 /* ── Process-Level Safety Handlers ── */

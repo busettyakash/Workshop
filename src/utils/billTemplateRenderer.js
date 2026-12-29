@@ -1,6 +1,14 @@
 import DOMPurify from 'dompurify'
 import { getBillingPreferences } from './billingPreferences'
 
+export function formatTemplateFieldLabel(key) {
+  return String(key || '')
+    .replace(/_/g, ' ')
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .replace(/\b\w/g, (ch) => ch.toUpperCase())
+    .trim()
+}
+
 function formatINR(value) {
   const glyph = getBillingPreferences().currencyGlyph || '₹'
   return `${glyph}${Number(value || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
@@ -332,6 +340,16 @@ export function buildTokenMap(data) {
     order_number: data?.orderNumber,
     quoteNumber: data?.quoteNumber,
     quote_number: data?.quoteNumber,
+    ...(data?.isQuote
+      ? {
+          orderNo: data?.orderNumber,
+          order_no: data?.orderNumber,
+          referenceNo: data?.quoteNumber,
+          reference_no: data?.quoteNumber,
+          orderDate: data?.date,
+          order_date: data?.date,
+        }
+      : {}),
     date: data?.date,
     invoiceDate: data?.date,
     invoice_date: data?.date,
@@ -511,9 +529,10 @@ export function renderCustomBillTemplate(templateHtml, data) {
   // Replace raw HTML table rows token without escaping HTML tags
   output = output.replace(/\{\{\{?\s*(items|itemsRows|items_rows)\s*\}?\}\}/gi, itemsRowsHtml)
 
-  // Replace remaining scalar placeholders safely with HTML escaping
-  output = output.replace(/\{\{\s*(\w+)\s*\}\}/g, (match, key) => {
-    const val = lookupToken(tokenMap, key)
+  // Replace both triple-brace and double-brace scalar placeholders in a single pass
+  // so inserted values (including manual fields with token-like text) are never re-processed.
+  output = output.replace(/\{\{\{\s*(\w+)\s*\}\}\}|\{\{\s*(\w+)\s*\}\}/g, (_match, tripleKey, doubleKey) => {
+    const val = lookupToken(tokenMap, tripleKey || doubleKey)
     return val === undefined ? '' : escapeHtml(val)
   })
 

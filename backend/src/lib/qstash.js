@@ -8,7 +8,8 @@ dotenv.config()
  * Initialize QStash API client and cryptographic signature receiver.
  */
 export const qstash = new Client({
-  token: process.env.QSTASH_TOKEN || 'dummy-token-for-dev'
+  token: process.env.QSTASH_TOKEN || 'dummy-token-for-dev',
+  ...(process.env.QSTASH_URL ? { baseUrl: process.env.QSTASH_URL } : {})
 })
 
 export const receiver = new Receiver({

@@ -259,7 +259,7 @@ const triggerWorkflowForQuote = async (userId, quote, actionName = 'Record creat
 
     // 1. Fetch only active LIVE workflows
     const wfRes = await query(
-      `SELECT id, name, is_live FROM workflows 
+      `SELECT id, name, is_live, nodes FROM workflows 
        WHERE is_live = true 
          AND COALESCE(nodes->>'workflowType', 'quotation') = 'quotation'
          AND (user_id::text = $1::text OR user_id::text = '00000000-0000-0000-0000-000000000000' OR $1::text = '00000000-0000-0000-0000-000000000000' OR user_id::text = 'default-user' OR $1::text = 'default-user')
@@ -300,31 +300,28 @@ const triggerWorkflowForQuote = async (userId, quote, actionName = 'Record creat
 
       const run = runRes.rows[0]
       if (run) {
-        if (outboxId) {
-          await linkOutboxRunId(outboxId, run.id)
-        }
-        await redis.set(`run:${run.id}:quote_id`, String(quote.id)).catch(() => { })
-        await redis.expire(`run:${run.id}:quote_id`, 86400).catch(() => { })
-
         const logKey = `run:${run.id}:logs`
-        await redis.rpush(logKey, JSON.stringify({
-          time: new Date().toISOString(),
-          step: 0,
-          text: `Trigger: ${actionName} — Customer '${custName}' (#${quoteNum}) for ₹${totalVal.toLocaleString('en-IN')}`
-        })).catch(() => { })
-        await redis.expire(logKey, 86400).catch(() => { })
-
-        // Invalidate workflows list & runs caches
-        await redis.del(`workflows:list:${effectiveUserId}`).catch(() => { })
         clearMemoryCachePrefix('workflow_runs:')
         clearMemoryCachePrefix('workflow_run_logs:')
+        await Promise.all([
+          outboxId ? linkOutboxRunId(outboxId, run.id) : Promise.resolve(),
+          redis.set(`run:${run.id}:quote_id`, String(quote.id), { ex: 86400 }).catch(() => { }),
+          redis.rpush(logKey, JSON.stringify({
+            time: new Date().toISOString(),
+            step: 0,
+            text: `Trigger: ${actionName} — Customer '${custName}' (#${quoteNum}) for ₹${totalVal.toLocaleString('en-IN')}`
+          })).then(() => redis.expire(logKey, 86400)).catch(() => { }),
+          redis.del(`workflows:list:${effectiveUserId}`).catch(() => { }),
+        ])
 
-        // Immediately advance workflow pipeline in-process
+        // Immediately advance workflow pipeline in-process using preloaded run & workflow nodes
         await executeWorkflowPipeline({
           runId: run.id,
           workflowId: wfId,
           startStep: 1,
-          branch
+          branch,
+          preloadedRun: run,
+          preloadedNodes: wf.nodes,
         })
 
         console.log(`[Quote Workflow Triggered] ✅ Run #${run.id} started for LIVE workflow #${wfId} (${actionName}, branch: ${branch})`)

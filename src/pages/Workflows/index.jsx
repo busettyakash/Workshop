@@ -572,26 +572,9 @@ export default function Workflows() {
                             case 'created_by':
                               return (
                                 <td key={colKey} className="ws-wfl-col--created_by">
-                                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                                    <div
-                                      style={{
-                                        background: '#eff6ff',
-                                        color: '#1d4ed8',
-                                        border: '1px solid #dbeafe',
-                                        width: 22, height: 22,
-                                        fontSize: '0.68rem',
-                                        fontWeight: 700,
-                                        borderRadius: 11,
-                                        display: 'grid', placeItems: 'center',
-                                        flexShrink: 0
-                                      }}
-                                    >
-                                      {initials}
-                                    </div>
-                                    <span style={{ fontSize: '0.8rem', color: '#334155' }}>
-                                      {userFullName}
-                                    </span>
-                                  </div>
+                                  <span style={{ fontSize: '0.8rem', color: '#334155' }}>
+                                    {userFullName}
+                                  </span>
                                 </td>
                               )
                             case 'last_published':

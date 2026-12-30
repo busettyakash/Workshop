@@ -649,28 +649,40 @@ async function finalizeWorkflowRun(run, step, branchSteps, logKey) {
  * Execute the entire workflow pipeline sequentially in a single execution context.
  * Completes typically in ~2-4 seconds, eliminating multi-minute cold-starts, QStash delays, and lambda freezes.
  */
-export async function executeWorkflowPipeline({ runId, startStep = 1, branch = 'accepted' }) {
+export async function executeWorkflowPipeline({ runId, startStep = 1, branch = 'accepted', preloadedRun = null, preloadedNodes = null }) {
   if (!runId || Number.isNaN(startStep)) {
     return { error: 'Missing required runId or step in workflow payload' }
   }
 
-  // 1. Fetch current run details
-  const runRes = await query('SELECT * FROM workflow_runs WHERE id = $1', [runId])
-  if (!runRes.rows.length) {
-    console.warn('[WORKFLOW PIPELINE] Workflow run not found in database. Skipping pipeline.')
-    return { status: 'ignored', reason: 'Run not found' }
+  // 1. Reuse preloaded run fields when provided, while revalidating live status before executing actions
+  let run = preloadedRun
+  if (!run) {
+    const runRes = await query('SELECT * FROM workflow_runs WHERE id = $1', [runId])
+    if (!runRes.rows.length) {
+      console.warn('[WORKFLOW PIPELINE] Workflow run not found in database. Skipping pipeline.')
+      return { status: 'ignored', reason: 'Run not found' }
+    }
+    run = runRes.rows[0]
+  } else {
+    const statusRes = await query('SELECT status FROM workflow_runs WHERE id = $1', [run.id])
+    if (!statusRes.rows.length) {
+      console.warn('[WORKFLOW PIPELINE] Workflow run not found in database. Skipping pipeline.')
+      return { status: 'ignored', reason: 'Run not found' }
+    }
+    run = { ...run, status: statusRes.rows[0].status }
   }
-
-  const run = runRes.rows[0]
   const logKey = `run:${run.id}:logs`
 
   if (run.status === 'Cancelled' || run.status === 'Completed') {
     return { status: run.status, reason: `Run is already ${run.status}` }
   }
 
-  // Fetch workflow nodes configuration
-  const wfRes = await query('SELECT nodes, name FROM workflows WHERE id = $1', [run.workflow_id]).catch(() => ({ rows: [] }))
-  let nodes = wfRes.rows[0]?.nodes
+  // Fetch workflow nodes configuration only if caller did not already preload them
+  let nodes = preloadedNodes
+  if (nodes === null || nodes === undefined) {
+    const wfRes = await query('SELECT nodes, name FROM workflows WHERE id = $1', [run.workflow_id]).catch(() => ({ rows: [] }))
+    nodes = wfRes.rows[0]?.nodes
+  }
   if (typeof nodes === 'string') {
     try { nodes = JSON.parse(nodes) } catch { nodes = null }
   }
@@ -679,6 +691,7 @@ export async function executeWorkflowPipeline({ runId, startStep = 1, branch = '
   const isDeclinedBranch = branch === 'declined' || Boolean(run.test_company && String(run.test_company).toLowerCase().includes('declined'))
   const branchSteps = resolveBranchSteps(nodes, isDeclinedBranch)
   const sharedContext = { pdfBuffer: null }
+  const logPushPromises = []
 
   // STEP 1: Condition Evaluation
   if (startStep <= 1) {
@@ -687,14 +700,13 @@ export async function executeWorkflowPipeline({ runId, startStep = 1, branch = '
       ? `Check Condition: Evaluated quotation status ('Declined') and total value (₹${quoteVal.toLocaleString('en-IN')}). Result: Routing to Declined Branch.`
       : `Check Condition: Evaluated quotation status ('Accepted') and total value (₹${quoteVal.toLocaleString('en-IN')}). Result: Condition Met (Accepted).`
 
-    await redis.rpush(logKey, JSON.stringify({
-      time: new Date().toISOString(),
-      step: 1,
-      text: logText
-    })).catch(err => console.error('[REDIS LOG ERROR]', err.message))
-
-    await query(`UPDATE workflow_runs SET current_step = 1, status = 'Executing' WHERE id = $1`, [run.id])
-    invalidateWorkflowRunCaches(run.workflow_id, run.id)
+    logPushPromises.push(
+      redis.rpush(logKey, JSON.stringify({
+        time: new Date().toISOString(),
+        step: 1,
+        text: logText
+      })).catch(err => console.error('[REDIS LOG ERROR]', err.message))
+    )
   }
 
   // STEPS 2 through branchSteps.length + 1
@@ -716,28 +728,27 @@ export async function executeWorkflowPipeline({ runId, startStep = 1, branch = '
 
     try {
       const logText = await resolveStepActionLogText(currentAction, run, companyName, logKey, stepNum, isDeclinedBranch, sharedContext)
-      await redis.rpush(logKey, JSON.stringify({
-        time: new Date().toISOString(),
-        step: stepNum,
-        text: logText
-      })).catch(err => console.error('[REDIS LOG ERROR]', err.message))
-
-      await query(
-        `UPDATE workflow_runs SET current_step = $1, status = 'Executing' WHERE id = $2`,
-        [stepNum, run.id]
+      logPushPromises.push(
+        redis.rpush(logKey, JSON.stringify({
+          time: new Date().toISOString(),
+          step: stepNum,
+          text: logText
+        })).catch(err => console.error('[REDIS LOG ERROR]', err.message))
       )
-      invalidateWorkflowRunCaches(run.workflow_id, run.id)
     } catch (stepErr) {
       console.error(`[WORKFLOW STEP ${stepNum} ERROR]`, stepErr.message)
-      await redis.rpush(logKey, JSON.stringify({
-        time: new Date().toISOString(),
-        step: stepNum,
-        text: `Execution notice on step ${stepNum}: ${stepErr.message}`
-      })).catch(() => { })
+      logPushPromises.push(
+        redis.rpush(logKey, JSON.stringify({
+          time: new Date().toISOString(),
+          step: stepNum,
+          text: `Execution notice on step ${stepNum}: ${stepErr.message}`
+        })).catch(() => { })
+      )
       if (isCriticalEmail || isCriticalBilling) {
+        await Promise.allSettled(logPushPromises)
         await query(
-          `UPDATE workflow_runs SET status = 'Failed', duration = $1 WHERE id = $2`,
-          [formatWorkflowDuration(run.created_at), run.id]
+          `UPDATE workflow_runs SET current_step = $1, status = 'Failed', duration = $2 WHERE id = $3`,
+          [Math.max(0, stepNum - 1), formatWorkflowDuration(run.created_at), run.id]
         ).catch(() => { })
         invalidateWorkflowRunCaches(run.workflow_id, run.id)
         if (run.user_id) {
@@ -750,8 +761,9 @@ export async function executeWorkflowPipeline({ runId, startStep = 1, branch = '
     await runWorkflowStepAt(idx + 1)
   }
   await runWorkflowStepAt(startActionIdx)
+  await Promise.allSettled(logPushPromises)
 
-  // Finalize workflow run
+  // Finalize workflow run (writes final current_step + status='Completed' once)
   return finalizeWorkflowRun(run, branchSteps.length + 1, branchSteps, logKey)
 }
 
@@ -1683,6 +1695,7 @@ router.post('/:id/runs', async (req, res) => {
       runId: run.id,
       workflowId: req.params.id,
       startStep: 1,
+      preloadedRun: run,
       branch: 'accepted'
     }).catch(e => console.error('[Pipeline Execution Error]', e.message))
 

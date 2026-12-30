@@ -103,6 +103,18 @@ function runLocalStep(payload, delaySeconds) {
 
 function resolveOutboxTargetUrl() {
   const { origin } = resolveBackendOrigin()
+  if (origin && !isLocalEndpoint(origin)) {
+    return `${origin}/api/workflows/outbox-callback`
+  }
+  const vercelHost = process.env.VERCEL_ENV === 'preview'
+    ? (process.env.VERCEL_BRANCH_URL || process.env.VERCEL_URL || process.env.VERCEL_PROJECT_PRODUCTION_URL)
+    : (process.env.VERCEL_PROJECT_PRODUCTION_URL || process.env.VERCEL_URL || process.env.VERCEL_BRANCH_URL)
+  if (vercelHost) {
+    const cleanHost = String(vercelHost).trim().replace(/^https?:\/\//i, '').replace(/\/+$/, '')
+    if (cleanHost) {
+      return `https://${cleanHost}/api/workflows/outbox-callback`
+    }
+  }
   const base = origin || `http://localhost:${process.env.PORT || 5000}`
   return `${base}/api/workflows/outbox-callback`
 }
@@ -113,8 +125,13 @@ export async function publishOutboxJob(outboxId, options = {}) {
     return { published: false, reason: 'INVALID_ID' }
   }
   const targetUrl = resolveOutboxTargetUrl()
-  if (isLocalEndpoint(targetUrl) || !process.env.QSTASH_TOKEN) {
-    return { published: false, reason: 'LOCAL_OR_UNCONFIGURED' }
+  if (!process.env.QSTASH_TOKEN) {
+    console.warn('[QSTASH OUTBOX] QSTASH_TOKEN missing; running outbox #%d synchronously', safeOutboxId)
+    return { published: false, reason: 'MISSING_TOKEN' }
+  }
+  if (isLocalEndpoint(targetUrl)) {
+    console.warn('[QSTASH OUTBOX] Local target (%s); running outbox #%d synchronously', targetUrl, safeOutboxId)
+    return { published: false, reason: 'LOCAL_TARGET' }
   }
   const delaySeconds = Math.max(0, Math.ceil(Number(options.delay) || 0))
   try {

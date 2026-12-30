@@ -675,7 +675,7 @@ export default function Dashboard() {
                         rowCount += 1
                         const rowKey = `r_${rowCount}_${row[0] || ''}`
                         const paddedRow = row.length < headers.length
-                          ? [...row, ...Array(headers.length - row.length).fill('—')]
+                          ? [...row, ...new Array(headers.length - row.length).fill('—')]
                           : row
                         let cellCount = 0
                         return (

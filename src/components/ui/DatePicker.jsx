@@ -138,7 +138,7 @@ export default function DatePicker({
   size = 'md',
   disabled = false,
   name,
-  required,
+  required: _required,
   today: todayProp,
   defaultOpen = false,
   id,

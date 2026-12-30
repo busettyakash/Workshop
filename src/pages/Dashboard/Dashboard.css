@@ -3322,7 +3322,7 @@ button.attio-page-btn.active {
 .ws-table tr:has(td:first-child .ws-table-checkbox, td:first-child .attio-chk) td:nth-child(2) button,
 .ws-table-styled tr:has(td:first-child .ws-table-checkbox, td:first-child .attio-chk) td:nth-child(2) button,
 .attio-table tr:has(td:first-child .ws-table-checkbox, td:first-child .attio-chk) td:nth-child(2) button {
-  font-size: 0.875rem !important;
+  font-size: 0.8125rem !important;
 }
 
 .ws-table tr:has(td:first-child .ws-table-checkbox, td:first-child .attio-chk) td:nth-child(2)>*,
@@ -4208,15 +4208,5 @@ body.ws-list-view-cards .attio-table.ws-product-list.ws-mobile-cards tbody tr:ha
 .attio-table td p,
 .attio-table td strong {
   font-family: var(--font-body, 'Inter', sans-serif) !important;
-  font-size: 0.8125rem !important;
-}
-
-/* Keep sticky name cell consistent at 13px medium across all tables. */
-.ws-table tr:has(td:first-child .ws-table-checkbox, td:first-child .attio-chk) td:nth-child(2) span,
-.ws-table-styled tr:has(td:first-child .ws-table-checkbox, td:first-child .attio-chk) td:nth-child(2) span,
-.attio-table tr:has(td:first-child .ws-table-checkbox, td:first-child .attio-chk) td:nth-child(2) span,
-.ws-table tr:has(td:first-child .ws-table-checkbox, td:first-child .attio-chk) td:nth-child(2) button,
-.ws-table-styled tr:has(td:first-child .ws-table-checkbox, td:first-child .attio-chk) td:nth-child(2) button,
-.attio-table tr:has(td:first-child .ws-table-checkbox, td:first-child .attio-chk) td:nth-child(2) button {
   font-size: 0.8125rem !important;
 }

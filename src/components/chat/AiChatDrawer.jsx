@@ -280,7 +280,7 @@ export default function AiChatDrawer() {
                         rowCount += 1
                         const rowSignature = `r_${rowCount}_${row[0] || ''}`
                         const paddedRow = row.length < headers.length
-                          ? [...row, ...Array(headers.length - row.length).fill('—')]
+                          ? [...row, ...new Array(headers.length - row.length).fill('—')]
                           : row
                         let cellCount = 0
                         return (

@@ -172,7 +172,7 @@ api.interceptors.response.use(
     ) {
       config._isRetry = true
       delete config.adapter
-      return new Promise((resolve) => setTimeout(resolve, 350)).then(() => api(config))
+      return new Promise((resolve) => setTimeout(resolve, 150)).then(() => api(config))
     }
 
     if (err.response?.status === 401) {

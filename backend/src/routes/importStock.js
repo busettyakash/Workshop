@@ -187,6 +187,15 @@ async function syncImportStockFinancials(importStockId, userId) {
 
 router.use(async (req, _res, next) => {
   try {
+    ensureSchemaOnce('import_stock_indexes_v1', async () => {
+      await Promise.all([
+        query('CREATE INDEX IF NOT EXISTS idx_import_stock_payments_stock_user_created ON import_stock_payments (import_stock_id, user_id, created_at DESC)'),
+        query('CREATE INDEX IF NOT EXISTS idx_products_user_text_sku ON products ((user_id::text), sku)'),
+        query('CREATE INDEX IF NOT EXISTS idx_products_user_text_hsn ON products ((user_id::text), hsn_code)'),
+      ])
+    }).catch((err) => {
+      console.warn('[ImportStock Index Setup Warning]', err.message)
+    })
     const schemaPromise = ensureSchemaOnce('import_stock', ensureImportStockSchema)
     if (req.method !== 'GET' && req.method !== 'HEAD') {
       await schemaPromise
@@ -196,6 +205,35 @@ router.use(async (req, _res, next) => {
     next(err)
   }
 })
+
+// One payment aggregate per page row. ARRAY_AGG picks the latest payment mode in
+// the same scan instead of running a second correlated lookup per row.
+const PAYMENTS_AGG_LATERAL = `
+     LEFT JOIN LATERAL (
+       SELECT
+         COALESCE(SUM(amount), 0) AS payments_total,
+         COUNT(*)::int AS payments_count,
+         MAX(created_at) AS last_payment_at,
+         MAX(payment_date) AS last_payment_date,
+         (ARRAY_AGG(payment_mode ORDER BY created_at DESC))[1] AS last_payment_mode
+       FROM import_stock_payments
+       WHERE import_stock_id = i.id AND user_id = i.user_id
+     ) pay_agg ON true`
+
+// Latest matching product for one page row (`i`). The expression indexes on
+// products let Postgres use each match condition without splitting the query.
+const PRODUCT_LOOKUP_LATERAL = `
+     LEFT JOIN LATERAL (
+       SELECT p.id, p.stock, p.loose_kg, p.unit_name, p.price_covers, p.updated_price, p.updated_price_date, p.updated_at
+       FROM products p
+       WHERE (p.user_id::text IN (i.user_id::text, 'default-user') OR i.user_id::text = 'default-user')
+         AND (
+           (i.sku IS NOT NULL AND i.sku <> '' AND i.sku <> 'N/A' AND (p.sku = i.sku OR p.hsn_code = i.sku))
+           OR LOWER(TRIM(p.name)) = LOWER(TRIM(i.name))
+         )
+       ORDER BY p.updated_at DESC, p.created_at DESC
+       LIMIT 1
+     ) p ON true`
 
 function getIndianDateStr() {
   return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date())
@@ -263,31 +301,8 @@ async function fetchImportStockCursor(res, { userId, searchPattern, statusFilter
        END AS updated_price_date
      FROM page_rows i
      LEFT JOIN shop_profiles sp ON i.user_id::text = sp.user_id::text
-     LEFT JOIN LATERAL (
-       SELECT
-         COALESCE(SUM(amount), 0) AS payments_total,
-         COUNT(*)::int AS payments_count,
-         MAX(created_at) AS last_payment_at,
-         MAX(payment_date) AS last_payment_date,
-         (
-           SELECT payment_mode
-           FROM import_stock_payments ip2
-           WHERE ip2.import_stock_id = i.id AND ip2.user_id = i.user_id
-           ORDER BY ip2.created_at DESC
-           LIMIT 1
-         ) AS last_payment_mode
-       FROM import_stock_payments
-       WHERE import_stock_id = i.id AND user_id = i.user_id
-     ) pay_agg ON true
-     LEFT JOIN LATERAL (
-       SELECT id, stock, loose_kg, unit_name, price_covers, updated_price, updated_price_date, updated_at FROM products 
-       WHERE (user_id::text = i.user_id::text OR user_id = 'default-user' OR i.user_id = 'default-user') 
-         AND (
-           (i.sku IS NOT NULL AND i.sku <> '' AND i.sku <> 'N/A' AND (sku = i.sku OR hsn_code = i.sku))
-           OR (LOWER(TRIM(name)) = LOWER(TRIM(i.name)))
-         ) 
-       ORDER BY updated_at DESC, created_at DESC LIMIT 1
-     ) p ON true
+${PAYMENTS_AGG_LATERAL}
+${PRODUCT_LOOKUP_LATERAL}
      ORDER BY
        CASE WHEN $6::text = 'name_asc' THEN i.name END ASC,
        CASE WHEN $6::text = 'name_desc' THEN i.name END DESC,
@@ -361,31 +376,8 @@ async function fetchImportStockOffset(res, { userId, searchPattern, statusFilter
          END AS updated_price_date
        FROM page_rows i
        LEFT JOIN shop_profiles sp ON i.user_id::text = sp.user_id::text
-       LEFT JOIN LATERAL (
-         SELECT
-           COALESCE(SUM(amount), 0) AS payments_total,
-           COUNT(*)::int AS payments_count,
-           MAX(created_at) AS last_payment_at,
-           MAX(payment_date) AS last_payment_date,
-           (
-             SELECT payment_mode
-             FROM import_stock_payments ip2
-             WHERE ip2.import_stock_id = i.id AND ip2.user_id = i.user_id
-             ORDER BY ip2.created_at DESC
-             LIMIT 1
-           ) AS last_payment_mode
-         FROM import_stock_payments
-         WHERE import_stock_id = i.id AND user_id = i.user_id
-       ) pay_agg ON true
-       LEFT JOIN LATERAL (
-         SELECT id, stock, loose_kg, unit_name, price_covers, updated_price, updated_price_date, updated_at FROM products 
-         WHERE (user_id::text = i.user_id::text OR user_id = 'default-user' OR i.user_id = 'default-user') 
-           AND (
-             (i.sku IS NOT NULL AND i.sku <> '' AND i.sku <> 'N/A' AND (sku = i.sku OR hsn_code = i.sku))
-             OR (LOWER(TRIM(name)) = LOWER(TRIM(i.name)))
-           ) 
-         ORDER BY updated_at DESC, created_at DESC LIMIT 1
-       ) p ON true
+${PAYMENTS_AGG_LATERAL}
+${PRODUCT_LOOKUP_LATERAL}
        ORDER BY
          CASE WHEN $4::text = 'name_asc' THEN i.name END ASC,
          CASE WHEN $4::text = 'name_desc' THEN i.name END DESC,

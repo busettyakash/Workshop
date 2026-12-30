@@ -6,25 +6,25 @@ import {
   ArrowRight,
   FileCode2,
   FileText,
-  History,
-  Package,
-  Receipt,
   Store,
   Users,
   Workflow,
 } from 'lucide-react'
 
-const SOURCE_ICON_MAP = {
-  bills: Receipt,
-  shop_profiles: Store,
-  people: Users,
-  products: Package,
-  product_stock_history: History,
-  quotes: FileText,
-  bill_templates: FileCode2,
+/* Friendly business names and icons for the data used in each AI answer. */
+const SOURCE_META = {
+  bills: { label: 'Invoices', Icon: BillingIcon },
+  shop_profiles: { label: 'Business profile', Icon: Store },
+  people: { label: 'Customers', Icon: PeopleIcon },
+  products: { label: 'Products', Icon: ProductsIcon },
+  product_stock_history: { label: 'Stock history', Icon: PriceHistoryIcon },
+  quotes: { label: 'Quotations', Icon: QuotesIcon },
+  bill_templates: { label: 'Invoice templates', Icon: FileCode2 },
 }
 import {
   BillingIcon,
+  PeopleIcon,
+  PriceHistoryIcon,
   ProductsIcon,
   QuotesIcon,
 } from '../../components/icons/SidebarIcons'
@@ -143,9 +143,9 @@ export default function PlatformShowcase() {
       quotes: prev.quotes + 1,
     }))
   }
-  const [isDesktop, setIsDesktop] = useState(() => {
-    if (typeof window === 'undefined' || !window.matchMedia) return true
-    return window.matchMedia('(min-width: 961px)').matches
+  const [isCompact, setIsCompact] = useState(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return false
+    return window.matchMedia('(max-width: 680px)').matches
   })
   const ledgerTabRefs = useRef({})
   const reportTabRefs = useRef({})
@@ -159,14 +159,14 @@ export default function PlatformShowcase() {
 
   useEffect(() => {
     if (typeof window === 'undefined' || !window.matchMedia) return undefined
-    const mql = window.matchMedia('(min-width: 961px)')
-    const onChange = (e) => setIsDesktop(e.matches)
-    setIsDesktop(mql.matches)
+    const mql = window.matchMedia('(max-width: 680px)')
+    const onChange = (e) => setIsCompact(e.matches)
+    setIsCompact(mql.matches)
     mql.addEventListener('change', onChange)
     return () => mql.removeEventListener('change', onChange)
   }, [])
 
-  const useScrollCards = isDesktop && !prefersReducedMotion
+  const useScrollCards = !prefersReducedMotion
 
   const { scrollYProgress: globeScroll } = useScroll({
     target: globeTrackRef,
@@ -197,24 +197,24 @@ export default function PlatformShowcase() {
 
   // Card 1: Context — enters center first, then fans left as Orchestration arrives
   const card1Opacity = useTransform(pillarsScroll, [0, 0.14, 1], [0.25, 1, 1])
-  const card1X = useTransform(pillarsScroll, [0, 0.28, 0.56, 0.88, 1], [0, 0, -185, -245, -245])
-  const card1Y = useTransform(pillarsScroll, [0, 0.2, 0.56, 0.88, 1], [90, 0, 18, 28, 28])
-  const card1Rotate = useTransform(pillarsScroll, [0, 0.28, 0.56, 0.88, 1], [0, 0, -7, -10, -10])
-  const card1Scale = useTransform(pillarsScroll, [0, 0.22, 0.56, 1], [0.92, 1, 0.96, 0.96])
+  const card1X = useTransform(pillarsScroll, [0, 0.28, 0.56, 0.88, 1], isCompact ? [0, 0, -26, -42, -42] : [0, 0, -185, -245, -245])
+  const card1Y = useTransform(pillarsScroll, [0, 0.2, 0.56, 0.88, 1], isCompact ? [70, 0, 10, 14, 14] : [90, 0, 18, 28, 28])
+  const card1Rotate = useTransform(pillarsScroll, [0, 0.28, 0.56, 0.88, 1], isCompact ? [0, 0, -4, -6, -6] : [0, 0, -7, -10, -10])
+  const card1Scale = useTransform(pillarsScroll, [0, 0.22, 0.56, 1], isCompact ? [0.94, 1, 0.97, 0.97] : [0.92, 1, 0.96, 0.96])
 
   // Card 2: Orchestration — slides up into center on second scroll, stays proud in the middle
   const card2Opacity = useTransform(pillarsScroll, [0.18, 0.34, 1], [0, 1, 1])
   const card2X = useTransform(pillarsScroll, [0.18, 0.5, 1], [0, 0, 0])
-  const card2Y = useTransform(pillarsScroll, [0.18, 0.42, 0.88, 1], [120, -10, -14, -14])
+  const card2Y = useTransform(pillarsScroll, [0.18, 0.42, 0.88, 1], isCompact ? [80, -6, -8, -8] : [120, -10, -14, -14])
   const card2Rotate = useTransform(pillarsScroll, [0.18, 0.42, 1], [2, 0, 0])
-  const card2Scale = useTransform(pillarsScroll, [0.18, 0.42, 1], [0.9, 1.02, 1.02])
+  const card2Scale = useTransform(pillarsScroll, [0.18, 0.42, 1], isCompact ? [0.92, 1.01, 1.01] : [0.9, 1.02, 1.02])
 
   // Card 3: Ecosystem — slides up and fans right on final scroll so all 3 form the fanned deck
   const card3Opacity = useTransform(pillarsScroll, [0.46, 0.64, 1], [0, 1, 1])
-  const card3X = useTransform(pillarsScroll, [0.46, 0.72, 0.92, 1], [40, 210, 245, 245])
-  const card3Y = useTransform(pillarsScroll, [0.46, 0.72, 0.92, 1], [130, 22, 26, 26])
-  const card3Rotate = useTransform(pillarsScroll, [0.46, 0.72, 0.92, 1], [3, 8, 10, 10])
-  const card3Scale = useTransform(pillarsScroll, [0.46, 0.72, 1], [0.9, 0.96, 0.96])
+  const card3X = useTransform(pillarsScroll, [0.46, 0.72, 0.92, 1], isCompact ? [8, 32, 42, 42] : [40, 210, 245, 245])
+  const card3Y = useTransform(pillarsScroll, [0.46, 0.72, 0.92, 1], isCompact ? [80, 14, 16, 16] : [130, 22, 26, 26])
+  const card3Rotate = useTransform(pillarsScroll, [0.46, 0.72, 0.92, 1], isCompact ? [2, 5, 6, 6] : [3, 8, 10, 10])
+  const card3Scale = useTransform(pillarsScroll, [0.46, 0.72, 1], isCompact ? [0.92, 0.97, 0.97] : [0.9, 0.96, 0.96])
 
   const { scrollYProgress: ledgerScroll } = useScroll({
     target: ledgerBandRef,
@@ -563,11 +563,12 @@ export default function PlatformShowcase() {
                   <p className="ws-ps-answer-desc ws-ps-answer-desc--band">{activeLedger.desc}</p>
                   <div className="ws-ps-sources" aria-label="Data sources cited">
                     {activeLedger.sources.map((src) => {
-                      const SrcIcon = SOURCE_ICON_MAP[src] || FileText
+                      const meta = SOURCE_META[src] || { label: src, Icon: FileText }
+                      const SrcIcon = meta.Icon
                       return (
                         <span key={src} className="ws-ps-pill ws-ps-pill--source">
-                          <SrcIcon size={10} style={{ marginRight: 4 }} aria-hidden="true" />
-                          {src}
+                          <SrcIcon size={11} style={{ marginRight: 4 }} aria-hidden="true" />
+                          {meta.label}
                         </span>
                       )
                     })}

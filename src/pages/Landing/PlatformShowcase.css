@@ -549,15 +549,15 @@
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  padding: 11px 22px;
-  border-radius: 999px;
+  padding: 12px 24px;
+  border-radius: 9px;
   background: #2563eb;
   color: #ffffff;
-  font-size: 0.9rem;
+  font-size: 0.92rem;
   font-weight: 600;
   text-decoration: none;
-  box-shadow: 0 10px 24px -10px rgba(37, 99, 235, 0.55);
-  transition: transform 160ms ease, background-color 160ms ease;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08), 0 8px 20px rgba(37, 99, 235, 0.24);
+  transition: transform 160ms cubic-bezier(0.22, 1, 0.36, 1), background-color 160ms ease;
 }
 
 .ws-ps-band-cta:hover {
@@ -1693,5 +1693,114 @@
 
   .ws-ps-globe-layout {
     gap: 22px;
+  }
+
+  /* Keep the desktop scroll-driven scenes on phones, with compact stages. */
+  .ws-ps-pillars-track.is-scroll-driven {
+    height: 160vh;
+    min-height: 620px;
+  }
+
+  .ws-ps-pillars-sticky.is-scroll-driven {
+    top: 56px;
+    min-height: calc(100vh - 56px);
+    max-height: none;
+    padding: 8px 0;
+  }
+
+  .ws-ps-pillars-stage.is-scroll-driven {
+    width: 100%;
+    height: min(380px, 58vh);
+  }
+
+  .ws-ps-pillar--deck {
+    width: min(300px, calc(100vw - 64px));
+    min-height: 0;
+    padding: 20px;
+    border-radius: 16px;
+  }
+
+  .ws-ps-ledger-band.is-scroll-driven {
+    height: 170vh;
+    min-height: 620px;
+  }
+
+  .ws-ps-ledger-band-inner.is-scroll-driven {
+    top: 56px;
+    padding-top: 8px;
+  }
+
+  .ws-ps-globe-track.is-scroll-driven {
+    height: 200vh;
+    min-height: 620px;
+  }
+
+  .ws-ps-report-section.is-scroll-driven {
+    top: 56px;
+    min-height: calc(100vh - 56px);
+    max-height: none;
+    padding-top: 10px;
+    padding-bottom: 10px;
+  }
+
+  .ws-ps-report-section.is-scroll-driven .ws-ps-globe-layout {
+    gap: 8px;
+  }
+
+  .ws-ps-report-section.is-scroll-driven .ws-ps-globe-wrap {
+    max-width: clamp(96px, 32vw, 150px);
+  }
+
+  .ws-ps-report-section.is-scroll-driven .ws-ps-chapter {
+    gap: 10px;
+  }
+
+  .ws-ps-report-section.is-scroll-driven .ws-ps-story-base {
+    padding: 12px 14px;
+    border-radius: 14px;
+  }
+
+  .ws-ps-report-section.is-scroll-driven .ws-ps-story-lead {
+    margin-bottom: 6px;
+    font-size: 0.8rem;
+    line-height: 1.5;
+  }
+
+  .ws-ps-report-section.is-scroll-driven .ws-ps-story-title {
+    margin-bottom: 4px;
+    font-size: 0.88rem;
+  }
+
+  .ws-ps-report-section.is-scroll-driven .ws-ps-story-sub {
+    font-size: 0.78rem;
+    line-height: 1.5;
+  }
+
+  .ws-ps-report-section.is-scroll-driven .ws-ps-story-list {
+    gap: 4px;
+    font-size: 0.76rem;
+  }
+
+  .ws-ps-report-section.is-scroll-driven .ws-ps-story-overlay {
+    margin-top: -10px;
+    padding: 10px 12px;
+    border-radius: 12px;
+    gap: 6px;
+  }
+
+  .ws-ps-report-section.is-scroll-driven .ws-ps-rank-content {
+    padding: 6px 10px;
+    font-size: 0.72rem;
+  }
+
+  .ws-ps-report-section.is-scroll-driven .ws-ps-report-caption h2 {
+    font-size: 1.25rem;
+    line-height: 1.2;
+  }
+
+  .ws-ps-report-section.is-scroll-driven .ws-ps-report-copy {
+    margin-top: 6px;
+    font-size: 0.8rem;
+    line-height: 1.5;
   }
 }

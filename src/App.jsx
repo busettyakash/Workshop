@@ -44,6 +44,8 @@ import {
 
 // UI
 import ToastContainer from './components/ui/Toast'
+import ResponsiveTableLabels from './components/ui/ResponsiveTableLabels'
+import CookieBanner from './components/ui/CookieBanner'
 import ErrorBoundary from './components/ui/ErrorBoundary'
 import CommandPalette from './components/ui/CommandPalette'
 import LogoLoader from './components/ui/LogoLoader'
@@ -157,6 +159,8 @@ export default function App() {
       <ScrollToTop />
       <ErrorBoundary>
         <ToastContainer />
+        <ResponsiveTableLabels />
+        <CookieBanner />
         {isAuth && <CommandPalette />}
         {isAuth && (
           <Suspense fallback={null}>

@@ -16,10 +16,24 @@
 }
 
 @media (max-width: 768px) {
-  /* Keep the sign in and sign up buttons visible on phones. */
-  .ws-nav-links { display: none !important; }
+  /* Keep nav links and CTA buttons visible on phones; links sit on a second row. */
+  .ws-nav-links {
+    display: flex !important;
+    order: 3;
+    flex: 1 0 100%;
+    justify-content: center;
+    gap: 2px;
+    padding-top: 6px;
+    border-top: 1px solid #eef2f7;
+  }
+  .ws-nav-link { padding: 5px 10px; font-size: 0.8rem; }
   .ws-nav-cta { display: flex !important; gap: 6px !important; }
-  .ws-nav-inner { padding: 0 14px !important; gap: 8px !important; }
+  .ws-nav-inner {
+    flex-wrap: wrap;
+    height: auto !important;
+    padding: 0 14px 8px !important;
+    gap: 8px !important;
+  }
   .ws-nav-signin { padding: 6px 10px !important; font-size: 0.8rem !important; }
   .ws-nav-start { padding: 6px 12px !important; font-size: 0.8rem !important; }
 }
@@ -594,9 +608,6 @@
   }
 
   .ws-nav-inner {
-    height: 52px;
-    padding: 0 10px 0 14px;
-    gap: 8px;
     border-radius: 0 0 16px 16px;
   }
 
@@ -616,31 +627,6 @@
   .ws-nav-start {
     padding: 5px 10px !important;
     font-size: 0.76rem !important;
-  }
-
-  /* Cookie notice: compact strip at the bottom so it does not cover the page. */
-  .ws-cookie-banner {
-    left: 10px !important;
-    right: 10px !important;
-    bottom: 10px !important;
-    width: auto !important;
-    padding: 10px 12px !important;
-    border-radius: 10px !important;
-  }
-
-  .ws-cookie-text {
-    margin: 0 0 8px !important;
-    font-size: 11.5px !important;
-    line-height: 1.4 !important;
-  }
-
-  .ws-cookie-actions {
-    gap: 8px !important;
-  }
-
-  .ws-cookie-btn {
-    padding: 6px 10px !important;
-    font-size: 12px !important;
   }
 
   .ws-hero {

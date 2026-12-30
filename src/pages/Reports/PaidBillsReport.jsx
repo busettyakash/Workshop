@@ -12,6 +12,7 @@ import TablePagination from '../../components/ui/TablePagination'
 import ExpandableSearch from '../../components/ui/ExpandableSearch'
 import ViewSettingsButton from '../../components/ui/ViewSettingsButton'
 import ViewSettingsControls from '../../components/ui/ViewSettingsControls'
+import ListLayoutToggle from '../../components/ui/ListLayoutToggle'
 import FilterRuleBar from '../../components/ui/FilterRuleBar'
 import NoFilterMatches from '../../components/ui/NoFilterMatches'
 import { applyFilterRules, buildInvoiceFilterFields, hasActiveFilterRules } from '../../components/ui/filterRuleUtils'
@@ -122,6 +123,8 @@ export default function PaidBills() {
                       onToggleFilters={() => setShowFilterBar(prev => !prev)}
                     />
                   </ViewSettingsButton>
+
+                  <ListLayoutToggle />
                 </div>
               </div>
 
@@ -163,7 +166,7 @@ export default function PaidBills() {
                     <NoFilterMatches entity="paid invoices" onClear={() => setFilterRules([])} />
                   )}
                   {!loading && !error && bills.length > 0 && (!isPaidFiltered || displayedBills.length > 0) && (
-                    <table className="attio-table">
+                    <table className="attio-table ws-mobile-cards">
                       <thead>
                         <tr>
                           <th style={{ width: 28, textAlign: 'left', paddingLeft: 4 }}>

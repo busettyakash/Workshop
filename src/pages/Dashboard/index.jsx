@@ -20,32 +20,101 @@ const cleanChatTitle = (title) => {
   return title.replace(/^[^\w\s]+/, '').trim() || title
 }
 
-function DailyBoltIcon() {
-  const boltPath = 'M13.4 1.9 4.4 13.3c-.5.6-.1 1.5.7 1.5h4.5l-1.2 6.8c-.2 1 1.1 1.5 1.7.7l9-11.7c.5-.6.1-1.5-.7-1.5h-4.6l1.2-6.5c.2-1-1.1-1.5-1.6-.7z'
+// One glossy icon per weekday (0 = Sunday). The shape and colour change daily,
+// but the shadow and gloss treatment stay the same.
+const DAILY_ICON_THEMES = [
+  { stops: ['#fff9c4', '#fde047', '#f59e0b', '#b45309'], shadow: '#78350f', stroke: '#b45309', highlight: '#fffde7' }, // Sunday: gold
+  { stops: ['#dbeafe', '#60a5fa', '#3b82f6', '#1d4ed8'], shadow: '#1e3a8a', stroke: '#1d4ed8', highlight: '#eff6ff' }, // Monday: blue
+  { stops: ['#dcfce7', '#86efac', '#22c55e', '#15803d'], shadow: '#14532d', stroke: '#166534', highlight: '#f0fdf4' }, // Tuesday: green
+  { stops: ['#fff59d', '#ffc233', '#ff8a1f', '#f25c05'], shadow: '#b83c06', stroke: '#d94e07', highlight: '#fffde7' }, // Wednesday: orange
+  { stops: ['#f3e8ff', '#d8b4fe', '#a855f7', '#7e22ce'], shadow: '#581c87', stroke: '#7e22ce', highlight: '#faf5ff' }, // Thursday: purple
+  { stops: ['#fce7f3', '#f9a8d4', '#ec4899', '#be185d'], shadow: '#831843', stroke: '#be185d', highlight: '#fdf2f8' }, // Friday: pink
+  { stops: ['#ccfbf1', '#5eead4', '#14b8a6', '#0f766e'], shadow: '#134e4a', stroke: '#0f766e', highlight: '#f0fdfa' }, // Saturday: teal
+]
+
+const NEW_YEAR_THEME = { stops: ['#fef9c3', '#fde047', '#f43f5e', '#be123c'], shadow: '#7f1d1d', stroke: '#be123c', highlight: '#fffbeb' }
+const NEW_YEAR_ICON_PATHS = [
+  // Party popper with confetti
+  'M3 21 8.2 9.4l6.4 6.4L3 21z',
+  'M14.2 1.8a1.2 1.2 0 1 0 0 2.4a1.2 1.2 0 1 0 0-2.4z',
+  'M18.6 4.2a1 1 0 1 0 0 2a1 1 0 1 0 0-2z',
+  'M20.4 8.8a1.2 1.2 0 1 0 0 2.4a1.2 1.2 0 1 0 0-2.4z',
+  'M10.2 3.2a1 1 0 1 0 0 2a1 1 0 1 0 0-2z',
+  'M21.4 13.6a1 1 0 1 0 0 2a1 1 0 1 0 0-2z',
+]
+
+const DAILY_ICON_PATHS = [
+  // Sunday: sun
+  [
+    'M12 7a5 5 0 1 0 0 10a5 5 0 1 0 0-10z',
+    'M12 1.1a1.25 1.25 0 1 0 0 2.5a1.25 1.25 0 1 0 0-2.5z',
+    'M12 20.4a1.25 1.25 0 1 0 0 2.5a1.25 1.25 0 1 0 0-2.5z',
+    'M1.1 12a1.25 1.25 0 1 0 2.5 0a1.25 1.25 0 1 0-2.5 0z',
+    'M20.4 12a1.25 1.25 0 1 0 2.5 0a1.25 1.25 0 1 0-2.5 0z',
+    'M4.9 3.65a1.25 1.25 0 1 0 0 2.5a1.25 1.25 0 1 0 0-2.5z',
+    'M19.1 3.65a1.25 1.25 0 1 0 0 2.5a1.25 1.25 0 1 0 0-2.5z',
+    'M4.9 17.85a1.25 1.25 0 1 0 0 2.5a1.25 1.25 0 1 0 0-2.5z',
+    'M19.1 17.85a1.25 1.25 0 1 0 0 2.5a1.25 1.25 0 1 0 0-2.5z',
+  ],
+  // Monday: coffee cup
+  [
+    'M4.5 9h11v6.5a4 4 0 0 1-4 4h-3a4 4 0 0 1-4-4V9zm11 1.2h1.8a2.3 2.3 0 0 1 0 4.6h-1.8v-1.8h1.6a.5.5 0 0 0 0-1h-1.6v-1.8z',
+    'M7 3.5c.9.8.9 1.8 0 2.6-.7.7-.7 1.4-.2 2.2l-1.1.7c-.8-1.2-.7-2.5.3-3.5.5-.5.5-.9 0-1.4l1-1.1z',
+    'M10.5 3.5c.9.8.9 1.8 0 2.6-.7.7-.7 1.4-.2 2.2l-1.1.7c-.8-1.2-.7-2.5.3-3.5.5-.5.5-.9 0-1.4l1-1.1z',
+  ],
+  // Tuesday: leaf
+  [
+    'M5 19C5 11 11 5 19 5c0 8-6 14-14 14z',
+    'M4 20.8l1.4-1.4 1 1-1.4 1.4a.7.7 0 0 1-1-1z',
+  ],
+  // Wednesday: bolt
+  [
+    'M13.4 1.9 4.4 13.3c-.5.6-.1 1.5.7 1.5h4.5l-1.2 6.8c-.2 1 1.1 1.5 1.7.7l9-11.7c.5-.6.1-1.5-.7-1.5h-4.6l1.2-6.5c.2-1-1.1-1.5-1.6-.7z',
+  ],
+  // Thursday: star
+  [
+    'M12 2.2l3 6.1 6.8.9-4.9 4.7 1.2 6.7L12 17.4l-6.1 3.2 1.2-6.7L2.2 9.2l6.8-.9L12 2.2z',
+  ],
+  // Friday: heart
+  [
+    'M12 21l-1.4-1.3C5.4 14.9 2 11.8 2 8.1 2 5.1 4.4 2.8 7.4 2.8c1.7 0 3.4.8 4.6 2.1 1.2-1.3 2.9-2.1 4.6-2.1 3 0 5.4 2.3 5.4 5.3 0 3.7-3.4 6.8-8.6 11.6L12 21z',
+  ],
+  // Saturday: crown
+  [
+    'M3 18.5 1.8 8.2l5.2 3.6L12 4.2l5 7.6 5.2-3.6L21 18.5H3z',
+  ],
+]
+
+function DailyIcon({ dayIndex = 0, isNewYear = false }) {
+  const paths = isNewYear ? NEW_YEAR_ICON_PATHS : (DAILY_ICON_PATHS[dayIndex] || DAILY_ICON_PATHS[3])
+  const theme = isNewYear ? NEW_YEAR_THEME : (DAILY_ICON_THEMES[dayIndex] || DAILY_ICON_THEMES[3])
   return (
     <svg width="32" height="32" viewBox="0 0 24 24" aria-hidden="true" style={{ display: 'block', overflow: 'visible' }}>
       <defs>
-        <linearGradient id="ws-daily-bolt-main" x1="7" y1="2" x2="17" y2="22" gradientUnits="userSpaceOnUse">
-          <stop offset="0" stopColor="#fff59d" />
-          <stop offset="0.32" stopColor="#ffc233" />
-          <stop offset="0.72" stopColor="#ff8a1f" />
-          <stop offset="1" stopColor="#f25c05" />
+        <linearGradient id="ws-daily-icon-main" x1="7" y1="2" x2="17" y2="22" gradientUnits="userSpaceOnUse">
+          <stop offset="0" stopColor={theme.stops[0]} />
+          <stop offset="0.32" stopColor={theme.stops[1]} />
+          <stop offset="0.72" stopColor={theme.stops[2]} />
+          <stop offset="1" stopColor={theme.stops[3]} />
         </linearGradient>
-        <radialGradient id="ws-daily-bolt-gloss" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(8.6 8) rotate(-28) scale(5.4 7)">
+        <radialGradient id="ws-daily-icon-gloss" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(8.6 8) rotate(-28) scale(5.4 7)">
           <stop offset="0" stopColor="#ffffff" stopOpacity="0.85" />
           <stop offset="0.55" stopColor="#ffffff" stopOpacity="0.22" />
           <stop offset="1" stopColor="#ffffff" stopOpacity="0" />
         </radialGradient>
-        <clipPath id="ws-daily-bolt-clip">
-          <path d={boltPath} />
+        <clipPath id="ws-daily-icon-clip">
+          {paths.map((d, i) => <path key={i} d={d} />)}
         </clipPath>
       </defs>
-      <path d={boltPath} transform="translate(0.75 0.85)" fill="#b83c06" stroke="#b83c06" strokeWidth="0.8" strokeLinejoin="round" />
-      <path d={boltPath} fill="url(#ws-daily-bolt-main)" stroke="#d94e07" strokeWidth="0.55" strokeLinejoin="round" />
-      <g clipPath="url(#ws-daily-bolt-clip)">
-        <ellipse cx="8.6" cy="8" rx="5.4" ry="7" transform="rotate(-28 8.6 8)" fill="url(#ws-daily-bolt-gloss)" />
-        <path d="M12.9 2.6 5.6 12.6" stroke="#fffde7" strokeOpacity="0.7" strokeWidth="1.1" strokeLinecap="round" fill="none" />
-        <path d="M17.4 13.2 11 21.5" stroke="#c2410c" strokeOpacity="0.35" strokeWidth="1" strokeLinecap="round" fill="none" />
+      <g transform="translate(0.75 0.85)" fill={theme.shadow} stroke={theme.shadow} strokeWidth="0.8" strokeLinejoin="round">
+        {paths.map((d, i) => <path key={i} d={d} />)}
+      </g>
+      <g fill="url(#ws-daily-icon-main)" stroke={theme.stroke} strokeWidth="0.55" strokeLinejoin="round">
+        {paths.map((d, i) => <path key={i} d={d} />)}
+      </g>
+      <g clipPath="url(#ws-daily-icon-clip)">
+        <ellipse cx="8.6" cy="8" rx="5.4" ry="7" transform="rotate(-28 8.6 8)" fill="url(#ws-daily-icon-gloss)" />
+        <path d="M7 8.2c1.4-2 3.2-3.5 5.3-4.2" stroke={theme.highlight} strokeOpacity="0.55" strokeWidth="1.1" strokeLinecap="round" fill="none" />
       </g>
     </svg>
   )
@@ -144,9 +213,11 @@ export default function Dashboard() {
     const now = new Date()
     const startOfYear = new Date(now.getFullYear(), 0, 0)
     const dayOfYear = Math.floor((now - startOfYear) / 86400000)
-    const weekday = weekdays[now.getDay()] || weekdays[1]
+    const dayIndex = now.getDay()
+    const weekday = weekdays[dayIndex] || weekdays[1]
     const quote = businessQuotes[dayOfYear % businessQuotes.length]
-    return { ...weekday, quote }
+    const isNewYear = now.getMonth() === 0 && now.getDate() === 1
+    return { day: isNewYear ? 'Happy New Year' : weekday.day, quote, dayIndex, isNewYear }
   }
   const dailyHeader = getDailyHeader()
 
@@ -696,7 +767,7 @@ export default function Dashboard() {
                 {/* Greeting + Day Quote */}
                 <div style={{ marginBottom: 20 }}>
                   <h1 className="ws-home-greeting" style={{ textAlign: 'left', margin: 0, fontSize: '1.85rem', fontWeight: 700, color: '#0f172a', letterSpacing: '-0.025em', display: 'flex', alignItems: 'center', gap: 10 }}>
-                    <span aria-hidden="true" style={{ display: 'inline-flex', lineHeight: 1, flexShrink: 0 }}><DailyBoltIcon /></span>
+                    <span aria-hidden="true" style={{ display: 'inline-flex', lineHeight: 1, flexShrink: 0 }}><DailyIcon dayIndex={dailyHeader.dayIndex} isNewYear={dailyHeader.isNewYear} /></span>
                     <span>{dailyHeader.day}, {userFullName}</span>
                   </h1>
                   <p style={{ margin: '6px 0 0', fontSize: '0.94rem', color: '#64748b' }}>

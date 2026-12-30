@@ -712,8 +712,9 @@
   width: 24px;
   height: 24px;
   border-radius: 7px;
-  background: #2563eb;
-  color: #ffffff;
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  color: #334155;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -829,26 +830,18 @@
   }
 
   .ws-hero-scroll-track {
-    height: auto;
-    min-height: 0;
-    max-height: none;
+    height: 165vh;
+    min-height: 760px;
+    max-height: 1000px;
   }
 
   .ws-hero-sticky {
-    position: relative;
-    top: 0;
-    min-height: 0;
-    flex-direction: column;
-    gap: 24px;
+    top: 56px;
+    min-height: 560px;
   }
 
   .ws-hero-layer {
-    position: relative;
-    inset: auto;
     padding: 0 12px;
-    opacity: 1 !important;
-    transform: none !important;
-    pointer-events: auto !important;
   }
 
   .ws-home-body {
@@ -882,16 +875,10 @@
   border-radius: 50%;
 }
 
-.ws-win-dot--r {
-  background: #f87171;
-}
-
-.ws-win-dot--y {
-  background: #fbbf24;
-}
-
+.ws-win-dot--r,
+.ws-win-dot--y,
 .ws-win-dot--g {
-  background: #34d399;
+  background: #cbd5e1;
 }
 
 /* ── Center Main App Window ── */
@@ -1043,9 +1030,9 @@
 }
 
 .ws-home-chip.is-active {
-  border-color: #93c5fd;
-  background: #eff6ff;
-  color: #1d4ed8;
+  border-color: #94a3b8;
+  background: #f1f5f9;
+  color: #0f172a;
 }
 
 .ws-win-nav-section {

@@ -13,6 +13,7 @@ import InvoiceSummaryCard from '../../components/ui/InvoiceSummaryCard'
 import api from '../../api/client'
 import ExpandableSearch from '../../components/ui/ExpandableSearch'
 import ViewSettingsButton from '../../components/ui/ViewSettingsButton'
+import ListLayoutToggle from '../../components/ui/ListLayoutToggle'
 import FilterRuleBar from '../../components/ui/FilterRuleBar'
 import NoFilterMatches from '../../components/ui/NoFilterMatches'
 import { applyFilterRules, deriveFilterFields, hasActiveFilterRules } from '../../components/ui/filterRuleUtils'
@@ -2324,6 +2325,8 @@ export default function Quotes() {
                       </div>
                     </ViewSettingsButton>
 
+                    <ListLayoutToggle />
+
                     {canCreate && (
                       <button
                         className="attio-btn attio-btn-primary"
@@ -2380,7 +2383,7 @@ export default function Quotes() {
                       />
                     )}
                     {!loading && quotes.length > 0 && (!isQuotesFiltered || displayedQuotes.length > 0) && (
-                      <table className="attio-table">
+                      <table className="attio-table ws-mobile-cards">
                         <thead>
                           <tr>
                             <th style={{ width: 28, textAlign: 'left', paddingLeft: 4 }}>

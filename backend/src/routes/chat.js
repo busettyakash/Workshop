@@ -421,9 +421,10 @@ When presenting data tables, format them cleanly with proper columns and values.
 
       while (loopCount < 5) {
         const allowTools = loopCount < 3
-        // Non-streaming JSON on tool-calling turns prevents free models from dropping
-        // tool_call deltas or leaking "Let me pull..." preambles into the chat bubble.
-        const useStream = false
+        // Keep the first tool-calling turn non-streaming so free models do not drop
+        // tool_call deltas or leak "Let me pull..." preambles. Follow-up turns already
+        // have tool results, so stream them so the final answer appears as it is written.
+        const useStream = wantsStream && loopCount > 0
         const llmResult = await callGeminiWithFallback(apiMessages, {
           stream: useStream,
           includeTools: allowTools,
@@ -463,7 +464,7 @@ When presenting data tables, format them cleanly with proper columns and values.
             })
           } catch (streamErr) {
             console.warn('[CHAT STREAM READ ERROR] loop=%s err=%s', loopCount, streamErr.message)
-            if (loopCount > 0 && apiMessages.some(m => m.role === 'tool')) {
+            if (apiMessages.some(m => m.role === 'tool')) {
               break
             }
             throw streamErr

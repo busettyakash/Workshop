@@ -847,7 +847,7 @@ export default function BillForm() {
             { label: billCustLabel || 'New Bill' },
           ]}
         />
-        <main className="ws-dash-body">
+        <main className="ws-dash-body ws-form-page">
           <h1 className="ws-sr-only">Create a new bill</h1>
           <WorkflowJourneyHeader
             eyebrow="INVOICE · NEW BILL"
@@ -1538,7 +1538,7 @@ export default function BillForm() {
                   </div>
 
                   {/* Compact row: Bill Type | GST Rate | Due Date */}
-                  <div style={{ gridColumn: '1 / -1', display: 'grid', gridTemplateColumns: form.status === 'unpaid' ? 'repeat(3, minmax(0, 1fr))' : 'repeat(2, minmax(0, 1fr))', gap: 10 }}>
+                  <div className="ws-bill-meta-grid" style={{ gridColumn: '1 / -1', display: 'grid', gridTemplateColumns: form.status === 'unpaid' ? 'repeat(3, minmax(0, 1fr))' : 'repeat(2, minmax(0, 1fr))', gap: 10 }}>
                     {/* Bill Type (GST vs Non-GST) */}
                     <div>
                       <label style={{ ...S.label, fontSize: '0.74rem', marginBottom: 4 }}>Bill Type</label>

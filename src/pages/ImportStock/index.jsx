@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react'
-import { useNavigate, useLocation } from 'react-router'
+import { useNavigate } from 'react-router'
 import Sidebar from '../../components/layout/Sidebar'
 import Topbar from '../../components/layout/Topbar'
 import { useAppDispatch, useAppSelector } from '../../redux/hooks'
@@ -10,6 +10,7 @@ import api from '../../api/client'
 import ExpandableSearch from '../../components/ui/ExpandableSearch'
 import ViewSettingsButton from '../../components/ui/ViewSettingsButton'
 import ViewSettingsControls from '../../components/ui/ViewSettingsControls'
+import ListLayoutToggle from '../../components/ui/ListLayoutToggle'
 import FilterRuleBar from '../../components/ui/FilterRuleBar'
 import NoFilterMatches from '../../components/ui/NoFilterMatches'
 import { applyFilterRules, deriveFilterFields, hasActiveFilterRules } from '../../components/ui/filterRuleUtils'
@@ -83,7 +84,6 @@ export default function ImportStock() {
   const dispatch = useAppDispatch()
   const sidebarOpen = useAppSelector(selectSidebarOpen)
   const navigate = useNavigate()
-  const location = useLocation()
 
   const { canRead, canCreate, canEdit, canDelete } = usePermissions('import_stock')
 
@@ -200,7 +200,7 @@ export default function ImportStock() {
     const controller = new AbortController()
     void fetchProducts(page, debouncedSearch, controller.signal)
     return () => controller.abort()
-  }, [dispatch, page, debouncedSearch, sort, filterStatus, filterDate, location.key, canRead])
+  }, [dispatch, page, debouncedSearch, sort, filterStatus, filterDate, canRead])
 
   const fetchProducts = async (currentPage = page, searchQuery = debouncedSearch, signal = null) => {
     setLoading(true)
@@ -402,6 +402,8 @@ export default function ImportStock() {
                   />
                 </ViewSettingsButton>
 
+                <ListLayoutToggle />
+
                 <button
                   type="button"
                   className="attio-btn"
@@ -462,7 +464,7 @@ export default function ImportStock() {
                   />
                 )}
                 {!loading && products.length > 0 && (!isImportStockFiltered || displayedProducts.length > 0) && (
-                  <table className="attio-table">
+                  <table className="attio-table ws-mobile-cards ws-product-list">
                     <thead>
                       <tr>
                         <th style={{ width: 28, textAlign: 'left', paddingLeft: 4 }}>
@@ -533,7 +535,7 @@ export default function ImportStock() {
                                     <span
                                       className="ws-table-primary-text"
                                       title={row.name}
-                                      style={{ fontWeight: 600, fontSize: '0.74rem', color: '#1e293b', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+                                      style={{ fontWeight: 500, fontSize: '0.875rem', color: '#111827', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
                                     >
                                       {row.name}
                                     </span>

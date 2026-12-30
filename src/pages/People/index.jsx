@@ -15,6 +15,7 @@ import LogoLoader from '../../components/ui/LogoLoader'
 import EditIconButton from '../../components/ui/EditIconButton'
 import ExpandableSearch from '../../components/ui/ExpandableSearch'
 import ViewSettingsButton from '../../components/ui/ViewSettingsButton'
+import ListLayoutToggle from '../../components/ui/ListLayoutToggle'
 import FilterRuleBar from '../../components/ui/FilterRuleBar'
 import NoFilterMatches from '../../components/ui/NoFilterMatches'
 import { applyFilterRules, deriveFilterFields, hasActiveFilterRules } from '../../components/ui/filterRuleUtils'
@@ -216,6 +217,8 @@ export default function People() {
                     </div>
                   </ViewSettingsButton>
 
+                  <ListLayoutToggle />
+
                   {canCreate && (
                     <button className="attio-btn attio-btn-primary" onClick={() => navigate('/people/add')}>
                       <Plus size={13} style={{ marginRight: '4px' }} /> New Person
@@ -262,7 +265,7 @@ export default function People() {
                     <NoFilterMatches entity="people" onClear={() => { setFilterRules([]); setFilterPersona('all'); setFilterStatus('all'); setPage(1) }} />
                   )}
                   {!loading && people.length > 0 && (!isPeopleFiltered || displayedPeople.length > 0) && (
-                    <table className="attio-table ws-people-table">
+                    <table className="attio-table ws-people-table ws-mobile-cards">
                       <thead>
                         <tr>
                           <th style={{ width: 28, textAlign: 'left', paddingLeft: 4 }}>

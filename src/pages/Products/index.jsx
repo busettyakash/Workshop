@@ -11,6 +11,7 @@ import api from '../../api/client'
 import ExpandableSearch from '../../components/ui/ExpandableSearch'
 import ViewSettingsButton from '../../components/ui/ViewSettingsButton'
 import ViewSettingsControls from '../../components/ui/ViewSettingsControls'
+import ListLayoutToggle from '../../components/ui/ListLayoutToggle'
 import FilterRuleBar from '../../components/ui/FilterRuleBar'
 import NoFilterMatches from '../../components/ui/NoFilterMatches'
 import { applyFilterRules, deriveFilterFields, hasActiveFilterRules, isRuleActive } from '../../components/ui/filterRuleUtils'
@@ -861,6 +862,8 @@ export default function Products() {
                   />
                 </ViewSettingsButton>
 
+                <ListLayoutToggle />
+
                 {canAccessImportStock && (
                   <button className="attio-btn attio-btn-primary" onClick={() => navigate('/import-stock')}>
                     Return to Import Stock
@@ -900,7 +903,7 @@ export default function Products() {
                   <NoFilterMatches entity="products" onClear={() => handleFilterRulesChange([])} />
                 )}
                 {!loading && products.length > 0 && (!isProductFiltered || displayedProducts.length > 0) && (
-                  <table className="attio-table">
+                  <table className="attio-table ws-mobile-cards ws-product-list">
                     <thead>
                       <tr>
                         <th style={{ width: 28, textAlign: 'left', paddingLeft: 4 }}>
@@ -949,7 +952,7 @@ export default function Products() {
                                     <div className="attio-avatar" style={{ background: getAvatarColor(row.name) }}>
                                       {getSingleLetter(row.name)}
                                     </div>
-                                    <span style={{ fontWeight: 600, fontSize: '0.74rem', color: '#1e293b', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                    <span style={{ fontWeight: 500, fontSize: '0.875rem', color: '#111827', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                                       {row.name}
                                     </span>
                                   </button>

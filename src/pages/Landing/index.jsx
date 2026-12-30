@@ -3,7 +3,6 @@ import { Link } from 'react-router'
 import { preloadRoute } from '../../routes/routeLoaders'
 import WorkshopLogo from '../../components/WorkshopLogo'
 import ErrorBoundary from '../../components/ui/ErrorBoundary'
-import CookieBanner from '../../components/ui/CookieBanner'
 import HeroSection from './HeroSection'
 import { ScrollProgressBar, RevealSection } from './LandingMotion'
 import './Landing.css'
@@ -91,7 +90,6 @@ export default function Landing() {
           <LandingFooter />
         </Suspense>
       </ErrorBoundary>
-      <CookieBanner />
     </div>
   )
 }

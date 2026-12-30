@@ -27,6 +27,7 @@ import TablePagination from '../../components/ui/TablePagination'
 import BillPreview from './BillPreview'
 import EditIconButton from '../../components/ui/EditIconButton'
 import ExpandableSearch from '../../components/ui/ExpandableSearch'
+import ListLayoutToggle from '../../components/ui/ListLayoutToggle'
 import DOMPurify from 'dompurify'
 import { renderCustomBillTemplate, getManualTemplateFields } from '../../utils/billTemplateRenderer'
 import { useNavigate, useLocation } from 'react-router'
@@ -1351,6 +1352,8 @@ export default function Billing() {
                   onChange={(e) => { setSearch(e.target.value); setPage(1); }}
                 />
 
+                <ListLayoutToggle />
+
                 {/* Sort button */}
                 <button
                   className="attio-btn"
@@ -1629,7 +1632,7 @@ export default function Billing() {
                   </div>
                 )}
                 {!loading && bills.length > 0 && (
-                  <table className="attio-table">
+                  <table className="attio-table ws-mobile-cards">
                     <thead>
                       <tr>
                         <th style={{ width: 28, textAlign: 'left', paddingLeft: 4 }}>

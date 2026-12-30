@@ -27,7 +27,7 @@ const HOME_PROMPTS = [
   {
     key: 'overdue',
     label: 'Overdue GST invoices',
-    dot: '#2563eb',
+    dot: '#334155',
     prompt: 'Which GST invoices are overdue today, and what is pending?',
     resultTitle: '2 overdue invoices · ₹77,400 pending',
     resultDesc: 'INV-2041 (Harborview Market · ₹42,800) overdue by 2 days. INV-2045 (Crestline Foods · ₹34,600) follow-up scheduled.',
@@ -36,7 +36,7 @@ const HOME_PROMPTS = [
   {
     key: 'stock',
     label: 'Low-stock SKUs',
-    dot: '#10b981',
+    dot: '#64748b',
     prompt: 'List products below reorder level and suggest import quantity.',
     resultTitle: '3 SKUs below reorder level',
     resultDesc: 'Arabica Coffee (8 bags left), Organic Oat Flour (12 bags), and Sunflower Oil (6 tins). Draft restock quote ready.',
@@ -45,7 +45,7 @@ const HOME_PROMPTS = [
   {
     key: 'margin',
     label: 'Monthly sales margin',
-    dot: '#f59e0b',
+    dot: '#94a3b8',
     prompt: 'Compare this month billed revenue and net profit margin.',
     resultTitle: '₹4.9L billed · 84.2% collected',
     resultDesc: 'Gross GST ₹74.8K across 37 invoices. Average net margin stands at 18.6% (+2.1% vs last month).',
@@ -114,9 +114,6 @@ export default function HeroSection() {
   const [liveAnnouncement, setLiveAnnouncement] = useState('')
   const [wordIdx, setWordIdx] = useState(0)
   const [isFocusWithin, setIsFocusWithin] = useState(false)
-  const [isDesktop, setIsDesktop] = useState(
-    () => (typeof window === 'undefined' ? true : window.matchMedia('(min-width: 861px)').matches)
-  )
   const [homeHidden, setHomeHidden] = useState(false)
   const [showcaseHidden, setShowcaseHidden] = useState(true)
 
@@ -127,15 +124,6 @@ export default function HeroSection() {
   })
 
   const isPromptPaused = isFocusWithin
-
-  useEffect(() => {
-    if (typeof window === 'undefined') return undefined
-    const mq = window.matchMedia('(min-width: 861px)')
-    const sync = () => setIsDesktop(mq.matches)
-    sync()
-    mq.addEventListener?.('change', sync)
-    return () => mq.removeEventListener?.('change', sync)
-  }, [])
 
   useEffect(() => {
     const unsubscribe = scrollYProgress.on('change', (v) => {
@@ -182,8 +170,6 @@ export default function HeroSection() {
   const showcasePointerEvents = useTransform(scrollYProgress, (v) => (v < 0.35 ? 'none' : 'auto'))
 
   const activePrompt = HOME_PROMPTS[promptIdx]
-  const isHomeInert = isDesktop && homeHidden
-  const isShowcaseInert = isDesktop && showcaseHidden
 
   return (
     <section className="ws-hero">
@@ -253,8 +239,8 @@ export default function HeroSection() {
           {/* 1. Interactive Home App Preview (stays strictly on Home, static sidebar) */}
           <motion.div
             className="ws-hero-layer ws-hero-layer--home"
-            aria-hidden={isHomeInert ? true : undefined}
-            inert={isHomeInert}
+            aria-hidden={homeHidden ? true : undefined}
+            inert={homeHidden}
             style={{
               opacity: homeOpacity,
               scale: prefersReducedMotion ? 1 : homeScale,
@@ -337,7 +323,6 @@ export default function HeroSection() {
                                 className={`ws-home-chip ${idx === promptIdx ? 'is-active' : ''}`}
                                 onClick={() => selectPromptManually(idx)}
                               >
-                                <span className="ws-home-chip-dot" style={{ background: item.dot }} />
                                 {item.label}
                               </button>
                             ))}
@@ -370,7 +355,6 @@ export default function HeroSection() {
                         >
                           <div className="ws-home-agenda-card-top">
                             <span className="ws-home-agenda-left">
-                              <span className="ws-home-agenda-dot" style={{ background: activePrompt.dot }} />
                               {activePrompt.resultTitle}
                             </span>
                             <span className="ws-home-agenda-date">Today</span>
@@ -381,15 +365,13 @@ export default function HeroSection() {
 
                       <div className="ws-home-agenda-row" style={{ marginTop: 14 }}>
                         <span className="ws-home-agenda-left">
-                          <span className="ws-home-agenda-dot" style={{ background: '#f59e0b' }} />
-                          {' '}Harborview Market · Payment follow-up
+                          Harborview Market · Payment follow-up
                         </span>
                         <span>10:00 – 10:30 AM</span>
                       </div>
                       <div className="ws-home-agenda-row">
                         <span className="ws-home-agenda-left">
-                          <span className="ws-home-agenda-dot" style={{ background: '#94a3b8' }} />
-                          {' '}Supplier restock · Oakridge Supply Co.
+                          Supplier restock · Oakridge Supply Co.
                         </span>
                         <span>11:15 – 11:45 AM</span>
                       </div>
@@ -403,8 +385,8 @@ export default function HeroSection() {
           {/* 2. Multi-window Workshop platform showcase revealed as Home disappears */}
           <motion.div
             className="ws-hero-layer ws-hero-layer--showcase"
-            aria-hidden={isShowcaseInert ? true : undefined}
-            inert={isShowcaseInert}
+            aria-hidden={showcaseHidden ? true : undefined}
+            inert={showcaseHidden}
             style={{
               opacity: showcaseOpacity,
               scale: prefersReducedMotion ? 1 : showcaseScale,

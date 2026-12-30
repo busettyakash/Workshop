@@ -231,7 +231,7 @@ export default function PersonForm() {
             { label: id ? 'Edit' : 'Add Person' },
           ]}
         />
-        <main className="ws-dash-body">
+        <main className="ws-dash-body ws-form-page">
 
           {/* Header */}
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 14, marginBottom: 24 }}>
@@ -243,7 +243,7 @@ export default function PersonForm() {
           {loading ? (
             <LogoLoader className="ws-logo-loader-section" size={36} label="Loading contact details..." showLabel />
           ) : (
-            <form onSubmit={handleSubmit} style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) 300px', gap: 32, alignItems: 'start', width: '100%' }}>
+            <form onSubmit={handleSubmit} className="ws-person-form" style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) 300px', gap: 32, alignItems: 'start', width: '100%' }}>
 
               {/* Left Column: Input Fields */}
               <div style={{ display: 'flex', flexDirection: 'column', gap: 0 }}>
@@ -251,7 +251,7 @@ export default function PersonForm() {
                   <p style={{ fontWeight: 600, color: '#0f172a', fontSize: '0.9rem', margin: 0 }}>Contact Information</p>
                 </div>
 
-                <div style={{ display: 'grid', gridTemplateColumns: isCustomerOrVendor ? '1fr 1fr' : '1fr', gap: 16, marginBottom: 16 }}>
+                <div className="ws-person-top-grid" style={{ display: 'grid', gridTemplateColumns: isCustomerOrVendor ? '1fr 1fr' : '1fr', gap: 16, marginBottom: 16 }}>
                   <div>
                     <label style={S.label}>Full Name <span style={{ color: '#dc2626' }}>*</span></label>
                     <input name="name" value={form.name} onChange={handleChange} placeholder="Full Name" style={inp('name')} onFocus={() => setFocus('name')} onBlur={() => setFocus(null)} />
@@ -350,7 +350,7 @@ export default function PersonForm() {
               </div>
 
               {/* Right Column: Attributes & Actions */}
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 18, borderLeft: '1px solid #f1f5f9', paddingLeft: 24 }}>
+              <div className="ws-person-side" style={{ display: 'flex', flexDirection: 'column', gap: 18, borderLeft: '1px solid #f1f5f9', paddingLeft: 24 }}>
                 <div>
                   <div style={{ padding: '0 0 10px', borderBottom: '1px solid #f1f5f9', marginBottom: 16 }}>
                     <p style={{ fontWeight: 600, color: '#0f172a', fontSize: '0.9rem', margin: 0 }}>Attributes</p>

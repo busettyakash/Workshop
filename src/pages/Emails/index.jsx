@@ -430,7 +430,7 @@ export default function Emails() {
                   />
                 </div>
                 {/* Body */}
-                <div style={{ flex: 1, padding: '24px 28px', display: 'flex', flexDirection: 'column' }}>
+                <div className="ws-split-detail-body" style={{ flex: 1, padding: '24px 28px', display: 'flex', flexDirection: 'column' }}>
                   <textarea
                     value={body}
                     onChange={e => setBody(e.target.value)}
@@ -503,7 +503,7 @@ export default function Emails() {
                 </div>
 
                 {/* Email body */}
-                <div style={{ flex: 1, padding: '24px 28px', overflowY: 'auto' }}>
+                <div className="ws-split-detail-body" style={{ flex: 1, padding: '24px 28px', overflowY: 'auto' }}>
                   {selected.body && (selected.body.trim().startsWith('<') || selected.body.includes('</div>') || selected.body.includes('</p>') || selected.body.includes('<h3')) ? (
                     <div
                       style={{ fontSize: '0.9rem', color: '#374151', lineHeight: 1.6, margin: '0 0 24px' }}

@@ -8,6 +8,7 @@ import { addToast } from '../../redux/slices/uiSlice'
 import { getCategoryTagStyle, getPillStyle } from '../../utils/tableHelpers'
 import EditIconButton from '../ui/EditIconButton'
 import LogoLoader from '../ui/LogoLoader'
+import ListLayoutToggle from '../ui/ListLayoutToggle'
 import '../../pages/Dashboard/Dashboard.css'
 import '../../pages/Products/Products.css'
 
@@ -196,6 +197,8 @@ export default function UomManager() {
             )}
           </div>
 
+          <ListLayoutToggle />
+
           {/* Add UOM button */}
           <button
             type="button"
@@ -230,7 +233,7 @@ export default function UomManager() {
             </div>
           )}
           {!loading && filteredList.length > 0 && (
-            <table className="attio-table">
+            <table className="attio-table ws-mobile-cards">
               <thead>
                 <tr>
                   <th style={{ width: 28, textAlign: 'left', paddingLeft: 4 }}>

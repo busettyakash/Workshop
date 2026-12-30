@@ -380,7 +380,7 @@ export default function Notes() {
             {selected ? (
               <>
                 {/* Detail header */}
-                <div style={{ padding: '18px 28px', borderBottom: '1px solid #f3f4f6', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexShrink: 0, gap: 8 }}>
+                <div className="ws-note-detail-header" style={{ padding: '18px 28px', borderBottom: '1px solid #f3f4f6', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexShrink: 0, gap: 8 }}>
                   <button type="button" className="ws-split-back-btn" onClick={() => setMobileDetail(false)} aria-label="Back to notes list">
                     <ChevronLeft size={16} /> Back
                   </button>
@@ -388,12 +388,13 @@ export default function Notes() {
                     <input
                       value={editTitle}
                       onChange={e => setEditTitle(e.target.value)}
+                      className="ws-note-detail-title"
                       style={{ fontSize: '1.1rem', fontWeight: 700, color: '#111827', border: 'none', outline: 'none', flex: 1 }}
                     />
                   ) : (
-                    <h2 style={{ fontSize: '1.1rem', fontWeight: 700, color: '#111827', margin: 0, flex: 1, minWidth: 0 }}>{selected.title}</h2>
+                    <h2 className="ws-note-detail-title" style={{ fontSize: '1.1rem', fontWeight: 700, color: '#111827', margin: 0, flex: 1, minWidth: 0 }}>{selected.title}</h2>
                   )}
-                  <div style={{ display: 'flex', gap: 8, flexShrink: 0, marginLeft: 16 }}>
+                  <div className="ws-note-detail-actions" style={{ display: 'flex', gap: 8, flexShrink: 0, marginLeft: 16 }}>
                     {editing ? (
                       <>
                         <button
@@ -419,7 +420,7 @@ export default function Notes() {
                 </div>
 
                 {/* Note body */}
-                <div style={{ flex: 1, padding: '24px 28px', overflowY: 'auto' }}>
+                <div className="ws-split-detail-body" style={{ flex: 1, padding: '24px 28px', overflowY: 'auto' }}>
                   <div style={{ fontSize: '0.74rem', color: '#9ca3af', marginBottom: 18 }}>
                     Last edited {timeAgo(selected.updated_at)}
                   </div>

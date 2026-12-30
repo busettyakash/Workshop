@@ -24,6 +24,7 @@ import LogoLoader from '../../components/ui/LogoLoader'
 import TablePagination from '../../components/ui/TablePagination'
 import ExpandableSearch from '../../components/ui/ExpandableSearch'
 import ViewSettingsButton from '../../components/ui/ViewSettingsButton'
+import ListLayoutToggle from '../../components/ui/ListLayoutToggle'
 import DatePicker from '../../components/ui/DatePicker'
 import FilterRuleBar from '../../components/ui/FilterRuleBar'
 import NoFilterMatches from '../../components/ui/NoFilterMatches'
@@ -410,6 +411,8 @@ export default function PurchasePayments() {
                   </div>
                 </ViewSettingsButton>
 
+                <ListLayoutToggle />
+
                 {(() => {
                   const visibleSelectedCount = displayedRows.filter(r => selectedIds.includes(r.id)).length
                   const isSelectedExportMode = selectedIds.length > 0
@@ -507,7 +510,7 @@ export default function PurchasePayments() {
                   <NoFilterMatches entity="payments" onClear={() => setFilterRules([])} />
                 )}
                 {!loading && filteredRows.length > 0 && (!isPaymentsFiltered || displayedRows.length > 0) && (
-                  <table className="attio-table ws-payments-table">
+                  <table className="attio-table ws-payments-table ws-mobile-cards">
                     <thead>
                       <tr>
                         <th style={{ width: 28, textAlign: 'left', paddingLeft: 4 }}>

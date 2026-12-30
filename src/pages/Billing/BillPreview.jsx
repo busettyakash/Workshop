@@ -144,7 +144,6 @@ export default function BillPreview({ bill, quote, type, shopName, shopGstin, sh
   const profileReady = hasShopAddr || profileFetched
   const [productsReady, setProductsReady] = useState(false)
   const [profileError, setProfileError] = useState('')
-  const [productsError, setProductsError] = useState('')
   const [retrySeq, setRetrySeq] = useState(0)
   const customFields = useMemo(() => {
     const raw = doc.template_fields ?? bill?.template_fields
@@ -158,11 +157,19 @@ export default function BillPreview({ bill, quote, type, shopName, shopGstin, sh
     return (typeof raw === 'object' && !Array.isArray(raw)) ? raw : {}
   }, [doc.template_fields, bill?.template_fields])
 
+  const items = useMemo(() => {
+    try {
+      const rawItems = doc.line_items || doc.items || []
+      const parsed = typeof rawItems === 'string' ? JSON.parse(rawItems) : (rawItems || [])
+      return Array.isArray(parsed) ? parsed : []
+    } catch { return [] }
+  }, [doc.line_items, doc.items])
+
   useEffect(() => {
     let active = true
 
     // Load template (small) immediately so preview renders fast;
-    // fetch the large products catalog and profile concurrently without blocking template reveal.
+    // fetch referenced products and profile concurrently without blocking template reveal.
     setTemplateLoading(true)
     api.get('/bill-templates/default/active')
       .then(resTpl => {
@@ -205,47 +212,26 @@ export default function BillPreview({ bill, quote, type, shopName, shopGstin, sh
     }
 
     setProductsReady(false)
-    setProductsError('')
-    api.get('/products?limit=500')
-      .then(resProds => {
-        if (!active) return
-        if (resProds?.data) {
-          const prods = Array.isArray(resProds.data) ? resProds.data : (resProds.data.data || [])
+    // Only fetch the products the bill references, not the whole catalog.
+    const ids = [...new Set(items.map(li => li?.product_id || li?.productId || li?.id).filter(Boolean).map(String))]
+    if (ids.length === 0) {
+      setProductsMap({})
+      setProductsReady(true)
+    } else {
+      Promise.all(ids.map(id => api.get(`/products/${id}`).then(r => r?.data).catch(() => null)))
+        .then(results => {
+          if (!active) return
           const pMap = {}
-          prods.forEach(p => {
+          results.filter(Boolean).forEach(p => {
             if (p.id) pMap[String(p.id)] = p
-            if (p.name) {
-              const clean = p.name.toLowerCase().trim()
-              const norm = clean.replace(/[-_]/g, ' ')
-              pMap[clean] = p
-              pMap[norm] = p
-            }
           })
           setProductsMap(pMap)
           setProductsReady(true)
-          setProductsError('')
-        } else {
-          setProductsReady(false)
-          setProductsError('Failed to load product metadata.')
-        }
-      })
-      .catch(() => {
-        if (!active) return
-        setProductsReady(false)
-        setProductsError('Failed to load product metadata.')
-      })
+        })
+    }
 
     return () => { active = false }
-  }, [isQuote, hasShopAddr, retrySeq])
-
-  if (!bill && !quote) return null
-
-  let items = []
-  try {
-    const rawItems = doc.line_items || doc.items || []
-    items = typeof rawItems === 'string' ? JSON.parse(rawItems) : (rawItems || [])
-    if (!Array.isArray(items)) items = []
-  } catch { items = [] }
+  }, [items, hasShopAddr, retrySeq, bill?.id, quote?.id])
 
   const grossSubtotal = items.reduce((s, li) => {
     if (!li) return s
@@ -363,7 +349,7 @@ export default function BillPreview({ bill, quote, type, shopName, shopGstin, sh
   const customerPhone = doc.customer_phone || ''
   const customerCompany = doc.customer_company || ''
 
-  const resolveBillItems = () => items
+  const resolvedItems = useMemo(() => items
     .map((li, i) => {
       if (!li) return null
       const qty = Number.parseFloat(li.qty || li.quantity || 1)
@@ -373,16 +359,7 @@ export default function BillPreview({ bill, quote, type, shopName, shopGstin, sh
         ? li
         : (li.name || li.product_name || li.productName || li.product || li.item_name || li.title || li.description || '')
 
-      const normSearch = prodNameRaw ? prodNameRaw.toLowerCase().replace(/[-_]/g, ' ').trim() : ''
-
-      const dbProd = (pId && productsMap[String(pId)])
-        || (prodNameRaw && productsMap[prodNameRaw.toLowerCase().trim()])
-        || (normSearch && productsMap[normSearch])
-        || Object.values(productsMap).find(p => {
-          if (!p.name) return false
-          const pNorm = p.name.toLowerCase().replace(/[-_]/g, ' ').trim()
-          return pNorm === normSearch || pNorm.includes(normSearch) || normSearch.includes(pNorm)
-        })
+      const dbProd = pId ? productsMap[String(pId)] : undefined
 
       const prodName = prodNameRaw || dbProd?.name || 'Product Item'
       const unitRaw = li.unit || li.unitLabel || (dbProd?.unit || '')
@@ -467,16 +444,15 @@ export default function BillPreview({ bill, quote, type, shopName, shopGstin, sh
         itemDisc,
       }
     })
-    .filter(Boolean)
-
-  const resolvedItems = resolveBillItems()
+    .filter(Boolean), [items, productsMap, isQuoteFlow, taxAmt, totalDiscount, explicitTotalAmount])
   const itemDiscountTotal = resolvedItems.reduce((sum, it) => sum + (Number(it.itemDisc) || 0), 0)
 
   const billingPrefs = getBillingPreferences()
   const useCustomTemplate = Boolean(activeTemplate?.html)
 
-  const renderedCustomHtmlRaw = useCustomTemplate
-    ? renderCustomBillTemplate(activeTemplate.html, {
+  const renderedCustomHtml = useMemo(() => {
+    if (!useCustomTemplate) return ''
+    const raw = renderCustomBillTemplate(activeTemplate.html, {
       shopName: companyName,
       shopGstin: companyGstin,
       shopPhone: companyPhone,
@@ -538,12 +514,12 @@ export default function BillPreview({ bill, quote, type, shopName, shopGstin, sh
         discount: it.itemDisc > 0.01 ? INR(it.itemDisc) : '',
       })),
     })
-    : ''
-  const renderedCustomHtml = applyAutoDiscountRow(
-    renderedCustomHtmlRaw,
-    activeTemplate?.html,
-    totalDiscount > 0.01 ? `- ${INR(totalDiscount)}` : '',
-  )
+    return applyAutoDiscountRow(
+      raw,
+      activeTemplate?.html,
+      totalDiscount > 0.01 ? `- ${INR(totalDiscount)}` : '',
+    )
+  }, [useCustomTemplate, activeTemplate, productsMap, fetchedProfile, bill, quote, type, shopName, shopGstin, shopPhone, shopAddress])
 
   // GET /products only requires requireAuth (no separate products permission), so billing readers
   // can fetch product metadata; keep productsReady in canPrint until all required loads settle.
@@ -668,8 +644,10 @@ export default function BillPreview({ bill, quote, type, shopName, shopGstin, sh
   if (pdfBusy) {
     printButtonTitle = 'Preparing PDF...'
   } else if (!canPrint) {
-    printButtonTitle = detailError || profileError || productsError || 'Loading full bill details...'
+    printButtonTitle = detailError || profileError || 'Loading full bill details...'
   }
+
+  if (!bill && !quote) return null
 
   return (
     <div className="bp-overlay" onClick={onClose}>
@@ -698,14 +676,14 @@ export default function BillPreview({ bill, quote, type, shopName, shopGstin, sh
           </div>
         </div>
 
-        {(detailError || profileError || productsError) && (
+        {(detailError || profileError) && (
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, padding: '8px 16px', background: '#fef2f2', borderBottom: '1px solid #fecaca', color: '#991b1b', fontSize: '0.8rem' }}>
-            <span>{detailError || profileError || productsError}</span>
+            <span>{detailError || profileError}</span>
             <button
               type="button"
               onClick={() => {
                 if (detailError && typeof onRetryDetail === 'function') onRetryDetail()
-                if (profileError || productsError) setRetrySeq(s => s + 1)
+                if (profileError) setRetrySeq(s => s + 1)
               }}
               style={{ border: '1px solid #fca5a5', background: '#ffffff', color: '#991b1b', borderRadius: 6, padding: '4px 10px', fontSize: '0.78rem', fontWeight: 600, cursor: 'pointer' }}
             >

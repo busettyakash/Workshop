@@ -24,6 +24,7 @@ import {
 } from 'lucide-react'
 import { useAppDispatch } from '../../redux/hooks'
 import LogoLoader from '../ui/LogoLoader'
+import ListLayoutToggle from '../ui/ListLayoutToggle'
 import { addToast } from '../../redux/slices/uiSlice'
 import { authApi } from '../../services/authApi'
 import { getPillStyle } from '../../utils/tableHelpers'
@@ -633,6 +634,8 @@ export default function MembersManager() {
             })}
           </div>
 
+          <ListLayoutToggle />
+
           {/* Invite Member button */}
           <button type="button" onClick={handleOpenInviteFullPage} className="attio-btn attio-btn-primary">
             <Plus size={14} /> Invite Member
@@ -659,7 +662,7 @@ export default function MembersManager() {
             </div>
           )}
           {!loading && filteredMembers.length > 0 && (
-            <table className="attio-table">
+            <table className="attio-table ws-mobile-cards">
               <thead>
                 <tr>
                   <th style={{ width: 28, textAlign: 'left', paddingLeft: 4 }}>

@@ -171,6 +171,7 @@ export default function PlatformShowcase() {
   const { scrollYProgress: globeScroll } = useScroll({
     target: globeTrackRef,
     offset: ['start start', 'end end'],
+    layoutEffect: false,
   })
 
   const globeRotateRaw = useTransform(globeScroll, [0, 1], [0, 180])
@@ -186,6 +187,7 @@ export default function PlatformShowcase() {
   const { scrollYProgress: pillarsScroll } = useScroll({
     target: pillarsTrackRef,
     offset: ['start start', 'end end'],
+    layoutEffect: false,
   })
 
   useMotionValueEvent(pillarsScroll, 'change', (latest) => {
@@ -219,6 +221,7 @@ export default function PlatformShowcase() {
   const { scrollYProgress: ledgerScroll } = useScroll({
     target: ledgerBandRef,
     offset: ['start start', 'end end'],
+    layoutEffect: false,
   })
 
   useMotionValueEvent(ledgerScroll, 'change', (latest) => {

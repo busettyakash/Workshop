@@ -121,6 +121,7 @@ export default function HeroSection() {
   const { scrollYProgress } = useScroll({
     target: trackRef,
     offset: ['start 18%', 'end end'],
+    layoutEffect: false,
   })
 
   const isPromptPaused = isFocusWithin

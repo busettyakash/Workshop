@@ -202,6 +202,15 @@ export const WORKSHOP_TOOLS = [
     }
   },
   {
+    name: 'cancel_bill',
+    title: 'Cancel Bill & Restore Stock',
+    description: 'Cancel an existing customer bill/invoice by bill ID or bill number and atomically restore its deducted product stock.',
+    schema: {
+      bill_id: z.number().optional().describe('Numeric bill ID'),
+      bill_number: z.string().optional().describe('Bill number like Bill-74292 or INV-12345')
+    }
+  },
+  {
     name: 'list_bill_templates',
     title: 'List Bill Templates',
     description: 'List uploaded bill/invoice templates with their placeholder fields and custom fields. Use this to know which fields can be filled on a bill.',

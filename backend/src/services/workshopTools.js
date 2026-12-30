@@ -9,7 +9,7 @@ import { clearProductHsnCache, getProductHsnMap } from '../lib/productCache.js'
 import { clearQuoteCache, dispatchQuoteEmail } from '../routes/quotes.js'
 import { resolvePackageQuantity, withPackageQuantity, isContainerUomName, DIRECT_MEASURE_UNIT_LIST } from '../lib/packageQuantity.js'
 import { ensureUomsTable } from '../routes/uoms.js'
-import { createBillWithItems, clearBillingCache } from '../routes/billing.js'
+import { createBillWithItems, cancelBillById, clearBillingCache } from '../routes/billing.js'
 import { extractTemplateFields, extractCustomTemplateFields, filterCustomTemplateFields, parseTemplateFields } from '../lib/billTemplateTokens.js'
 import {
   generateQuoteNumber,
@@ -22,7 +22,7 @@ const DATASET_HANDLERS = {
   products: async (userId, searchPattern, status, limit) => {
     let sql = `SELECT id, name, sku, hsn_code, category, price, updated_price, price_covers, COALESCE(package_quantity, 1) AS package_quantity, stock, unit, status, description, created_by_name, created_at
                FROM products
-               WHERE (user_id::text = $1::text OR user_id = 'default-user' OR $1 = 'default-user')`
+               WHERE user_id::text = $1::text`
     const params = [userId]
     if (status) {
       params.push(status)
@@ -75,7 +75,7 @@ const DATASET_HANDLERS = {
         FROM import_stock_payments isp
         GROUP BY isp.import_stock_id
       ) isp_tot ON isp_tot.import_stock_id = i.id
-      WHERE (i.user_id::text = $1::text OR i.user_id = 'default-user' OR $1 = 'default-user')
+      WHERE i.user_id::text = $1::text
     `
     const params = [userId, DIRECT_MEASURE_UNIT_LIST]
     if (status) {
@@ -95,7 +95,7 @@ const DATASET_HANDLERS = {
                       p.name AS customer_name, COALESCE(NULLIF(p.company_name, ''), p.company) AS customer_company, p.phone AS customer_phone, p.email AS customer_email, p.address AS customer_address
                FROM bills b 
                LEFT JOIN people p ON b.customer_id = p.id 
-               WHERE (b.user_id::text = $1::text OR b.user_id = 'default-user' OR $1 = 'default-user')`
+               WHERE b.user_id::text = $1::text`
     const params = [userId]
     if (status) {
       params.push(status)
@@ -115,7 +115,7 @@ const DATASET_HANDLERS = {
                       quote_number, shop_name, customer_company, customer_name, customer_phone, customer_email,
                       line_items, tax_rate, tax_amount, total_amount, status, issue_date, valid_until, created_at
                FROM quotes
-               WHERE (user_id::text = $1::text OR user_id = 'default-user' OR $1 = 'default-user')
+               WHERE user_id::text = $1::text
                  AND status ILIKE 'Accepted'`
     const params = [userId]
     if (searchPattern) {
@@ -137,7 +137,7 @@ const DATASET_HANDLERS = {
                       customer_phone, customer_email, line_items, tax_rate, tax_amount, total_amount,
                       status, issue_date, valid_until, notes, created_by_name, created_at
                FROM quotes
-               WHERE (user_id::text = $1::text OR user_id = 'default-user' OR $1 = 'default-user')`
+               WHERE user_id::text = $1::text`
     const params = [userId]
     if (status) {
       params.push(status)
@@ -161,7 +161,7 @@ const DATASET_HANDLERS = {
   people: async (userId, searchPattern, status, limit) => {
     let sql = `SELECT id, name, email, phone, COALESCE(NULLIF(company_name, ''), company) AS company, persona, status, notes, created_at
                FROM people
-               WHERE (user_id::text = $1::text OR user_id = 'default-user' OR $1 = 'default-user')`
+               WHERE user_id::text = $1::text`
     const params = [userId]
     if (status) {
       params.push(status)
@@ -178,7 +178,7 @@ const DATASET_HANDLERS = {
   notes: async (userId, searchPattern, _st, limit) => {
     let sql = `SELECT id, title, body, content, attachment_name, created_at
                FROM notes
-               WHERE (user_id::text = $1::text OR user_id = 'default-user' OR $1 = 'default-user')`
+               WHERE user_id::text = $1::text`
     const params = [userId]
     if (searchPattern) {
       params.push(searchPattern)
@@ -191,7 +191,7 @@ const DATASET_HANDLERS = {
   deals: async (userId, searchPattern, status, limit) => {
     let sql = `SELECT id, title, value, stage, owner, close_date, status
                FROM deals
-               WHERE (user_id::text = $1::text OR user_id = 'default-user' OR $1 = 'default-user')`
+               WHERE user_id::text = $1::text`
     const params = [userId]
     if (status) {
       params.push(status)
@@ -205,13 +205,13 @@ const DATASET_HANDLERS = {
     sql += ` ORDER BY id DESC LIMIT $${params.length}`
     return query(sql, params)
   },
-  revenue_summary: async (userId, _sp, _st, limit) => query("SELECT (created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date AS day, COUNT(*) AS total_bills, SUM(amount) AS revenue FROM bills WHERE (user_id::text = $1::text OR user_id = 'default-user' OR $1 = 'default-user') GROUP BY day ORDER BY day DESC LIMIT $2", [userId, limit]),
+  revenue_summary: async (userId, _sp, _st, limit) => query("SELECT (created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date AS day, COUNT(*) AS total_bills, SUM(amount) AS revenue FROM bills WHERE user_id::text = $1::text GROUP BY day ORDER BY day DESC LIMIT $2", [userId, limit]),
   top_products: async (userId, _sp, _st, limit) => query(
-    "SELECT p.name, SUM(bi.quantity) AS total_qty FROM bill_items bi JOIN bills b ON bi.bill_id = b.id JOIN products p ON bi.product_id = p.id AND p.user_id::text = b.user_id::text WHERE (b.user_id::text = $1::text OR b.user_id = 'default-user' OR $1 = 'default-user') GROUP BY p.id, p.name ORDER BY total_qty DESC LIMIT $2",
+    "SELECT p.name, SUM(bi.quantity) AS total_qty FROM bill_items bi JOIN bills b ON bi.bill_id = b.id JOIN products p ON bi.product_id = p.id AND p.user_id::text = b.user_id::text WHERE b.user_id::text = $1::text GROUP BY p.id, p.name ORDER BY total_qty DESC LIMIT $2",
     [userId, limit]
   ),
   quotes_summary: async (userId) => query(
-    "SELECT status, COUNT(*) AS count, SUM(total_amount) AS total_value FROM quotes WHERE (user_id::text = $1::text OR user_id = 'default-user' OR $1 = 'default-user') GROUP BY status",
+    "SELECT status, COUNT(*) AS count, SUM(total_amount) AS total_value FROM quotes WHERE user_id::text = $1::text GROUP BY status",
     [userId]
   ),
   recent_activity: async (userId, _sp, _st, limit, req) => {
@@ -232,7 +232,7 @@ const DATASET_HANDLERS = {
              COUNT(*) FILTER (WHERE status = 'paid')::int AS paid_count,
              COUNT(*) FILTER (WHERE status = 'unpaid')::int AS pending_count
            FROM bills
-           WHERE (user_id::text = $1::text OR user_id = 'default-user' OR $1 = 'default-user')
+           WHERE user_id::text = $1::text
            GROUP BY day
            ORDER BY day DESC
            LIMIT 7`,
@@ -246,7 +246,7 @@ const DATASET_HANDLERS = {
         query(
           `SELECT id, name, sku, category, price, updated_price, updated_price_date, updated_at, unit
            FROM products
-           WHERE (user_id::text = $1::text OR user_id = 'default-user' OR $1 = 'default-user')
+           WHERE user_id::text = $1::text
              AND updated_price IS NOT NULL
              AND updated_price <> price
            ORDER BY updated_at DESC NULLS LAST, id DESC
@@ -972,7 +972,7 @@ async function findMatchingCustomer(userId, customerName, customerEmail) {
   if (customerEmail) {
     const byEmail = await query(
       `SELECT id, name, email, phone, company, company_name FROM people
-       WHERE (user_id::text = $1::text OR user_id = 'default-user' OR $1 = 'default-user')
+       WHERE user_id::text = $1::text
          AND LOWER(email) = LOWER($2)
        ORDER BY id DESC LIMIT 1`,
       [userId, String(customerEmail).trim()]
@@ -983,7 +983,7 @@ async function findMatchingCustomer(userId, customerName, customerEmail) {
     const cleanName = String(customerName).trim()
     const byName = await query(
       `SELECT id, name, email, phone, company, company_name FROM people
-       WHERE (user_id::text = $1::text OR user_id = 'default-user' OR $1 = 'default-user')
+       WHERE user_id::text = $1::text
          AND name ILIKE $2
        ORDER BY CASE WHEN LOWER(name) = LOWER($3) THEN 0 ELSE 1 END, id DESC LIMIT 1`,
       [userId, `%${cleanName}%`, cleanName]
@@ -1087,7 +1087,7 @@ async function findQuoteForAction(userId, quoteId, quoteNumber) {
   if (quoteId) {
     const res = await query(
       `SELECT * FROM quotes
-       WHERE id = $1 AND (user_id::text = $2::text OR user_id = 'default-user' OR $2 = 'default-user')
+       WHERE id = $1 AND user_id::text = $2::text
        LIMIT 1`,
       [quoteId, userId]
     )
@@ -1097,7 +1097,7 @@ async function findQuoteForAction(userId, quoteId, quoteNumber) {
     const res = await query(
       `SELECT * FROM quotes
        WHERE LOWER(quote_number) = LOWER($1)
-         AND (user_id::text = $2::text OR user_id = 'default-user' OR $2 = 'default-user')
+         AND user_id::text = $2::text
        ORDER BY id DESC LIMIT 1`,
       [String(quoteNumber).trim(), userId]
     )
@@ -1213,7 +1213,7 @@ async function resolveBillCustomer(userId, args) {
   if (args?.customer_id) {
     const { rows } = await query(
       `SELECT id, name, email, phone, COALESCE(NULLIF(company_name, ''), company) AS company
-       FROM people WHERE id = $1 AND (user_id::text = $2::text OR user_id = 'default-user' OR $2 = 'default-user') LIMIT 1`,
+       FROM people WHERE id = $1 AND user_id::text = $2::text LIMIT 1`,
       [args.customer_id, userId]
     )
     if (!rows.length) return { error: `Customer #${args.customer_id} was not found.` }
@@ -1296,7 +1296,7 @@ async function findBillForTool(userId, { bill_id, bill_number }) {
   if (bill_id) {
     const { rows } = await query(
       `SELECT id, bill_number, amount, status, due_date, paid_at, template_fields
-       FROM bills WHERE id = $1 AND (user_id::text = $2::text OR user_id = 'default-user' OR $2 = 'default-user') LIMIT 1`,
+       FROM bills WHERE id = $1 AND user_id::text = $2::text LIMIT 1`,
       [bill_id, userId]
     )
     if (rows[0]) return rows[0]
@@ -1305,7 +1305,7 @@ async function findBillForTool(userId, { bill_id, bill_number }) {
     const { rows } = await query(
       `SELECT id, bill_number, amount, status, due_date, paid_at, template_fields
        FROM bills WHERE LOWER(bill_number) = LOWER($1)
-         AND (user_id::text = $2::text OR user_id = 'default-user' OR $2 = 'default-user')
+         AND user_id::text = $2::text
        ORDER BY id DESC LIMIT 1`,
       [String(bill_number).trim(), userId]
     )
@@ -1350,7 +1350,7 @@ export async function handleUpdateBillTemplateFields(args, userId, req) {
   const merged = args.replace === true ? normalizedIncoming : { ...existing, ...normalizedIncoming }
   await query(
     `UPDATE bills SET template_fields = $1::jsonb, updated_at = NOW()
-     WHERE id = $2 AND (user_id::text = $3::text OR user_id = 'default-user' OR $3 = 'default-user')`,
+     WHERE id = $2 AND user_id::text = $3::text`,
     [JSON.stringify(merged), bill.id, userId]
   )
   await clearBillingCache(userId)
@@ -1380,12 +1380,47 @@ export async function handleMarkBillPaid(args, userId, req) {
   if (!bill) return { error: `Bill not found for ${args.bill_number || args.bill_id}.` }
   const { rows } = await query(
     `UPDATE bills SET status = 'paid', updated_at = NOW()
-     WHERE id = $1 AND (user_id::text = $2::text OR user_id = 'default-user' OR $2 = 'default-user')
+     WHERE id = $1 AND user_id::text = $2::text
      RETURNING id, bill_number, amount, status, due_date, paid_at`,
     [bill.id, userId]
   )
   await clearBillingCache(userId)
   return { success: true, action: 'paid', bill: rows[0] }
+}
+
+/**
+ * Cancels an existing bill and atomically restores its deducted product stock.
+ */
+export async function handleCancelBill(args, userId, req) {
+  if (req && !hasWorkspacePermission(req, 'billing', 'edit')) {
+    return { error: 'Forbidden: Missing billing.edit permission' }
+  }
+  if (!args?.bill_id && !args?.bill_number) {
+    return { error: 'bill_id or bill_number is required.' }
+  }
+  const bill = await findBillForTool(userId, args)
+  if (!bill) return { error: `Bill not found for ${args.bill_number || args.bill_id}.` }
+  try {
+    const result = await cancelBillById({ billId: bill.id, userId })
+    if (result.notFound) {
+      return { error: `Bill not found for ${args.bill_number || args.bill_id}.` }
+    }
+    return {
+      success: true,
+      action: result.alreadyCancelled ? 'already_cancelled' : 'cancelled',
+      message: result.message,
+      bill: result.bill,
+    }
+  } catch (err) {
+    if (err?.statusCode === 409) {
+      return {
+        error: err.message,
+        reconciliation_required: true,
+        unresolved_products: err.unresolvedProducts || [],
+      }
+    }
+    return { error: err?.message || 'Failed to cancel bill' }
+  }
 }
 
 const BILL_TEMPLATE_COLUMNS = 'id, name, html, is_default, created_at, updated_at'
@@ -1607,6 +1642,7 @@ const TOOL_HANDLERS = {
   create_bill: (args, userId, req) => handleCreateBill(args, userId, req),
   update_bill_template_fields: (args, userId, req) => handleUpdateBillTemplateFields(args, userId, req),
   mark_bill_paid: (args, userId, req) => handleMarkBillPaid(args, userId, req),
+  cancel_bill: (args, userId, req) => handleCancelBill(args, userId, req),
   list_bill_templates: (args, userId, req) => handleListBillTemplates(args, userId, req),
   get_bill_template: (args, userId, req) => handleGetBillTemplate(args, userId, req),
   add_import_stock_payment: (args, userId, req) => handleAddImportStockPayment(args, userId, req),

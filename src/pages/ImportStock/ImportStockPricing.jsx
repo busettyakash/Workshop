@@ -447,10 +447,10 @@ export default function ImportStockPricing() {
           </div>
 
           {/* Price History Log Table */}
-          <div style={{ background: '#ffffff', overflow: 'hidden', borderTop: '1px solid #f1f5f9', paddingTop: 12 }}>
-            <div style={{ padding: '6px 0 12px', borderBottom: '1px solid #f1f5f9', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+          <div style={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: 10, overflow: 'hidden' }}>
+            <div style={{ padding: '14px 16px', borderBottom: '1px solid #f1f5f9', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
               <div>
-                <h3 style={{ margin: 0, fontSize: '1rem', fontWeight: 700, color: '#0f172a' }}>
+                <h3 style={{ margin: 0, fontSize: '0.95rem', fontWeight: 600, color: '#0f172a' }}>
                   Price History Log
                 </h3>
                 <p style={{ margin: '2px 0 0', fontSize: '0.78rem', color: '#64748b' }}>
@@ -462,7 +462,7 @@ export default function ImportStockPricing() {
               </span>
             </div>
 
-            <div className="attio-table-wrap">
+            <div style={{ width: '100%', overflowX: 'auto' }}>
               {renderHistoryTable()}
             </div>
           </div>

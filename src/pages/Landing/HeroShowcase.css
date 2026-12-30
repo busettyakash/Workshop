@@ -6,22 +6,26 @@
 /* ── Modern CRM Hero Header & Motions ── */
 .ws-landing .ws-hero {
   position: relative;
-  padding: 0 0 24px;
-  background: #ffffff;
+  padding: 0 0 12px;
+  background: transparent;
 }
 
 /* ── Editorial White & Blue CRM Hero (full-bleed grid + tactile keycap accent) ── */
 .ws-crm-hero {
   position: relative;
   width: 100%;
-  margin: -60px auto 8px;
-  padding: 138px 24px 48px;
+  margin: 0 auto 8px;
+  padding: 88px 24px 20px;
   box-sizing: border-box;
-  overflow: hidden;
-  background: #ffffff;
+  overflow: visible;
+  background: transparent;
 }
 
 .ws-crm-hero-grid {
+  display: none;
+}
+
+.ws-crm-hero-grid-unused {
   position: absolute;
   inset: 0;
   pointer-events: none;

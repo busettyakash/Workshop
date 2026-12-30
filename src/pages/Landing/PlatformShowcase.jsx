@@ -566,9 +566,9 @@ export default function PlatformShowcase() {
                       const meta = SOURCE_META[src] || { label: src, Icon: FileText }
                       const SrcIcon = meta.Icon
                       return (
-                        <span key={src} className="ws-ps-pill ws-ps-pill--source">
-                          <SrcIcon size={11} style={{ marginRight: 4 }} aria-hidden="true" />
-                          {meta.label}
+                        <span key={src} className="ws-ps-pill ws-ps-pill--source" style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                          <SrcIcon size={12} aria-hidden="true" />
+                          <span>{meta.label}</span>
                         </span>
                       )
                     })}

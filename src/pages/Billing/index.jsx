@@ -226,45 +226,56 @@ function buildRealPreviewData(bill, shopInfo) {
   }
 }
 
-const AI_BILL_TEMPLATE_PROMPT = `I've attached a photo of my bill. Create an HTML bill template that copies
-its layout, for use in my billing app.
+const AI_BILL_TEMPLATE_PROMPT = `I've attached a photo of my bill. First identify its type (tax invoice,
+simple bill, estimate, delivery challan, receipt, etc.), paper size and
+orientation. Then create an HTML bill template that copies that layout
+for my billing app. Build only what the photo shows.
 
-Rules
-- Return one complete HTML file with all CSS inside it. No JavaScript.
-- Start with <!DOCTYPE html>. Match the page size and orientation of my
-  bill (A4 portrait if unclear).
-- Remove all real details from the photo and use placeholders.
-- Copy the layout, boxes, headings and alignment. Don't cut off or hide
-  long text.
+OUTPUT
+- One complete HTML file starting with <!DOCTYPE html>, all CSS inside,
+  no JavaScript, images or external fonts.
+- Match the paper: A4, A5, or 58/80 mm thermal roll. Use A4 portrait if
+  unclear. Set @page to suit it.
+- After the file, list the placeholders used and anything unreadable.
 
-Use these placeholders where they apply
-Shop: {{shopName}} {{shopAddress}} {{shopPhone}} {{shopGstin}}
-Customer: {{customerName}} {{customerAddress}} {{customerPhone}}
-{{customerGstin}}
-Bill: {{invoiceId}} {{date}} {{orderNumber}} {{paymentTerms}}
-Totals: {{grossSubtotal}} {{discount}} {{totalDiscount}} {{other_amount}} {{otherAmount}} {{subtotal}} {{total_taxable_amount}} {{halfTaxRate}} {{cgst}} {{sgst}} {{taxAmount}}
-{{total}} {{totalQuantity}} {{amountInWords}} {{taxAmountInWords}}
-Bank: {{bankName}} {{accountNo}} {{branchName}} {{ifscCode}}
+LAYOUT
+- Copy the title, boxes, borders, headings, column order, alignment and
+  printed labels. Keep the bill's language.
+- Replace all real details with placeholders. Don't invent values.
+- Never cut off, hide or overlap text. Long names, units and addresses
+  must wrap.
+- Empty values must not leave blank lines or stray commas or symbols.
+- Must work with 1 item or 30, with page breaks that don't split a row.
 
-Discount & taxable math rules
-- Use {{grossSubtotal}} for the pre-discount goods amount (qty × rate).
-- Use {{subtotal}} for the net amount after discount.
-- If the template has a separate Discount / Other Amt column or row that
-  subtracts discount (e.g., {{other_amount}} / {{otherAmount}}), use
-  {{grossSubtotal}} or {{total_taxable_amount}} for the Taxable Amount
-  so the math reads clearly as: Gross − Discount = Total.
-- Wrap optional discount rows or values cleanly with {{#if discount}}...{{/if}}
-  if you want them hidden when there is no discount.
+PLACEHOLDERS (only for fields on the bill)
+{{shopName}} {{shopAddress}} {{shopPhone}} {{shopGstin}} {{shopEmail}}
+{{shopState}} {{shopStateCode}}
+{{customerName}} {{customerCompany}} {{customerAddress}}
+{{customerPhone}} {{customerGstin}} {{customerState}}
+{{customerStateCode}}
+{{invoiceId}} {{date}} {{orderNumber}} {{orderDate}} {{deliveryDate}}
+{{paymentTerms}} {{quoteNumber}} {{vehicleNumber}} {{remarks}}
+{{grossSubtotal}} {{totalDiscount}} {{otherAmount}} {{subtotal}}
+{{total_taxable_amount}} {{halfTaxRate}} {{cgst}} {{sgst}} {{igst}}
+{{taxRate}} {{taxAmount}} {{total}} {{totalQuantity}}
+{{amountInWords}} {{taxAmountInWords}}
+{{bankName}} {{accountNo}} {{branchName}} {{ifscCode}}
+For any other field, create a clearly named one. Never put two that may
+hold the same value side by side.
 
-Item rows must be written like this. Add a Discount column when the bill has discounts.
-{{#each items}}
-  {{index}} {{name}} {{subtext}} {{hsn}} {{qtyDisplay}} {{unit}}
-  {{price}} {{grossAmount}} {{discountFormatted}} {{taxable_amount}} {{lineTotal}}
-{{/each}}
+ITEMS
+Repeat rows with {{#each items}}...{{/each}}, using only the columns on
+the bill: {{index}} {{name}} {{subtext}} {{hsn}} {{qtyDisplay}} {{unit}}
+{{price}} {{grossAmount}} {{discountFormatted}} {{taxable_amount}}
+{{lineTotal}}
+Put {{subtext}} under the name inside {{#if subtext}}.
 
-For any other blank on my bill, create a clearly named placeholder such as
-{{vehicleNumber}}. Don't invent any values. After the file, list the
-placeholders you used.`
+MATH
+- With a separate discount row, item Amount = {{grossAmount}}.
+- Without one, item Amount = {{lineTotal}}.
+- Never subtract the discount twice.
+- Show discount inside {{#if totalDiscount}}.
+- Show CGST/SGST, IGST or no tax, exactly as the bill does.`
 
 /* ── Template Manager Modal ──────────────────────────────── */
 function TemplateManagerModal({ onClose, previewBill = null, shopInfo = null }) {

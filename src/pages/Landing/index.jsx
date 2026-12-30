@@ -4,6 +4,7 @@ import { preloadRoute } from '../../routes/routeLoaders'
 import WorkshopLogo from '../../components/WorkshopLogo'
 import ErrorBoundary from '../../components/ui/ErrorBoundary'
 import HeroSection from './HeroSection'
+import GridBackground from '../../components/ui/GridBackground'
 import { ScrollProgressBar, RevealSection } from './LandingMotion'
 import './Landing.css'
 import './LandingFixes.css'
@@ -53,8 +54,10 @@ export default function Landing() {
       </nav>
 
       <main>
-        {/* ── 1. Hero ── */}
-        <HeroSection />
+        {/* ── 1. Hero with live moving grid behind navbar & hero ── */}
+        <GridBackground className="ws-hero-grid-bg" size={48} speed={2.8} direction="diagonal" fade={96} reveal={false}>
+          <HeroSection />
+        </GridBackground>
 
         {/* ── 1b. Live Context & MCP Showcase ── */}
         <div id="platform" style={{ scrollMarginTop: 72 }}>

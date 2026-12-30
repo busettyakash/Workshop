@@ -1141,9 +1141,11 @@ async function setupWorkspaceClient(userId) {
   }
 }
 
-/* PATCH /api/billing/:id/cancel */
-router.patch('/:id/cancel', requirePermission('billing', 'edit'), async (req, res, next) => {
-  const userId = req.workspaceId
+/**
+ * Atomically cancels a bill and restores its deducted product stock inside one transaction.
+ * Shared by PATCH /api/billing/:id/cancel and the AI/MCP cancel_bill tool.
+ */
+export async function cancelBillById({ billId, userId }) {
   let client
   let hasTxError = false
   try {
@@ -1155,17 +1157,21 @@ router.patch('/:id/cancel', requirePermission('billing', 'edit'), async (req, re
        FROM bills
        WHERE id = $1 AND user_id::text = $2::text
        FOR UPDATE`,
-      [req.params.id, userId]
+      [billId, userId]
     )
     if (!rows.length) {
       await client.query('ROLLBACK')
-      return res.status(404).json({ error: 'Bill not found' })
+      return { notFound: true }
     }
     const bill = rows[0]
     const invoiceNum = bill.bill_number || `INV-${String(bill.id).padStart(5, '0')}`
     if (String(bill.status || '').toLowerCase() === 'cancelled') {
       await client.query('COMMIT')
-      return res.json({ message: `Bill ${invoiceNum} is already cancelled`, id: bill.id, bill_number: invoiceNum, status: 'cancelled' })
+      return {
+        alreadyCancelled: true,
+        bill: { id: bill.id, bill_number: invoiceNum, status: 'cancelled' },
+        message: `Bill ${invoiceNum} is already cancelled`,
+      }
     }
 
     const itemsToRestore = await loadBillItemsForRestore(bill, txQuery)
@@ -1200,19 +1206,36 @@ router.patch('/:id/cancel', requirePermission('billing', 'edit'), async (req, re
     await client.query('COMMIT')
 
     await Promise.allSettled([clearBillingCache(userId), clearProductsCache(userId)])
-    res.json({
-      ...updated.rows[0],
+    return {
+      alreadyCancelled: false,
+      bill: updated.rows[0],
       message: `Bill ${invoiceNum} cancelled and stock restored`,
-    })
+    }
   } catch (err) {
     hasTxError = true
     if (client) await client.query('ROLLBACK').catch(() => { })
+    throw err
+  } finally {
+    client?.release(hasTxError)
+  }
+}
+
+/* PATCH /api/billing/:id/cancel */
+router.patch('/:id/cancel', requirePermission('billing', 'edit'), async (req, res, next) => {
+  try {
+    const result = await cancelBillById({ billId: req.params.id, userId: req.workspaceId })
+    if (result.notFound) {
+      return res.status(404).json({ error: 'Bill not found' })
+    }
+    return res.json({
+      ...result.bill,
+      message: result.message,
+    })
+  } catch (err) {
     if (err?.statusCode === 409) {
       return res.status(409).json({ error: err.message, unresolvedProducts: err.unresolvedProducts || [] })
     }
     return next(err)
-  } finally {
-    client?.release(hasTxError)
   }
 })
 

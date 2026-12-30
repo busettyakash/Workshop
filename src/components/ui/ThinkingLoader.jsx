@@ -29,14 +29,24 @@ export default function ThinkingLoader({
   const [step, setStep] = useState(0)
   const [started, setStarted] = useState(() => Date.now())
   const [seconds, setSeconds] = useState(null)
+  const [liveSec, setLiveSec] = useState(0)
 
   const elapsed = seconds ?? Math.max(1, Math.round((Date.now() - started) / 1000))
   if (done && seconds === null) setSeconds(elapsed)
   if (!done && seconds !== null) {
     setSeconds(null)
     setStarted(Date.now())
+    setLiveSec(0)
     setStep(0)
   }
+
+  useEffect(() => {
+    if (done) return undefined
+    const tick = window.setInterval(() => {
+      setLiveSec(Math.max(0, Math.floor((Date.now() - started) / 1000)))
+    }, 1000)
+    return () => window.clearInterval(tick)
+  }, [done, started])
 
   useEffect(() => {
     if (done || (phase !== undefined && Number.isFinite(phase)) || phases.length < 2) return undefined
@@ -161,6 +171,11 @@ export default function ThinkingLoader({
           {shown.text}
         </span>
       </span>
+      {!done && (
+        <span className="ui-tlc__timer" aria-hidden="true">
+          {took(liveSec)}
+        </span>
+      )}
     </span>
   )
 }

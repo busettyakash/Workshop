@@ -180,14 +180,18 @@
 }
 
 .attio-table th {
-  background: #2563eb;
-  color: #ffffff;
-  font-weight: 600;
-  font-size: 0.7rem;
-  text-transform: uppercase;
-  letter-spacing: 0.03em;
-  padding: 6px 8px;
-  border-bottom: 1px solid #1d4ed8;
+  background: #ffffff;
+  color: #1e2024;
+  font-family: var(--font-body, 'Inter', sans-serif);
+  font-weight: 500;
+  font-size: 0.84375rem;
+  text-transform: none;
+  letter-spacing: -0.005em;
+  padding: 0 12px;
+  height: 36px;
+  border-top: 1px solid #e9ebee;
+  border-bottom: 1px solid #e9ebee;
+  border-right: 1px solid #e9ebee;
   user-select: none;
 }
 
@@ -202,9 +206,14 @@
 }
 
 .attio-table td {
-  padding: 6px 8px;
-  border-bottom: 1px solid #d1d5db;
-  color: #334155;
+  padding: 4px 12px;
+  height: 36px;
+  border-bottom: 1px solid #e9ebee;
+  border-right: 1px solid #e9ebee;
+  color: #1e2024;
+  font-size: 0.8125rem;
+  line-height: 1.3;
+  font-variant-numeric: tabular-nums;
   background: #ffffff;
   vertical-align: middle;
 }
@@ -213,26 +222,28 @@
   background: #f9fafb;
 }
 
-.attio-table th:first-child,
-.attio-table td:first-child {
-  padding-left: 4px;
-  padding-right: 8px;
-  width: 28px;
-  text-align: left;
+.attio-table th:first-child:has(.ws-table-checkbox, .attio-chk),
+.attio-table td:first-child:has(.ws-table-checkbox, .attio-chk) {
+  padding-left: 10px;
+  padding-right: 6px;
+  width: 38px;
+  min-width: 38px;
+  text-align: center;
+  border-right: none;
 }
 
 /* Checkbox */
 .attio-chk {
   appearance: none;
-  width: 14px;
-  height: 14px;
-  min-width: 14px;
-  min-height: 14px;
+  width: 15px;
+  height: 15px;
+  min-width: 15px;
+  min-height: 15px;
   margin: 0;
   flex-shrink: 0;
   vertical-align: middle;
   border: 1px solid #8c95a3;
-  border-radius: 5px;
+  border-radius: 4.5px;
   background: #ffffff;
   cursor: pointer;
   display: inline-flex;

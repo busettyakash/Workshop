@@ -70,20 +70,18 @@ export default function PriceHistoryLogTable({
   const showPackBreakdown = bw > 1 && pc > 0 && pc !== bw
 
   let edgePadX = '20px'
-  if (flushEdges) {
-    edgePadX = '0'
-  } else if (compact) {
+  if (flushEdges || compact) {
     edgePadX = '12px'
   }
 
   const padY = compact ? '9px' : '11px'
   const firstPadLeft = edgePadX
   const lastPadRight = edgePadX
-  const midPadX = compact ? '10px' : '16px'
+  const midPadX = compact ? '10px' : '14px'
 
   return (
-    <div className="ws-hscroll-hidden" style={{ overflowX: 'auto' }}>
-      <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: compact ? '0.78rem' : '0.82rem' }}>
+    <div style={{ width: '100%', overflowX: 'auto' }}>
+      <table style={{ width: '100%', minWidth: 680, borderCollapse: 'collapse', textAlign: 'left', fontSize: compact ? '0.78rem' : '0.8125rem' }}>
         <thead style={stickyHeader ? { position: 'sticky', top: 0, zIndex: 2, background: '#ffffff' } : undefined}>
           <tr style={{ background: '#ffffff', borderBottom: '1px solid #f1f5f9', color: '#64748b', fontSize: '0.75rem', fontFamily: "var(--font-body, 'Inter', sans-serif)" }}>
             <th style={{ padding: `10px ${midPadX} 10px ${firstPadLeft}`, fontWeight: 500, whiteSpace: 'nowrap' }}>Effective date</th>

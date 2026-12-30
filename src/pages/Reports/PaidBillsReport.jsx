@@ -145,7 +145,7 @@ export default function PaidBills() {
               {/* Table Card Shell */}
               <div className="attio-table-card">
 
-                <div className="ws-table-wrap" style={{ flex: 1 }}>
+                <div className="attio-table-wrap" style={{ flex: 1 }}>
                   {loading && (
                     <LogoLoader className="ws-logo-loader-section" size={36} label="Loading paid invoices..." showLabel />
                   )}

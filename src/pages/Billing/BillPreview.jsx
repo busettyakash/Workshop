@@ -218,7 +218,7 @@ export default function BillPreview({ bill, quote, type, shopName, shopGstin, sh
       setProductsMap({})
       setProductsReady(true)
     } else {
-      Promise.all(ids.map(id => api.get(`/products/${id}`).then(r => r?.data).catch(() => null)))
+      void Promise.all(ids.map(id => api.get(`/products/${id}`).then(r => r?.data).catch(() => null)))
         .then(results => {
           if (!active) return
           const pMap = {}
@@ -226,6 +226,11 @@ export default function BillPreview({ bill, quote, type, shopName, shopGstin, sh
             if (p.id) pMap[String(p.id)] = p
           })
           setProductsMap(pMap)
+          setProductsReady(true)
+        })
+        .catch(() => {
+          if (!active) return
+          setProductsMap({})
           setProductsReady(true)
         })
     }

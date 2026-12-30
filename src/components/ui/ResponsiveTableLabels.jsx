@@ -12,9 +12,9 @@ function applyTableLabels() {
         if (cell.tagName !== 'TD') return
         const label = headers[index] || ''
         if (label) {
-          if (cell.getAttribute('data-label') !== label) cell.setAttribute('data-label', label)
-        } else if (cell.hasAttribute('data-label')) {
-          cell.removeAttribute('data-label')
+          if (cell.dataset.label !== label) cell.dataset.label = label
+        } else if (cell.dataset.label !== undefined) {
+          delete cell.dataset.label
         }
       })
     })

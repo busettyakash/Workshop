@@ -156,6 +156,7 @@ test('Workshop MCP server lists all tools, resources, and invokes get_workspace_
       'add_import_stock_payment',
       'add_note',
       'add_to_import_stock',
+      'cancel_bill',
       'create_bill',
       'create_person',
       'create_quote',

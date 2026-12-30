@@ -25,7 +25,7 @@ export default function CookieBanner() {
   }
 
   return (
-    <aside className="ws-cookie-banner" role="region" aria-label="Cookie preferences">
+    <section className="ws-cookie-banner" aria-label="Cookie preferences">
       <p className="ws-cookie-text">
         We use essential browser storage to remember your preferences and keep your session working smoothly. No third-party tracking cookies are loaded. Read our{' '}
         <Link to="/privacy">privacy policy</Link>.
@@ -38,6 +38,6 @@ export default function CookieBanner() {
           Reject all
         </button>
       </div>
-    </aside>
+    </section>
   )
 }

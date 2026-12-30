@@ -165,7 +165,9 @@ export default function TestimonialWall({
         if (!s.drag) {
           const target = stopped ? 0 : spd * pace
           const fling = Math.abs(s.v - target) > Math.max(120, spd * 2)
-          const tau = fling ? 0.55 : (stopped ? 0.32 : 0.7)
+          let tau = 0.7
+          if (fling) tau = 0.55
+          else if (stopped) tau = 0.32
           s.v += (target - s.v) * (1 - Math.exp(-dt / tau))
           s.y += s.v * dt
           if (s.seek) {

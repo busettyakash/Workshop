@@ -103,14 +103,14 @@ function DailyIcon({ dayIndex = 0, isNewYear = false }) {
           <stop offset="1" stopColor="#ffffff" stopOpacity="0" />
         </radialGradient>
         <clipPath id="ws-daily-icon-clip">
-          {paths.map((d, i) => <path key={i} d={d} />)}
+          {paths.map((d) => <path key={`clip-${d}`} d={d} />)}
         </clipPath>
       </defs>
       <g transform="translate(0.75 0.85)" fill={theme.shadow} stroke={theme.shadow} strokeWidth="0.8" strokeLinejoin="round">
-        {paths.map((d, i) => <path key={i} d={d} />)}
+        {paths.map((d) => <path key={`shadow-${d}`} d={d} />)}
       </g>
       <g fill="url(#ws-daily-icon-main)" stroke={theme.stroke} strokeWidth="0.55" strokeLinejoin="round">
-        {paths.map((d, i) => <path key={i} d={d} />)}
+        {paths.map((d) => <path key={`main-${d}`} d={d} />)}
       </g>
       <g clipPath="url(#ws-daily-icon-clip)">
         <ellipse cx="8.6" cy="8" rx="5.4" ry="7" transform="rotate(-28 8.6 8)" fill="url(#ws-daily-icon-gloss)" />

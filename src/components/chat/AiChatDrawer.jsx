@@ -229,7 +229,12 @@ export default function AiChatDrawer() {
     const flushTable = () => {
       if (rawTableLines.length > 0) {
         const parsedRows = rawTableLines
-          .map(line => line.split('|').map(c => c.trim()).filter((_, i, arr) => i > 0 && i < arr.length - 1))
+          .map(line => {
+            const parts = line.split('|').map(c => c.trim())
+            if (parts.length > 0 && parts[0] === '') parts.shift()
+            if (parts.length > 0 && parts[parts.length - 1] === '') parts.pop()
+            return parts
+          })
           .filter(row => row.length > 0 && !row.every(c => /^[-:]+$/.test(c)))
 
         if (parsedRows.length > 0) {
@@ -274,10 +279,13 @@ export default function AiChatDrawer() {
                       {dataRows.map(row => {
                         rowCount += 1
                         const rowSignature = `r_${rowCount}_${row[0] || ''}`
+                        const paddedRow = row.length < headers.length
+                          ? [...row, ...Array(headers.length - row.length).fill('—')]
+                          : row
                         let cellCount = 0
                         return (
                           <tr key={rowSignature} style={{ borderBottom: rowCount === dataRows.length ? 'none' : '1px solid #f1f5f9', background: rowCount % 2 === 0 ? '#fafafa' : '#ffffff' }}>
-                            {row.map(cell => {
+                            {paddedRow.map(cell => {
                               cellCount += 1
                               return (
                                 <td key={`cell-${rowSignature}-${cellCount}`} style={{ padding: '7px 10px', color: '#334155', verticalAlign: 'middle', whiteSpace: 'nowrap' }}>

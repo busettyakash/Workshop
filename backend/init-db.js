@@ -60,6 +60,7 @@ async function createTables() {
       ALTER TABLE shop_profiles ADD COLUMN IF NOT EXISTS referral_source VARCHAR(100);
       ALTER TABLE shop_profiles ADD COLUMN IF NOT EXISTS usage_type VARCHAR(100);
       ALTER TABLE shop_profiles ADD COLUMN IF NOT EXISTS logo_url TEXT;
+      ALTER TABLE shop_profiles ADD COLUMN IF NOT EXISTS billing_preferences JSONB DEFAULT '{}'::jsonb;
       ALTER TABLE shop_profiles ADD COLUMN IF NOT EXISTS avatar_url TEXT;
 
       CREATE TABLE IF NOT EXISTS products (

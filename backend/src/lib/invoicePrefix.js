@@ -76,28 +76,31 @@ export async function getWorkspaceInvoicePrefix(userId, dbQuery = query) {
   const redisHit = await getCached(redis, cacheKey, 150).catch(() => null)
   if (typeof redisHit === 'string') return redisHit
 
-  await ensureBillingPreferencesColumn()
-
   const genBefore = prefixCacheGen.get(wsId) || 0
   const isEmailKey = wsId.includes('@')
   if (!isEmailKey && !UUID_RE.test(wsId)) {
     return ''
   }
-  const res = isEmailKey
-    ? await dbQuery(
-        `SELECT billing_preferences->>'invoicePrefix' AS invoice_prefix
-         FROM shop_profiles
-         WHERE LOWER(email) = LOWER($1)
-         LIMIT 1`,
-        [wsId]
-      )
-    : await dbQuery(
-        `SELECT billing_preferences->>'invoicePrefix' AS invoice_prefix
-         FROM shop_profiles
-         WHERE user_id = $1
-         LIMIT 1`,
-        [wsId]
-      )
+  const sql = isEmailKey
+    ? `SELECT billing_preferences->>'invoicePrefix' AS invoice_prefix
+       FROM shop_profiles
+       WHERE LOWER(email) = LOWER($1)
+       LIMIT 1`
+    : `SELECT billing_preferences->>'invoicePrefix' AS invoice_prefix
+       FROM shop_profiles
+       WHERE user_id = $1
+       LIMIT 1`
+  let res
+  try {
+    res = await dbQuery(sql, [wsId])
+  } catch (err) {
+    if (err?.code === '42703' && dbQuery === query) {
+      await ensureBillingPreferencesColumn()
+      res = await dbQuery(sql, [wsId])
+    } else {
+      throw err
+    }
+  }
   const prefix = normalizeInvoicePrefix(res?.rows?.[0]?.invoice_prefix)
   if ((prefixCacheGen.get(wsId) || 0) === genBefore) {
     if (process.env.VERCEL) {

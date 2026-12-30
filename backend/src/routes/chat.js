@@ -149,7 +149,7 @@ async function callGeminiWithFallback(apiMessages, options = {}) {
             model: modelCandidate,
             messages: apiMessages,
             ...(includeTools ? { tools: WORKSHOP_CHAT_TOOLS } : {}),
-            max_tokens: 1536,
+            max_tokens: 3072,
             temperature: 0.5,
             stream: Boolean(stream)
           }),
@@ -237,6 +237,9 @@ async function parseOpenRouterStream(response, onDelta) {
     try {
       const parsed = JSON.parse(payloadStr)
       const choice = parsed.choices?.[0]
+      if (choice?.finish_reason === 'length') {
+        console.warn('[CHAT STREAM] Response hit max_tokens limit (finish_reason=length)')
+      }
       const delta = choice?.delta
       if (delta?.content) {
         content += delta.content
@@ -611,6 +614,14 @@ When presenting data tables, format them cleanly with proper columns and values.
                   const id = r.bill_number || r.quote_number || r.name || r.sku || r.id || ''
                   const who = r.customer_name || r.supplier_name || r.buyer_name || ''
                   const whoPart = who ? ` · ${who}` : ''
+                  if (r.remaining_balance_due !== undefined || r.total_supplier_cost !== undefined) {
+                    const total = r.total_supplier_cost ?? '—'
+                    const paid = r.total_paid_to_supplier ?? '0'
+                    const due = r.remaining_balance_due ?? '—'
+                    const loc = [r.buyer_phone, r.buyer_city, r.buyer_state].filter(Boolean).join(', ')
+                    const locPart = loc ? ` · ${loc}` : ''
+                    return `- **${id}**${whoPart} — Total: ₹${total}, Paid: ₹${paid}, Balance Due: ₹${due}${locPart}`
+                  }
                   const amt = r.amount ?? r.total_amount ?? r.balance_due ?? r.price ?? r.selling_price
                   const status = r.status ? ` (${r.status})` : ''
                   const amtStr = amt !== undefined && amt !== null ? ` — ₹${amt}` : ''

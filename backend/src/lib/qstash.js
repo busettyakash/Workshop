@@ -101,6 +101,40 @@ function runLocalStep(payload, delaySeconds) {
   }
 }
 
+function resolveOutboxTargetUrl() {
+  const { origin } = resolveBackendOrigin()
+  const base = origin || `http://localhost:${process.env.PORT || 5000}`
+  return `${base}/api/workflows/outbox-callback`
+}
+
+export async function publishOutboxJob(outboxId, options = {}) {
+  const safeOutboxId = Number(outboxId)
+  if (!Number.isInteger(safeOutboxId) || safeOutboxId <= 0) {
+    return { published: false, reason: 'INVALID_ID' }
+  }
+  const targetUrl = resolveOutboxTargetUrl()
+  if (isLocalEndpoint(targetUrl) || !process.env.QSTASH_TOKEN) {
+    return { published: false, reason: 'LOCAL_OR_UNCONFIGURED' }
+  }
+  const delaySeconds = Math.max(0, Math.ceil(Number(options.delay) || 0))
+  try {
+    const result = await qstash.publishJSON({
+      url: targetUrl,
+      body: { outboxId: safeOutboxId },
+      ...(delaySeconds > 0 ? { delay: delaySeconds } : {}),
+      retries: 3,
+      retryDelay: '10s',
+      headers: {
+        'x-workflow-outbox-id': String(safeOutboxId)
+      }
+    })
+    return { published: true, result }
+  } catch (err) {
+    console.warn('[QSTASH OUTBOX FALLBACK] Publish failed for outbox #%d: %s', safeOutboxId, err?.message || err)
+    return { published: false, reason: 'PUBLISH_FAILED' }
+  }
+}
+
 export async function publishWorkflowStep(payload, options = {}) {
   const targetUrl = resolveTargetUrl(options.url)
   const delaySeconds = options.delay !== undefined ? options.delay : 1

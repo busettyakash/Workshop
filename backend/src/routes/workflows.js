@@ -12,7 +12,7 @@ import { getProductHsnMap, enrichItemsWithCache } from '../lib/productCache.js'
 import { mergeLineItemMetadata, parseItemsArray } from '../lib/packDisplay.js'
 import { clearBillingCache } from './billing.js'
 
-import { processPendingOutboxBatch } from '../lib/workflowOutbox.js'
+import { processPendingOutboxBatch, claimAndProcessOutboxJobById } from '../lib/workflowOutbox.js'
 import { generateWorkspaceBillNumber } from '../lib/invoicePrefix.js'
 
 const router = Router()
@@ -101,7 +101,8 @@ function extractQuoteCode(text) {
   return { code, digits: code.replaceAll(/\D/g, '') }
 }
 
-async function resolveWorkflowQuote(run, companyName) {
+async function resolveWorkflowQuote(run, companyName, sharedContext) {
+  if (sharedContext?.quote) return sharedContext.quote
   const wsUserId = run?.user_id
   let quote = null
   if (wsUserId) {
@@ -331,7 +332,8 @@ async function executeMultiContactAction(currentAction, run, companyName, logKey
   const targetUserId = run.user_id || 'default-user'
   const shop = await getShopProfileForWorkflow(targetUserId, sharedContext)
 
-  const quote = await resolveWorkflowQuote(run, companyName)
+  const quote = await resolveWorkflowQuote(run, companyName, sharedContext)
+  if (sharedContext && quote?.id) sharedContext.quote = quote
   const { bill, billItems } = await resolveWorkflowBill(quote, run)
 
   const invNum = bill.bill_number || `INV-${String(bill.id || 1).padStart(4, '0')}`
@@ -395,7 +397,8 @@ async function executeMultiContactAction(currentAction, run, companyName, logKey
 }
 
 async function executeCustomerInvoiceEmailAction(currentAction, run, companyName, logKey, step, sharedContext) {
-  const quote = await resolveWorkflowQuote(run, companyName)
+  const quote = await resolveWorkflowQuote(run, companyName, sharedContext)
+  if (sharedContext && quote?.id) sharedContext.quote = quote
   const targetUserId = run.user_id || quote?.user_id || 'default-user'
   const [{ bill, billItems }, shop] = await Promise.all([
     resolveWorkflowBill(quote, run),
@@ -491,8 +494,9 @@ async function executeCustomerInvoiceEmailAction(currentAction, run, companyName
   return `Send Email: Delivered official Tax Invoice PDF & Order confirmation guidelines to ${companyName}.`
 }
 
-async function executeCustomerDeclineEmailAction(currentAction, run, companyName, logKey, step) {
-  const quote = await resolveWorkflowQuote(run, companyName)
+async function executeCustomerDeclineEmailAction(currentAction, run, companyName, logKey, step, sharedContext) {
+  const quote = await resolveWorkflowQuote(run, companyName, sharedContext)
+  if (sharedContext && quote?.id) sharedContext.quote = quote
   const targetUserId = run.user_id || quote?.user_id || 'default-user'
 
   const shop = await getShopProfileForWorkflow(targetUserId)
@@ -537,7 +541,8 @@ async function executeCustomerDeclineEmailAction(currentAction, run, companyName
 
 
 async function executeBillingAction(currentAction, run, companyName, _logKey, _step, sharedContext) {
-  const quote = await resolveWorkflowQuote(run, companyName)
+  const quote = await resolveWorkflowQuote(run, companyName, sharedContext)
+  if (sharedContext && quote?.id) sharedContext.quote = quote
   const targetUserId = run.user_id || quote?.user_id || 'default-user'
   const orderNum = quote?.order_number || `ORD-${String(quote?.id || 1).padStart(4, '0')}`
 
@@ -600,7 +605,7 @@ async function resolveStepActionLogText(currentAction, run, companyName, logKey,
     return executeMultiContactAction(currentAction, run, companyName, logKey, step, sharedContext)
   }
   if (title.includes('rejection') || title.includes('decline') || (isDeclinedBranch && (tag === 'email' || currentAction.iconType === 'mail'))) {
-    return executeCustomerDeclineEmailAction(currentAction, run, companyName, logKey, step)
+    return executeCustomerDeclineEmailAction(currentAction, run, companyName, logKey, step, sharedContext)
   }
   if (tag === 'billing' || title.includes('generate bill') || currentAction.id === 'step-bill') {
     return executeBillingAction(currentAction, run, companyName, logKey, step, sharedContext)
@@ -769,6 +774,27 @@ setLocalStepRunner(executeWorkflowPipeline)
    Must be declared BEFORE router.use(requireAuth) because QStash calls
    this endpoint directly with an HMAC/JWT signature header instead of JWT auth.
 ───────────────────────────────────────────────────────────── */
+router.post('/outbox-callback', apiLimiter, verifyQStashSignature, async (req, res) => {
+  const outboxId = Number(req.body?.outboxId)
+  if (!Number.isInteger(outboxId) || outboxId <= 0) {
+    return res.status(400).json({ error: 'Invalid outboxId' })
+  }
+  try {
+    const jobRes = await claimAndProcessOutboxJobById(outboxId)
+    if (jobRes?.outcome === 'processing' || jobRes?.outcome === 'pending') {
+      res.set('Retry-After', '90')
+      return res.status(503).json({ ok: false, outboxId, outcome: jobRes.outcome, retry: true })
+    }
+    if (jobRes?.outcome === 'retry_publish_failed') {
+      return res.status(500).json({ ok: false, outboxId, outcome: jobRes.outcome })
+    }
+    return res.status(200).json({ ok: true, outboxId, outcome: jobRes?.outcome || 'missing', processed: Boolean(jobRes?.processed) })
+  } catch (err) {
+    console.error('[QSTASH OUTBOX CALLBACK ERROR]', err.message)
+    return res.status(500).json({ error: 'Outbox Execution Error', message: err.message })
+  }
+})
+
 router.post('/qstash-callback', apiLimiter, verifyQStashSignature, async (req, res) => {
   const payload = req.body || {}
   const runId = payload.runId

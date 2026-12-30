@@ -1,57 +1,11 @@
 import pool, { query, isConnectionError } from './db.js'
-import { ensureSchemaOnce } from './schemaReady.js'
+import { publishOutboxJob } from './qstash.js'
 
 let outboxExecutor = null
 let workerTimer = null
 
 export function setOutboxExecutor(fn) {
   outboxExecutor = fn
-}
-
-export async function ensureWorkflowOutboxTable() {
-  return ensureSchemaOnce('workflow_outbox', async () => {
-      const checkRes = await query(`
-        SELECT COUNT(*) AS tbl
-        FROM information_schema.tables
-        WHERE table_schema = 'public' AND table_name = 'workflow_outbox'
-      `).catch(() => ({ rows: [] }))
-
-      if (Number(checkRes.rows[0]?.tbl) === 1) {
-        return
-      }
-
-      await query(`
-        CREATE TABLE IF NOT EXISTS workflow_outbox (
-          id              SERIAL PRIMARY KEY,
-          dedup_key       VARCHAR(180) UNIQUE NOT NULL,
-          event_type      VARCHAR(64) NOT NULL,
-          user_id         TEXT NOT NULL,
-          quote_id        INT,
-          run_id          INT,
-          payload         JSONB NOT NULL,
-          status          VARCHAR(24) NOT NULL DEFAULT 'pending',
-          attempts        INT NOT NULL DEFAULT 0,
-          max_attempts    INT NOT NULL DEFAULT 5,
-          last_error      TEXT,
-          next_attempt_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-          locked_at       TIMESTAMPTZ,
-          completed_at    TIMESTAMPTZ,
-          created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-          updated_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
-        );
-        CREATE INDEX IF NOT EXISTS idx_workflow_outbox_pending ON workflow_outbox (status, next_attempt_at);
-        CREATE INDEX IF NOT EXISTS idx_workflow_outbox_user_id ON workflow_outbox (user_id);
-        ALTER TABLE workflow_outbox ENABLE ROW LEVEL SECURITY;
-        ALTER TABLE workflow_outbox FORCE ROW LEVEL SECURITY;
-        DROP POLICY IF EXISTS user_isolation_policy ON workflow_outbox;
-        CREATE POLICY user_isolation_policy ON workflow_outbox
-          FOR ALL
-          USING (
-            user_id::text = (select current_setting('app.current_user_id', true))
-            OR (select current_setting('app.bypass_rls', true)) = 'on'
-          );
-      `)
-  })
 }
 
 export async function linkOutboxRunId(outboxId, runId) {
@@ -92,7 +46,7 @@ async function markJobFailedOrRetry(job, errMsg) {
        WHERE id = $1`,
       [job.id, attempts, errMsg]
     )
-    return
+    return { retried: false, delaySeconds: 0 }
   }
 
   const delayMs = Math.min(300000, 15000 * Math.pow(2, Math.max(0, attempts - 1)))
@@ -108,26 +62,41 @@ async function markJobFailedOrRetry(job, errMsg) {
      WHERE id = $1`,
     [job.id, attempts, errMsg, nextAttemptAt]
   )
+  return { retried: true, delaySeconds: Math.ceil(delayMs / 1000) }
 }
 
 async function claimOutboxJobById(jobId) {
-  await ensureWorkflowOutboxTable()
-  const { rows } = await query(
-    `UPDATE workflow_outbox
-     SET status = 'processing',
-         locked_at = NOW(),
-         updated_at = NOW()
-     WHERE id = $1
-       AND ((status = 'pending' AND next_attempt_at <= NOW())
-         OR (status = 'processing' AND locked_at < NOW() - INTERVAL '90 seconds'))
-     RETURNING *`,
-    [jobId]
-  )
-  return rows[0] || null
+  const client = await pool.connect()
+  let hasError = false
+  try {
+    await client.query('BEGIN')
+    // Establish worker authority explicitly; pooled sessions may retain another tenant context.
+    await client.query("SELECT set_config('app.current_user_id', '', true), set_config('app.bypass_rls', 'on', true)")
+    const { rows } = await client.query(
+      `UPDATE workflow_outbox
+       SET status = 'processing',
+           locked_at = NOW(),
+           updated_at = NOW()
+       WHERE id = $1
+         AND ((status = 'pending' AND next_attempt_at <= NOW())
+           OR (status = 'processing' AND locked_at < NOW() - INTERVAL '90 seconds'))
+       RETURNING *`,
+      [jobId]
+    )
+    await client.query('COMMIT')
+    return rows[0] || null
+  } catch (err) {
+    hasError = true
+    if (!isConnectionError(err)) {
+      await client.query('ROLLBACK').catch(() => {})
+    }
+    throw err
+  } finally {
+    client.release(hasError)
+  }
 }
 
 async function claimOutboxBatch(limit = 5) {
-  await ensureWorkflowOutboxTable()
   const client = await pool.connect()
   let hasError = false
   try {
@@ -171,6 +140,14 @@ async function claimOutboxBatch(limit = 5) {
   }
 }
 
+async function getOutboxJobStatusById(jobId) {
+  const { rows } = await query(
+    `SELECT status FROM workflow_outbox WHERE id = $1 LIMIT 1`,
+    [jobId]
+  )
+  return rows[0]?.status || null
+}
+
 export async function processClaimedOutboxJob(job) {
   if (!job || typeof outboxExecutor !== 'function') return null
   try {
@@ -179,7 +156,13 @@ export async function processClaimedOutboxJob(job) {
     return result
   } catch (err) {
     console.error(`[Workflow Outbox] Job #${job.id} (${job.dedup_key}) failed:`, err.message)
-    await markJobFailedOrRetry(job, err.message || 'Workflow execution error').catch(() => {})
+    const retryInfo = await markJobFailedOrRetry(job, err.message || 'Workflow execution error').catch(() => null)
+    if (retryInfo?.retried && process.env.VERCEL) {
+      const pubRes = await publishOutboxJob(job.id, { delay: retryInfo.delaySeconds }).catch(() => ({ published: false }))
+      if (!pubRes?.published) {
+        return { __outboxRetryPublishFailed: true, delaySeconds: retryInfo.delaySeconds }
+      }
+    }
     return null
   }
 }
@@ -199,6 +182,30 @@ export async function processPendingOutboxBatch(limit = 5) {
 /**
  * Persist a workflow event into PostgreSQL BEFORE dispatching execution so crashes/restarts never drop it.
  */
+export async function claimAndProcessOutboxJobById(jobId) {
+  const safeId = Number(jobId)
+  if (!Number.isInteger(safeId) || safeId <= 0) return { outcome: 'missing', processed: false }
+  const claimed = await claimOutboxJobById(safeId)
+  if (!claimed) {
+    const status = await getOutboxJobStatusById(safeId).catch(() => null)
+    if (status === 'processing') {
+      return { outcome: 'processing', processed: false }
+    }
+    if (status === 'completed' || status === 'failed') {
+      return { outcome: status, processed: false }
+    }
+    if (status === 'pending') {
+      return { outcome: 'pending', processed: false }
+    }
+    return { outcome: 'missing', processed: false }
+  }
+  const result = await processClaimedOutboxJob(claimed)
+  if (result?.__outboxRetryPublishFailed) {
+    return { outcome: 'retry_publish_failed', processed: false, delaySeconds: result.delaySeconds }
+  }
+  return { outcome: result ? 'completed' : 'retry_scheduled', processed: Boolean(result), result }
+}
+
 export async function dispatchDurableWorkflowEvent({
   eventType,
   dedupKey,
@@ -207,8 +214,6 @@ export async function dispatchDurableWorkflowEvent({
   payload,
   waitUntilFinished = false,
 }) {
-  await ensureWorkflowOutboxTable()
-
   const { rows } = await query(
     `INSERT INTO workflow_outbox (dedup_key, event_type, user_id, quote_id, payload, status, next_attempt_at, created_at, updated_at)
      VALUES ($1, $2, $3, $4, $5::jsonb, 'pending', NOW(), NOW(), NOW())
@@ -240,9 +245,12 @@ export async function dispatchDurableWorkflowEvent({
   }
 
   if (waitUntilFinished) {
-    const claimed = await claimOutboxJobById(record.id)
-    if (claimed) {
-      await processClaimedOutboxJob(claimed)
+    const qstashRes = await publishOutboxJob(record.id)
+    if (!qstashRes.published) {
+      const claimed = await claimOutboxJobById(record.id)
+      if (claimed) {
+        await processClaimedOutboxJob(claimed)
+      }
     }
   } else {
     setImmediate(async () => {

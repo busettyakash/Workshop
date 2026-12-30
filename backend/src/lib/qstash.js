@@ -141,7 +141,7 @@ export async function publishOutboxJob(outboxId, options = {}) {
       body: { outboxId: safeOutboxId },
       ...(delaySeconds > 0 ? { delay: delaySeconds } : {}),
       retries: 3,
-      retryDelay: '10s',
+      retryDelay: '10000',
       headers: {
         'x-workflow-outbox-id': String(safeOutboxId)
       }
@@ -157,7 +157,7 @@ export async function publishWorkflowStep(payload, options = {}) {
   const targetUrl = resolveTargetUrl(options.url)
   const delaySeconds = options.delay !== undefined ? options.delay : 1
   const retriesCount = options.retries !== undefined ? options.retries : 3
-  const retryDelay = options.retryDelay || '5s'
+  const retryDelay = options.retryDelay || '5000'
 
   // Sanitize user-controlled data before logging
   const safeRunId = Number(payload.runId) || 0

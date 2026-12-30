@@ -7,6 +7,7 @@ import { selectUser } from '../../redux/slices/authSlice'
 import { streamChat } from '../../api/chatStream'
 import { isRequestCanceled } from '../../hooks/useDebouncedValue'
 import ThinkingLoader from '../ui/ThinkingLoader'
+import { parseMarkdownTable, padTableRow } from '../../utils/markdownTable'
 import './AiChatDrawer.css'
 
 function OrchestratorMark() {
@@ -228,80 +229,53 @@ export default function AiChatDrawer() {
 
     const flushTable = () => {
       if (rawTableLines.length > 0) {
-        const parsedRows = rawTableLines
-          .map(line => {
-            const parts = line.split('|').map(c => c.trim())
-            if (parts.length > 0 && parts[0] === '') parts.shift()
-            if (parts.length > 0 && parts[parts.length - 1] === '') parts.pop()
-            return parts
-          })
-          .filter(row => row.length > 0 && !row.every(c => /^[-:]+$/.test(c)))
+        const { headers, dataRows } = parseMarkdownTable(rawTableLines)
+        if (headers.length > 0) {
+          elementCounter += 1
 
-        if (parsedRows.length > 0) {
-          const headerRow = parsedRows[0]
-          const excludedIndices = new Set()
-          let colIdx = 0
-          for (const col of headerRow) {
-            const cleanCol = col.replaceAll('*', '').trim().toLowerCase()
-            if (cleanCol === 'id' || cleanCol === 'user_id' || cleanCol === 'uid') {
-              excludedIndices.add(colIdx)
-            }
-            colIdx += 1
-          }
+          let headerColCount = 0
+          let rowCount = 0
 
-          const cleanRows = parsedRows.map(row => row.filter((_, idx) => !excludedIndices.has(idx)))
-
-          if (cleanRows.length > 0) {
-            const headers = cleanRows[0]
-            const dataRows = cleanRows.slice(1)
-            elementCounter += 1
-
-            let headerColCount = 0
-            let rowCount = 0
-
-            elements.push(
-              <div key={`table-${elementCounter}`} style={{ margin: '10px 0', border: '1px solid #e2e8f0', borderRadius: '8px', overflow: 'hidden', maxWidth: '100%' }}>
-                <div className="ws-hscroll-hidden" style={{ overflowX: 'auto', WebkitOverflowScrolling: 'touch' }}>
-                  <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.78rem', textAlign: 'left' }}>
-                    <thead>
-                      <tr style={{ background: '#f8fafc', borderBottom: '1px solid #e2e8f0' }}>
-                        {headers.map(h => {
-                          headerColCount += 1
-                          return (
-                            <th key={`th-${headerColCount}-${h}`} style={{ padding: '8px 10px', fontWeight: 650, color: '#0f172a', whiteSpace: 'nowrap' }}>
-                              {renderInlineBold(h)}
-                            </th>
-                          )
-                        })}
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {dataRows.map(row => {
-                        rowCount += 1
-                        const rowSignature = `r_${rowCount}_${row[0] || ''}`
-                        const paddedRow = row.length < headers.length
-                          ? [...row, ...new Array(headers.length - row.length).fill('—')]
-                          : row
-                        let cellCount = 0
+          elements.push(
+            <div key={`table-${elementCounter}`} style={{ margin: '10px 0', border: '1px solid #e2e8f0', borderRadius: '8px', overflow: 'hidden', maxWidth: '100%' }}>
+              <div className="ws-hscroll-hidden" style={{ overflowX: 'auto', WebkitOverflowScrolling: 'touch' }}>
+                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.78rem', textAlign: 'left' }}>
+                  <thead>
+                    <tr style={{ background: '#f8fafc', borderBottom: '1px solid #e2e8f0' }}>
+                      {headers.map(h => {
+                        headerColCount += 1
                         return (
-                          <tr key={rowSignature} style={{ borderBottom: rowCount === dataRows.length ? 'none' : '1px solid #f1f5f9', background: rowCount % 2 === 0 ? '#fafafa' : '#ffffff' }}>
-                            {paddedRow.map(cell => {
-                              cellCount += 1
-                              return (
-                                <td key={`cell-${rowSignature}-${cellCount}`} style={{ padding: '7px 10px', color: '#334155', verticalAlign: 'middle', whiteSpace: 'nowrap' }}>
-                                  {renderInlineBold(cell)}
-                                </td>
-                              )
-                            })}
-                          </tr>
+                          <th key={`th-${headerColCount}-${h}`} style={{ padding: '8px 10px', fontWeight: 650, color: '#0f172a', whiteSpace: 'nowrap' }}>
+                            {renderInlineBold(h)}
+                          </th>
                         )
                       })}
-                    </tbody>
-                  </table>
-                </div>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {dataRows.map(row => {
+                      rowCount += 1
+                      const rowSignature = `r_${rowCount}_${row[0] || ''}`
+                      const paddedRow = padTableRow(row, headers.length)
+                      let cellCount = 0
+                      return (
+                        <tr key={rowSignature} style={{ borderBottom: rowCount === dataRows.length ? 'none' : '1px solid #f1f5f9', background: rowCount % 2 === 0 ? '#fafafa' : '#ffffff' }}>
+                          {paddedRow.map(cell => {
+                            cellCount += 1
+                            return (
+                              <td key={`cell-${rowSignature}-${cellCount}`} style={{ padding: '7px 10px', color: '#334155', verticalAlign: 'middle', whiteSpace: 'nowrap' }}>
+                                {renderInlineBold(cell)}
+                              </td>
+                            )
+                          })}
+                        </tr>
+                      )
+                    })}
+                  </tbody>
+                </table>
               </div>
-            )
-          }
+            </div>
+          )
         }
         rawTableLines = []
       }

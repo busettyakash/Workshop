@@ -156,12 +156,15 @@ export async function processClaimedOutboxJob(job) {
     return result
   } catch (err) {
     console.error(`[Workflow Outbox] Job #${job.id} (${job.dedup_key}) failed:`, err.message)
-    const retryInfo = await markJobFailedOrRetry(job, err.message || 'Workflow execution error').catch(() => null)
+    const retryInfo = await markJobFailedOrRetry(job, err.message || 'Workflow execution error')
     if (retryInfo?.retried && process.env.VERCEL) {
       const pubRes = await publishOutboxJob(job.id, { delay: retryInfo.delaySeconds }).catch(() => ({ published: false }))
       if (!pubRes?.published) {
         return { __outboxRetryPublishFailed: true, delaySeconds: retryInfo.delaySeconds }
       }
+    }
+    if (retryInfo?.retried === false) {
+      return { __outboxTerminalFailure: true }
     }
     return null
   }
@@ -187,7 +190,7 @@ export async function claimAndProcessOutboxJobById(jobId) {
   if (!Number.isInteger(safeId) || safeId <= 0) return { outcome: 'missing', processed: false }
   const claimed = await claimOutboxJobById(safeId)
   if (!claimed) {
-    const status = await getOutboxJobStatusById(safeId).catch(() => null)
+    const status = await getOutboxJobStatusById(safeId)
     if (status === 'processing') {
       return { outcome: 'processing', processed: false }
     }
@@ -202,6 +205,9 @@ export async function claimAndProcessOutboxJobById(jobId) {
   const result = await processClaimedOutboxJob(claimed)
   if (result?.__outboxRetryPublishFailed) {
     return { outcome: 'retry_publish_failed', processed: false, delaySeconds: result.delaySeconds }
+  }
+  if (result?.__outboxTerminalFailure) {
+    return { outcome: 'failed', processed: false }
   }
   return { outcome: result ? 'completed' : 'retry_scheduled', processed: Boolean(result), result }
 }

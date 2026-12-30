@@ -10,6 +10,7 @@ import { useLocation, useNavigate, Link } from 'react-router'
 import { ArrowUp, Plus, Star, Clock, Trash2, MoreVertical, GraduationCap, Copy, Check, Volume2, ThumbsUp, ThumbsDown, RefreshCw } from 'lucide-react'
 import { getRandomString } from '../../utils/cryptoUtils'
 import { hasModulePermission, getFirstAccessibleRoute } from '../../utils/permissionUtils'
+import { parseMarkdownTable, padTableRow } from '../../utils/markdownTable'
 import WelcomeModal from '../../components/ui/WelcomeModal'
 import LogoLoader from '../../components/ui/LogoLoader'
 import ThinkingLoader from '../../components/ui/ThinkingLoader'
@@ -625,78 +626,50 @@ export default function Dashboard() {
 
     const flushTable = (key) => {
       if (rawTableLines.length > 0) {
-        // Parse all rows without dropping real values when a trailing pipe is missing
-        const parsedRows = rawTableLines
-          .map(line => {
-            const parts = line.split('|').map(c => c.trim())
-            if (parts.length > 0 && parts[0] === '') parts.shift()
-            if (parts.length > 0 && parts[parts.length - 1] === '') parts.pop()
-            return parts
-          })
-          .filter(row => row.length > 0 && !row.every(c => /^[-:]+$/.test(c)))
-
-        if (parsedRows.length > 0) {
-          const headerRow = parsedRows[0]
-          // Find indices of internal technical columns to exclude (ID, user_id, etc.)
-          const excludedIndices = new Set()
-          headerRow.forEach((col, cIdx) => {
-            const cleanCol = col.replaceAll('*', '').trim().toLowerCase()
-            if (cleanCol === 'id' || cleanCol === 'user_id' || cleanCol === 'uid') {
-              excludedIndices.add(cIdx)
-            }
-          })
-
-          const cleanRows = parsedRows.map(row => row.filter((_, idx) => !excludedIndices.has(idx)))
-
-          if (cleanRows.length > 0) {
-            const headers = cleanRows[0]
-            const dataRows = cleanRows.slice(1)
-
-            let headerCount = 0
-            let rowCount = 0
-            elements.push(
-              <div key={`table-${key}`} style={{ margin: '12px 0', border: '1px solid #e2e8f0', borderRadius: '10px', overflow: 'hidden', maxWidth: '100%', boxShadow: '0 1px 3px rgba(0,0,0,0.02)' }}>
-                <div style={{ overflowX: 'auto', maxWidth: '100%' }}>
-                  <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.8rem', textAlign: 'left' }}>
-                    <thead>
-                      <tr style={{ background: '#f8fafc', borderBottom: '1px solid #e2e8f0' }}>
-                        {headers.map(h => {
-                          headerCount += 1
-                          return (
-                            <th key={`th_${headerCount}_${h}`} style={{ padding: '8px 10px', fontWeight: 600, color: '#0f172a', whiteSpace: 'nowrap' }}>
-                              {renderInlineBold(h)}
-                            </th>
-                          )
-                        })}
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {dataRows.map(row => {
-                        rowCount += 1
-                        const rowKey = `r_${rowCount}_${row[0] || ''}`
-                        const paddedRow = row.length < headers.length
-                          ? [...row, ...new Array(headers.length - row.length).fill('—')]
-                          : row
-                        let cellCount = 0
+        const { headers, dataRows } = parseMarkdownTable(rawTableLines)
+        if (headers.length > 0) {
+          let headerCount = 0
+          let rowCount = 0
+          elements.push(
+            <div key={`table-${key}`} style={{ margin: '12px 0', border: '1px solid #e2e8f0', borderRadius: '10px', overflow: 'hidden', maxWidth: '100%', boxShadow: '0 1px 3px rgba(0,0,0,0.02)' }}>
+              <div style={{ overflowX: 'auto', maxWidth: '100%' }}>
+                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.8rem', textAlign: 'left' }}>
+                  <thead>
+                    <tr style={{ background: '#f8fafc', borderBottom: '1px solid #e2e8f0' }}>
+                      {headers.map(h => {
+                        headerCount += 1
                         return (
-                          <tr key={rowKey} style={{ borderBottom: rowCount === dataRows.length ? 'none' : '1px solid #f1f5f9', background: rowCount % 2 === 0 ? '#ffffff' : '#fafafa' }}>
-                            {paddedRow.map(cell => {
-                              cellCount += 1
-                              return (
-                                <td key={`cell_${rowKey}_${cellCount}`} style={{ padding: '7px 10px', color: '#334155', verticalAlign: 'middle', whiteSpace: 'nowrap' }}>
-                                  {renderInlineBold(cell)}
-                                </td>
-                              )
-                            })}
-                          </tr>
+                          <th key={`th_${headerCount}_${h}`} style={{ padding: '8px 10px', fontWeight: 600, color: '#0f172a', whiteSpace: 'nowrap' }}>
+                            {renderInlineBold(h)}
+                          </th>
                         )
                       })}
-                    </tbody>
-                  </table>
-                </div>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {dataRows.map(row => {
+                      rowCount += 1
+                      const rowKey = `r_${rowCount}_${row[0] || ''}`
+                      const paddedRow = padTableRow(row, headers.length)
+                      let cellCount = 0
+                      return (
+                        <tr key={rowKey} style={{ borderBottom: rowCount === dataRows.length ? 'none' : '1px solid #f1f5f9', background: rowCount % 2 === 0 ? '#ffffff' : '#fafafa' }}>
+                          {paddedRow.map(cell => {
+                            cellCount += 1
+                            return (
+                              <td key={`cell_${rowKey}_${cellCount}`} style={{ padding: '7px 10px', color: '#334155', verticalAlign: 'middle', whiteSpace: 'nowrap' }}>
+                                {renderInlineBold(cell)}
+                              </td>
+                            )
+                          })}
+                        </tr>
+                      )
+                    })}
+                  </tbody>
+                </table>
               </div>
-            )
-          }
+            </div>
+          )
         }
         rawTableLines = []
       }

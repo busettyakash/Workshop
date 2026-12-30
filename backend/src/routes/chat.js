@@ -616,11 +616,14 @@ When presenting data tables, format them cleanly with proper columns and values.
                   const whoPart = who ? ` · ${who}` : ''
                   if (r.remaining_balance_due !== undefined || r.total_supplier_cost !== undefined) {
                     const total = r.total_supplier_cost ?? '—'
-                    const paid = r.total_paid_to_supplier ?? '0'
+                    const paid = r.total_paid_to_supplier ?? '—'
                     const due = r.remaining_balance_due ?? '—'
+                    const sellAmt = r.selling_price ?? r.price
+                    const sellPart = sellAmt !== undefined && sellAmt !== null ? `, Selling Price: ₹${sellAmt}` : ''
+                    const statusPart = r.status ? ` (${r.status})` : ''
                     const loc = [r.buyer_phone, r.buyer_city, r.buyer_state].filter(Boolean).join(', ')
                     const locPart = loc ? ` · ${loc}` : ''
-                    return `- **${id}**${whoPart} — Total: ₹${total}, Paid: ₹${paid}, Balance Due: ₹${due}${locPart}`
+                    return `- **${id}**${whoPart} — Total: ₹${total}, Paid: ₹${paid}, Balance Due: ₹${due}${sellPart}${statusPart}${locPart}`
                   }
                   const amt = r.amount ?? r.total_amount ?? r.balance_due ?? r.price ?? r.selling_price
                   const status = r.status ? ` (${r.status})` : ''

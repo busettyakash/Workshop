@@ -3,13 +3,12 @@ import pool, { query } from '../lib/db.js'
 import { requireAuth } from '../middleware/auth.js'
 import { apiLimiter } from '../middleware/rateLimit.js'
 import redis from '../lib/redis.js'
-import { setCached, getCached, getMemoryCache, setMemoryCache, clearMemoryCachePrefix, withTimeout } from '../lib/fastCache.js'
+import { setCached, getMemoryCache, setMemoryCache, clearMemoryCachePrefix, withTimeout } from '../lib/fastCache.js'
 
 const router = Router()
 router.use(apiLimiter)
 router.use(requireAuth)
 
-let ensureTablePromise
 
 const BLOCKED_CONTAINER_TAGS = new Set(['script', 'iframe', 'object', 'embed', 'form'])
 const URL_ATTR_NAMES = new Set(['href', 'src', 'action', 'formaction', 'xlink:href'])
@@ -243,60 +242,6 @@ function parseTemplateId(rawId) {
   const parsed = Number.parseInt(rawId, 10)
   return Number.isInteger(parsed) && parsed > 0 && String(parsed) === String(rawId).trim() ? parsed : null
 }
-
-async function ensureBillTemplatesTable() {
-  const schemaKey = 'bill_templates:schema_ready:v1'
-  const cachedReady = getMemoryCache(schemaKey) || await getCached(redis, schemaKey, 150)
-  if (cachedReady === '1' || cachedReady === true) {
-    setMemoryCache(schemaKey, '1', 3600)
-    return
-  }
-
-  const checkRes = await query(`
-    SELECT
-      (SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'bill_templates') AS tpl_tbl,
-      (SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'bill_template_memory') AS mem_tbl,
-      (SELECT COUNT(*) FROM pg_indexes WHERE schemaname = 'public' AND indexname IN ('idx_bill_templates_user_created', 'idx_bill_templates_user_default')) AS tpl_idxs
-  `).catch(() => ({ rows: [] }))
-
-  const meta = checkRes.rows[0] || {}
-  if (Number(meta.tpl_tbl) === 1 && Number(meta.mem_tbl) === 0 && Number(meta.tpl_idxs) === 2) {
-    setMemoryCache(schemaKey, '1', 3600)
-    void setCached(redis, schemaKey, '1', 86400)
-    return
-  }
-
-  await query(`
-    DROP TABLE IF EXISTS bill_template_memory;
-    CREATE TABLE IF NOT EXISTS bill_templates (
-      id          SERIAL PRIMARY KEY,
-      user_id     TEXT NOT NULL,
-      name        VARCHAR(255) NOT NULL,
-      html        TEXT NOT NULL,
-      is_default  BOOLEAN DEFAULT false,
-      created_at  TIMESTAMPTZ DEFAULT NOW(),
-      updated_at  TIMESTAMPTZ DEFAULT NOW()
-    );
-    CREATE INDEX IF NOT EXISTS idx_bill_templates_user_created ON bill_templates (user_id, created_at DESC);
-    CREATE INDEX IF NOT EXISTS idx_bill_templates_user_default ON bill_templates (user_id) WHERE is_default = true;
-  `).catch(() => { })
-
-  setMemoryCache(schemaKey, '1', 3600)
-  void setCached(redis, schemaKey, '1', 86400)
-}
-
-router.use(async (_req, _res, next) => {
-  try {
-    ensureTablePromise ||= ensureBillTemplatesTable().catch((err) => {
-      ensureTablePromise = null
-      throw err
-    })
-    await ensureTablePromise
-    next()
-  } catch (err) {
-    next(err)
-  }
-})
 
 async function clearBillTemplatesCache(userId, itemId = null) {
   clearMemoryCachePrefix(`bill_templates:${userId}:`)

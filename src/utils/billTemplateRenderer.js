@@ -596,15 +596,15 @@ export function renderCustomBillTemplate(templateHtml, data) {
         return cells.some(c => matcher((c.textContent || '').replace(/\s+/g, ' ').trim()))
       }
       const pickInnermostLast = (predicate) => {
-        const matched = rows.filter(predicate)
+        const matched = rows.filter(r => predicate(r))
         const innermost = matched.filter(r => !matched.some(other => other !== r && r.contains(other)))
-        return innermost.length > 0 ? innermost[innermost.length - 1] : null
+        return innermost.at(-1) || null
       }
       const sgstRow = pickInnermostLast(r => rowMatches(r, t => isTaxCellLabel(t, 'sgst')))
       const cgstRow = sgstRow ? null : pickInnermostLast(r => rowMatches(r, t => isTaxCellLabel(t, 'cgst')))
       const totalRow = (sgstRow || cgstRow) ? null : pickInnermostLast(r => rowMatches(r, isTotalCellLabel))
       const anchorRow = sgstRow || cgstRow || totalRow
-      if (anchorRow && anchorRow.parentNode) {
+      if (anchorRow?.parentNode) {
         const directCells = Array.from(anchorRow.children).filter(el => el.tagName === 'TD' || el.tagName === 'TH')
         const totalCols = directCells.reduce((sum, cell) => sum + parseColspan(cell), 0)
         const labelColspan = Math.max(1, totalCols - 1)
@@ -624,9 +624,10 @@ export function renderCustomBillTemplate(templateHtml, data) {
         } else {
           anchorRow.parentNode.insertBefore(igstTr, anchorRow.nextSibling)
         }
+        const headHtml = doc.head ? doc.head.innerHTML : ''
         output = isWholeDocForAnchor
           ? `<!doctype html>${doc.documentElement.outerHTML}`
-          : `${doc.head ? doc.head.innerHTML : ''}${doc.body.innerHTML}`
+          : `${headHtml}${doc.body.innerHTML}`
       }
     } else {
       const stripTags = (html) => html.replace(/<[^<>]*>/g, ' ').replace(/\s+/g, ' ').trim()

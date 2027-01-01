@@ -783,7 +783,7 @@ export async function buildGstReportData(workspaceId, range) {
         unclassifiedAmount: unclassifiedZeroTaxAmount,
         nilByType: Object.fromEntries(nilByType),
         from: docAllBillNumbers[0] || billNumbers[0] || null,
-        to: docAllBillNumbers[docAllBillNumbers.length - 1] || billNumbers[billNumbers.length - 1] || null,
+        to: docAllBillNumbers.at(-1) || billNumbers.at(-1) || null,
         series: Array.from(docSeriesMap.values()).map((s, idx) => ({ num: idx + 1, ...s })),
       },
     },
@@ -847,12 +847,12 @@ export function buildGstr1OfflineJson(report, { includeNonGst = true } = {}) {
         existing.csamt = round2(existing.csamt + Number(row.csamt || 0))
       }
     }
-    return Array.from(merged.values()).map(cleanHsnRow)
+    return Array.from(merged.values()).map(r => cleanHsnRow(r))
   }
   const hsnPayload = useSplitHsn
     ? {
-      hsn_b2b: report.gstr1.hsnSummary.filter(r => r.segment === 'b2b').map(cleanHsnRow),
-      hsn_b2c: report.gstr1.hsnSummary.filter(r => r.segment !== 'b2b').map(cleanHsnRow),
+      hsn_b2b: report.gstr1.hsnSummary.filter(r => r.segment === 'b2b').map(r => cleanHsnRow(r)),
+      hsn_b2c: report.gstr1.hsnSummary.filter(r => r.segment !== 'b2b').map(r => cleanHsnRow(r)),
     }
     : {
       data: mergeHsnRows(report.gstr1.hsnSummary),

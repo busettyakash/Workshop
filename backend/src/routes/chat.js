@@ -396,6 +396,12 @@ CRITICAL SUPPLIER PAYMENT RULES:
 - When the user asks to record, add, or pay an amount to a supplier for an import stock batch, ALWAYS call "add_import_stock_payment" (identify the batch by id, name, or sku).
 - Show Total Payable, Total Paid, and Balance Due after recording the payment.
 
+CRITICAL GST & GSTR-1 RULES:
+- When the user asks to look up, find, verify, or explain an HSN/SAC code or asks which HSN/SAC code applies to a product or service, ALWAYS call "search_hsn_sac" (from the official uploaded HSN_SAC.xlsx catalog) instead of guessing codes from memory. Remind the user to confirm on gst.gov.in if uncertain.
+- When the user asks for GST summary, tax totals (CGST/SGST/IGST), B2B/B2CL/B2CS breakdown, HSN summary, or filing readiness/warnings for a month or date range, ALWAYS call "get_gst_summary".
+- When the user asks to export or generate the official GSTR-1 offline JSON for a single filing month, call "get_gstr1_json" (only works for ranges within a single calendar month).
+- Report any validation errors/warnings (such as missing/invalid HSN codes, invalid customer GSTINs, or unclassified zero-tax invoices) clearly before claiming the return is ready to file.
+
 You can call these tools: ${WORKSHOP_CHAT_TOOLS.map((tool) => tool.function.name).join(', ')}.
 When presenting data tables, format them cleanly with proper columns and values.`
       }

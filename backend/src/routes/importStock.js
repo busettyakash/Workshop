@@ -189,9 +189,7 @@ async function syncImportStockFinancials(importStockId, userId) {
 router.use(async (req, _res, next) => {
   try {
     ensureSchemaOnce('import_stock_indexes_v1', async () => {
-      await Promise.all([
-        query('CREATE INDEX IF NOT EXISTS idx_import_stock_payments_stock_user_created ON import_stock_payments (import_stock_id, user_id, created_at DESC)'),
-      ])
+      await query('CREATE INDEX IF NOT EXISTS idx_import_stock_payments_stock_user_created ON import_stock_payments (import_stock_id, user_id, created_at DESC)')
     }).catch((err) => {
       console.warn('[ImportStock Index Setup Warning]', err.message)
     })

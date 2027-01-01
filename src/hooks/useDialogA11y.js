@@ -42,7 +42,7 @@ export function useDialogA11y({
           .filter(el => el.offsetParent !== null)
         if (focusable.length === 0) return
         const first = focusable[0]
-        const last = focusable[focusable.length - 1]
+        const last = focusable.at(-1)
         if (!dialogRef.current.contains(document.activeElement)) {
           e.preventDefault()
           ;(e.shiftKey ? last : first).focus()

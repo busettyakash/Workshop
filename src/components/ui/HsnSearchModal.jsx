@@ -82,7 +82,7 @@ export default function HsnSearchModal({ isOpen, onClose, onSelect, initialQuery
       const bytes = new Uint8Array(buf)
       let binary = ''
       for (let i = 0; i < bytes.length; i += 0x8000) {
-        binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
+        binary += String.fromCodePoint(...bytes.subarray(i, i + 0x8000))
       }
       const base64 = btoa(binary)
       const { data } = await api.post('/gst/hsn-master/upload', { fileBase64: base64, fileName: file.name })
@@ -161,22 +161,22 @@ export default function HsnSearchModal({ isOpen, onClose, onSelect, initialQuery
               <strong>Search By:</strong>
               <label style={{ display: 'inline-flex', alignItems: 'center', gap: 4, cursor: 'pointer' }}>
                 <input type="radio" name="hsnSearchBy" checked={searchBy === 'byCode'} onChange={() => setSearchBy('byCode')} />
-                HSN/SAC Code
+                <span>HSN/SAC Code</span>
               </label>
               <label style={{ display: 'inline-flex', alignItems: 'center', gap: 4, cursor: 'pointer' }}>
                 <input type="radio" name="hsnSearchBy" checked={searchBy === 'byDesc'} onChange={() => setSearchBy('byDesc')} />
-                HSN/SAC Description
+                <span>HSN/SAC Description</span>
               </label>
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
               <strong>Search Under:</strong>
               <label style={{ display: 'inline-flex', alignItems: 'center', gap: 4, cursor: 'pointer' }}>
                 <input type="radio" name="hsnCategory" checked={category === 'goods'} onChange={() => setCategory('goods')} />
-                Goods
+                <span>Goods</span>
               </label>
               <label style={{ display: 'inline-flex', alignItems: 'center', gap: 4, cursor: 'pointer' }}>
                 <input type="radio" name="hsnCategory" checked={category === 'services'} onChange={() => setCategory('services')} />
-                Services
+                <span>Services</span>
               </label>
             </div>
           </div>
@@ -215,35 +215,48 @@ export default function HsnSearchModal({ isOpen, onClose, onSelect, initialQuery
         </div>
 
         <div style={{ flex: 1, overflowY: 'auto', padding: '12px 24px' }}>
-          {loading ? (
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, padding: 40, color: '#64748b', fontSize: '0.84rem' }}>
-              <Loader2 size={16} className="ws-spin" /> Searching...
-            </div>
-          ) : searchError ? (
-            <div style={{ padding: 36, textAlign: 'center', color: '#dc2626', fontSize: '0.84rem', lineHeight: 1.6 }}>
-              <div>{searchError}</div>
-              <button
-                type="button"
-                onClick={() => setRefreshTick(t => t + 1)}
-                style={{ marginTop: 12, padding: '6px 14px', fontSize: '0.78rem', fontWeight: 600, borderRadius: 6, border: '1px solid #cbd5e1', background: '#fff', color: '#334155', cursor: 'pointer' }}
-              >
-                Retry
-              </button>
-            </div>
-          ) : totalCount === 0 ? (
-            <div style={{ padding: 36, textAlign: 'center', color: '#475569', fontSize: '0.84rem', lineHeight: 1.6 }}>
-              No official HSN/SAC directory loaded yet.<br />
-              Download <strong>HSN_SAC.xlsx</strong> from{' '}
-              <a href="https://services.gst.gov.in/services/searchhsnsac" target="_blank" rel="noreferrer" style={{ color: '#2563eb', fontWeight: 600 }}>
-                gst.gov.in ↗
-              </a>{' '}
-              and click <strong>Upload HSN_SAC.xlsx</strong> above to load all official Goods &amp; Services codes.
-            </div>
-          ) : matches.length === 0 ? (
-            <div style={{ padding: 36, textAlign: 'center', color: '#94a3b8', fontSize: '0.84rem' }}>
-              {queryText.trim() ? 'No matching HSN/SAC codes found.' : 'Type a code or product description to search.'}
-            </div>
-          ) : (
+          {(() => {
+            if (loading) {
+              return (
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, padding: 40, color: '#64748b', fontSize: '0.84rem' }}>
+                  <Loader2 size={16} className="ws-spin" /> Searching...
+                </div>
+              )
+            }
+            if (searchError) {
+              return (
+                <div style={{ padding: 36, textAlign: 'center', color: '#dc2626', fontSize: '0.84rem', lineHeight: 1.6 }}>
+                  <div>{searchError}</div>
+                  <button
+                    type="button"
+                    onClick={() => setRefreshTick(t => t + 1)}
+                    style={{ marginTop: 12, padding: '6px 14px', fontSize: '0.78rem', fontWeight: 600, borderRadius: 6, border: '1px solid #cbd5e1', background: '#fff', color: '#334155', cursor: 'pointer' }}
+                  >
+                    Retry
+                  </button>
+                </div>
+              )
+            }
+            if (totalCount === 0) {
+              return (
+                <div style={{ padding: 36, textAlign: 'center', color: '#475569', fontSize: '0.84rem', lineHeight: 1.6 }}>
+                  No official HSN/SAC directory loaded yet.<br />
+                  Download <strong>HSN_SAC.xlsx</strong> from{' '}
+                  <a href="https://services.gst.gov.in/services/searchhsnsac" target="_blank" rel="noreferrer" style={{ color: '#2563eb', fontWeight: 600 }}>
+                    gst.gov.in ↗
+                  </a>{' '}
+                  and click <strong>Upload HSN_SAC.xlsx</strong> above to load all official Goods &amp; Services codes.
+                </div>
+              )
+            }
+            if (matches.length === 0) {
+              return (
+                <div style={{ padding: 36, textAlign: 'center', color: '#94a3b8', fontSize: '0.84rem' }}>
+                  {queryText.trim() ? 'No matching HSN/SAC codes found.' : 'Type a code or product description to search.'}
+                </div>
+              )
+            }
+            return (
             <table className="attio-table" style={{ width: '100%', fontSize: '0.8rem' }}>
               <thead>
                 <tr>
@@ -272,7 +285,8 @@ export default function HsnSearchModal({ isOpen, onClose, onSelect, initialQuery
                 ))}
               </tbody>
             </table>
-          )}
+            )
+          })()}
         </div>
 
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '10px 24px', borderTop: '1px solid #e2e8f0', fontSize: '0.74rem', color: '#64748b' }}>

@@ -98,7 +98,7 @@ function readZipEntries(buf) {
 function colRefToIndex(ref) {
   const letters = String(ref || '').replace(/[^A-Z]/gi, '').toUpperCase()
   let idx = 0
-  for (let i = 0; i < letters.length; i += 1) idx = idx * 26 + (letters.charCodeAt(i) - 64)
+  for (let i = 0; i < letters.length; i += 1) idx = idx * 26 + ((letters.codePointAt(i) || 64) - 64)
   return Math.max(0, idx - 1)
 }
 
@@ -125,7 +125,7 @@ export function parseOfficialHsnXlsxBuffer(buf) {
   const zip = readZipEntries(buf)
   const ssBuf = zip.readEntry('xl/sharedStrings.xml')
   const sharedStrings = parseSharedStrings(ssBuf ? ssBuf.toString('utf8') : '')
-  const sheetNames = zip.names.filter(n => /^xl\/worksheets\/sheet\d+\.xml$/i.test(n)).sort()
+  const sheetNames = zip.names.filter(n => /^xl\/worksheets\/sheet\d+\.xml$/i.test(n)).sort((a, b) => a.localeCompare(b))
   const byCode = new Map()
 
   for (const sheetName of sheetNames) {

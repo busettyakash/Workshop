@@ -1667,6 +1667,54 @@ export async function handleGetGstr1Json(args, userId, req) {
   }
 }
 
+export async function handleSearchHsnSac(args) {
+  const q = String(args?.query || '').trim()
+  if (!q) return { error: 'query is required (HSN/SAC digits or product/service description).' }
+  const isNumericQuery = /^\d+$/.test(q)
+  const searchBy = args?.searchBy || (isNumericQuery ? 'byCode' : 'byDesc')
+  const category = args?.category === 'goods' || args?.category === 'services' ? args.category : 'all'
+  const limit = Math.min(Math.max(Number.parseInt(args?.limit, 10) || 15, 1), 30)
+
+  const existsRes = await query(`SELECT to_regclass('public.hsn_sac_master') IS NOT NULL AS exists`)
+  if (!existsRes.rows[0]?.exists) {
+    return { matches: [], message: 'Official HSN/SAC directory is not loaded yet. Upload HSN_SAC.xlsx from gst.gov.in first.' }
+  }
+
+  const conditions = []
+  const params = []
+  if (category !== 'all') {
+    params.push(category)
+    conditions.push(`category = $${params.length}`)
+  }
+  if (searchBy === 'byCode') {
+    const codeQuery = q.replace(/\D/g, '')
+    if (!codeQuery) return { matches: [], message: 'Provide numeric digits when searching byCode.' }
+    params.push(`${codeQuery}%`)
+    conditions.push(`code LIKE $${params.length}`)
+  } else {
+    params.push(`%${q}%`)
+    conditions.push(`description ILIKE $${params.length}`)
+  }
+  params.push(limit)
+  const orderBy = searchBy === 'byCode' ? 'LENGTH(code) ASC, code ASC' : 'LENGTH(code) DESC, code ASC'
+  const { rows } = await query(
+    `SELECT code, LEFT(code, 2) AS chapter, description, category
+     FROM hsn_sac_master
+     WHERE ${conditions.join(' AND ')}
+     ORDER BY ${orderBy}
+     LIMIT $${params.length}`,
+    params
+  )
+  return {
+    query: q,
+    searchBy,
+    category,
+    count: rows.length,
+    matches: rows,
+    note: 'Source: uploaded official GST portal HSN_SAC.xlsx. Verify exact rate/applicability on gst.gov.in before filing.',
+  }
+}
+
 const TOOL_HANDLERS = {
   list_uoms: (_args, userId) => handleListUoms(userId),
   create_uom: (args, userId, req) => handleCreateUom(args, userId, req),
@@ -1689,6 +1737,7 @@ const TOOL_HANDLERS = {
   add_import_stock_payment: (args, userId, req) => handleAddImportStockPayment(args, userId, req),
   get_gst_summary: (args, userId, req) => handleGetGstSummary(args, userId, req),
   get_gstr1_json: (args, userId, req) => handleGetGstr1Json(args, userId, req),
+  search_hsn_sac: (args) => handleSearchHsnSac(args),
 }
 
 /**

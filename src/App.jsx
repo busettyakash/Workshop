@@ -37,6 +37,7 @@ import {
   Quotes,
   Notes,
   Emails,
+  GstPage,
   Settings,
   Observability,
   scheduleWorkspacePrefetch,
@@ -119,6 +120,7 @@ function AppRoutes() {
         <Route path="/reports/purchase" element={<PrivateRoute module="purchase_report"><PurchaseReport /></PrivateRoute>} />
         <Route path="/notes"       element={<PrivateRoute module="notes"><Notes /></PrivateRoute>} />
         <Route path="/emails"      element={<PrivateRoute module="emails"><Emails /></PrivateRoute>} />
+        <Route path="/gst"         element={<PrivateRoute module="billing"><GstPage /></PrivateRoute>} />
         <Route path="/settings"           element={<PrivateRoute><Settings /></PrivateRoute>} />
         <Route path="/account-settings"   element={<PrivateRoute><Settings /></PrivateRoute>} />
         <Route path="/workspace-settings" element={<PrivateRoute><Settings /></PrivateRoute>} />

@@ -6,10 +6,12 @@ import { resolvePackageQuantity } from './packageQuantity.js'
 const localCache = new Map()
 const CACHE_TTL_MS = 30000 // 30 seconds in-memory TTL (reduced to lower heap usage)
 
+const HSN_MAP_CACHE_KEY_PREFIX = 'catalog:products_hsn_map_v4:'
+
 function buildProductMap(rows) {
   const map = {}
   for (const p of rows) {
-    const hsn = p.hsn_code || p.sku || `1006${String(p.id || 1000).padStart(4, '0')}`
+    const hsn = p.official_hsn || ''
     const pkgQty = resolvePackageQuantity(p, 1)
     const pc = Number.parseFloat(p.price_covers || 0)
     const price = Number.parseFloat(p.price || 0)
@@ -17,6 +19,9 @@ function buildProductMap(rows) {
     const pData = {
       id: p.id,
       hsn,
+      sku: p.sku || '',
+      official_hsn: p.official_hsn || '',
+      hsn_code: p.official_hsn || '',
       name: p.name,
       unit: p.unit,
       unit_name: p.unit_name || '',
@@ -38,7 +43,7 @@ function buildProductMap(rows) {
 
 async function getCachedRedisMap(wsKey) {
   try {
-    const redisCached = await redis.get(`catalog:products_hsn_map_v2:${wsKey}`)
+    const redisCached = await redis.get(`${HSN_MAP_CACHE_KEY_PREFIX}${wsKey}`)
     if (redisCached) {
       return typeof redisCached === 'string' ? JSON.parse(redisCached) : redisCached
     }
@@ -67,13 +72,13 @@ export async function getProductHsnMap(workspaceId) {
   // Single batch fetch from Postgres DB scoped to workspace only
   try {
     const { rows } = await query(
-      'SELECT id, name, hsn_code, sku, unit, unit_name, COALESCE(package_quantity, 1) AS package_quantity, price_covers, price, updated_price FROM products WHERE user_id::text = $1',
+      'SELECT id, name, official_hsn, sku, unit, unit_name, COALESCE(package_quantity, 1) AS package_quantity, price_covers, price, updated_price FROM products WHERE user_id::text = $1',
       [wsKey]
     )
     const map = buildProductMap(rows)
 
     // Save to Redis and Local Memory
-    redis.set(`catalog:products_hsn_map_v2:${wsKey}`, JSON.stringify(map), { ex: 300 }).catch(() => { })
+    redis.set(`${HSN_MAP_CACHE_KEY_PREFIX}${wsKey}`, JSON.stringify(map), { ex: 300 }).catch(() => { })
     localCache.set(wsKey, { data: map, timestamp: now })
     return map
   } catch (err) {
@@ -90,7 +95,7 @@ export function clearProductHsnCache(workspaceId) {
   }
   const wsKey = String(effectiveWs)
   localCache.delete(wsKey)
-  redis.del(`catalog:products_hsn_map_v2:${wsKey}`).catch(() => { })
+  redis.del(`${HSN_MAP_CACHE_KEY_PREFIX}${wsKey}`).catch(() => { })
 }
 
 function findCatalogProduct(catalogMap, pId, cleanName, normName) {
@@ -106,7 +111,7 @@ function findCatalogProduct(catalogMap, pId, cleanName, normName) {
   return foundKey ? catalogMap[foundKey] : null
 }
 
-function resolveHsnCode(rawHsn, catProd, catalogMap, cleanName, pId, idx) {
+function resolveHsnCode(rawHsn, catProd, catalogMap, cleanName) {
   let hsnCode = rawHsn
   if (hsnCode === '—' || hsnCode === '-') hsnCode = ''
   if (!hsnCode && catProd?.hsn) hsnCode = catProd.hsn
@@ -123,8 +128,7 @@ function resolveHsnCode(rawHsn, catProd, catalogMap, cleanName, pId, idx) {
   }
 
   if (!hsnCode || hsnCode === '—') {
-    const numericId = Number.parseInt(pId, 10) || (idx + 101)
-    hsnCode = `1006${String(numericId).padStart(4, '0')}`
+    hsnCode = ''
   }
   return hsnCode
 }
@@ -144,7 +148,7 @@ function resolveItemPackageQuantity(item, catProd, name) {
 export function enrichItemsWithCache(items, catalogMap = {}) {
   if (!Array.isArray(items)) return []
 
-  return items.map((item, idx) => {
+  return items.map((item) => {
     const rawName = item.product_name || item.name || item.productName || item.title || ''
     const pId = item.product_id || item.productId || item.id
     const cleanName = rawName ? rawName.toLowerCase().trim() : ''
@@ -152,7 +156,7 @@ export function enrichItemsWithCache(items, catalogMap = {}) {
 
     const catProd = findCatalogProduct(catalogMap, pId, cleanName, normName)
     const name = rawName || catProd?.name || 'Product Item'
-    const hsnCode = resolveHsnCode(item.hsn_code || item.hsn || item.sku || '', catProd, catalogMap, cleanName, pId, idx)
+    const hsnCode = resolveHsnCode(item.hsn_code || item.hsn || item.sku || '', catProd, catalogMap, cleanName)
     const pkgQty = resolveItemPackageQuantity(item, catProd, name)
     const rawUnit = item.unit || catProd?.unit || ''
     const rawUnitName = item.unit_name || catProd?.unit_name || ''

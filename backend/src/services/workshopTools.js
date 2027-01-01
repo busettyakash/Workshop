@@ -1,4 +1,6 @@
 import { hasWorkspacePermission, isWorkspaceOwnerOrAdmin } from '../middleware/auth.js'
+import { buildGstReportData, buildGstr1OfflineJson, parseDateRange } from '../routes/gst.js'
+import { parseAndValidateHsn } from '../lib/gstUtils.js'
 import redis from '../lib/redis.js'
 import { query } from '../lib/db.js'
 import { sendEmail } from '../lib/smtp.js'
@@ -20,7 +22,7 @@ import {
 
 const DATASET_HANDLERS = {
   products: async (userId, searchPattern, status, limit) => {
-    let sql = `SELECT id, name, sku, hsn_code, category, price, updated_price, price_covers, COALESCE(package_quantity, 1) AS package_quantity, stock, unit, status, description, created_by_name, created_at
+    let sql = `SELECT id, name, sku, official_hsn, category, price, updated_price, price_covers, COALESCE(package_quantity, 1) AS package_quantity, stock, unit, status, description, created_by_name, created_at
                FROM products
                WHERE user_id::text = $1::text`
     const params = [userId]
@@ -30,7 +32,7 @@ const DATASET_HANDLERS = {
     }
     if (searchPattern) {
       params.push(searchPattern)
-      sql += ` AND (COALESCE(name, '') ILIKE $${params.length} OR COALESCE(sku, '') ILIKE $${params.length} OR COALESCE(hsn_code, '') ILIKE $${params.length} OR COALESCE(category, '') ILIKE $${params.length})`
+      sql += ` AND (COALESCE(name, '') ILIKE $${params.length} OR COALESCE(sku, '') ILIKE $${params.length} OR COALESCE(official_hsn, '') ILIKE $${params.length} OR COALESCE(category, '') ILIKE $${params.length})`
     }
     params.push(limit)
     sql += ` ORDER BY id DESC LIMIT $${params.length}`
@@ -43,7 +45,7 @@ const DATASET_HANDLERS = {
         i.id,
         i.name,
         i.sku,
-        i.hsn_code,
+        i.official_hsn,
         i.category,
         i.stock,
         i.unit,
@@ -607,7 +609,11 @@ function calculateStockTotalAmount(stockQty, packageQuantity, unitName, buyingPr
 function buildUpdatedStockFields(args, primary, stockUnit) {
   const finalName = args.name ? String(args.name).trim() : primary.name
   const finalSku = args.sku ? String(args.sku).trim() : primary.sku
-  const finalHsn = parseOptionalString(args.hsn_code, primary.hsn_code)
+  const rawHsnInput = args.official_hsn !== undefined ? args.official_hsn : args.hsn_code
+  let finalHsn = primary.official_hsn
+  if (rawHsnInput !== undefined) {
+    finalHsn = rawHsnInput === null || String(rawHsnInput).trim() === '' ? null : String(rawHsnInput).trim()
+  }
   const finalCategory = parseOptionalString(args.category, primary.category)
 
   let finalSellingPrice = primary.price
@@ -687,6 +693,10 @@ async function findExistingImportStock(userId, { id, sku, name }) {
  * Updates an existing import stock item (or creates one if no match exists).
  */
 export async function handleUpdateImportStock(args, userId, reqUser) {
+  const rawHsnInput = args?.official_hsn !== undefined ? args.official_hsn : args?.hsn_code
+  const hsnCheck = parseAndValidateHsn(rawHsnInput)
+  if (hsnCheck.error) return { error: hsnCheck.error }
+
   const existingRows = await findExistingImportStock(userId, args || {})
   if (!existingRows.length) {
     return await handleAddImportStock(args, userId, reqUser)
@@ -704,7 +714,7 @@ export async function handleUpdateImportStock(args, userId, reqUser) {
   const f = buildUpdatedStockFields(args || {}, primary, stockUnit)
   const { rows } = await query(
     `UPDATE import_stock 
-     SET name = $1, sku = $2, hsn_code = $3, category = $4, price = $5, buying_price = $6,
+     SET name = $1, sku = $2, official_hsn = $3, category = $4, price = $5, buying_price = $6,
          price_covers = $7, updated_price = $8, stock = $9, unit = $10, unit_name = $11, package_quantity = $12,
          buyer_name = $13, buyer_phone = $14, buyer_city = $15, buyer_state = $16,
          status = $17, description = $18, note = $19, total_amount = $20, balance_due = $21,
@@ -743,7 +753,7 @@ export async function handleUpdateImportStock(args, userId, reqUser) {
 
 function buildReviewImportNote({
   buyer_name, buyer_phone, buyer_city, buyer_state,
-  name, sku, category, package_quantity, unit, unit_name, buying_price, price_covers, updated_price, stock
+  name, category, package_quantity, unit, unit_name, buying_price, price_covers, updated_price, stock
 }) {
   const bw = Number.parseFloat(package_quantity) || 1
   const pc = Number.parseFloat(price_covers) || 0
@@ -767,7 +777,6 @@ Location: ${locationText}
 
 PRODUCT SPECIFICATIONS:
 Product Name: ${name}
-SKU / Barcode: ${sku || 'N/A'}
 Category: ${category || 'General'}
 Package Quantity: ${bw} ${unit} per pack
 
@@ -798,6 +807,10 @@ export async function handleAddImportStock(args, userId, reqUser) {
   if (buyer_phone && !/^[0-9+\-\s()]{7,15}$/.test(String(buyer_phone).trim())) {
     return { error: 'Enter a valid supplier phone number (7-15 digits)' }
   }
+
+  const rawHsnInput = args?.official_hsn !== undefined ? args.official_hsn : hsn_code
+  const hsnCheck = parseAndValidateHsn(rawHsnInput)
+  if (hsnCheck.error) return { error: hsnCheck.error }
 
   const existingCheck = await query(
     `SELECT id FROM import_stock 
@@ -846,7 +859,7 @@ export async function handleAddImportStock(args, userId, reqUser) {
 
   const { rows } = await query(
     `INSERT INTO import_stock (
-      name, sku, hsn_code, category, price, buying_price, price_covers, updated_price,
+      name, sku, official_hsn, category, price, buying_price, price_covers, updated_price,
       stock, status, unit, unit_name, description, package_quantity,
       buyer_name, buyer_phone, buyer_city, buyer_state, note,
       total_amount, balance_due, amount_paid, paid_amount,
@@ -862,7 +875,7 @@ export async function handleAddImportStock(args, userId, reqUser) {
     [
       name.trim(),
       sku ? sku.trim() : null,
-      hsn_code ? String(hsn_code).trim() : null,
+      hsnCheck.value,
       category ? category.trim() : null,
       sellingPriceVal,
       buyingPriceVal,
@@ -1626,6 +1639,34 @@ export async function handleCreateUom(args, userId, req) {
   return { success: true, action: 'created', uom: rows[0] }
 }
 
+export async function handleGetGstSummary(args, userId, req) {
+  if (req && !hasWorkspacePermission(req, 'billing', 'read') && !hasWorkspacePermission(req, 'billing', 'edit')) {
+    return { error: 'You do not have permission to view billing / GST data.' }
+  }
+  const range = parseDateRange(args?.period, args?.from, args?.to)
+  if (!range) return { error: 'Invalid period or date range. Use YYYY-MM or YYYY-MM-DD.' }
+  const workspaceId = req?.workspaceId || userId
+  return await buildGstReportData(workspaceId, range)
+}
+
+export async function handleGetGstr1Json(args, userId, req) {
+  if (req && !hasWorkspacePermission(req, 'billing', 'read') && !hasWorkspacePermission(req, 'billing', 'edit')) {
+    return { error: 'You do not have permission to view billing / GST data.' }
+  }
+  const range = parseDateRange(args?.period, args?.from, args?.to)
+  if (!range) return { error: 'Invalid period or date range. Use YYYY-MM or YYYY-MM-DD.' }
+  if (range.fromDate.slice(0, 7) !== range.toDate.slice(0, 7)) {
+    return { error: 'GSTR-1 JSON export requires a single filing month. Select From and To dates within the same month.' }
+  }
+  const workspaceId = req?.workspaceId || userId
+  const report = await buildGstReportData(workspaceId, range)
+  const includeNonGst = args?.includeNonGst !== false
+  return {
+    fileName: includeNonGst ? `GSTR1_${report.fp}.json` : `GSTR1_${report.fp}_taxable.json`,
+    json: buildGstr1OfflineJson(report, { includeNonGst }),
+  }
+}
+
 const TOOL_HANDLERS = {
   list_uoms: (_args, userId) => handleListUoms(userId),
   create_uom: (args, userId, req) => handleCreateUom(args, userId, req),
@@ -1646,6 +1687,8 @@ const TOOL_HANDLERS = {
   list_bill_templates: (args, userId, req) => handleListBillTemplates(args, userId, req),
   get_bill_template: (args, userId, req) => handleGetBillTemplate(args, userId, req),
   add_import_stock_payment: (args, userId, req) => handleAddImportStockPayment(args, userId, req),
+  get_gst_summary: (args, userId, req) => handleGetGstSummary(args, userId, req),
+  get_gstr1_json: (args, userId, req) => handleGetGstr1Json(args, userId, req),
 }
 
 /**

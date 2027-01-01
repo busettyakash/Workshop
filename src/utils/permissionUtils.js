@@ -21,6 +21,7 @@ export const NAV_MODULE_MAP = {
   'Payments': 'import_stock',
   'Profit Margin': 'profit_margin',
   'Billing': 'billing',
+  'GST': 'billing',
   'Paid': 'paid',
   'Unpaid': 'unpaid',
   'Chats': 'chats',

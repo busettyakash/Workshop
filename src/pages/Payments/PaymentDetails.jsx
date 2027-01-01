@@ -9,17 +9,7 @@ import { PaymentsIcon } from '../../components/icons/SidebarIcons'
 import LogoLoader from '../../components/ui/LogoLoader'
 import ImportCalculatorButton from '../../components/ui/ImportCalculator'
 import api from '../../api/client'
-function isContainerUomName(unitName) {
-  const clean = String(unitName || '').trim().toLowerCase()
-  return Boolean(clean)
-}
-function getBulkUnitDetails(unit, unitName = '') {
-  const short = String(unit || '').trim()
-  const rawName = String(unitName || '').trim()
-  if (!short && !rawName) return null
-  const name = rawName || short
-  return { isBulk: Boolean(rawName && isContainerUomName(rawName)), short: short || name, name, pluralName: rawName || name, unitName: name }
-}
+import { isContainerUomName, getBulkUnitDetails } from '../Products/productUnitHelpers'
 import '../Dashboard/Dashboard.css'
 import '../Products/Products.css'
 import ConfirmModal from '../../components/ui/ConfirmModal'

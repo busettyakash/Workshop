@@ -51,7 +51,7 @@ function resolveInvoiceParties(quote, bill, shop = {}) {
 
 function buildInvoiceItemRow(item, idx, itemsList, catalogMap, isQuoteFlow, realTaxAmt, halfRate) {
   const {
-    hsnCode,
+    officialHsn,
     prodName,
     subtext,
     displayQty,
@@ -70,7 +70,7 @@ function buildInvoiceItemRow(item, idx, itemsList, catalogMap, isQuoteFlow, real
 
   return `
     <tr>
-      <td style="padding:10px 12px; font-size:11px; font-family:monospace; color:#475569; border:1px solid #cbd5e1; vertical-align:top;">${escapeHtml(hsnCode)}</td>
+      <td style="padding:10px 8px; font-size:11px; font-family:monospace; font-weight:700; color:${officialHsn && officialHsn !== '—' ? '#15803d' : '#94a3b8'}; border:1px solid #cbd5e1; vertical-align:top;">${escapeHtml(officialHsn || '—')}</td>
       <td style="padding:10px 12px; font-size:12.5px; border:1px solid #cbd5e1; vertical-align:top;">
         <div style="font-weight:700; color:#0f172a;">${escapeHtml(prodName)}</div>
         ${subtext ? `<div style="font-size:11px; color:#64748b; margin-top:2px;">${escapeHtml(subtext)}</div>` : ''}
@@ -332,7 +332,7 @@ export const getInvoiceEmailTemplate = ({ quote, bill, billItems = [], shop = {}
         <table class="goods-table">
           <thead>
             <tr>
-              <th style="text-align:left; width:80px;">HSN CODE</th>
+              <th style="text-align:left; width:80px;">HSN/SAC</th>
               <th style="text-align:left;">PRODUCT NAME & DESC.</th>
               <th style="text-align:center; width:85px;">QUANTITY</th>
               <th style="text-align:right; width:110px;">RATE</th>

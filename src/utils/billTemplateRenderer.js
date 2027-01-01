@@ -1,5 +1,6 @@
 import DOMPurify from 'dompurify'
 import { getBillingPreferences } from './billingPreferences'
+import { extractCodeFromGstin, resolveStateCode } from './gstTaxSplit'
 
 export function formatTemplateFieldLabel(key) {
   return String(key || '')
@@ -254,6 +255,8 @@ function renderEachItemsBlocks(html, items, options = {}) {
         const itemScope = {
           index: index + 1,
           ...item,
+          officialHsn: item.officialHsn || item.official_hsn || item.hsn || item.hsn_code || '',
+          official_hsn: item.official_hsn || item.officialHsn || item.hsn || item.hsn_code || '',
           grossAmount: grossAmountVal,
           gross_amount: grossAmountVal,
           discount: discountVal,
@@ -289,7 +292,7 @@ function renderEachItemsBlocks(html, items, options = {}) {
 export function buildTokenMap(data) {
   const items = Array.isArray(data?.items) ? data.items : []
   const firstItem = items[0] || {}
-  const firstHsn = firstItem.hsn || firstItem.hsn_code || ''
+  const firstHsn = firstItem.officialHsn || firstItem.official_hsn || firstItem.hsn || firstItem.hsn_code || ''
   const amountInWords = data?.amountInWords || formatAmountInWords(data?.total)
   const taxAmountInWords = data?.taxAmountInWords || formatAmountInWords(data?.taxAmount)
   const totalQuantity = data?.totalQuantity || buildTotalQuantity(items)
@@ -303,6 +306,14 @@ export function buildTokenMap(data) {
     : ''
   const supplierAddr = parseAddressParts(data?.shopAddress, data?.shopGstin, data?.shopCity, data?.shopState, data?.shopPincode)
   const buyerAddr = parseAddressParts(data?.customerAddress, data?.customerGstin, data?.customerCity, data?.customerState, data?.customerPincode)
+  const rawCustomFields = data?.customFields || data?.custom_fields || data?.template_fields || {}
+  const cf = (rawCustomFields && typeof rawCustomFields === 'object' && !Array.isArray(rawCustomFields)) ? rawCustomFields : {}
+  const shopStateCode = String(
+    cf.shop_state_code || cf.shopStateCode || data?.shopStateCode || extractCodeFromGstin(data?.shopGstin) || resolveStateCode(supplierAddr.state) || ''
+  ).trim()
+  const customerStateCode = String(
+    cf.customer_state_code || cf.customerStateCode || data?.customerStateCode || extractCodeFromGstin(data?.customerGstin) || resolveStateCode(buyerAddr.state) || ''
+  ).trim()
 
   return {
     shopName: data?.shopName,
@@ -322,6 +333,8 @@ export function buildTokenMap(data) {
     shop_email: data?.shopEmail,
     shopState: supplierAddr.state,
     shop_state: supplierAddr.state,
+    shopStateCode,
+    shop_state_code: shopStateCode,
     shopAddress: supplierAddr.full,
     shop_address: supplierAddr.full,
     supplier_address: supplierAddr.full,
@@ -378,6 +391,8 @@ export function buildTokenMap(data) {
     buyer_address: buyerAddr.full,
     customerState: buyerAddr.state,
     customer_state: buyerAddr.state,
+    customerStateCode,
+    customer_state_code: customerStateCode,
     buyer_city: buyerAddr.city,
     buyer_state: buyerAddr.state,
     buyer_pincode: buyerAddr.pincode,
@@ -398,7 +413,10 @@ export function buildTokenMap(data) {
     cgst_amount: data?.cgst,
     sgst: data?.sgst,
     sgst_amount: data?.sgst,
+    igst: data?.igst || '₹0.00',
     igst_amount: data?.igst || '₹0.00',
+    isInterState: data?.isInterState ? 'true' : '',
+    isIntraState: data?.isIntraState ? 'true' : '',
     cess_amount: data?.cess || '₹0.00',
     cess_non_advol_amount: data?.cessNonAdvol || '₹0.00',
     other_amount: data?.otherAmount || '₹0.00',
@@ -417,6 +435,8 @@ export function buildTokenMap(data) {
     bill_type: data?.billType,
     hsn: firstHsn,
     hsn_code: firstHsn,
+    officialHsn: firstHsn,
+    official_hsn: firstHsn,
     amountInWords,
     amount_in_words: amountInWords,
     taxAmountInWords,
@@ -525,6 +545,7 @@ export function renderCustomBillTemplate(templateHtml, data) {
 
   let output = renderEachItemsBlocks(rawHtml, items, { preferGrossTaxable: usesOtherAmount })
   output = renderIfBlocks(output, tokenMap)
+  const hasSurvivingIgstOrTaxToken = /\{\{\s*(?:igst(?:_?amount)?|tax(?:_?amount)?)\s*\}\}/i.test(output)
 
   // Replace raw HTML table rows token without escaping HTML tags
   output = output.replace(/\{\{\{?\s*(items|itemsRows|items_rows)\s*\}?\}\}/gi, itemsRowsHtml)
@@ -535,6 +556,124 @@ export function renderCustomBillTemplate(templateHtml, data) {
     const val = lookupToken(tokenMap, tripleKey || doubleKey)
     return val === undefined ? '' : escapeHtml(val)
   })
+
+  // Ensure existing CGST/SGST-only templates still show IGST on inter-state invoices.
+  if (data?.isInterState && !hasSurvivingIgstOrTaxToken) {
+    const igstDisplay = escapeHtml(data?.igst || '₹0.00')
+    let rawRate = String(data?.taxRate ?? '').trim()
+    while (rawRate.endsWith('%')) rawRate = rawRate.slice(0, -1)
+    const igstRateDisplay = rawRate ? escapeHtml(`${rawRate}%`) : ''
+    const igstLabel = igstRateDisplay ? `IGST (${igstRateDisplay})` : 'IGST'
+    const parseColspan = (cell) => {
+      const raw = Number.parseInt(cell.getAttribute('colspan') || '1', 10)
+      return Number.isFinite(raw) && raw > 0 ? raw : 1
+    }
+    const TOTAL_LABELS = ['sub total', 'subtotal', 'taxable amount', 'taxable value', 'total amount', 'grand total', 'total']
+    const isAmountSuffix = (rest) => !rest || /^[₹$€£@\d.,%()\-–:\s/]+$/.test(rest)
+    const isTotalCellLabel = (text) => {
+      const norm = text.trim().toLowerCase()
+      return TOTAL_LABELS.some(lbl => {
+        if (!norm.startsWith(lbl)) return false
+        return isAmountSuffix(norm.slice(lbl.length).trim())
+      })
+    }
+    const isTaxCellLabel = (text, prefix) => {
+      let norm = text.trim().toLowerCase()
+      if (norm.startsWith('add:') || norm.startsWith('add ')) norm = norm.slice(4).trim()
+      if (!norm.startsWith(prefix)) return false
+      let rest = norm.slice(prefix.length).trim()
+      if (rest.startsWith('amount')) rest = rest.slice(6).trim()
+      else if (rest.startsWith('amt')) rest = rest.slice(3).trim()
+      return isAmountSuffix(rest)
+    }
+    const isWholeDocForAnchor = /<html[\s>]/i.test(output)
+    const parser = typeof DOMParser !== 'undefined' ? new DOMParser() : null
+    if (parser) {
+      const doc = parser.parseFromString(output, 'text/html')
+      const rows = Array.from(doc.querySelectorAll('tr'))
+      const rowMatches = (tr, matcher) => {
+        const cells = Array.from(tr.children).filter(el => el.tagName === 'TD' || el.tagName === 'TH')
+        return cells.some(c => matcher((c.textContent || '').replace(/\s+/g, ' ').trim()))
+      }
+      const pickInnermostLast = (predicate) => {
+        const matched = rows.filter(predicate)
+        const innermost = matched.filter(r => !matched.some(other => other !== r && r.contains(other)))
+        return innermost.length > 0 ? innermost[innermost.length - 1] : null
+      }
+      const sgstRow = pickInnermostLast(r => rowMatches(r, t => isTaxCellLabel(t, 'sgst')))
+      const cgstRow = sgstRow ? null : pickInnermostLast(r => rowMatches(r, t => isTaxCellLabel(t, 'cgst')))
+      const totalRow = (sgstRow || cgstRow) ? null : pickInnermostLast(r => rowMatches(r, isTotalCellLabel))
+      const anchorRow = sgstRow || cgstRow || totalRow
+      if (anchorRow && anchorRow.parentNode) {
+        const directCells = Array.from(anchorRow.children).filter(el => el.tagName === 'TD' || el.tagName === 'TH')
+        const totalCols = directCells.reduce((sum, cell) => sum + parseColspan(cell), 0)
+        const labelColspan = Math.max(1, totalCols - 1)
+        const igstTr = doc.createElement('tr')
+        const labelTd = doc.createElement('td')
+        labelTd.setAttribute('colspan', String(labelColspan))
+        labelTd.setAttribute('style', 'padding:4px 8px;font-weight:600;')
+        labelTd.textContent = igstLabel
+        const valTd = doc.createElement('td')
+        valTd.setAttribute('style', 'padding:4px 8px;text-align:right;font-weight:600;')
+        valTd.textContent = data?.igst || '₹0.00'
+        igstTr.appendChild(labelTd)
+        igstTr.appendChild(valTd)
+        const insertBefore = Boolean(totalRow) && /\b(?:Total\s*Amount|Grand\s*Total|Total)\b/i.test(anchorRow.textContent || '')
+        if (insertBefore) {
+          anchorRow.parentNode.insertBefore(igstTr, anchorRow)
+        } else {
+          anchorRow.parentNode.insertBefore(igstTr, anchorRow.nextSibling)
+        }
+        output = isWholeDocForAnchor
+          ? `<!doctype html>${doc.documentElement.outerHTML}`
+          : `${doc.head ? doc.head.innerHTML : ''}${doc.body.innerHTML}`
+      }
+    } else {
+      const stripTags = (html) => html.replace(/<[^<>]*>/g, ' ').replace(/\s+/g, ' ').trim()
+      const findLastRowByCell = (matcher) => {
+        const rows = []
+        const lower = output.toLowerCase()
+        let pos = 0
+        while (pos < lower.length) {
+          const start = lower.indexOf('<tr', pos)
+          if (start < 0) break
+          const end = lower.indexOf('</tr>', start)
+          if (end < 0) break
+          const rowHtml = output.slice(start, end + 5)
+          const nestedStart = rowHtml.toLowerCase().indexOf('<tr', 3)
+          if (nestedStart < 0) {
+            rows.push(rowHtml)
+          }
+          pos = nestedStart >= 0 ? start + nestedStart : end + 5
+        }
+        for (let i = rows.length - 1; i >= 0; i -= 1) {
+          const row = rows[i]
+          const cells = row.match(/<t[dh]\b[^>]*>[\s\S]*?<\/t[dh]>/gi) || []
+          if (cells.some(c => matcher(stripTags(c)))) return row
+        }
+        return null
+      }
+      const anchorRowHtml =
+        findLastRowByCell(t => isTaxCellLabel(t, 'sgst')) ||
+        findLastRowByCell(t => isTaxCellLabel(t, 'cgst')) ||
+        findLastRowByCell(isTotalCellLabel)
+      if (anchorRowHtml) {
+        const cellMatches = Array.from(anchorRowHtml.matchAll(/<t[dh]\b([^>]*)>/gi))
+        const totalCols = cellMatches.reduce((sum, m) => {
+          const cs = /colspan\s*=\s*["']?(\d+)/i.exec(m[1])
+          return sum + (cs ? Number(cs[1]) : 1)
+        }, 0)
+        const labelColspan = Math.max(1, totalCols - 1)
+        const igstRow = `<tr><td colspan="${labelColspan}" style="padding:4px 8px;font-weight:600;">${igstLabel}</td><td style="padding:4px 8px;text-align:right;font-weight:600;">${igstDisplay}</td></tr>`
+        const insertBefore = /\b(?:Total\s*Amount|Grand\s*Total|Total)\b/i.test(anchorRowHtml)
+        const idx = output.lastIndexOf(anchorRowHtml)
+        if (idx >= 0) {
+          const replacement = insertBefore ? `${igstRow}${anchorRowHtml}` : `${anchorRowHtml}${igstRow}`
+          output = output.slice(0, idx) + replacement + output.slice(idx + anchorRowHtml.length)
+        }
+      }
+    }
+  }
 
   const isWholeDocument = /<html[\s>]/i.test(output)
   const sanitized = DOMPurify.sanitize(output, {

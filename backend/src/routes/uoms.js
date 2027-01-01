@@ -15,17 +15,17 @@ router.use(requireAuth)
 
 export async function ensureUomsTable() {
   return ensureSchemaOnce('uoms', async () => {
-      const checkRes = await query(`
+    const checkRes = await query(`
         SELECT COUNT(*) AS tbl
         FROM information_schema.tables
         WHERE table_schema = 'public' AND table_name = 'uoms'
       `).catch(() => ({ rows: [] }))
 
-      if (Number(checkRes.rows[0]?.tbl) === 1) {
-        return
-      }
+    if (Number(checkRes.rows[0]?.tbl) === 1) {
+      return
+    }
 
-      await query(`
+    await query(`
         CREATE TABLE IF NOT EXISTS uoms (
           id SERIAL PRIMARY KEY,
           user_id TEXT,
@@ -164,19 +164,19 @@ router.put('/:id', requireOwnerOrAdmin, async (req, res) => {
   try {
     await ensureUomsTable()
     const existingRes = await query(
-      'SELECT id, code, name FROM uoms WHERE id = $1 AND user_id::text = $2 LIMIT 1',
+      `SELECT u.id, u.code, u.name,
+              (SELECT COUNT(*)::int FROM uoms u2
+               WHERE u2.user_id::text = $2 AND LOWER(TRIM(u2.code)) = LOWER(TRIM(u.code))) AS same_code_cnt
+       FROM uoms u
+       WHERE u.id = $1 AND u.user_id::text = $2
+       LIMIT 1`,
       [req.params.id, String(workspaceId)]
     )
     if (!existingRes.rows.length) return res.status(404).json({ error: 'UOM not found' })
 
     const oldCode = String(existingRes.rows[0].code || '').toLowerCase().trim()
     const oldName = String(existingRes.rows[0].name || '').trim()
-
-    const sameCodeCountRes = await query(
-      'SELECT COUNT(*)::int AS cnt FROM uoms WHERE user_id::text = $1 AND LOWER(TRIM(code)) = LOWER(TRIM($2))',
-      [String(workspaceId), oldCode]
-    )
-    const isSingleWithOldCode = Number(sameCodeCountRes.rows[0]?.cnt || 0) <= 1
+    const isSingleWithOldCode = Number(existingRes.rows[0]?.same_code_cnt || 0) <= 1
 
     const { rows } = await query(
       `UPDATE uoms
@@ -221,20 +221,44 @@ router.put('/:id', requireOwnerOrAdmin, async (req, res) => {
         query('SELECT id, items FROM bills WHERE user_id::text = $1', [String(workspaceId)]),
         query('SELECT id, line_items FROM quotes WHERE user_id::text = $1', [String(workspaceId)]),
       ])
-      const docUpdates = []
+      const billIds = []
+      const billItemsJson = []
       for (const b of billsRes.rows || []) {
         const nextJson = cascadeDocumentLineItems(b.items, ctx)
         if (nextJson) {
-          docUpdates.push(query('UPDATE bills SET items = $1, updated_at = NOW() WHERE id = $2 AND user_id::text = $3', [nextJson, b.id, String(workspaceId)]))
+          billIds.push(String(b.id))
+          billItemsJson.push(nextJson)
         }
       }
+      const quoteIds = []
+      const quoteItemsJson = []
       for (const q of quotesRes.rows || []) {
         const nextJson = cascadeDocumentLineItems(q.line_items, ctx)
         if (nextJson) {
-          docUpdates.push(query('UPDATE quotes SET line_items = $1, updated_at = NOW() WHERE id = $2 AND user_id::text = $3', [nextJson, q.id, String(workspaceId)]))
+          quoteIds.push(String(q.id))
+          quoteItemsJson.push(nextJson)
         }
       }
-      if (docUpdates.length > 0) await Promise.all(docUpdates)
+      const bulkUpdates = []
+      if (billIds.length > 0) {
+        bulkUpdates.push(query(
+          `UPDATE bills AS b
+           SET items = v.items::jsonb, updated_at = NOW()
+           FROM UNNEST($1::text[], $2::text[]) AS v(id, items)
+           WHERE b.id::text = v.id AND b.user_id::text = $3`,
+          [billIds, billItemsJson, String(workspaceId)]
+        ))
+      }
+      if (quoteIds.length > 0) {
+        bulkUpdates.push(query(
+          `UPDATE quotes AS q
+           SET line_items = v.line_items::jsonb, updated_at = NOW()
+           FROM UNNEST($1::text[], $2::text[]) AS v(id, line_items)
+           WHERE q.id::text = v.id AND q.user_id::text = $3`,
+          [quoteIds, quoteItemsJson, String(workspaceId)]
+        ))
+      }
+      if (bulkUpdates.length > 0) await Promise.all(bulkUpdates)
     }
 
     clearProductHsnCache(workspaceId)
@@ -246,7 +270,7 @@ router.put('/:id', requireOwnerOrAdmin, async (req, res) => {
       clearBillingCache(workspaceId),
       deleteCachedPattern(redis, `quotes:${workspaceId}:*`),
       deleteCachedPattern(redis, `orders:${workspaceId}:*`),
-    ]).catch(() => {})
+    ]).catch(() => { })
 
     res.json(rows[0])
   } catch (err) {
@@ -266,7 +290,7 @@ router.delete('/:id', requireOwnerOrAdmin, async (req, res) => {
     if (!rowCount) return res.status(404).json({ error: 'UOM not found' })
     // The database delete is complete; cache invalidation does not need to
     // delay the response and may wait on a slow Redis connection.
-    void deleteCached(redis, `uoms:list:${workspaceId}`).catch(() => {})
+    void deleteCached(redis, `uoms:list:${workspaceId}`).catch(() => { })
     res.json({ message: 'UOM deleted' })
   } catch (err) {
     res.status(500).json({ error: err.message })

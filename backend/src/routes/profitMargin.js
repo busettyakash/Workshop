@@ -139,7 +139,7 @@ router.get(['/', '/profit-margins'], async (req, res) => {
         p.id as id,
         p.name as name,
         COALESCE(p.sku, i.sku, '—') as sku,
-        COALESCE(p.hsn_code, i.hsn_code, p.sku, i.sku, '—') as hsn_code,
+        COALESCE(p.official_hsn, i.official_hsn, p.sku, i.sku, '—') as hsn_code,
         COALESCE(p.category, i.category, 'Others') as category,
         COALESCE(p.unit, i.unit, 'kgs') as unit,
         COALESCE(p.unit_name, i.unit_name) as unit_name,
@@ -172,7 +172,7 @@ router.get(['/', '/profit-margins'], async (req, res) => {
          FROM import_stock im
          WHERE im.user_id::text = p.user_id::text
            AND (
-             (p.sku IS NOT NULL AND p.sku <> '' AND p.sku <> 'N/A' AND (im.sku = p.sku OR im.hsn_code = p.sku))
+             (p.sku IS NOT NULL AND p.sku <> '' AND p.sku <> 'N/A' AND im.sku = p.sku)
              OR LOWER(TRIM(im.name)) = LOWER(TRIM(p.name))
            )
          ORDER BY im.created_at DESC, im.id DESC

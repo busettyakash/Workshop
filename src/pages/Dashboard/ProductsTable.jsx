@@ -46,7 +46,7 @@ export default function ProductsTable() {
                 <tr key={row.id}>
                   <td className="ws-td-name">{row.name}</td>
                   <td className="ws-td-mono" style={{ fontFamily: 'monospace', color: '#475569', fontWeight: 600 }}>
-                    {row.hsn_code || row.sku || '10064000'}
+                    {row.official_hsn || row.hsn_code || '—'}
                   </td>
                   <td>{row.category}</td>
                   <td>

@@ -486,7 +486,12 @@ export default function Settings() {
           localStorage.setItem('ws_workspace_logo', reader.result)
           window.dispatchEvent(new CustomEvent('workspace_updated', { detail: { logoUrl: reader.result } }))
           dispatch(addToast({ message: 'Workspace logo updated successfully!', type: 'success' }))
-          api.put('/auth/workspace', { ...workspaceForm, logoUrl: reader.result })
+          api.put('/auth/workspace', {
+            shopName: workspaceForm.shopName,
+            phone: workspaceForm.phone,
+            address: workspaceForm.address,
+            logoUrl: reader.result,
+          })
             .catch((err) => {
               setWorkspaceLogoUrl(prevLogo)
               if (prevSessionLogo !== null) sessionStorage.setItem('ws_active_workspace_logo', prevSessionLogo)
@@ -503,6 +508,10 @@ export default function Settings() {
   }
 
   const [wsSaveStatus, setWsSaveStatus] = useState('idle') // 'idle' | 'saving' | 'saved' | 'error'
+  const latestUserPhoneRef = useRef(user?.phone || '')
+  useEffect(() => {
+    latestUserPhoneRef.current = user?.phone || ''
+  }, [user?.phone])
 
   const handleWorkspaceNameChange = (val) => {
     setWorkspaceForm(prev => ({ ...prev, shopName: val }))
@@ -516,9 +525,11 @@ export default function Settings() {
       return
     }
     const updated = { ...workspaceForm, shopName: trimmed, address: trimmedAddress }
+    const savePayload = { shopName: trimmed, address: trimmedAddress, phone: updated.phone }
     const prevForm = workspaceForm
     const prevShopName = shopName
     const prevAddress = user?.address || ''
+    const prevPhone = user?.phone || ''
     const prevSessionName = sessionStorage.getItem('ws_active_workspace_name')
     const prevLocalName = localStorage.getItem('ws_workspace_name')
     const prevLocalSettings = localStorage.getItem('ws_workspace_settings')
@@ -528,10 +539,10 @@ export default function Settings() {
     sessionStorage.setItem('ws_active_workspace_name', trimmed)
     localStorage.setItem('ws_workspace_name', trimmed)
     localStorage.setItem('ws_workspace_settings', JSON.stringify(updated))
-    dispatch(updateUser({ shopName: trimmed, address: trimmedAddress, phone: updated.phone, gstin: updated.gstin }))
-    window.dispatchEvent(new CustomEvent('workspace_updated', { detail: updated }))
+    dispatch(updateUser({ shopName: trimmed, address: trimmedAddress, phone: updated.phone }))
+    window.dispatchEvent(new CustomEvent('workspace_updated', { detail: savePayload }))
 
-    api.put('/auth/workspace', updated)
+    api.put('/auth/workspace', savePayload)
       .then(() => {
         setWsSaveStatus('saved')
         dispatch(addToast({ message: 'Workspace settings updated successfully!', type: 'success' }))
@@ -545,8 +556,9 @@ export default function Settings() {
         else localStorage.removeItem('ws_workspace_name')
         if (prevLocalSettings !== null) localStorage.setItem('ws_workspace_settings', prevLocalSettings)
         else localStorage.removeItem('ws_workspace_settings')
-        dispatch(updateUser({ shopName: prevShopName, address: prevAddress }))
-        window.dispatchEvent(new CustomEvent('workspace_updated', { detail: { shopName: prevShopName, address: prevAddress } }))
+        const rollbackPhone = latestUserPhoneRef.current === updated.phone ? prevPhone : latestUserPhoneRef.current
+        dispatch(updateUser({ shopName: prevShopName, address: prevAddress, phone: rollbackPhone }))
+        window.dispatchEvent(new CustomEvent('workspace_updated', { detail: { shopName: prevShopName, address: prevAddress, phone: rollbackPhone } }))
         dispatch(addToast({ message: err.response?.data?.error || 'Failed to update workspace settings. Reverted.', type: 'error' }))
       })
   }

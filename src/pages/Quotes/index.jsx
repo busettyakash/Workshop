@@ -9,6 +9,7 @@ import { Plus, Filter, X, Trash2, Loader2, Search, Eye, CheckCircle2, AlertCircl
 import WorkflowJourneyHeader from '../../components/ui/WorkflowJourneyHeader'
 import { getAvatarColor, getSingleLetter } from '../../utils/tableHelpers'
 import { getManualTemplateFields, formatTemplateFieldLabel } from '../../utils/billTemplateRenderer'
+import { extractCodeFromGstin } from '../../utils/gstTaxSplit'
 import InvoiceSummaryCard from '../../components/ui/InvoiceSummaryCard'
 import api from '../../api/client'
 import ExpandableSearch from '../../components/ui/ExpandableSearch'
@@ -17,15 +18,8 @@ import ListLayoutToggle from '../../components/ui/ListLayoutToggle'
 import FilterRuleBar from '../../components/ui/FilterRuleBar'
 import NoFilterMatches from '../../components/ui/NoFilterMatches'
 import { applyFilterRules, deriveFilterFields, hasActiveFilterRules } from '../../components/ui/filterRuleUtils'
+import { getPackageQuantity, isContainerUomName, formatStockDisplay } from '../Products/productUnitHelpers'
 
-function getPackageQuantity(item, fallback = 1) {
-  const parsed = Number.parseFloat(item?.package_quantity ?? item?.packageQuantity)
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback
-}
-function isContainerUomName(unitName) {
-  const clean = String(unitName || '').trim().toLowerCase()
-  return Boolean(clean)
-}
 function resolveProductUnitDisplay(item) {
   const code = String(item?.unit || '').trim()
   const rawName = String(item?.unit_name || '').trim()
@@ -33,20 +27,6 @@ function resolveProductUnitDisplay(item) {
   const singular = rawName.length > 2 && rawName.toLowerCase().endsWith('s') ? rawName.slice(0, -1) : name
   const pluralName = rawName || name
   return { code, name: singular || name, pluralName, bulk: Boolean(rawName && isContainerUomName(rawName)), hasExplicitUnit: Boolean(code || rawName) }
-}
-function formatStockDisplay(stock, packageQuantity = 1, unit = '', looseKg = 0, unitName = '') {
-  const packs = Number.parseFloat(stock || 0) || 0
-  const loose = Number.parseFloat(looseKg || 0) || 0
-  const pkgQty = Number.parseFloat(packageQuantity || 1) || 1
-  const code = String(unit || '').trim()
-  const rawName = String(unitName || '').trim()
-  if (rawName && isContainerUomName(rawName) && pkgQty > 1) {
-    if (packs > 0 && loose > 0) return `${packs} ${rawName} ${loose} ${code}`.trim()
-    if (packs > 0) return `${packs} ${rawName}`.trim()
-    if (loose > 0) return `${loose} ${code}`.trim()
-    return `0 ${rawName}`.trim()
-  }
-  return `${packs} ${rawName || code}`.trim()
 }
 import '../Dashboard/Dashboard.css'
 import '../Products/Products.css'
@@ -354,6 +334,7 @@ function FullPageQuoteStepper({ quote, onSaved, savedDraft, onDraftChange, draft
     return [{ id: 1, product_id: '', name: '', quantity: 1, rate: 0, amount: 0 }]
   })
 
+  const authUser = useAppSelector((s) => s.auth?.user)
   const [templateFields, setTemplateFields] = useState(() => {
     const raw = draft?.templateFields ?? quote?.template_fields
     if (raw && typeof raw === 'object' && !Array.isArray(raw)) return raw
@@ -365,6 +346,10 @@ function FullPageQuoteStepper({ quote, onSaved, savedDraft, onDraftChange, draft
     }
     return {}
   })
+  const sellerGstinDisplay = useMemo(() => {
+    if (authUser?.gstin || formData.shop_gstin) return authUser?.gstin || formData.shop_gstin
+    try { return JSON.parse(localStorage.getItem('ws_user') || '{}')?.gstin || '' } catch { return '' }
+  }, [authUser?.gstin, formData.shop_gstin])
   const [defaultTemplateHtml, setDefaultTemplateHtml] = useState('')
   const [templateLoading, setTemplateLoading] = useState(true)
   const [templateError, setTemplateError] = useState('')
@@ -1445,10 +1430,17 @@ function FullPageQuoteStepper({ quote, onSaved, savedDraft, onDraftChange, draft
             invoiceNumber={formData.quote_number || quote?.quote_number || ''}
             dueDate={formData.valid_until || ''}
             fromName={formData.shop_name || ''}
-            fromDetails={[formData.shop_phone, formData.shop_email, formData.shop_address].filter(Boolean)}
+            fromDetails={[
+              sellerGstinDisplay ? `GSTIN: ${sellerGstinDisplay}` : '',
+              extractCodeFromGstin(sellerGstinDisplay) ? `State Code: ${extractCodeFromGstin(sellerGstinDisplay)}` : '',
+              formData.shop_phone,
+              formData.shop_email,
+              formData.shop_address,
+            ].filter(Boolean)}
             toName={formData.customer_name || 'Customer'}
             toDetails={[
               formData.customer_gstin ? `GSTIN: ${formData.customer_gstin}` : '',
+              extractCodeFromGstin(formData.customer_gstin) ? `State Code: ${extractCodeFromGstin(formData.customer_gstin)}` : '',
               formData.customer_phone,
               formData.customer_email,
               formData.customer_address,

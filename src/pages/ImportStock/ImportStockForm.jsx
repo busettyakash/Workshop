@@ -9,16 +9,11 @@ import { ArrowRight } from 'lucide-react'
 import WorkflowJourneyHeader from '../../components/ui/WorkflowJourneyHeader'
 import LogoLoader from '../../components/ui/LogoLoader'
 import ImportCalculatorButton from '../../components/ui/ImportCalculator'
+import ImportStockGuideButton from '../../components/ui/ImportStockGuideButton'
+import HsnSearchModal from '../../components/ui/HsnSearchModal'
+import { getOfficialHsnInfo } from '../../utils/gstTaxSplit'
 import api from '../../api/client'
-import { getRandomInt } from '../../utils/cryptoUtils'
-function getPackageQuantity(item, fallback = 1) {
-  const parsed = Number.parseFloat(item?.package_quantity ?? item?.packageQuantity)
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback
-}
-function isContainerUomName(unitName) {
-  const clean = String(unitName || '').trim().toLowerCase()
-  return Boolean(clean)
-}
+import { getPackageQuantity, isContainerUomName } from '../Products/productUnitHelpers'
 import { usePermissions, getFirstAccessibleRoute } from '../../utils/permissionUtils'
 import '../Dashboard/Dashboard.css'
 
@@ -98,6 +93,7 @@ export default function ImportStockForm() {
   const [savedStatus, setSavedStatus] = useState('')
   const [errors, setErrors] = useState({})
   const [focus, setFocus] = useState(null)
+  const [hsnSearchOpen, setHsnSearchOpen] = useState(false)
 
   const todayStr = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date())
 
@@ -108,6 +104,7 @@ export default function ImportStockForm() {
     buyer_state: '',
     name: '',
     sku: '',
+    hsn_code: '',
     category: '',
     buying_price: '',
     price_covers: '',
@@ -174,6 +171,7 @@ export default function ImportStockForm() {
           buyer_state: item.buyer_state || '',
           name: item.name || '',
           sku: item.sku || '',
+          hsn_code: item.official_hsn || item.hsn_code || '',
           category: item.category || '',
           buying_price: item.buying_price || '',
           price_covers: item.price_covers !== undefined && item.price_covers !== null ? item.price_covers : '',
@@ -323,6 +321,9 @@ export default function ImportStockForm() {
   const validateStep2 = () => {
     const err = {}
     if (!form.name.trim()) err.name = 'Product name is required'
+    const rawHsn = String(form.hsn_code || '').trim()
+    if (!rawHsn) err.hsn_code = 'HSN/SAC code is required'
+    else if (!getOfficialHsnInfo(rawHsn)) err.hsn_code = 'Enter a valid 4, 6, or 8-digit HSN/SAC code'
     if (!form.unit) err.unit = 'Please select a Unit of Measure'
     if (!form.price || Number.isNaN(Number.parseFloat(form.price)) || Number.parseFloat(form.price) <= 0) err.price = 'Enter a valid selling price'
     const pkgVal = form.package_quantity
@@ -369,7 +370,7 @@ Location: ${[form.buyer_city, form.buyer_state].filter(Boolean).join(', ') || 'N
 
 PRODUCT SPECIFICATIONS:
 Product Name: ${form.name}
-SKU / Barcode: ${form.sku || 'N/A'}
+HSN/SAC: ${form.hsn_code || 'N/A'}
 Category: ${form.category || 'General'}
 Package Quantity: ${pkgQtyValue} ${unitShort} per pack
 
@@ -576,7 +577,12 @@ Total Quantity (Base Units): ${(Number.parseFloat(form.stock || 0) * (isContaine
               disabled: saving
             }}
             secondaryAction={secondaryAction}
-            extraActions={<ImportCalculatorButton variant="journey" />}
+            extraActions={(
+              <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                <ImportStockGuideButton variant="journey" />
+                <ImportCalculatorButton variant="journey" />
+              </div>
+            )}
           />
 
           {loading ? (
@@ -697,19 +703,35 @@ Total Quantity (Base Units): ${(Number.parseFloat(form.stock || 0) * (isContaine
 
                     <div>
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 3 }}>
-                        <label style={{ display: 'block', fontSize: '0.72rem', fontWeight: 600, color: '#475569', marginBottom: 0 }}>HSN Code</label>
+                        <label htmlFor="hsn_code_input" style={{ display: 'block', fontSize: '0.72rem', fontWeight: 600, color: '#475569', marginBottom: 0 }}>HSN/SAC {REQUIRED_STAR}</label>
                         <button
                           type="button"
-                          onClick={() => {
-                            const code = String(getRandomInt(10000000, 100000000))
-                            setForm(prev => ({ ...prev, hsn_code: code, sku: code }))
-                          }}
+                          onClick={() => setHsnSearchOpen(true)}
                           style={{ background: 'none', border: 'none', color: '#3d68f5', fontSize: '0.72rem', fontWeight: 600, cursor: 'pointer', padding: 0, textDecoration: 'underline' }}
                         >
-                          Auto Generate
+                          Search HSN/SAC
                         </button>
                       </div>
-                      <input name="hsn_code" value={form.hsn_code || form.sku || ''} onChange={e => setForm({ ...form, hsn_code: e.target.value, sku: e.target.value })} placeholder="HSN Code / SKU" style={{ ...inp('hsn_code'), fontFamily: 'monospace', color: '#475569', fontWeight: 600 }} onFocus={() => setFocus('hsn_code')} onBlur={() => setFocus(null)} />
+                      <input
+                        id="hsn_code_input"
+                        name="hsn_code"
+                        value={form.hsn_code || ''}
+                        maxLength={8}
+                        required
+                        inputMode="numeric"
+                        aria-invalid={Boolean(errors.hsn_code)}
+                        aria-describedby={errors.hsn_code ? 'hsn_code_error' : undefined}
+                        onChange={e => {
+                          const digits = e.target.value.replace(/\D/g, '').slice(0, 8)
+                          setForm(prev => ({ ...prev, hsn_code: digits }))
+                          if (errors.hsn_code) setErrors(prev => ({ ...prev, hsn_code: '' }))
+                        }}
+                        placeholder="Enter 4, 6, or 8-digit HSN/SAC"
+                        style={{ ...inp('hsn_code'), fontFamily: 'monospace', color: '#15803d', fontWeight: 600 }}
+                        onFocus={() => setFocus('hsn_code')}
+                        onBlur={() => setFocus(null)}
+                      />
+                      {errors.hsn_code && <span id="hsn_code_error" style={S.error}>{errors.hsn_code}</span>}
                     </div>
 
                     <div>
@@ -1033,9 +1055,9 @@ Total Quantity (Base Units): ${(Number.parseFloat(form.stock || 0) * (isContaine
                       </div>
                       <div style={{ fontSize: '0.75rem', color: '#475569', display: 'flex', flexDirection: 'column', gap: 4 }}>
                         <div><strong style={{ color: '#1e293b' }}>Product Name:</strong> {form.name}</div>
-                        <div><strong style={{ color: '#1e293b' }}>SKU / Barcode:</strong> {form.sku || 'N/A'}</div>
+                        <div><strong style={{ color: '#1e293b' }}>HSN/SAC:</strong> {form.hsn_code || 'N/A'}</div>
                         <div><strong style={{ color: '#1e293b' }}>Category:</strong> {form.category || 'General'}</div>
-                        <div><strong style={{ color: '#1e293b' }}>Package Quantity:</strong> {bw} {uomName}</div>
+                        <div><strong style={{ color: '#1e293b' }}>Package Quantity:</strong> {bw} {uomShort}{isBulkUom ? ' per pack' : ''}</div>
                       </div>
                     </div>
                   </div>
@@ -1074,7 +1096,7 @@ Total Quantity (Base Units): ${(Number.parseFloat(form.stock || 0) * (isContaine
                           ₹{Number.parseFloat(form.price || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                         </div>
                         <div style={{ fontSize: '0.68rem', color: '#64748b', marginTop: 2 }}>
-                          ₹{Number.parseFloat(form.price || 0).toFixed(2)} / {bw} {uomName}
+                          ₹{Number.parseFloat(form.price || 0).toFixed(2)} / {bw} {uomShort}
                         </div>
                       </div>
 
@@ -1122,6 +1144,19 @@ Total Quantity (Base Units): ${(Number.parseFloat(form.stock || 0) * (isContaine
 
         </main>
       </div>
+      <HsnSearchModal
+        isOpen={hsnSearchOpen}
+        initialQuery={form.name || ''}
+        onClose={() => setHsnSearchOpen(false)}
+        onSelect={(code, description) => {
+          setForm(prev => ({
+            ...prev,
+            hsn_code: code,
+            name: (prev.name && prev.name.trim()) ? prev.name : (description || ''),
+          }))
+          setErrors(prev => ({ ...prev, hsn_code: '', name: '' }))
+        }}
+      />
     </div>
   )
 }

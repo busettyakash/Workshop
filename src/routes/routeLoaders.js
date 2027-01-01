@@ -90,6 +90,7 @@ const ROUTE_IMPORTERS = {
   '/reports/purchase': () => import('../pages/Reports/PurchaseReport'),
   '/notes': () => import('../pages/Notes/index'),
   '/emails': () => import('../pages/Emails/index'),
+  '/gst': () => import('../pages/Gst/index'),
   '/settings': () => import('../pages/Settings/index'),
   '/profit-margin': () => import('../pages/Reports/ProfitMarginReport'),
   '/import-stock': () => import('../pages/ImportStock/index'),
@@ -142,6 +143,7 @@ export const ProfitMargin       = lazyWithRetry('/profit-margin', ROUTE_IMPORTER
 export const Quotes             = lazyWithRetry('/quotes', ROUTE_IMPORTERS['/quotes'])
 export const Notes              = lazyWithRetry('/notes', ROUTE_IMPORTERS['/notes'])
 export const Emails             = lazyWithRetry('/emails', ROUTE_IMPORTERS['/emails'])
+export const GstPage            = lazyWithRetry('/gst', ROUTE_IMPORTERS['/gst'])
 export const Settings           = lazyWithRetry('/settings', ROUTE_IMPORTERS['/settings'])
 export const Observability      = lazyWithRetry('/observability', ROUTE_IMPORTERS['/observability'])
 

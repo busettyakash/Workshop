@@ -648,7 +648,7 @@ export default function PriceHistory() {
   const priceHistoryFilterFields = useMemo(() => {
     const getters = {
       name: (row) => row.name || '',
-      hsn: (row) => row.hsn_code || row.sku || '',
+      hsn: (row) => row.official_hsn || row.hsn_code || '',
       category: (row) => row.category || 'General',
       selling_price: (row) => {
         if (row.price === null || row.price === undefined || row.price === '') return ''
@@ -920,7 +920,7 @@ export default function PriceHistory() {
                             case 'hsn':
                               return (
                                 <td key={colKey} style={{ color: '#334155', fontWeight: 500, fontSize: '0.82rem', fontFamily: 'var(--font-body, Inter, sans-serif)' }}>
-                                  {row.hsn_code || row.sku || '—'}
+                                  {row.official_hsn || row.hsn_code || '—'}
                                 </td>
                               )
                             case 'category':

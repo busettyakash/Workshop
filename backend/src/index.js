@@ -57,6 +57,7 @@ import quotesRoutes from './routes/quotes.js'
 import profitMarginRoutes from './routes/profitMargin.js'
 import mcpRoutes from './routes/mcp.js'
 import observabilityRoutes from './routes/observability.js'
+import gstRoutes from './routes/gst.js'
 
 const app = express()
 app.disable('x-powered-by')
@@ -363,6 +364,7 @@ app.use('/api/profit-margin', profitMarginRoutes)
 app.use('/api/reports/profit-margins', profitMarginRoutes)
 app.use(['/mcp', '/api/mcp'], mcpRoutes)
 app.use('/api/observability', observabilityRoutes)
+app.use('/api/gst', gstRoutes)
 
 /* ── 404 Handler ── */
 app.use((_req, res) => {

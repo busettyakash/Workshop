@@ -99,7 +99,8 @@ export function resolvePackDisplay(rawUnit, qty, bagWeight, dbUnit, isQuoteFlow 
   const cleanUnitName = String(customUnitName || '').trim()
   const unitCode = dbUnitStr || uRaw
   const unitName = cleanUnitName || uRaw || unitCode
-  const subtext = bw > 1 ? `${unitName} (${bw} ${unitCode})` : unitName
+  const innerUnit = unitCode && unitCode.toLowerCase() !== unitName.toLowerCase() ? unitCode : ''
+  const subtext = bw > 0 && innerUnit ? `${unitName} (${bw} ${innerUnit})` : unitName
   return { displayQty: qty, displayUnit: isQuoteFlow ? unitName : unitCode, subtext }
 }
 
@@ -144,7 +145,6 @@ export function resolveInvoiceLinePresentation(li, idx, { catalogMap = {}, items
       : Math.round(((lineTotalGross / (grossSubtotal || 1)) * totalDiscount) * 100) / 100
   }
 
-  const pId = li?.product_id || li?.productId || li?.id
   const prodNameRaw = (typeof li === 'string' && li.trim())
     ? li
     : (li?.name || li?.product_name || li?.productName || li?.product || li?.item_name || li?.title || li?.description || '')
@@ -172,13 +172,16 @@ export function resolveInvoiceLinePresentation(li, idx, { catalogMap = {}, items
     rawUnit
   })
 
-  const rawHsn = li?.hsn_code || li?.hsn || li?.sku || dbProd?.hsn || dbProd?.hsn_code || dbProd?.sku || ''
-  const hsnCode = (!rawHsn || rawHsn === '—' || rawHsn === '-')
-    ? `1006${String(pId || (idx + 1001)).padStart(4, '0')}`
-    : rawHsn
+  const rawPlatformHsn = li?.sku || dbProd?.sku || ''
+  const platformHsn = (!rawPlatformHsn || rawPlatformHsn === '—' || rawPlatformHsn === '-') ? '—' : String(rawPlatformHsn).trim()
+  const rawOfficialHsn = li?.official_hsn || dbProd?.official_hsn || ''
+  const officialHsn = (!rawOfficialHsn || rawOfficialHsn === '—' || rawOfficialHsn === '-') ? '' : String(rawOfficialHsn).trim()
+  const hsnCode = officialHsn || '—'
 
   return {
     hsnCode,
+    platformHsn,
+    officialHsn: officialHsn || '—',
     prodName,
     subtext,
     displayQty,

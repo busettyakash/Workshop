@@ -477,10 +477,10 @@ const css = `
   --ui-dpkc-card: var(--aui-overlay, var(--aui-surface, #ffffff));
   --ui-dpkc-wash: rgba(15, 23, 42, 0.06);
   --ui-dpkc-readonly: rgba(15, 23, 42, 0.03);
-  --ui-dpkc-chip: var(--aui-primary, #0f172a);
+  --ui-dpkc-chip: #2563eb;
   --ui-dpkc-on-chip: var(--aui-on-primary, #fcfcfc);
   --ui-dpkc-accent: #2563eb;
-  --ui-dpkc-today-on-chip: var(--aui-blue, #4fb0fe);
+  --ui-dpkc-today-on-chip: #ffffff;
   --ui-dpkc-shadow: 0 0 0 1px #cbd5e1, 0 1px 2px 0 rgba(15, 23, 42, 0.05);
   --ui-dpkc-shadow-hover: 0 0 0 1px #94a3b8, 0 1px 2px 0 rgba(15, 23, 42, 0.07);
   --ui-dpkc-shadow-open: 0 0 0 1.5px #2563eb, 0 0 0 3px rgba(37, 99, 235, 0.12);

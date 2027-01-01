@@ -17,6 +17,10 @@ export default function HsnSearchModal({ isOpen, onClose, onSelect, initialQuery
   const [searchError, setSearchError] = useState('')
   const [uploading, setUploading] = useState(false)
   const [refreshTick, setRefreshTick] = useState(0)
+  const activeRole = String(
+    typeof window !== 'undefined' ? (window.sessionStorage?.getItem('ws_active_role') || 'owner') : 'owner'
+  ).trim().toLowerCase()
+  const canUploadHsn = !activeRole || activeRole === 'owner' || activeRole === 'admin'
   const fileInputRef = useRef(null)
   const dialogRef = useRef(null)
   const searchInputRef = useRef(null)
@@ -199,16 +203,20 @@ export default function HsnSearchModal({ isOpen, onClose, onSelect, initialQuery
                 style={{ width: '100%', padding: '8px 12px 8px 32px', border: '1px solid #cbd5e1', borderRadius: 6, fontSize: '0.84rem', outline: 'none', boxSizing: 'border-box' }}
               />
             </div>
-            <input ref={fileInputRef} type="file" accept=".xlsx" onChange={handleUploadXlsx} style={{ display: 'none' }} />
-            <button
-              type="button"
-              onClick={() => fileInputRef.current?.click()}
-              disabled={uploading}
-              style={{ display: 'inline-flex', alignItems: 'center', gap: 6, height: 36, padding: '0 12px', fontSize: '0.76rem', fontWeight: 600, borderRadius: 6, border: '1px solid #cbd5e1', background: '#fff', color: '#334155', cursor: 'pointer', whiteSpace: 'nowrap' }}
-            >
-              {uploading ? <Loader2 size={14} className="ws-spin" /> : <Upload size={14} />}
-              {uploading ? 'Loading...' : 'Upload HSN_SAC.xlsx'}
-            </button>
+            {canUploadHsn && (
+              <>
+                <input ref={fileInputRef} type="file" accept=".xlsx" onChange={handleUploadXlsx} style={{ display: 'none' }} />
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  disabled={uploading}
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: 6, height: 36, padding: '0 12px', fontSize: '0.76rem', fontWeight: 600, borderRadius: 6, border: '1px solid #cbd5e1', background: '#fff', color: '#334155', cursor: 'pointer', whiteSpace: 'nowrap' }}
+                >
+                  {uploading ? <Loader2 size={14} className="ws-spin" /> : <Upload size={14} />}
+                  {uploading ? 'Loading...' : 'Upload HSN_SAC.xlsx'}
+                </button>
+              </>
+            )}
           </div>
         </div>
 
@@ -247,11 +255,20 @@ export default function HsnSearchModal({ isOpen, onClose, onSelect, initialQuery
               return (
                 <div style={{ padding: 36, textAlign: 'center', color: '#475569', fontSize: '0.84rem', lineHeight: 1.6 }}>
                   No official HSN/SAC directory loaded yet.<br />
-                  Download <strong>HSN_SAC.xlsx</strong> from{' '}
-                  <a href="https://services.gst.gov.in/services/searchhsnsac" target="_blank" rel="noreferrer" style={{ color: '#2563eb', fontWeight: 600 }}>
-                    gst.gov.in ↗
-                  </a>{' '}
-                  and click <strong>Upload HSN_SAC.xlsx</strong> above to load all official Goods &amp; Services codes.
+                  {canUploadHsn ? (
+                    <>
+                      Download <strong>HSN_SAC.xlsx</strong> from{' '}
+                      <a href="https://services.gst.gov.in/services/searchhsnsac" target="_blank" rel="noreferrer" style={{ color: '#2563eb', fontWeight: 600 }}>
+                        gst.gov.in ↗
+                      </a>{' '}
+                      and click <strong>Upload HSN_SAC.xlsx</strong> above to load all official Goods &amp; Services codes.
+                    </>
+                  ) : (
+                    <>
+                      Please ask your workspace <strong>Admin</strong> or <strong>Owner</strong> to upload the official{' '}
+                      <strong>HSN_SAC.xlsx</strong> file from gst.gov.in.
+                    </>
+                  )}
                 </div>
               )
             }

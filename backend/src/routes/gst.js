@@ -1029,13 +1029,15 @@ router.post('/hsn-master/upload', requireAuth, async (req, res) => {
   try {
     const role = String(req?.memberRole || '').trim().toLowerCase()
     const isAdminOrOwner = !req?.memberRole || role === 'owner' || role === 'admin'
+    if (!isAdminOrOwner) {
+      return res.status(403).json({ error: 'Forbidden: Only workspace Owners or Admins can upload HSN_SAC.xlsx. Please ask your Admin to upload it.' })
+    }
     const allowlist = String(process.env.HSN_ADMIN_EMAILS || '')
       .split(',')
       .map(s => s.trim().toLowerCase())
       .filter(Boolean)
     const callerEmail = String(req?.user?.email || '').trim().toLowerCase()
-    const isPlatformAdmin = allowlist.length > 0 && Boolean(callerEmail) && allowlist.includes(callerEmail)
-    if (!isAdminOrOwner || !isPlatformAdmin) {
+    if (allowlist.length > 0 && (!callerEmail || !allowlist.includes(callerEmail))) {
       return res.status(403).json({ error: 'Forbidden: Only authorized administrators can replace the shared HSN/SAC catalog.' })
     }
     const fileBase64 = String(req.body?.fileBase64 || '')

@@ -8,6 +8,7 @@ import { getCached, setCached, deleteCachedPattern, clearMemoryCachePrefix, with
 import { clearProductsCache } from './products.js'
 import { clearProductHsnCache } from '../lib/productCache.js'
 import { resolvePackageQuantity, parsePackageQuantityInput, withPackageQuantity, resolveContainerUnitLabel, isContainerUomName, DIRECT_MEASURE_UNIT_LIST } from '../lib/packageQuantity.js'
+import { parseAndValidateHsn } from '../lib/gstUtils.js'
 
 const router = Router()
 router.use(apiLimiter)
@@ -49,7 +50,7 @@ async function ensureImportStockSchema() {
     SELECT
       (SELECT COUNT(*) FROM information_schema.columns
        WHERE table_schema = 'public' AND table_name = 'import_stock'
-         AND column_name IN ('hsn_code','updated_price','updated_price_date','buyer_name','buyer_phone','buyer_city','buyer_state','buying_price','price_covers','loose_kg','package_quantity','unit_name','note','add_stock_qty','paid_amount','amount_paid','total_amount','balance_due','payment_mode','created_by_name','created_by_email','created_by_role')) AS i_cols,
+         AND column_name IN ('official_hsn','updated_price','updated_price_date','buyer_name','buyer_phone','buyer_city','buyer_state','buying_price','price_covers','loose_kg','package_quantity','unit_name','note','add_stock_qty','paid_amount','amount_paid','total_amount','balance_due','payment_mode','created_by_name','created_by_email','created_by_role')) AS i_cols,
       (SELECT COUNT(*) FROM information_schema.columns
        WHERE table_schema = 'public' AND table_name = 'import_stock'
          AND column_name = 'bag_weight') AS i_legacy_col,
@@ -67,7 +68,7 @@ async function ensureImportStockSchema() {
   await query(`
     DO $$
     BEGIN
-      ALTER TABLE import_stock ADD COLUMN IF NOT EXISTS hsn_code VARCHAR(50);
+      ALTER TABLE import_stock ADD COLUMN IF NOT EXISTS official_hsn VARCHAR(50);
       ALTER TABLE import_stock ADD COLUMN IF NOT EXISTS updated_price DECIMAL(10, 2);
       ALTER TABLE import_stock ADD COLUMN IF NOT EXISTS updated_price_date DATE DEFAULT CURRENT_DATE;
       ALTER TABLE import_stock ADD COLUMN IF NOT EXISTS buyer_name TEXT;
@@ -190,8 +191,6 @@ router.use(async (req, _res, next) => {
     ensureSchemaOnce('import_stock_indexes_v1', async () => {
       await Promise.all([
         query('CREATE INDEX IF NOT EXISTS idx_import_stock_payments_stock_user_created ON import_stock_payments (import_stock_id, user_id, created_at DESC)'),
-        query('CREATE INDEX IF NOT EXISTS idx_products_user_text_sku ON products ((user_id::text), sku)'),
-        query('CREATE INDEX IF NOT EXISTS idx_products_user_text_hsn ON products ((user_id::text), hsn_code)'),
       ])
     }).catch((err) => {
       console.warn('[ImportStock Index Setup Warning]', err.message)
@@ -228,7 +227,7 @@ const PRODUCT_LOOKUP_LATERAL = `
        FROM products p
        WHERE (p.user_id::text IN (i.user_id::text, 'default-user') OR i.user_id::text = 'default-user')
          AND (
-           (i.sku IS NOT NULL AND i.sku <> '' AND i.sku <> 'N/A' AND (p.sku = i.sku OR p.hsn_code = i.sku))
+           (i.sku IS NOT NULL AND i.sku <> '' AND i.sku <> 'N/A' AND p.sku = i.sku)
            OR LOWER(TRIM(p.name)) = LOWER(TRIM(i.name))
          )
        ORDER BY p.updated_at DESC, p.created_at DESC
@@ -252,7 +251,7 @@ async function fetchImportStockCursor(res, { userId, searchPattern, statusFilter
        SELECT i.*
        FROM import_stock i
        WHERE i.user_id = $1
-         AND ($2::text IS NULL OR i.name ILIKE $2 OR i.sku ILIKE $2 OR i.hsn_code ILIKE $2 OR i.buyer_name ILIKE $2)
+         AND ($2::text IS NULL OR i.name ILIKE $2 OR i.sku ILIKE $2 OR i.official_hsn ILIKE $2 OR i.buyer_name ILIKE $2)
          AND ($3::text IS NULL OR i.status = $3)
          AND ($8::date IS NULL OR (i.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date = $8::date)
          AND ($9::date IS NULL OR EXISTS (
@@ -328,7 +327,7 @@ async function fetchImportStockOffset(res, { userId, searchPattern, statusFilter
          SELECT i.*
          FROM import_stock i
          WHERE i.user_id = $1
-           AND ($2::text IS NULL OR i.name ILIKE $2 OR i.sku ILIKE $2 OR i.hsn_code ILIKE $2 OR i.buyer_name ILIKE $2)
+           AND ($2::text IS NULL OR i.name ILIKE $2 OR i.sku ILIKE $2 OR i.official_hsn ILIKE $2 OR i.buyer_name ILIKE $2)
            AND ($3::text IS NULL OR i.status = $3)
            AND ($7::date IS NULL OR (i.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date = $7::date)
            AND ($8::date IS NULL OR EXISTS (
@@ -388,7 +387,7 @@ ${PRODUCT_LOOKUP_LATERAL}
     query(
       `SELECT COUNT(*) FROM import_stock i
        WHERE i.user_id = $1
-         AND ($2::text IS NULL OR i.name ILIKE $2 OR i.sku ILIKE $2 OR i.hsn_code ILIKE $2 OR i.buyer_name ILIKE $2)
+         AND ($2::text IS NULL OR i.name ILIKE $2 OR i.sku ILIKE $2 OR i.official_hsn ILIKE $2 OR i.buyer_name ILIKE $2)
          AND ($3::text IS NULL OR i.status = $3)
          AND ($4::date IS NULL OR (i.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date = $4::date)
          AND ($5::date IS NULL OR EXISTS (
@@ -469,6 +468,7 @@ router.get('/:id', async (req, res) => {
         `SELECT i.id, i.status, i.created_at, i.updated_at, i.user_id, i.buying_price, i.buyer_name, i.buyer_phone, i.buyer_city, i.buyer_state, i.add_stock_qty, i.paid_amount, i.payment_mode, i.total_amount, i.amount_paid, i.balance_due,
           CASE WHEN i.status = 'added' THEN COALESCE(p.name, i.name) ELSE i.name END AS name,
           CASE WHEN i.status = 'added' THEN COALESCE(p.sku, i.sku) ELSE i.sku END AS sku,
+          CASE WHEN i.status = 'added' THEN COALESCE(p.official_hsn, i.official_hsn) ELSE i.official_hsn END AS official_hsn,
           CASE WHEN i.status = 'added' THEN COALESCE(p.category, i.category) ELSE i.category END AS category,
           CASE WHEN i.status = 'added' THEN COALESCE(p.price, i.price) ELSE i.price END AS price,
           CASE WHEN i.status = 'added' THEN COALESCE(p.price_covers, i.price_covers) ELSE i.price_covers END AS price_covers,
@@ -488,11 +488,11 @@ router.get('/:id', async (req, res) => {
           COALESCE(p.stock, i.stock) AS live_product_stock
          FROM import_stock i
          LEFT JOIN LATERAL (
-           SELECT id, name, sku, category, price, price_covers, updated_price, updated_price_date, stock, unit, unit_name, description, package_quantity, loose_kg, updated_at
+           SELECT id, name, sku, official_hsn, category, price, price_covers, updated_price, updated_price_date, stock, unit, unit_name, description, package_quantity, loose_kg, updated_at
            FROM products 
            WHERE (user_id::text = i.user_id::text OR user_id = 'default-user')
              AND (
-               (i.sku IS NOT NULL AND i.sku <> '' AND i.sku <> 'N/A' AND (sku = i.sku OR hsn_code = i.sku))
+               (i.sku IS NOT NULL AND i.sku <> '' AND i.sku <> 'N/A' AND sku = i.sku)
                OR (LOWER(TRIM(name)) = LOWER(TRIM(i.name)))
              ) 
            ORDER BY updated_at DESC, created_at DESC LIMIT 1
@@ -534,7 +534,14 @@ router.get('/:id', async (req, res) => {
 /* POST /api/import-stock */
 router.post('/', async (req, res) => {
   const userId = req.workspaceId
-  const { name, sku, category, price, buying_price, price_covers, updated_price, updated_price_date, stock, status, unit, unit_name, description, buyer_name, buyer_phone, buyer_city, buyer_state, note, add_stock_qty } = req.body
+  const { name, sku, hsn_code, official_hsn, category, price, buying_price, price_covers, updated_price, updated_price_date, stock, status, unit, unit_name, description, buyer_name, buyer_phone, buyer_city, buyer_state, note, add_stock_qty } = req.body
+  const hasExplicitHsn = official_hsn !== undefined || hsn_code !== undefined
+  const rawHsnValue = official_hsn !== undefined ? official_hsn : hsn_code
+  const parsedHsn = hasExplicitHsn
+    ? parseAndValidateHsn(rawHsnValue)
+    : { value: null, error: null }
+  if (parsedHsn.error) return res.status(400).json({ error: parsedHsn.error })
+  const cleanHsnCode = parsedHsn.value
   const packageQtyVal = parsePackageQuantityInput(req.body, 1)
   console.log('%s POST / — creating stock item', LOG_PREFIX)
   if (!name || price === undefined || price === null || price === '') {
@@ -580,19 +587,19 @@ router.post('/', async (req, res) => {
 
     const { rows } = await query(
       `INSERT INTO import_stock (
-        name, sku, category, price, buying_price, price_covers, updated_price, updated_price_date,
+        name, sku, official_hsn, category, price, buying_price, price_covers, updated_price, updated_price_date,
         stock, status, unit, unit_name, description, user_id, package_quantity, buyer_name, buyer_phone,
         buyer_city, buyer_state, note, add_stock_qty, total_amount, amount_paid, paid_amount,
         balance_due, created_by_name, created_by_email, created_by_role, created_at, updated_at
       )
        VALUES (
-        $1, $2, $3, $4, $5, $6, $7, $8,
-        $9, $10, $11, $12, $13, $14, $15, $16, $17,
-        $18, $19, $20, $21, $22, 0, 0,
-        $23, $24, $25, $26, NOW(), NOW()
+        $1, $2, $3, $4, $5, $6, $7, $8, $9,
+        $10, $11, $12, $13, $14, $15, $16, $17, $18,
+        $19, $20, $21, $22, $23, 0, 0,
+        $24, $25, $26, $27, NOW(), NOW()
       ) RETURNING *`,
       [
-        name, sku, category, price,
+        name, sku, cleanHsnCode, category, price,
         buying_price ? Number.parseFloat(buying_price) : null,
         price_covers ? Number.parseFloat(price_covers) : null,
         updated_price ? Number.parseFloat(updated_price) : null,
@@ -668,16 +675,22 @@ async function syncProductStockFromImportEdit(userId, oldRec, body, finalUpdated
   )
 
   const nextPkgQty = parsePackageQuantityInput(body, 1)
+  const hasExplicitSyncHsn = body.official_hsn !== undefined || body.hsn_code !== undefined
+  const rawSyncHsnValue = body.official_hsn !== undefined ? body.official_hsn : body.hsn_code
+  const parsedSyncHsn = hasExplicitSyncHsn
+    ? parseAndValidateHsn(rawSyncHsnValue)
+    : { value: null, error: null }
+  const syncHsnProvided = hasExplicitSyncHsn && !parsedSyncHsn.error
   await query(
-    `UPDATE products SET name=$1, sku=$2, category=$3, price=$4, price_covers=$5, updated_price=$6, updated_price_date=$7, stock=$8, unit=$9, unit_name=$10, description=$11, package_quantity=$12, updated_at=NOW()
-     WHERE id=$13`,
+    `UPDATE products SET name=$1, sku=$2, official_hsn=CASE WHEN $15::boolean THEN $3 ELSE official_hsn END, category=$4, price=$5, price_covers=$6, updated_price=$7, updated_price_date=$8, stock=$9, unit=$10, unit_name=$11, description=$12, package_quantity=$13, updated_at=NOW()
+     WHERE id=$14`,
     [
-      body.name, body.sku, body.category, body.price,
+      body.name, body.sku, parsedSyncHsn.value, body.category, body.price,
       body.price_covers ? Number.parseFloat(body.price_covers) : null,
       finalUpdatedPrice,
       finalPriceDate,
       finalProductStock,
-      body.unit || '', body.unit_name ? String(body.unit_name).trim() : null, body.description, nextPkgQty, prod.id
+      body.unit || '', body.unit_name ? String(body.unit_name).trim() : null, body.description, nextPkgQty, prod.id, syncHsnProvided
     ]
   )
 
@@ -693,7 +706,14 @@ async function syncProductStockFromImportEdit(userId, oldRec, body, finalUpdated
 /* PUT /api/import-stock/:id */
 router.put('/:id', async (req, res) => {
   const userId = req.workspaceId
-  const { name, sku, category, price, buying_price, price_covers, updated_price, updated_price_date, stock, status, unit, unit_name, description, buyer_name, buyer_phone, buyer_city, buyer_state, note, add_stock_qty } = req.body
+  const { name, sku, hsn_code, official_hsn, category, price, buying_price, price_covers, updated_price, updated_price_date, stock, status, unit, unit_name, description, buyer_name, buyer_phone, buyer_city, buyer_state, note, add_stock_qty } = req.body
+  const hasExplicitHsn = official_hsn !== undefined || hsn_code !== undefined
+  const rawHsnValue = official_hsn !== undefined ? official_hsn : hsn_code
+  const parsedHsn = hasExplicitHsn
+    ? parseAndValidateHsn(rawHsnValue)
+    : { value: null, error: null }
+  if (parsedHsn.error) return res.status(400).json({ error: parsedHsn.error })
+  const cleanHsnCode = parsedHsn.value
   const packageQtyVal = parsePackageQuantityInput(req.body, 1)
   console.log('%s PUT /:id', LOG_PREFIX)
   try {
@@ -712,10 +732,10 @@ router.put('/:id', async (req, res) => {
     }
 
     const { rows } = await query(
-      `UPDATE import_stock SET name=$1, sku=$2, category=$3, price=$4, buying_price=$5, price_covers=$6, updated_price=$7, updated_price_date=$8, stock=$9, status=$10, unit=$11, unit_name=$12, description=$13, package_quantity=$14, buyer_name=$15, buyer_phone=$16, buyer_city=$17, buyer_state=$18, note=$19, add_stock_qty=$20, updated_at=NOW()
-       WHERE id=$21 AND user_id = $22 RETURNING *`,
+      `UPDATE import_stock SET name=$1, sku=$2, official_hsn=CASE WHEN $24::boolean THEN $3 ELSE official_hsn END, category=$4, price=$5, buying_price=$6, price_covers=$7, updated_price=$8, updated_price_date=$9, stock=$10, status=$11, unit=$12, unit_name=$13, description=$14, package_quantity=$15, buyer_name=$16, buyer_phone=$17, buyer_city=$18, buyer_state=$19, note=$20, add_stock_qty=$21, updated_at=NOW()
+       WHERE id=$22 AND user_id = $23 RETURNING *`,
       [
-        name, sku, category, price,
+        name, sku, cleanHsnCode, category, price,
         buying_price ? Number.parseFloat(buying_price) : null,
         price_covers ? Number.parseFloat(price_covers) : null,
         finalUpdatedPrice,
@@ -724,7 +744,7 @@ router.put('/:id', async (req, res) => {
         buyer_name || null, buyer_phone || null, buyer_city || null, buyer_state || null,
         note || null,
         add_stock_qty ? Number.parseFloat(add_stock_qty) : null,
-        req.params.id, userId
+        req.params.id, userId, hasExplicitHsn
       ]
     )
     if (!rows.length) {
@@ -1046,32 +1066,34 @@ async function bulkSyncOrInsertProductsFromImport(importRows, userId) {
   if (toInsert.length > 0) {
     const insertedRes = await query(
       `INSERT INTO products
-         (name, sku, category, price, price_covers, updated_price, updated_price_date, stock, loose_kg, unit, unit_name, status, description, user_id, package_quantity, created_by_name, created_by_email, created_by_role, created_at, updated_at)
+         (name, sku, official_hsn, category, price, price_covers, updated_price, updated_price_date, stock, loose_kg, unit, unit_name, status, description, user_id, package_quantity, created_by_name, created_by_email, created_by_role, created_at, updated_at)
        SELECT
          UNNEST($1::text[]),
          UNNEST($2::text[]),
          UNNEST($3::text[]),
-         UNNEST($4::numeric[]),
+         UNNEST($4::text[]),
          UNNEST($5::numeric[]),
          UNNEST($6::numeric[]),
-         UNNEST($7::date[]),
-         UNNEST($8::numeric[]),
+         UNNEST($7::numeric[]),
+         UNNEST($8::date[]),
          UNNEST($9::numeric[]),
-         UNNEST($10::text[]),
+         UNNEST($10::numeric[]),
          UNNEST($11::text[]),
-         'active',
          UNNEST($12::text[]),
-         $13,
-         UNNEST($14::numeric[]),
-         UNNEST($15::text[]),
+         'active',
+         UNNEST($13::text[]),
+         $14,
+         UNNEST($15::numeric[]),
          UNNEST($16::text[]),
          UNNEST($17::text[]),
+         UNNEST($18::text[]),
          NOW(),
          NOW()
        RETURNING id`,
       [
         toInsert.map(x => x.item.name),
         toInsert.map(x => x.item.sku || null),
+        toInsert.map(x => x.item.official_hsn || x.item.hsn_code || null),
         toInsert.map(x => x.item.category || null),
         toInsert.map(x => x.item.price),
         toInsert.map(x => x.priceCovers),

@@ -7,6 +7,7 @@ import { clearProductHsnCache } from '../lib/productCache.js'
 import redis from '../lib/redis.js'
 import { getCached, setCached, deleteCachedPattern, clearMemoryCachePrefix } from '../lib/fastCache.js'
 import { resolvePackageQuantity, parsePackageQuantityInput, withPackageQuantity, resolveContainerUnitLabel } from '../lib/packageQuantity.js'
+import { parseAndValidateHsn } from '../lib/gstUtils.js'
 
 const router = Router()
 router.use(apiLimiter)
@@ -50,7 +51,7 @@ async function ensureProductsSchema() {
     SELECT
       (SELECT COUNT(*) FROM information_schema.columns
        WHERE table_schema = 'public' AND table_name = 'products'
-         AND column_name IN ('next_restock_time','updated_price','updated_price_date','hsn_code','price_covers','package_quantity','unit_name','created_by_name','created_by_email','created_by_role')) AS p_cols,
+         AND column_name IN ('next_restock_time','updated_price','updated_price_date','official_hsn','price_covers','package_quantity','unit_name','created_by_name','created_by_email','created_by_role')) AS p_cols,
       (SELECT COUNT(*) FROM information_schema.columns
        WHERE table_schema = 'public' AND table_name = 'products'
          AND column_name = 'bag_weight') AS p_legacy_col,
@@ -87,7 +88,7 @@ async function ensureProductsSchema() {
     ALTER TABLE products ADD COLUMN IF NOT EXISTS next_restock_time TEXT DEFAULT 'TBD';
     ALTER TABLE products ADD COLUMN IF NOT EXISTS updated_price DECIMAL(10, 2);
     ALTER TABLE products ADD COLUMN IF NOT EXISTS updated_price_date DATE DEFAULT CURRENT_DATE;
-    ALTER TABLE products ADD COLUMN IF NOT EXISTS hsn_code VARCHAR(50);
+    ALTER TABLE products ADD COLUMN IF NOT EXISTS official_hsn VARCHAR(50);
     ALTER TABLE products ADD COLUMN IF NOT EXISTS price_covers DECIMAL(10, 2);
     ALTER TABLE products ADD COLUMN IF NOT EXISTS package_quantity NUMERIC DEFAULT 1;
     ALTER TABLE products ADD COLUMN IF NOT EXISTS unit_name VARCHAR(100);
@@ -194,37 +195,48 @@ async function fetchProductsWithCursor(res, { userId, searchPattern, categoryFil
   const cursorCreatedAt = cursor.created_at || null
   const cursorId = cursor.id || null
   const { rows } = await query(
-    `SELECT products.*, 
-       COALESCE(NULLIF(TRIM(products.unit_name), ''), uom_fb.name) AS unit_name,
+    `WITH paged_products AS (
+       SELECT products.*
+       FROM products
+       WHERE (products.user_id::text = $1::text OR products.user_id = 'default-user' OR $1 = 'default-user')
+         AND ($2::text IS NULL OR COALESCE(products.name, '') ILIKE $2 OR COALESCE(products.sku, '') ILIKE $2 OR COALESCE(products.official_hsn, '') ILIKE $2)
+         AND ($3::text IS NULL OR products.category = $3)
+         AND ($4::text IS NULL OR products.status = $4)
+         AND ($9::date IS NULL OR (products.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date = $9::date)
+         AND ($5::timestamptz IS NULL OR $6::integer IS NULL OR (products.created_at, products.id) < ($5, $6))
+       ORDER BY
+         CASE WHEN $7::text = 'price_asc' THEN products.price END ASC,
+         CASE WHEN $7::text = 'price_desc' THEN products.price END DESC,
+         CASE WHEN $7::text = 'stock_asc' THEN products.stock END ASC,
+         CASE WHEN $7::text = 'stock_desc' THEN products.stock END DESC,
+         CASE WHEN $7::text = 'default' THEN products.created_at END DESC,
+         products.id DESC
+       LIMIT $8
+     )
+     SELECT paged_products.*,
+       COALESCE(NULLIF(TRIM(paged_products.unit_name), ''), uom_fb.name) AS unit_name,
        COALESCE(
-         NULLIF(TRIM(products.created_by_name), 'Admin'),
+         NULLIF(TRIM(paged_products.created_by_name), 'Admin'),
          NULLIF(TRIM(CONCAT(sp.first_name, ' ', sp.last_name)), ''),
          sp.shop_name,
          'Admin'
-       ) AS created_by_name, 
-        CASE WHEN products.created_by_role ILIKE 'member' THEN 'Member' ELSE 'Admin' END AS created_by_role 
-     FROM products
-     LEFT JOIN shop_profiles sp ON products.user_id::text = sp.user_id::text
+       ) AS created_by_name,
+       CASE WHEN paged_products.created_by_role ILIKE 'member' THEN 'Member' ELSE 'Admin' END AS created_by_role
+     FROM paged_products
+     LEFT JOIN shop_profiles sp ON paged_products.user_id::text = sp.user_id::text
      LEFT JOIN LATERAL (
        SELECT name FROM uoms u
-       WHERE u.user_id::text = products.user_id::text
-         AND LOWER(TRIM(u.code)) = LOWER(TRIM(products.unit))
+       WHERE u.user_id::text = paged_products.user_id::text
+         AND LOWER(TRIM(u.code)) = LOWER(TRIM(paged_products.unit))
        ORDER BY u.id ASC LIMIT 1
-     ) uom_fb ON (products.unit_name IS NULL OR TRIM(products.unit_name) = '')
-     WHERE (products.user_id::text = $1::text OR products.user_id = 'default-user' OR $1 = 'default-user')
-       AND ($2::text IS NULL OR COALESCE(products.name, '') ILIKE $2 OR COALESCE(products.sku, '') ILIKE $2 OR COALESCE(products.hsn_code, '') ILIKE $2)
-       AND ($3::text IS NULL OR products.category = $3)
-       AND ($4::text IS NULL OR products.status = $4)
-       AND ($9::date IS NULL OR (products.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date = $9::date)
-       AND ($5::timestamptz IS NULL OR $6::integer IS NULL OR (products.created_at, products.id) < ($5, $6))
+     ) uom_fb ON (paged_products.unit_name IS NULL OR TRIM(paged_products.unit_name) = '')
      ORDER BY
-       CASE WHEN $7::text = 'price_asc' THEN products.price END ASC,
-       CASE WHEN $7::text = 'price_desc' THEN products.price END DESC,
-       CASE WHEN $7::text = 'stock_asc' THEN products.stock END ASC,
-       CASE WHEN $7::text = 'stock_desc' THEN products.stock END DESC,
-       CASE WHEN $7::text = 'default' THEN products.created_at END DESC,
-       products.id DESC
-     LIMIT $8`,
+       CASE WHEN $7::text = 'price_asc' THEN paged_products.price END ASC,
+       CASE WHEN $7::text = 'price_desc' THEN paged_products.price END DESC,
+       CASE WHEN $7::text = 'stock_asc' THEN paged_products.stock END ASC,
+       CASE WHEN $7::text = 'stock_desc' THEN paged_products.stock END DESC,
+       CASE WHEN $7::text = 'default' THEN paged_products.created_at END DESC,
+       paged_products.id DESC`,
     [userId, searchPattern, categoryFilter, finalStatus, cursorCreatedAt, cursorId, sortMode, limit + 1, createdDateFilter]
   )
   const hasNextPage = rows.length > limit
@@ -238,37 +250,47 @@ async function fetchProductsWithCursor(res, { userId, searchPattern, categoryFil
 
 async function fetchProductsWithOffset({ userId, searchPattern, categoryFilter, finalStatus, createdDateFilter, page, limit, offset, sortMode }) {
   const { rows: rawRows } = await query(
-    `SELECT products.*, 
-       COALESCE(NULLIF(TRIM(products.unit_name), ''), uom_fb.name) AS unit_name,
+    `WITH paged_products AS (
+       SELECT products.*, COUNT(*) OVER() AS _total_count
+       FROM products
+       WHERE (products.user_id::text = $1::text OR products.user_id = 'default-user' OR $1 = 'default-user')
+         AND ($2::text IS NULL OR COALESCE(products.name, '') ILIKE $2 OR COALESCE(products.sku, '') ILIKE $2 OR COALESCE(products.official_hsn, '') ILIKE $2)
+         AND ($3::text IS NULL OR products.category = $3)
+         AND ($4::text IS NULL OR products.status = $4)
+         AND ($8::date IS NULL OR (products.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date = $8::date)
+       ORDER BY
+         CASE WHEN $5::text = 'price_asc' THEN products.price END ASC,
+         CASE WHEN $5::text = 'price_desc' THEN products.price END DESC,
+         CASE WHEN $5::text = 'stock_asc' THEN products.stock END ASC,
+         CASE WHEN $5::text = 'stock_desc' THEN products.stock END DESC,
+         CASE WHEN $5::text = 'default' THEN products.created_at END DESC,
+         products.id DESC
+       LIMIT $6 OFFSET $7
+     )
+     SELECT paged_products.*,
+       COALESCE(NULLIF(TRIM(paged_products.unit_name), ''), uom_fb.name) AS unit_name,
        COALESCE(
-         NULLIF(TRIM(products.created_by_name), 'Admin'),
+         NULLIF(TRIM(paged_products.created_by_name), 'Admin'),
          NULLIF(TRIM(CONCAT(sp.first_name, ' ', sp.last_name)), ''),
          sp.shop_name,
          'Admin'
-       ) AS created_by_name, 
-        CASE WHEN products.created_by_role ILIKE 'member' THEN 'Member' ELSE 'Admin' END AS created_by_role, 
-       COUNT(*) OVER() AS _total_count 
-     FROM products
-     LEFT JOIN shop_profiles sp ON products.user_id::text = sp.user_id::text
+       ) AS created_by_name,
+       CASE WHEN paged_products.created_by_role ILIKE 'member' THEN 'Member' ELSE 'Admin' END AS created_by_role
+     FROM paged_products
+     LEFT JOIN shop_profiles sp ON paged_products.user_id::text = sp.user_id::text
      LEFT JOIN LATERAL (
        SELECT name FROM uoms u
-       WHERE u.user_id::text = products.user_id::text
-         AND LOWER(TRIM(u.code)) = LOWER(TRIM(products.unit))
+       WHERE u.user_id::text = paged_products.user_id::text
+         AND LOWER(TRIM(u.code)) = LOWER(TRIM(paged_products.unit))
        ORDER BY u.id ASC LIMIT 1
-     ) uom_fb ON (products.unit_name IS NULL OR TRIM(products.unit_name) = '')
-     WHERE (products.user_id::text = $1::text OR products.user_id = 'default-user' OR $1 = 'default-user')
-       AND ($2::text IS NULL OR COALESCE(products.name, '') ILIKE $2 OR COALESCE(products.sku, '') ILIKE $2 OR COALESCE(products.hsn_code, '') ILIKE $2)
-       AND ($3::text IS NULL OR products.category = $3)
-       AND ($4::text IS NULL OR products.status = $4)
-       AND ($8::date IS NULL OR (products.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date = $8::date)
+     ) uom_fb ON (paged_products.unit_name IS NULL OR TRIM(paged_products.unit_name) = '')
      ORDER BY
-       CASE WHEN $5::text = 'price_asc' THEN products.price END ASC,
-       CASE WHEN $5::text = 'price_desc' THEN products.price END DESC,
-       CASE WHEN $5::text = 'stock_asc' THEN products.stock END ASC,
-       CASE WHEN $5::text = 'stock_desc' THEN products.stock END DESC,
-       CASE WHEN $5::text = 'default' THEN products.created_at END DESC,
-       products.id DESC
-     LIMIT $6 OFFSET $7`,
+       CASE WHEN $5::text = 'price_asc' THEN paged_products.price END ASC,
+       CASE WHEN $5::text = 'price_desc' THEN paged_products.price END DESC,
+       CASE WHEN $5::text = 'stock_asc' THEN paged_products.stock END ASC,
+       CASE WHEN $5::text = 'stock_desc' THEN paged_products.stock END DESC,
+       CASE WHEN $5::text = 'default' THEN paged_products.created_at END DESC,
+       paged_products.id DESC`,
     [userId, searchPattern, categoryFilter, finalStatus, sortMode, limit, offset, createdDateFilter]
   )
 
@@ -525,7 +547,9 @@ router.get('/:id', async (req, res) => {
 /* POST /api/products */
 router.post('/', async (req, res) => {
   const userId = req.workspaceId
-  const { name, sku, hsn_code, category, price, price_covers, updated_price, updated_price_date, stock, unit, unit_name, status, description, next_restock_time } = req.body
+  const { name, sku, hsn_code, official_hsn, category, price, price_covers, updated_price, updated_price_date, stock, unit, unit_name, status, description, next_restock_time } = req.body
+  const parsedHsn = parseAndValidateHsn(official_hsn ?? hsn_code)
+  if (parsedHsn.error) return res.status(400).json({ error: parsedHsn.error })
   const packageQty = parsePackageQuantityInput(req.body, 1)
   if (!name || price === undefined || price === null || price === '') return res.status(400).json({ error: 'name and price are required' })
   const parsedPrice = Number.parseFloat(price)
@@ -542,7 +566,7 @@ router.post('/', async (req, res) => {
     const parsedCovers = Number.parseFloat(price_covers)
     if (!Number.isFinite(parsedCovers) || parsedCovers < 0) return res.status(400).json({ error: 'price_covers must be a non-negative number' })
   }
-  const finalHsn = hsn_code || sku || '10064000'
+  const finalHsn = parsedHsn.value
   const creatorName = (req.user?.firstName || req.user?.first_name)
     ? `${req.user.firstName || req.user.first_name} ${req.user?.lastName || req.user?.last_name || ''}`.trim()
     : (req.user?.shopName || req.user?.email?.split('@')[0] || 'Admin')
@@ -551,7 +575,7 @@ router.post('/', async (req, res) => {
 
   try {
     const { rows } = await query(
-      `INSERT INTO products (name, sku, hsn_code, category, price, price_covers, updated_price, updated_price_date, stock, unit, unit_name, status, description, next_restock_time, user_id, package_quantity, created_by_name, created_by_email, created_by_role, created_at, updated_at)
+      `INSERT INTO products (name, sku, official_hsn, category, price, price_covers, updated_price, updated_price_date, stock, unit, unit_name, status, description, next_restock_time, user_id, package_quantity, created_by_name, created_by_email, created_by_role, created_at, updated_at)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,NOW(),NOW()) RETURNING *`,
       [
         name, sku || finalHsn, finalHsn, category, price,
@@ -661,8 +685,14 @@ async function recordProductStockAndPriceUpdates(updatedProd, oldProduct, userId
 /* PUT /api/products/:id */
 router.put('/:id', async (req, res) => {
   const userId = req.workspaceId
-  const { name, sku, hsn_code, category, price, price_covers, updated_price, updated_price_date, stock, unit, unit_name, status, description, next_restock_time } = req.body
-  const finalHsn = hsn_code || sku || '10064000'
+  const { name, sku, hsn_code, official_hsn, category, price, price_covers, updated_price, updated_price_date, stock, unit, unit_name, status, description, next_restock_time } = req.body
+  const hasExplicitHsn = official_hsn !== undefined || hsn_code !== undefined
+  const rawHsnValue = official_hsn !== undefined ? official_hsn : hsn_code
+  const parsedHsn = hasExplicitHsn
+    ? parseAndValidateHsn(rawHsnValue)
+    : { value: null, error: null }
+  if (parsedHsn.error) return res.status(400).json({ error: parsedHsn.error })
+  const finalHsn = parsedHsn.value
   try {
     const { rows: existingRows } = await query('SELECT * FROM products WHERE id = $1 AND user_id = $2', [req.params.id, userId])
     if (!existingRows.length) return res.status(404).json({ error: 'Product not found' })
@@ -691,7 +721,7 @@ router.put('/:id', async (req, res) => {
       `UPDATE products SET
          name=COALESCE($1,name),
          sku=COALESCE($2,sku),
-         hsn_code=COALESCE($3,hsn_code),
+         official_hsn=CASE WHEN $18::boolean THEN $3 ELSE official_hsn END,
          category=COALESCE($4,category),
          price=COALESCE($5,price),
          price_covers=COALESCE($6,price_covers),
@@ -713,7 +743,7 @@ router.put('/:id', async (req, res) => {
         finalUpdatedPriceDate,
         stock, status, description, next_restock_time, nextPkgQty, unit || oldProduct?.unit,
         nextUnitName,
-        req.params.id, userId
+        req.params.id, userId, hasExplicitHsn
       ]
     )
 

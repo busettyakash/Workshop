@@ -5,8 +5,8 @@ import Topbar from '../../components/layout/Topbar'
 import { useAppDispatch, useAppSelector } from '../../redux/hooks'
 import { setActiveNav, selectSidebarOpen, addToast } from '../../redux/slices/uiSlice'
 import { X, Trash2, Eye, ArrowLeftRight } from 'lucide-react'
-import { drawBarcode } from '../../utils/barcode'
 import { getAvatarColor, getSingleLetter, getCategoryTagStyle } from '../../utils/tableHelpers'
+import { getOfficialHsnInfo } from '../../utils/gstTaxSplit'
 import api from '../../api/client'
 import ExpandableSearch from '../../components/ui/ExpandableSearch'
 import ViewSettingsButton from '../../components/ui/ViewSettingsButton'
@@ -140,84 +140,6 @@ const renderPriceTrendGraph = (baseDisplayPrice, updatedDisplayPrice, rowId) => 
         <path d={pathD} fill="none" stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
         <circle cx={80} cy={endY} r="3" fill={color} />
       </svg>
-    </div>
-  )
-}
-
-function ProductBarcode({ sku }) {
-  const canvasRef = useRef(null)
-
-  useEffect(() => {
-    if (canvasRef.current) {
-      drawBarcode(canvasRef.current, sku)
-    }
-  }, [sku])
-
-  return (
-    <canvas
-      ref={canvasRef}
-      style={{
-        width: 76,
-        height: 28,
-        cursor: 'pointer',
-        display: 'block',
-        border: '1px solid var(--color-border)',
-        borderRadius: 4,
-        background: '#ffffff'
-      }}
-      title="Click to preview and download barcode"
-    />
-  )
-}
-
-function BarcodeModal({ sku, onClose }) {
-  const canvasRef = useRef(null)
-  const dispatch = useAppDispatch()
-
-  useEffect(() => {
-    if (canvasRef.current) {
-      drawBarcode(canvasRef.current, sku)
-    }
-  }, [sku])
-
-  const handleDownload = () => {
-    if (!canvasRef.current) return
-    const link = document.createElement('a')
-    link.download = `barcode-${sku}.png`
-    link.href = canvasRef.current.toDataURL('image/png')
-    link.click()
-    dispatch(addToast({ message: `Barcode for ${sku} downloaded successfully.`, type: 'success' }))
-  }
-
-  return (
-    <div className="ws-modal-backdrop" onClick={onClose}>
-      <div className="ws-modal-card" style={{ maxWidth: 360 }} onClick={(e) => e.stopPropagation()}>
-        <div className="ws-modal-header">
-          <h3 className="ws-modal-title">Product Barcode</h3>
-          <button className="ws-modal-close-x" onClick={onClose} aria-label="Close">
-            <X size={16} />
-          </button>
-        </div>
-        <div className="ws-modal-body" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: '32px 24px' }}>
-          <canvas
-            ref={canvasRef}
-            style={{
-              maxWidth: '100%',
-              height: 'auto',
-              border: '1px solid var(--color-border)',
-              borderRadius: 8,
-              boxShadow: '0 2px 8px rgba(0,0,0,0.05)'
-            }}
-          />
-          <p style={{ marginTop: 12, fontSize: '0.8rem', color: 'var(--color-text-secondary)', fontWeight: 500, marginBottom: 0 }}>
-            SKU: <code className="ws-td-mono" style={{ fontSize: '0.85rem' }}>{sku}</code>
-          </p>
-        </div>
-        <div className="ws-modal-footer">
-          <button className="ws-modal-btn" onClick={onClose}>Close</button>
-          <button className="ws-modal-btn ws-modal-btn--primary" onClick={handleDownload}>Download PNG</button>
-        </div>
-      </div>
     </div>
   )
 }
@@ -367,7 +289,7 @@ function ProductComparisonModal({ products, onClose, onRemoveProduct, onClearAll
                                 {p.name}
                               </div>
                               <span style={{ fontSize: '0.72rem', color: '#64748b', fontWeight: 500 }}>
-                                HSN: {p.hsn_code || p.sku || '—'}
+                                HSN: {p.official_hsn || p.hsn_code || '—'}
                               </span>
                             </div>
                           </div>
@@ -540,24 +462,6 @@ function ProductComparisonModal({ products, onClose, onRemoveProduct, onClearAll
                   ))}
                 </tr>
 
-                {/* Row: Barcode / SKU */}
-                <tr>
-                  <td className="attr-cell">Barcode (SKU)</td>
-                  {productData.map(p => (
-                    <td key={p.id} className="product-col">
-                      {p.sku ? (
-                        <div style={{ display: 'inline-block' }}>
-                          <ProductBarcode sku={p.sku} />
-                          <div style={{ fontSize: '0.7rem', color: '#64748b', marginTop: 4, fontFamily: 'monospace' }}>
-                            {p.sku}
-                          </div>
-                        </div>
-                      ) : (
-                        <span style={{ color: '#94a3b8' }}>—</span>
-                      )}
-                    </td>
-                  ))}
-                </tr>
               </tbody>
             </table>
           )}
@@ -597,7 +501,6 @@ export default function Products() {
 
   const [products, setProducts] = useState([])
   const [loading, setLoading] = useState(true)
-  const [selectedSku, setSelectedSku] = useState(null)
   const [selectedPricing, setSelectedPricing] = useState(null)
   const [confirmDelete, setConfirmDelete] = useState({ isOpen: false, id: null, name: '' })
 
@@ -693,7 +596,7 @@ export default function Products() {
 
   const productColumns = React.useMemo(() => [
     { key: 'name', label: 'Product Name', dragLabel: 'Product Name' },
-    { key: 'hsn', label: 'HSN Code', dragLabel: 'HSN Code' },
+    { key: 'cbic_hsn', label: 'HSN/SAC', dragLabel: 'HSN/SAC' },
     { key: 'category', label: 'Category', dragLabel: 'Category' },
     { key: 'selling_price', label: 'Selling Price', dragLabel: 'Selling Price' },
     { key: 'updated_price', label: 'Updated Price', dragLabel: 'Updated Price' },
@@ -703,7 +606,6 @@ export default function Products() {
     { key: 'created_by', label: 'Created By', dragLabel: 'Created By' },
     { key: 'created_at', label: 'Created Date & Time', dragLabel: 'Created Date & Time' },
     { key: 'next_restock', label: 'Next Restock', dragLabel: 'Next Restock' },
-    { key: 'barcode', label: 'Barcode', dragLabel: 'Barcode' },
   ], [])
   const { orderedColumns: orderedProductCols, getHeaderDragProps } = useColumnReorder('products', productColumns)
   const getCoveredPrice = (rawPrice, row) => {
@@ -716,7 +618,7 @@ export default function Products() {
   const productFilterFields = useMemo(() => {
     const getters = {
       name: (row) => row.name || '',
-      hsn: (row) => row.hsn_code || row.sku || '',
+      hsn: (row) => row.official_hsn || row.hsn_code || '',
       category: (row) => row.category || 'Unassigned',
       selling_price: (row) => {
         const val = getCoveredPrice(row.price, row)
@@ -749,7 +651,6 @@ export default function Products() {
         const computedStock = (Number.parseFloat(row.stock || 0) * bwMultiplier) + Number.parseFloat(row.loose_kg || 0)
         return computedStock <= 0 ? (row.next_restock_time || 'TBD') : ''
       },
-      barcode: (row) => row.sku || '',
     }
     return deriveFilterFields(
       products,
@@ -958,12 +859,22 @@ export default function Products() {
                                   </button>
                                 </td>
                               )
-                            case 'hsn':
+                            case 'cbic_hsn': {
+                              const cbicInfo = getOfficialHsnInfo(row.official_hsn || row.hsn_code)
                               return (
-                                <td key={colKey} style={{ color: '#334155', fontWeight: 500, fontSize: '0.82rem', fontFamily: 'var(--font-body, Inter, sans-serif)' }}>
-                                  {row.hsn_code || row.sku || '—'}
+                                <td
+                                  key={colKey}
+                                  title={cbicInfo ? `HSN/SAC: ${cbicInfo.code} — verify latest code on gst.gov.in` : 'Edit this item and click "Search HSN/SAC" to set an official HSN/SAC code'}
+                                  style={{ fontSize: '0.82rem', fontFamily: 'monospace' }}
+                                >
+                                  {cbicInfo ? (
+                                    <span style={{ color: '#15803d', fontWeight: 600 }}>{cbicInfo.code}</span>
+                                  ) : (
+                                    <span style={{ color: '#94a3b8' }}>—</span>
+                                  )}
                                 </td>
                               )
+                            }
                             case 'category': {
                               const catStyle = getCategoryTagStyle(row.category)
                               return (
@@ -1114,20 +1025,6 @@ export default function Products() {
                                 </td>
                               )
                             }
-                            case 'barcode':
-                              return (
-                                <td key={colKey}>
-                                  {row.sku ? (
-                                    <button
-                                      type="button"
-                                      onClick={() => setSelectedSku(row.sku)}
-                                      style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer' }}
-                                    >
-                                      <ProductBarcode sku={row.sku} />
-                                    </button>
-                                  ) : <span style={{ color: '#9ca3af' }}>—</span>}
-                                </td>
-                              )
                             default:
                               return null
                           }
@@ -1205,11 +1102,6 @@ export default function Products() {
           </div >
         </main >
       </div >
-
-      {selectedSku && (
-        <BarcodeModal sku={selectedSku} onClose={() => setSelectedSku(null)} />
-      )
-      }
 
       {
         selectedPricing && (

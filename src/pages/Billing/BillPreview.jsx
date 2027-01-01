@@ -2,6 +2,7 @@ import React, { useRef, useState, useEffect, useMemo } from 'react'
 import { X, Printer } from 'lucide-react'
 import api from '../../api/client'
 import { applyAutoDiscountRow, renderCustomBillTemplate, formatTemplateFieldLabel } from '../../utils/billTemplateRenderer'
+import { resolveInvoiceTaxSplit } from '../../utils/gstTaxSplit'
 import LogoLoader from '../../components/ui/LogoLoader'
 import { getBillingPreferences } from '../../utils/billingPreferences'
 import { downloadPdfBlob, isMobileDownloadDevice, renderHtmlToA4PdfBlob } from '../../utils/htmlPdfDownload'
@@ -46,8 +47,8 @@ function resolvePackDisplay(rawUnit, qty, packageQuantity, dbUnit, isQuoteFlow =
   const displayUnit = isQuoteFlow ? unitName : (unitCode || unitName)
   const innerUnit = dbUnitStr && dbUnitStr.toLowerCase() !== unitName.toLowerCase() ? dbUnitStr : ''
   let sub = ''
-  if (bw > 1) {
-    sub = innerUnit ? `${unitName} (${bw} ${innerUnit})` : unitName
+  if (bw > 0 && innerUnit) {
+    sub = `${unitName} (${bw} ${innerUnit})`
   } else if (unitName) {
     sub = unitName
   }
@@ -194,6 +195,7 @@ export default function BillPreview({ bill, quote, type, shopName, shopGstin, sh
               shopGstin: resProf.data.gstin || '',
               shopPhone: resProf.data.phone || '',
               shopAddress: resProf.data.address || '',
+              shopState: resProf.data.state || '',
             })
             setProfileFetched(true)
             setProfileError('')
@@ -297,9 +299,21 @@ export default function BillPreview({ bill, quote, type, shopName, shopGstin, sh
     effectiveTaxRate = Math.round((taxAmt / subtotal) * 100)
   }
 
-  const halfTaxRate = effectiveTaxRate > 0 ? (effectiveTaxRate / 2).toFixed(2).replace(/\.00$/, '') : '0'
-  const cgst = taxAmt / 2
-  const sgst = taxAmt / 2
+  const companyGstinForSplit = doc.shop_gstin || shopGstin || fetchedProfile.shopGstin || storedUser.gstin || localStorage.getItem('company_gstin') || ''
+  const taxSplit = resolveInvoiceTaxSplit({
+    taxAmount: taxAmt,
+    taxRate: effectiveTaxRate,
+    sellerGstin: companyGstinForSplit,
+    sellerState: doc.shop_state || fetchedProfile.shopState || '',
+    buyerGstin: doc.customer_gstin || '',
+    buyerState: doc.customer_state || doc.customer_state_code || '',
+    templateFields: customFields,
+  })
+  const isInterState = taxSplit.isInterState
+  const halfTaxRate = taxSplit.halfTaxRate
+  const cgst = taxSplit.cgst
+  const sgst = taxSplit.sgst
+  const igst = taxSplit.igst
 
   let quoteNumFound = quote?.quote_number || bill?.quote_number || doc.quote_number || ''
   if (!quoteNumFound && (doc.quote_id || quote?.quote_id || bill?.quote_id)) {
@@ -337,7 +351,7 @@ export default function BillPreview({ bill, quote, type, shopName, shopGstin, sh
 
   // Company details dynamically retrieved from DB for all companies
   const companyName = shopName || doc.shop_name || fetchedProfile.shopName || storedUser.shopName || localStorage.getItem('company_name') || 'Capabel'
-  const companyGstin = shopGstin || doc.shop_gstin || fetchedProfile.shopGstin || storedUser.gstin || localStorage.getItem('company_gstin') || ''
+  const companyGstin = companyGstinForSplit
   const companyPhone = shopPhone || doc.shop_phone || fetchedProfile.shopPhone || storedUser.phone || ''
   const companyAddress = shopAddress || doc.shop_address || fetchedProfile.shopAddress || storedUser.address || ''
 
@@ -398,10 +412,11 @@ export default function BillPreview({ bill, quote, type, shopName, shopGstin, sh
         hasBenchmark = true
       }
 
-      const rawHsn = li.hsn_code || li.hsn || li.sku || dbProd?.hsn_code || dbProd?.sku || ''
-      const hsnCode = (!rawHsn || rawHsn === '—' || rawHsn === '-')
-        ? `1006${String(pId || (i + 1001)).padStart(4, '0')}`
-        : rawHsn
+      const rawPlatformHsn = li.sku || dbProd?.sku || ''
+      const platformHsn = (!rawPlatformHsn || rawPlatformHsn === '—' || rawPlatformHsn === '-') ? '—' : String(rawPlatformHsn).trim()
+      const rawOfficialHsn = li.official_hsn || dbProd?.official_hsn || ''
+      const officialHsn = (!rawOfficialHsn || rawOfficialHsn === '—' || rawOfficialHsn === '-') ? '' : String(rawOfficialHsn).trim()
+      const hsnCode = officialHsn || '—'
 
       const explicitDisc = Number.parseFloat(li.discount ?? li.discount_amount ?? li.discountAmount ?? li.disc ?? 0)
       let effectivePrice = price
@@ -436,6 +451,8 @@ export default function BillPreview({ bill, quote, type, shopName, shopGstin, sh
       return {
         key: li.id || `${li.product_id || 'item'}-${i}`,
         hsnCode,
+        platformHsn,
+        officialHsn: officialHsn || '—',
         prodName,
         subtext,
         displayQty,
@@ -489,9 +506,11 @@ export default function BillPreview({ bill, quote, type, shopName, shopGstin, sh
       otherAmount: totalDiscount > 0.01 ? `- ${INR(totalDiscount)}` : INR(0),
       taxRate: `${effectiveTaxRate}%`,
       halfTaxRate: `${halfTaxRate}%`,
+      isInterState,
+      isIntraState: !isInterState,
       cgst: INR(cgst),
       sgst: INR(sgst),
-      igst: INR(0),
+      igst: INR(igst),
       cess: INR(0),
       cessNonAdvol: INR(0),
       taxAmount: INR(taxAmt),
@@ -501,6 +520,10 @@ export default function BillPreview({ bill, quote, type, shopName, shopGstin, sh
       customFields,
       items: resolvedItems.map(it => ({
         hsn: it.hsnCode,
+        platformHsn: it.platformHsn,
+        platform_hsn: it.platformHsn,
+        officialHsn: it.officialHsn,
+        official_hsn: it.officialHsn,
         name: it.prodName,
         description: it.prodName,
         subtext: it.subtext,
@@ -838,7 +861,7 @@ export default function BillPreview({ bill, quote, type, shopName, shopGstin, sh
                 <table className="bill-items-table">
                   <thead>
                     <tr>
-                      <th style={{ width: '12%', textAlign: 'center' }}>HSN CODE</th>
+                      <th style={{ width: '12%', textAlign: 'center' }}>HSN/SAC</th>
                       <th style={{ width: '22%', textAlign: 'center' }}>PRODUCT NAME & DESC.</th>
                       <th style={{ width: '12%', textAlign: 'center' }}>QUANTITY</th>
                       <th style={{ width: '12%', textAlign: 'right' }}>RATE</th>
@@ -850,7 +873,11 @@ export default function BillPreview({ bill, quote, type, shopName, shopGstin, sh
                   <tbody>
                     {resolvedItems.length > 0 ? resolvedItems.map((it) => (
                       <tr key={it.key}>
-                        <td style={{ verticalAlign: 'top', textAlign: 'center', fontWeight: 600, color: '#475569', fontSize: 10, fontFamily: 'monospace' }}>{it.hsnCode}</td>
+                        <td style={{ verticalAlign: 'top', textAlign: 'center', fontWeight: 700, fontSize: 10, fontFamily: 'monospace' }}>
+                          <span style={{ color: it.officialHsn && it.officialHsn !== '—' ? '#15803d' : '#94a3b8' }}>
+                            {it.officialHsn || '—'}
+                          </span>
+                        </td>
                         <td style={{ verticalAlign: 'top', textAlign: 'center', whiteSpace: 'normal', wordBreak: 'break-word' }}>
                           <div style={{ fontWeight: 700, color: '#0f172a', fontSize: 11, lineHeight: 1.35 }}>{it.prodName}</div>
                           {it.subtext && <div style={{ fontSize: 10, color: '#64748b', lineHeight: 1.35, marginTop: 2 }}>{it.subtext}</div>}
@@ -873,7 +900,11 @@ export default function BillPreview({ bill, quote, type, shopName, shopGstin, sh
                           {it.itemDisc > 0.01 ? `- ${INR(it.itemDisc)}` : '—'}
                         </td>
                         <td className="text-right" style={{ verticalAlign: 'top', textAlign: 'right', fontSize: 10, color: '#475569', lineHeight: 1.35 }}>
-                          {taxAmt > 0 ? `CGST (${halfTaxRate}%) + SGST (${halfTaxRate}%)` : '-'}
+                          {taxAmt > 0
+                            ? (isInterState
+                                ? `IGST (${effectiveTaxRate}%)`
+                                : `CGST (${halfTaxRate}%) + SGST (${halfTaxRate}%)`)
+                            : '-'}
                         </td>
                       </tr>
                     )) : (
@@ -903,16 +934,23 @@ export default function BillPreview({ bill, quote, type, shopName, shopGstin, sh
                     <span>{INR(subtotal)}</span>
                   </div>
                   {taxAmt > 0 && (
-                    <>
+                    isInterState ? (
                       <div className="summary-cell">
-                        <label>CGST Amt</label>
-                        <span>{INR(cgst)}</span>
+                        <label>IGST ({effectiveTaxRate}%)</label>
+                        <span>{INR(igst)}</span>
                       </div>
-                      <div className="summary-cell">
-                        <label>SGST Amt</label>
-                        <span>{INR(sgst)}</span>
-                      </div>
-                    </>
+                    ) : (
+                      <>
+                        <div className="summary-cell">
+                          <label>CGST Amt</label>
+                          <span>{INR(cgst)}</span>
+                        </div>
+                        <div className="summary-cell">
+                          <label>SGST Amt</label>
+                          <span>{INR(sgst)}</span>
+                        </div>
+                      </>
+                    )
                   )}
                   <div className="summary-cell" style={{ background: '#0f172a', color: '#fff' }}>
                     <label style={{ color: '#94a3b8' }}>{isQuote ? 'Total Quote.Amt' : 'Total Inv.Amt'}</label>

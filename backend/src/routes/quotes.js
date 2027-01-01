@@ -584,37 +584,43 @@ router.get('/', async (req, res) => {
     const searchPattern = search?.trim() ? `%${search.trim()}%` : null
     const statusParam = (status && status !== 'all') ? status : null
 
+    // Paginate first in CTE so shop_profiles and people LATERAL joins run only on the 20 returned rows.
     const dataRes = await query(
-      `SELECT quotes.*,
-        COUNT(*) OVER()::int AS _total,
-        COALESCE(NULLIF(TRIM(quotes.customer_address), ''), cp.address, '') AS customer_address,
-        COALESCE(NULLIF(TRIM(quotes.customer_gstin), ''), cp.gstin, '') AS customer_gstin,
-        sp.gstin AS shop_gstin,
-        sp.phone AS shop_phone,
-        sp.address AS shop_address,
-        COALESCE(
-          NULLIF(TRIM(quotes.created_by_name), 'Admin'),
-          NULLIF(TRIM(CONCAT(sp.first_name, ' ', sp.last_name)), ''),
-          sp.shop_name,
-          'Admin'
-        ) AS created_by_name,
-        CASE WHEN quotes.created_by_role ILIKE 'member' THEN 'Member' ELSE 'Admin' END AS created_by_role
-       FROM quotes
-       LEFT JOIN shop_profiles sp ON quotes.user_id::text = sp.user_id::text
+      `WITH paged_quotes AS (
+         SELECT quotes.*,
+           COUNT(*) OVER()::int AS _total
+         FROM quotes
+         WHERE (quotes.user_id::text = $1::text OR quotes.user_id = 'default-user' OR $1 = 'default-user')
+           AND ($2::text IS NULL OR COALESCE(quotes.quote_number, '') ILIKE $2 OR COALESCE(quotes.order_number, '') ILIKE $2 OR COALESCE(quotes.customer_name, '') ILIKE $2 OR COALESCE(quotes.customer_email, '') ILIKE $2)
+           AND ($3::text IS NULL OR quotes.status ILIKE $3)
+         ORDER BY quotes.created_at DESC
+         LIMIT $4 OFFSET $5
+       )
+       SELECT paged_quotes.*,
+         COALESCE(NULLIF(TRIM(paged_quotes.customer_address), ''), cp.address, '') AS customer_address,
+         COALESCE(NULLIF(TRIM(paged_quotes.customer_gstin), ''), cp.gstin, '') AS customer_gstin,
+         sp.gstin AS shop_gstin,
+         sp.phone AS shop_phone,
+         sp.address AS shop_address,
+         COALESCE(
+           NULLIF(TRIM(paged_quotes.created_by_name), 'Admin'),
+           NULLIF(TRIM(CONCAT(sp.first_name, ' ', sp.last_name)), ''),
+           sp.shop_name,
+           'Admin'
+         ) AS created_by_name,
+         CASE WHEN paged_quotes.created_by_role ILIKE 'member' THEN 'Member' ELSE 'Admin' END AS created_by_role
+       FROM paged_quotes
+       LEFT JOIN shop_profiles sp ON paged_quotes.user_id::text = sp.user_id::text
        LEFT JOIN LATERAL (
          SELECT address, gstin FROM people p
-         WHERE p.user_id::text = quotes.user_id::text
+         WHERE p.user_id::text = paged_quotes.user_id::text
            AND (
-             (NULLIF(TRIM(quotes.customer_email), '') IS NOT NULL AND LOWER(p.email) = LOWER(quotes.customer_email))
-             OR (NULLIF(TRIM(quotes.customer_email), '') IS NULL AND LOWER(p.name) = LOWER(quotes.customer_name))
+             (NULLIF(TRIM(paged_quotes.customer_email), '') IS NOT NULL AND LOWER(p.email) = LOWER(paged_quotes.customer_email))
+             OR (NULLIF(TRIM(paged_quotes.customer_email), '') IS NULL AND LOWER(p.name) = LOWER(paged_quotes.customer_name))
            )
          LIMIT 1
        ) cp ON true
-       WHERE (quotes.user_id::text = $1::text OR quotes.user_id = 'default-user' OR $1 = 'default-user')
-         AND ($2::text IS NULL OR COALESCE(quotes.quote_number, '') ILIKE $2 OR COALESCE(quotes.order_number, '') ILIKE $2 OR COALESCE(quotes.customer_name, '') ILIKE $2 OR COALESCE(quotes.customer_email, '') ILIKE $2)
-         AND ($3::text IS NULL OR quotes.status ILIKE $3)
-       ORDER BY quotes.created_at DESC
-       LIMIT $4 OFFSET $5`,
+       ORDER BY paged_quotes.created_at DESC`,
       [userId, searchPattern, statusParam, limit, offset]
     )
 
@@ -902,17 +908,20 @@ async function resolveCustomerForQuote(quote, userId) {
   const cleanEmail = String(quote.customer_email || '').trim().toLowerCase()
   const cleanName = String(quote.customer_name || '').trim().toLowerCase()
 
+  // Match by customer name first so test/shared emails never link a bill to a different person.
+  // Fall back to email-only matching only when the quote has no customer name.
   const personRes = await query(
     `SELECT id FROM people
      WHERE (user_id::text = $1::text OR user_id = 'default-user')
        AND (
-         ($2 <> '' AND LOWER(email) = $2)
-         OR (
-           $3 <> '' AND LOWER(name) = $3
-           AND ($2 = '' OR NULLIF(TRIM(email), '') IS NULL)
+         (
+           $3 <> ''
+           AND LOWER(TRIM(name)) = $3
+           AND ($2 = '' OR NULLIF(TRIM(email), '') IS NULL OR LOWER(TRIM(email)) = $2)
          )
+         OR ($3 = '' AND $2 <> '' AND LOWER(TRIM(email)) = $2)
        )
-     ORDER BY CASE WHEN $2 <> '' AND LOWER(email) = $2 THEN 0 ELSE 1 END
+     ORDER BY CASE WHEN $2 <> '' AND LOWER(TRIM(email)) = $2 THEN 0 ELSE 1 END
      LIMIT 1`,
     [effectiveUser, cleanEmail, cleanName]
   ).catch(() => ({ rows: [] }))

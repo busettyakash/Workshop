@@ -6,40 +6,17 @@ import { useAppDispatch, useAppSelector } from '../../redux/hooks'
 import { setActiveNav, selectSidebarOpen, addToast } from '../../redux/slices/uiSlice'
 import { Plus, Download, Trash2, Check, Eye } from 'lucide-react'
 import { getAvatarColor, getSingleLetter, getCategoryTagStyle } from '../../utils/tableHelpers'
+import { getOfficialHsnInfo } from '../../utils/gstTaxSplit'
 import api from '../../api/client'
 import ExpandableSearch from '../../components/ui/ExpandableSearch'
 import ViewSettingsButton from '../../components/ui/ViewSettingsButton'
 import ViewSettingsControls from '../../components/ui/ViewSettingsControls'
 import ListLayoutToggle from '../../components/ui/ListLayoutToggle'
+import ImportStockGuideButton from '../../components/ui/ImportStockGuideButton'
 import FilterRuleBar from '../../components/ui/FilterRuleBar'
 import NoFilterMatches from '../../components/ui/NoFilterMatches'
 import { applyFilterRules, deriveFilterFields, hasActiveFilterRules } from '../../components/ui/filterRuleUtils'
-
-function isContainerUomName(unitName) {
-  const clean = String(unitName || '').trim().toLowerCase()
-  return Boolean(clean)
-}
-function getBulkUnitDetails(unit, unitName = '') {
-  const short = String(unit || '').trim()
-  const rawName = String(unitName || '').trim()
-  if (!short && !rawName) return null
-  const name = rawName || short
-  return { isBulk: Boolean(rawName && isContainerUomName(rawName)), short: short || name, name, pluralName: rawName || name, unitName: name }
-}
-function formatStockDisplay(stock, packageQuantity = 1, unit = '', looseKg = 0, unitName = '') {
-  const packs = Number.parseFloat(stock || 0) || 0
-  const loose = Number.parseFloat(looseKg || 0) || 0
-  const pkgQty = Number.parseFloat(packageQuantity || 1) || 1
-  const code = String(unit || '').trim()
-  const rawName = String(unitName || '').trim()
-  if (rawName && isContainerUomName(rawName) && pkgQty > 1) {
-    if (packs > 0 && loose > 0) return `${packs} ${rawName} ${loose} ${code}`.trim()
-    if (packs > 0) return `${packs} ${rawName}`.trim()
-    if (loose > 0) return `${loose} ${code}`.trim()
-    return `0 ${rawName}`.trim()
-  }
-  return `${packs} ${rawName || code}`.trim()
-}
+import { getBulkUnitDetails, formatStockDisplay } from '../Products/productUnitHelpers'
 import '../Dashboard/Dashboard.css'
 import '../Products/Products.css'
 import ConfirmModal from '../../components/ui/ConfirmModal'
@@ -89,7 +66,7 @@ export default function ImportStock() {
 
   const importStockColumns = React.useMemo(() => [
     { key: 'name', label: 'Product Name', dragLabel: 'Product Name' },
-    { key: 'hsn', label: 'HSN Code', dragLabel: 'HSN Code' },
+    { key: 'cbic_hsn', label: 'HSN/SAC', dragLabel: 'HSN/SAC' },
     { key: 'category', label: 'Category', dragLabel: 'Category' },
     { key: 'buying_price', label: 'Buying Price', dragLabel: 'Buying Price' },
     { key: 'selling_price', label: 'Selling Price', dragLabel: 'Selling Price' },
@@ -125,10 +102,11 @@ export default function ImportStock() {
   const [filterDate, setFilterDate] = useState('')
   const [filterRules, setFilterRules] = useState([])
   const viewSettingsRef = useRef(null)
+  const fetchRequestRef = useRef(0)
   const importStockFilterFields = useMemo(() => {
     const getters = {
       name: (row) => row.name || '',
-      hsn: (row) => row.hsn_code || row.sku || '',
+      hsn: (row) => row.official_hsn || row.hsn_code || '',
       category: (row) => row.category || 'Unassigned',
       buying_price: (row) => row.buying_price ?? '',
       selling_price: (row) => {
@@ -203,6 +181,8 @@ export default function ImportStock() {
   }, [dispatch, page, debouncedSearch, sort, filterStatus, filterDate, canRead])
 
   const fetchProducts = async (currentPage = page, searchQuery = debouncedSearch, signal = null) => {
+    const reqId = fetchRequestRef.current + 1
+    fetchRequestRef.current = reqId
     setLoading(true)
     try {
       const dateParam = filterDate ? `&createdDate=${encodeURIComponent(filterDate)}` : ''
@@ -210,14 +190,15 @@ export default function ImportStock() {
         `/import-stock?page=${currentPage}&limit=${limit}&search=${encodeURIComponent(searchQuery)}&sort=${sort}&status=${filterStatus}${dateParam}`,
         signal ? { signal } : {}
       )
+      if (reqId !== fetchRequestRef.current || signal?.aborted) return
       setProducts(res.data?.data || [])
       setTotal(res.data?.total || 0)
     } catch (err) {
-      if (isRequestCanceled(err)) return
+      if (isRequestCanceled(err) || reqId !== fetchRequestRef.current) return
       console.error('[ImportStock] Failed to load:', err?.response?.status, err?.response?.data)
       dispatch(addToast({ message: 'Failed to load import stock', type: 'error' }))
     } finally {
-      if (!signal?.aborted) setLoading(false)
+      if (reqId === fetchRequestRef.current && !signal?.aborted) setLoading(false)
     }
   }
 
@@ -276,7 +257,7 @@ export default function ImportStock() {
 
         return [
           `"${(p.name || '').replaceAll('"', '""')}"`,
-          `"${p.hsn_code || p.sku || ''}"`,
+          `"${p.official_hsn || p.hsn_code || ''}"`,
           `"${(p.category || 'Unassigned').replaceAll('"', '""')}"`,
           rawBP.toFixed(2),
           `"${bpSubtext}"`,
@@ -403,6 +384,8 @@ export default function ImportStock() {
                 </ViewSettingsButton>
 
                 <ListLayoutToggle />
+
+                <ImportStockGuideButton />
 
                 <button
                   type="button"
@@ -542,12 +525,22 @@ export default function ImportStock() {
                                   </div>
                                 </td>
                               )
-                            case 'hsn':
+                            case 'cbic_hsn': {
+                              const cbicInfo = getOfficialHsnInfo(row.official_hsn || row.hsn_code)
                               return (
-                                <td key={colKey} style={{ color: '#334155', fontWeight: 500, fontSize: '0.82rem', fontFamily: 'var(--font-body, Inter, sans-serif)' }}>
-                                  {row.hsn_code || row.sku || '—'}
+                                <td
+                                  key={colKey}
+                                  title={cbicInfo ? `HSN/SAC: ${cbicInfo.code} — verify latest code on gst.gov.in` : 'Edit this item and click "Search HSN/SAC" to set an official HSN/SAC code'}
+                                  style={{ fontSize: '0.82rem', fontFamily: 'monospace' }}
+                                >
+                                  {cbicInfo ? (
+                                    <span style={{ color: '#15803d', fontWeight: 600 }}>{cbicInfo.code}</span>
+                                  ) : (
+                                    <span style={{ color: '#94a3b8' }}>—</span>
+                                  )}
                                 </td>
                               )
+                            }
                             case 'category': {
                               const catStyle = getCategoryTagStyle(row.category)
                               return (

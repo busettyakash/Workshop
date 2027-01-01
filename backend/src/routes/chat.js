@@ -3,7 +3,6 @@ import { requireAuth } from '../middleware/auth.js'
 import { apiLimiter } from '../middleware/rateLimit.js'
 import redis from '../lib/redis.js'
 import { query } from '../lib/db.js'
-import { ensureSchemaOnce } from '../lib/schemaReady.js'
 import crypto from 'crypto'
 import insforge from '../lib/insforge.js'
 import { getCached, setCached, deleteCachedPattern, clearMemoryCachePrefix, deleteCached } from '../lib/fastCache.js'
@@ -17,14 +16,6 @@ import { WORKSHOP_CHAT_TOOLS } from '../lib/workshopToolCatalog.js'
 const router = Router()
 router.use(apiLimiter)
 router.use(requireAuth)
-router.use((_req, _res, next) => {
-  ensureSchemaOnce('chat_sessions_idx_v1', async () => {
-    await query('CREATE INDEX IF NOT EXISTS idx_chat_sessions_user_updated ON chat_sessions (user_id, updated_at DESC)')
-  }).catch((err) => {
-    console.warn('[Chat Sessions Index Setup Warning]', err.message)
-  })
-  next()
-})
 
 function getGeminiApiKey() {
   return String(process.env.GEMINI_API_KEY || '').trim()

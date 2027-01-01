@@ -1,5 +1,6 @@
 import api from '../api/client'
 import { applyAutoDiscountRow, renderCustomBillTemplate } from './billTemplateRenderer'
+import { resolveInvoiceTaxSplit, extractCodeFromGstin } from './gstTaxSplit'
 
 const A4_WIDTH_PX = 794
 const JPEG_QUALITY = 0.72
@@ -37,15 +38,15 @@ function parseArray(value) {
 
 function buildProductsMap(products) {
   const pMap = {}
-  ;(Array.isArray(products) ? products : []).forEach((p) => {
-    if (!p) return
-    if (p.id) pMap[String(p.id)] = p
-    if (p.name) {
-      const clean = p.name.toLowerCase().trim()
-      pMap[clean] = p
-      pMap[clean.replace(/[-_]/g, ' ')] = p
-    }
-  })
+    ; (Array.isArray(products) ? products : []).forEach((p) => {
+      if (!p) return
+      if (p.id) pMap[String(p.id)] = p
+      if (p.name) {
+        const clean = p.name.toLowerCase().trim()
+        pMap[clean] = p
+        pMap[clean.replace(/[-_]/g, ' ')] = p
+      }
+    })
   return pMap
 }
 
@@ -61,8 +62,8 @@ function resolveUnit(rawUnit, packageQuantity, dbUnit, customUnitName = '') {
   const unitName = cleanUnitName || uRaw || unitCode
   const innerUnit = dbUnitStr && dbUnitStr.toLowerCase() !== unitName.toLowerCase() ? dbUnitStr : ''
   let subtext = ''
-  if (bw > 1) {
-    subtext = innerUnit ? `${unitName} (${bw} ${innerUnit})` : unitName
+  if (bw > 0 && innerUnit) {
+    subtext = `${unitName} (${bw} ${innerUnit})`
   } else if (unitName) {
     subtext = unitName
   }
@@ -141,9 +142,20 @@ function buildQuoteTemplateData(quote, productsMap, shopProfile, customFields = 
     effectiveTaxRate = Math.round((taxAmt / subtotal) * 100)
   }
 
-  const halfTaxRate = effectiveTaxRate > 0 ? (effectiveTaxRate / 2).toFixed(2).replace(/\.00$/, '') : '0'
-  const cgst = taxAmt / 2
-  const sgst = taxAmt / 2
+  const sellerGstinForSplit = quote?.shop_gstin || shopProfile?.gstin || storedUser.gstin || ''
+  const taxSplit = resolveInvoiceTaxSplit({
+    taxAmount: taxAmt,
+    taxRate: effectiveTaxRate,
+    sellerGstin: sellerGstinForSplit,
+    sellerState: quote?.shop_state || shopProfile?.state || '',
+    buyerGstin: quote?.customer_gstin || '',
+    buyerState: quote?.customer_state || quote?.customer_state_code || '',
+    templateFields: { ...parseObject(quote?.template_fields), ...parseObject(customFields) },
+  })
+  const halfTaxRate = taxSplit.halfTaxRate
+  const cgst = taxSplit.cgst
+  const sgst = taxSplit.sgst
+  const igst = taxSplit.igst
 
   const quoteNumber = quote?.quote_number || (quote?.id ? `QT-${quote.id}` : 'QT-QUOTE')
   let cityState = ''
@@ -205,11 +217,18 @@ function buildQuoteTemplateData(quote, productsMap, shopProfile, customFields = 
       itemDiscountTotal += itemDisc
       const finalTotal = Math.max(0, lineTotalGross - itemDisc)
 
-      const rawHsn = li.hsn_code || li.hsn || li.sku || dbProd?.hsn_code || dbProd?.hsn || dbProd?.sku || ''
-      const hsnCode = rawHsn && rawHsn !== '—' && rawHsn !== '-' ? rawHsn : '—'
+      const rawPlatformHsn = li.sku || dbProd?.sku || ''
+      const platformHsn = rawPlatformHsn && rawPlatformHsn !== '—' && rawPlatformHsn !== '-' ? String(rawPlatformHsn).trim() : '—'
+      const rawOfficialHsn = li.official_hsn || dbProd?.official_hsn || ''
+      const officialHsn = rawOfficialHsn && rawOfficialHsn !== '—' && rawOfficialHsn !== '-' ? String(rawOfficialHsn).trim() : '—'
+      const hsnCode = officialHsn
 
       return {
         hsn: hsnCode,
+        platformHsn,
+        platform_hsn: platformHsn,
+        officialHsn,
+        official_hsn: officialHsn,
         name: prodName,
         description: prodName,
         subtext,
@@ -230,12 +249,33 @@ function buildQuoteTemplateData(quote, productsMap, shopProfile, customFields = 
     })
     .filter(Boolean)
 
+  const mergedTemplateFields = { ...parseObject(quote?.template_fields), ...parseObject(customFields) }
+  const derivedShopStateCode = extractCodeFromGstin(sellerGstinForSplit) || ''
+  const derivedCustomerStateCode = extractCodeFromGstin(quote?.customer_gstin || mergedTemplateFields.customer_gstin || '') || ''
+  const explicitShopStateCode = String(mergedTemplateFields.shop_state_code || mergedTemplateFields.shopStateCode || '').trim()
+  const resolvedShopStateCode = explicitShopStateCode || derivedShopStateCode
+  if (!String(mergedTemplateFields.shop_state_code || '').trim() && resolvedShopStateCode) {
+    mergedTemplateFields.shop_state_code = resolvedShopStateCode
+  }
+  if (!String(mergedTemplateFields.shopStateCode || '').trim() && resolvedShopStateCode) {
+    mergedTemplateFields.shopStateCode = resolvedShopStateCode
+  }
+  const explicitCustomerStateCode = String(mergedTemplateFields.customer_state_code || mergedTemplateFields.customerStateCode || '').trim()
+  const resolvedCustomerStateCode = explicitCustomerStateCode || derivedCustomerStateCode
+  if (!String(mergedTemplateFields.customer_state_code || '').trim() && resolvedCustomerStateCode) {
+    mergedTemplateFields.customer_state_code = resolvedCustomerStateCode
+  }
+  if (!String(mergedTemplateFields.customerStateCode || '').trim() && resolvedCustomerStateCode) {
+    mergedTemplateFields.customerStateCode = resolvedCustomerStateCode
+  }
+
   return {
     quoteNumber,
     totalDiscount,
     data: {
       shopName: quote?.shop_name || shopProfile?.shopName || storedUser.shopName || 'Workshop',
       shopGstin: quote?.shop_gstin || shopProfile?.gstin || storedUser.gstin || '',
+      shopStateCode: resolvedShopStateCode,
       shopPhone: quote?.shop_phone || shopProfile?.phone || storedUser.phone || '',
       shopEmail: quote?.shop_email || shopProfile?.email || '',
       shopAddress: quote?.shop_address || shopProfile?.address || storedUser.address || '',
@@ -257,6 +297,7 @@ function buildQuoteTemplateData(quote, productsMap, shopProfile, customFields = 
       customerState: quote?.customer_state || '',
       customerPincode: quote?.customer_pincode || '',
       customerGstin: quote?.customer_gstin || '',
+      customerStateCode: resolvedCustomerStateCode,
       subtotal: INR(subtotal),
       grossSubtotal: INR(grossSubtotal),
       discount: totalDiscount > 0.01 ? INR(totalDiscount) : INR(0),
@@ -264,16 +305,18 @@ function buildQuoteTemplateData(quote, productsMap, shopProfile, customFields = 
       otherAmount: totalDiscount > 0.01 ? `- ${INR(totalDiscount)}` : INR(0),
       taxRate: `${effectiveTaxRate}%`,
       halfTaxRate: `${halfTaxRate}%`,
+      isInterState: taxSplit.isInterState,
+      isIntraState: !taxSplit.isInterState,
       cgst: INR(cgst),
       sgst: INR(sgst),
-      igst: INR(0),
+      igst: INR(igst),
       cess: INR(0),
       cessNonAdvol: INR(0),
       taxAmount: INR(taxAmt),
       total: INR(totalAmount),
       notes: quote?.notes || '',
       billType: taxAmt > 0 ? 'gst' : 'non_gst',
-      customFields: { ...parseObject(quote?.template_fields), ...parseObject(customFields) },
+      customFields: mergedTemplateFields,
       items: resolvedItems,
     },
   }
@@ -317,7 +360,7 @@ async function renderHtmlToPdfBase64(renderedHtml) {
       doc.head.appendChild(captureFixStyle)
     }
 
-    await doc.fonts?.ready?.catch(() => {})
+    await doc.fonts?.ready?.catch(() => { })
     await new Promise((resolve) => setTimeout(resolve, 150))
     const target = doc.body
     if (!target) return null

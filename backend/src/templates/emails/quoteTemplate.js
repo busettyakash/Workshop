@@ -64,7 +64,7 @@ function computeQuoteTotals(quote, items) {
 function buildQuoteItemRow(li, idx, catalogMap, totalsContext = {}) {
   const { items, lineDiscounts, totalDiscount, grossSubtotal, taxAmt, halfTaxRate } = totalsContext
   const {
-    hsnCode,
+    officialHsn,
     prodName,
     subtext,
     displayQty,
@@ -86,7 +86,7 @@ function buildQuoteItemRow(li, idx, catalogMap, totalsContext = {}) {
 
   return `
     <tr>
-      <td style="padding:8px 8px; font-size:11px; color:#475569; border-bottom:1px solid #e2e8f0; font-family:monospace; line-height:1.35; vertical-align:top;">${escapeHtml(hsnCode)}</td>
+      <td style="padding:8px 6px; font-size:11px; color:${officialHsn && officialHsn !== '—' ? '#15803d' : '#94a3b8'}; font-weight:600; border-bottom:1px solid #e2e8f0; font-family:monospace; line-height:1.35; vertical-align:top;">${escapeHtml(officialHsn || '—')}</td>
       <td style="padding:8px 8px; font-size:12px; border-bottom:1px solid #e2e8f0; line-height:1.35; vertical-align:top; word-break:break-word;">
         <div style="font-weight:600; color:#0f172a;">${escapeHtml(prodName)}</div>
         ${subtext ? `<div style="font-size:11px; color:#64748b; margin-top:2px;">${escapeHtml(subtext)}</div>` : ''}
@@ -259,7 +259,7 @@ export const getQuoteEmailTemplate = ({ quote, _itemsHtml, acceptUrl, declineUrl
                     <table width="100%" border="0" cellspacing="0" cellpadding="0" style="width:100%; border-collapse:collapse; margin-bottom:18px; background:#ffffff;">
                       <thead>
                         <tr style="border-top:1px solid #cbd5e1; border-bottom:1px solid #cbd5e1; background:#f8fafc;">
-                          <th style="width:12%; padding:8px; font-size:11px; font-weight:600; color:#475569; text-align:left;">HSN</th>
+                          <th style="width:12%; padding:8px; font-size:11px; font-weight:600; color:#475569; text-align:left;">HSN/SAC</th>
                           <th style="width:24%; padding:8px; font-size:11px; font-weight:600; color:#475569; text-align:left;">Item</th>
                           <th style="width:12%; padding:8px; font-size:11px; font-weight:600; color:#475569; text-align:center;">Qty</th>
                           <th style="width:12%; padding:8px; font-size:11px; font-weight:600; color:#475569; text-align:right;">Rate</th>

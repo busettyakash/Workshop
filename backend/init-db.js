@@ -83,7 +83,7 @@ async function createTables() {
       ALTER TABLE products ADD COLUMN IF NOT EXISTS user_id TEXT;
       ALTER TABLE products ADD COLUMN IF NOT EXISTS package_quantity NUMERIC DEFAULT 1;
       ALTER TABLE products ADD COLUMN IF NOT EXISTS loose_kg NUMERIC(10, 2) DEFAULT 0;
-      ALTER TABLE products ADD COLUMN IF NOT EXISTS hsn_code VARCHAR(50);
+      ALTER TABLE products ADD COLUMN IF NOT EXISTS official_hsn VARCHAR(50);
       ALTER TABLE products ADD COLUMN IF NOT EXISTS next_restock_time TEXT DEFAULT 'TBD';
       ALTER TABLE products ADD COLUMN IF NOT EXISTS updated_price DECIMAL(10, 2);
       ALTER TABLE products ADD COLUMN IF NOT EXISTS updated_price_date DATE DEFAULT CURRENT_DATE;
@@ -140,7 +140,7 @@ async function createTables() {
       ALTER TABLE import_stock ADD COLUMN IF NOT EXISTS user_id TEXT;
       ALTER TABLE import_stock ADD COLUMN IF NOT EXISTS package_quantity NUMERIC DEFAULT 1;
       ALTER TABLE import_stock ADD COLUMN IF NOT EXISTS loose_kg NUMERIC(10, 2) DEFAULT 0;
-      ALTER TABLE import_stock ADD COLUMN IF NOT EXISTS hsn_code VARCHAR(50);
+      ALTER TABLE import_stock ADD COLUMN IF NOT EXISTS official_hsn VARCHAR(50);
       ALTER TABLE import_stock ADD COLUMN IF NOT EXISTS buyer_name TEXT;
       ALTER TABLE import_stock ADD COLUMN IF NOT EXISTS buyer_phone TEXT;
       ALTER TABLE import_stock ADD COLUMN IF NOT EXISTS buyer_city TEXT;
@@ -156,6 +156,11 @@ async function createTables() {
       ALTER TABLE import_stock ADD COLUMN IF NOT EXISTS created_by_name VARCHAR(255);
       ALTER TABLE import_stock ADD COLUMN IF NOT EXISTS created_by_email VARCHAR(255);
       ALTER TABLE import_stock ADD COLUMN IF NOT EXISTS created_by_role VARCHAR(50);
+      ALTER TABLE import_stock ADD COLUMN IF NOT EXISTS supplier_gstin VARCHAR(20);
+      ALTER TABLE import_stock ADD COLUMN IF NOT EXISTS supplier_invoice_no VARCHAR(50);
+      ALTER TABLE import_stock ADD COLUMN IF NOT EXISTS supplier_invoice_date DATE;
+      ALTER TABLE import_stock ADD COLUMN IF NOT EXISTS gst_rate NUMERIC(5, 2) DEFAULT 0;
+      ALTER TABLE import_stock ADD COLUMN IF NOT EXISTS itc_eligible BOOLEAN DEFAULT true;
 
       DO $$
       BEGIN
@@ -325,6 +330,10 @@ async function createTables() {
         line_total NUMERIC(10,2),
         created_at TIMESTAMP DEFAULT NOW()
       );
+      ALTER TABLE bill_items ADD COLUMN IF NOT EXISTS hsn_code VARCHAR(16);
+      ALTER TABLE bill_items ADD COLUMN IF NOT EXISTS tax_rate NUMERIC(5, 2) DEFAULT 0;
+      ALTER TABLE bill_items ADD COLUMN IF NOT EXISTS taxable_value NUMERIC(12, 2) DEFAULT 0;
+      ALTER TABLE bill_items ADD COLUMN IF NOT EXISTS uqc VARCHAR(10);
 
       CREATE TABLE IF NOT EXISTS notes (
         id               SERIAL PRIMARY KEY,
@@ -451,6 +460,90 @@ async function createTables() {
               USING ((select current_setting('app.bypass_rls', true)) = 'on')
               WITH CHECK ((select current_setting('app.bypass_rls', true)) = 'on');
           END IF;
+        END $$;
+      `);
+
+    // Official GST portal HSN/SAC catalog tables (schema & RLS managed here, not in route handlers).
+    // Backend reads run with app.current_user_id set; uploads run inside a transaction with app.bypass_rls = 'on'.
+    // Separate SELECT / INSERT / UPDATE / DELETE policies avoid Supabase "multiple permissive policies" warnings.
+    await pool.query(`CREATE EXTENSION IF NOT EXISTS pg_trgm`).catch((extErr) => {
+      console.warn('ℹ️ pg_trgm extension notice:', extErr.message);
+    });
+    await pool.query(`
+        DO $$
+        BEGIN
+          CREATE TABLE IF NOT EXISTS public.hsn_sac_master (
+            code VARCHAR(10) PRIMARY KEY,
+            description TEXT NOT NULL,
+            category VARCHAR(12) NOT NULL DEFAULT 'goods',
+            updated_at TIMESTAMPTZ DEFAULT NOW()
+          );
+          CREATE TABLE IF NOT EXISTS public.hsn_sac_meta (
+            id INT PRIMARY KEY,
+            file_name TEXT,
+            row_count INT,
+            file_created_at TEXT,
+            file_modified_at TEXT,
+            uploaded_at TIMESTAMPTZ DEFAULT NOW()
+          );
+          CREATE INDEX IF NOT EXISTS idx_hsn_sac_master_cat_code ON public.hsn_sac_master (category, code);
+          BEGIN
+            CREATE INDEX IF NOT EXISTS idx_hsn_sac_master_desc_trgm ON public.hsn_sac_master USING gin (description gin_trgm_ops);
+          EXCEPTION WHEN OTHERS THEN
+            RAISE NOTICE 'Skipping optional idx_hsn_sac_master_desc_trgm: %', SQLERRM;
+          END;
+
+          -- public.hsn_sac_master RLS
+          ALTER TABLE public.hsn_sac_master ENABLE ROW LEVEL SECURITY;
+          ALTER TABLE public.hsn_sac_master FORCE ROW LEVEL SECURITY;
+          DROP POLICY IF EXISTS hsn_sac_master_backend_policy ON public.hsn_sac_master;
+          DROP POLICY IF EXISTS hsn_sac_master_read_policy ON public.hsn_sac_master;
+          DROP POLICY IF EXISTS hsn_sac_master_write_policy ON public.hsn_sac_master;
+          DROP POLICY IF EXISTS hsn_sac_master_insert_policy ON public.hsn_sac_master;
+          DROP POLICY IF EXISTS hsn_sac_master_update_policy ON public.hsn_sac_master;
+          DROP POLICY IF EXISTS hsn_sac_master_delete_policy ON public.hsn_sac_master;
+          CREATE POLICY hsn_sac_master_read_policy ON public.hsn_sac_master
+            FOR SELECT
+            USING (
+              NULLIF((select current_setting('app.current_user_id', true)), '') IS NOT NULL
+              OR (select current_setting('app.bypass_rls', true)) = 'on'
+            );
+          CREATE POLICY hsn_sac_master_insert_policy ON public.hsn_sac_master
+            FOR INSERT
+            WITH CHECK ((select current_setting('app.bypass_rls', true)) = 'on');
+          CREATE POLICY hsn_sac_master_update_policy ON public.hsn_sac_master
+            FOR UPDATE
+            USING ((select current_setting('app.bypass_rls', true)) = 'on')
+            WITH CHECK ((select current_setting('app.bypass_rls', true)) = 'on');
+          CREATE POLICY hsn_sac_master_delete_policy ON public.hsn_sac_master
+            FOR DELETE
+            USING ((select current_setting('app.bypass_rls', true)) = 'on');
+
+          -- public.hsn_sac_meta RLS
+          ALTER TABLE public.hsn_sac_meta ENABLE ROW LEVEL SECURITY;
+          ALTER TABLE public.hsn_sac_meta FORCE ROW LEVEL SECURITY;
+          DROP POLICY IF EXISTS hsn_sac_meta_backend_policy ON public.hsn_sac_meta;
+          DROP POLICY IF EXISTS hsn_sac_meta_read_policy ON public.hsn_sac_meta;
+          DROP POLICY IF EXISTS hsn_sac_meta_write_policy ON public.hsn_sac_meta;
+          DROP POLICY IF EXISTS hsn_sac_meta_insert_policy ON public.hsn_sac_meta;
+          DROP POLICY IF EXISTS hsn_sac_meta_update_policy ON public.hsn_sac_meta;
+          DROP POLICY IF EXISTS hsn_sac_meta_delete_policy ON public.hsn_sac_meta;
+          CREATE POLICY hsn_sac_meta_read_policy ON public.hsn_sac_meta
+            FOR SELECT
+            USING (
+              NULLIF((select current_setting('app.current_user_id', true)), '') IS NOT NULL
+              OR (select current_setting('app.bypass_rls', true)) = 'on'
+            );
+          CREATE POLICY hsn_sac_meta_insert_policy ON public.hsn_sac_meta
+            FOR INSERT
+            WITH CHECK ((select current_setting('app.bypass_rls', true)) = 'on');
+          CREATE POLICY hsn_sac_meta_update_policy ON public.hsn_sac_meta
+            FOR UPDATE
+            USING ((select current_setting('app.bypass_rls', true)) = 'on')
+            WITH CHECK ((select current_setting('app.bypass_rls', true)) = 'on');
+          CREATE POLICY hsn_sac_meta_delete_policy ON public.hsn_sac_meta
+            FOR DELETE
+            USING ((select current_setting('app.bypass_rls', true)) = 'on');
         END $$;
       `);
 
@@ -602,12 +695,12 @@ async function createTables() {
       "CREATE INDEX IF NOT EXISTS idx_products_user_category ON products(user_id, category)",
       "CREATE INDEX IF NOT EXISTS idx_products_user_status_price ON products(user_id, status, price)",
       "CREATE INDEX IF NOT EXISTS idx_products_user_status_stock ON products(user_id, status, stock)",
-      "CREATE INDEX IF NOT EXISTS idx_products_user_hsn ON products(user_id, hsn_code)",
+      "CREATE INDEX IF NOT EXISTS idx_products_user_hsn ON products(user_id, official_hsn)",
       "CREATE INDEX IF NOT EXISTS idx_products_user_name_lower ON products(user_id, LOWER(TRIM(name)))",
       "CREATE INDEX IF NOT EXISTS idx_products_user_updated_created ON products(user_id, updated_at DESC, created_at DESC)",
       "CREATE INDEX IF NOT EXISTS idx_products_name_trgm ON products USING gin (name gin_trgm_ops)",
       "CREATE INDEX IF NOT EXISTS idx_products_sku_trgm ON products USING gin (sku gin_trgm_ops)",
-      "CREATE INDEX IF NOT EXISTS idx_products_hsn_trgm ON products USING gin (hsn_code gin_trgm_ops)",
+      "CREATE INDEX IF NOT EXISTS idx_products_hsn_trgm ON products USING gin (official_hsn gin_trgm_ops)",
 
       // product_price_history & product_stock_history
       "CREATE INDEX IF NOT EXISTS idx_product_price_history_prod_user_created ON product_price_history(product_id, user_id, created_at DESC)",
@@ -622,7 +715,7 @@ async function createTables() {
       "CREATE INDEX IF NOT EXISTS idx_import_stock_user_name_lower ON import_stock(user_id, LOWER(TRIM(name)))",
       "CREATE INDEX IF NOT EXISTS idx_import_stock_name_trgm ON import_stock USING gin (name gin_trgm_ops)",
       "CREATE INDEX IF NOT EXISTS idx_import_stock_sku_trgm ON import_stock USING gin (sku gin_trgm_ops)",
-      "CREATE INDEX IF NOT EXISTS idx_import_stock_hsn_trgm ON import_stock USING gin (hsn_code gin_trgm_ops)",
+      "CREATE INDEX IF NOT EXISTS idx_import_stock_hsn_trgm ON import_stock USING gin (official_hsn gin_trgm_ops)",
       "CREATE INDEX IF NOT EXISTS idx_import_stock_buyer_trgm ON import_stock USING gin (buyer_name gin_trgm_ops)",
       "CREATE INDEX IF NOT EXISTS idx_import_stock_payments_stock_user_created ON import_stock_payments(import_stock_id, user_id, created_at DESC)",
 

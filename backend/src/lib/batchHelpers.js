@@ -46,7 +46,7 @@ function matchProductForItem(item, products) {
     if (byName) return byName
   }
   if (itemCode) {
-    const byCode = products.find(p => p.hsn_code === itemCode || p.sku === itemCode)
+    const byCode = products.find(p => p.sku && p.sku === itemCode)
     if (byCode) return byCode
   }
   return null
@@ -87,13 +87,13 @@ export async function deductStockForItemsBatch({
 
   const effectiveUser = userId || 'default-user'
   const prodRes = await dbQuery(
-    `SELECT id, name, sku, hsn_code, stock, loose_kg, COALESCE(package_quantity, 1) AS package_quantity, unit, unit_name
+    `SELECT id, name, sku, official_hsn, stock, loose_kg, COALESCE(package_quantity, 1) AS package_quantity, unit, unit_name
      FROM products
      WHERE (user_id::text = $1::text OR user_id = 'default-user' OR $1 = 'default-user')
        AND (
          (cardinality($2::text[]) > 0 AND id::text = ANY($2::text[]))
          OR (cardinality($3::text[]) > 0 AND LOWER(TRIM(name)) = ANY($3::text[]))
-         OR (cardinality($4::text[]) > 0 AND (hsn_code = ANY($4::text[]) OR sku = ANY($4::text[])))
+         OR (cardinality($4::text[]) > 0 AND sku = ANY($4::text[]))
        )
      FOR UPDATE`,
     [effectiveUser, [...new Set(ids)], [...new Set(namesLower)], [...new Set(codes)]]
@@ -325,13 +325,13 @@ export async function restoreStockForItemsBatch({
   if (ids.length === 0 && namesLower.length === 0 && codes.length === 0) return
 
   const prodRes = await dbQuery(
-    `SELECT id, name, sku, hsn_code, stock, loose_kg, COALESCE(package_quantity, 1) AS package_quantity, unit, unit_name
+    `SELECT id, name, sku, official_hsn, stock, loose_kg, COALESCE(package_quantity, 1) AS package_quantity, unit, unit_name
      FROM products
      WHERE (user_id::text = $1::text OR user_id = 'default-user' OR $1 = 'default-user')
        AND (
          (cardinality($2::int[]) > 0 AND id = ANY($2::int[]))
          OR (cardinality($3::text[]) > 0 AND LOWER(TRIM(name)) = ANY($3::text[]))
-         OR (cardinality($4::text[]) > 0 AND (hsn_code = ANY($4::text[]) OR sku = ANY($4::text[])))
+         OR (cardinality($4::text[]) > 0 AND sku = ANY($4::text[]))
        )
      FOR UPDATE`,
     [effectiveUser, [...new Set(ids)], [...new Set(namesLower)], [...new Set(codes)]]

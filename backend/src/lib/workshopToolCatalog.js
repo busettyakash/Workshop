@@ -272,6 +272,29 @@ export const WORKSHOP_TOOLS = [
       limit: z.number().int().min(1).max(50).optional().describe('Max emails to return (1-50, default 20)'),
       sync: z.boolean().optional().describe('Sync unseen emails via IMAP before reading')
     }
+  },
+  {
+    name: 'get_gst_summary',
+    title: 'Get GST Summary (GSTR-1 / GSTR-3B)',
+    description: 'Fetch the workspace GST summary for a filing month (YYYY-MM) or date range (from/to): seller GSTIN, B2B/B2CL/B2CS breakdown, Table 8 nil/non-GST totals, Table 12 HSN summary (with B2B/B2C segment and invoice numbers), Table 13 doc_issue series, GSTR-3B output tax totals, and pre-filing validation issues.',
+    annotations: { readOnlyHint: true },
+    schema: {
+      period: z.string().optional().describe('Filing month in YYYY-MM format (defaults to current month)'),
+      from: z.string().optional().describe('Optional start date in YYYY-MM-DD format'),
+      to: z.string().optional().describe('Optional end date in YYYY-MM-DD format')
+    }
+  },
+  {
+    name: 'get_gstr1_json',
+    title: 'Get GSTR-1 Offline JSON',
+    description: 'Generate and return the GSTN offline upload JSON (version GST3.1.6) for a single filing month (YYYY-MM). Use includeNonGst=false for GST Only JSON (excludes Table 8 nil/non-GST supplies).',
+    annotations: { readOnlyHint: true },
+    schema: {
+      period: z.string().optional().describe('Filing month in YYYY-MM format (defaults to current month)'),
+      from: z.string().optional().describe('Optional start date in YYYY-MM-DD format'),
+      to: z.string().optional().describe('Optional end date in YYYY-MM-DD format'),
+      includeNonGst: z.boolean().optional().describe('Include Table 8 nil/non-GST summary (default true)')
+    }
   }
 ]
 

@@ -91,6 +91,7 @@ const ALL_NAV_ITEMS = {
   'Home': { icon: 'Home', path: ROUTES.DASHBOARD },
   'Notes': { icon: 'Notes', path: ROUTES.NOTES },
   'Emails': { icon: 'Emails', path: ROUTES.EMAILS },
+  'GST': { icon: 'Billing', path: '/gst' },
   'Reports': { icon: 'Reports', path: ROUTES.REPORTS },
   'Sales Report': { icon: 'SalesReport', path: ROUTES.REPORTS_SALES },
   'Purchase Report': { icon: 'PurchaseReport', path: ROUTES.REPORTS_PURCHASE },
@@ -128,12 +129,14 @@ const INVOICES_NAV = [
   { label: 'Billing', icon: 'Billing', path: ROUTES.BILLING },
   { label: 'Paid', icon: 'Paid', path: ROUTES.PAID },
   { label: 'Unpaid', icon: 'Unpaid', path: ROUTES.UNPAID },
+  { label: 'GST', icon: 'Billing', path: '/gst' },
 ]
 
 const SEARCH_ITEMS = [
   { label: 'Home', path: ROUTES.DASHBOARD, icon: 'Home', module: 'dashboard', category: 'Navigation', keywords: 'dashboard main overview start' },
   { label: 'Notes', path: ROUTES.NOTES, icon: 'Notes', module: 'notes', category: 'Navigation', keywords: 'memo text' },
   { label: 'Emails', path: ROUTES.EMAILS, icon: 'Emails', module: 'emails', category: 'Navigation', keywords: 'messages mail send inbox' },
+  { label: 'GST', path: '/gst', icon: 'Billing', module: 'billing', category: 'Invoices & Finance', keywords: 'gst gstr1 gstr3b tax return portal gstin' },
   { label: 'Reports', path: ROUTES.REPORTS, icon: 'Reports', module: 'reports', category: 'Navigation', keywords: 'analytics stats metrics overview' },
   { label: 'Sales Report', path: ROUTES.REPORTS_SALES, icon: 'SalesReport', module: 'sales_report', category: 'Reports', keywords: 'sales product sold revenue invoices billing' },
   { label: 'Purchase Report', path: ROUTES.REPORTS_PURCHASE, icon: 'PurchaseReport', module: 'purchase_report', category: 'Reports', keywords: 'purchase import stock supplier items bought' },

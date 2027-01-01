@@ -111,7 +111,10 @@ function resolveOutboxTargetUrl() {
     ? (process.env.VERCEL_BRANCH_URL || process.env.VERCEL_URL || process.env.VERCEL_PROJECT_PRODUCTION_URL)
     : (process.env.VERCEL_PROJECT_PRODUCTION_URL || process.env.VERCEL_URL || process.env.VERCEL_BRANCH_URL)
   if (vercelHost) {
-    const cleanHost = String(vercelHost).trim().replace(/^https?:\/\//i, '').replace(/\/+$/, '')
+    let cleanHost = String(vercelHost).trim().replace(/^https?:\/\//i, '')
+    while (cleanHost.endsWith('/')) {
+      cleanHost = cleanHost.slice(0, -1)
+    }
     if (cleanHost) {
       return `https://${cleanHost}/api/workflows/outbox-callback`
     }

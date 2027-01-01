@@ -735,12 +735,12 @@ router.get('/:id', async (req, res) => {
     if (cached) return res.json(cached)
     const { rows } = await query(
       `SELECT b.*,
-         COALESCE(p.name, 'General Customer') AS customer_name,
-         COALESCE(p.phone, '') AS customer_phone,
-         COALESCE(p.email, '') AS customer_email,
-         COALESCE(p.address, '') AS customer_address,
-         COALESCE(NULLIF(qt_gst.quote_customer_gstin, ''), NULLIF(p.gstin, ''), '') AS customer_gstin,
-         COALESCE(p.company_name, p.company, '') AS customer_company,
+         COALESCE(NULLIF(TRIM(qt_gst.quote_customer_name), ''), p.name, 'General Customer') AS customer_name,
+         COALESCE(NULLIF(TRIM(qt_gst.quote_customer_phone), ''), p.phone, '') AS customer_phone,
+         COALESCE(NULLIF(TRIM(qt_gst.quote_customer_email), ''), p.email, '') AS customer_email,
+         COALESCE(NULLIF(TRIM(qt_gst.quote_customer_address), ''), p.address, '') AS customer_address,
+         COALESCE(NULLIF(TRIM(p.gstin), ''), NULLIF(TRIM(qt_gst.quote_customer_gstin), ''), '') AS customer_gstin,
+         COALESCE(NULLIF(TRIM(qt_gst.quote_customer_company), ''), p.company_name, p.company, '') AS customer_company,
          sp.shop_name,
          sp.gstin AS shop_gstin,
          sp.phone AS shop_phone,
@@ -777,7 +777,15 @@ router.get('/:id', async (req, res) => {
          WHERE bi.bill_id = b.id
        ) bi_tot ON true
        LEFT JOIN LATERAL (
-         SELECT COALESCE(q.tax_amount, 0) AS quote_tax_amount, COALESCE(q.tax_rate, 0) AS quote_tax_rate, q.template_fields AS quote_template_fields, q.customer_gstin AS quote_customer_gstin
+         SELECT COALESCE(q.tax_amount, 0) AS quote_tax_amount,
+                COALESCE(q.tax_rate, 0) AS quote_tax_rate,
+                q.template_fields AS quote_template_fields,
+                q.customer_name AS quote_customer_name,
+                q.customer_company AS quote_customer_company,
+                q.customer_phone AS quote_customer_phone,
+                q.customer_email AS quote_customer_email,
+                q.customer_address AS quote_customer_address,
+                q.customer_gstin AS quote_customer_gstin
          FROM quotes q
          WHERE b.order_number IS NOT NULL AND b.order_number <> '' AND q.order_number = b.order_number
            AND q.user_id::text = b.user_id::text

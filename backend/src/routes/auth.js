@@ -2,7 +2,7 @@ import { Router } from 'express'
 import { tryObservabilityLogin } from './observability.js'
 import { setRequestUser } from '../lib/requestContext.js'
 import insforge from '../lib/insforge.js'
-import pool, { query } from '../lib/db.js'
+import pool, { query, querySerial } from '../lib/db.js'
 import { ensureSchemaOnce } from '../lib/schemaReady.js'
 import redis from '../lib/redis.js'
 import { deleteCached, deleteCachedPattern, getCached, setCached, getMemoryCache, setMemoryCache, deleteMemoryCache } from '../lib/fastCache.js'
@@ -2055,26 +2055,26 @@ router.get('/workspaces', apiLimiter, requireAuth, async (req, res) => {
 
   try {
     const ownUserId = req.user.id || req.workspaceId
-    const [ownWs, invitedRes] = await Promise.all([
-      query(
-        'SELECT user_id, shop_name, email, logo_url FROM shop_profiles WHERE LOWER(email) = LOWER($1)',
-        [email]
-      ).catch(() => ({ rows: [] })),
-      query(
-        `SELECT COALESCE(p_id.user_id, p_em.user_id) AS user_id,
-                COALESCE(p_id.shop_name, p_em.shop_name) AS shop_name,
-                COALESCE(p_id.email, p_em.email) AS owner_email,
-                COALESCE(p_id.logo_url, p_em.logo_url) AS logo_url,
-                m.role,
-                m.permissions
-         FROM workspace_members m
-         LEFT JOIN shop_profiles p_id ON p_id.user_id::text = m.workspace_owner_id
-         LEFT JOIN shop_profiles p_em ON p_id.user_id IS NULL AND LOWER(p_em.email) = LOWER(m.workspace_owner_id)
-         WHERE LOWER(m.member_email) = LOWER($1)
-           AND (p_id.user_id IS NOT NULL OR p_em.user_id IS NOT NULL)
-         ORDER BY m.created_at ASC`,
-        [email]
-      ).catch(() => ({ rows: [] }))
+    const [ownWs, invitedRes] = await querySerial([
+      {
+        text: 'SELECT user_id, shop_name, email, logo_url FROM shop_profiles WHERE LOWER(email) = LOWER($1)',
+        params: [email],
+      },
+      {
+        text: `SELECT COALESCE(p_id.user_id, p_em.user_id) AS user_id,
+                      COALESCE(p_id.shop_name, p_em.shop_name) AS shop_name,
+                      COALESCE(p_id.email, p_em.email) AS owner_email,
+                      COALESCE(p_id.logo_url, p_em.logo_url) AS logo_url,
+                      m.role,
+                      m.permissions
+               FROM workspace_members m
+               LEFT JOIN shop_profiles p_id ON p_id.user_id::text = m.workspace_owner_id
+               LEFT JOIN shop_profiles p_em ON p_id.user_id IS NULL AND LOWER(p_em.email) = LOWER(m.workspace_owner_id)
+               WHERE LOWER(m.member_email) = LOWER($1)
+                 AND (p_id.user_id IS NOT NULL OR p_em.user_id IS NOT NULL)
+               ORDER BY m.created_at ASC`,
+        params: [email],
+      },
     ])
 
     const invitedEntries = (invitedRes.rows || []).map(formatInvitedWorkspace)
@@ -2543,7 +2543,7 @@ router.get('/diagnostic', apiLimiter, requireAuth, async (req, res) => {
 
 const profileCacheGen = new Map()
 
-function bumpProfileCacheGen(ids = []) {
+export function bumpProfileCacheGen(ids = []) {
   for (const rawId of ids) {
     const key = String(rawId || '').trim()
     if (!key) continue
@@ -2588,9 +2588,7 @@ router.get('/profile', apiLimiter, requireAuth, async (req, res) => {
         : Promise.resolve({ rows: [] }),
     ])
     const rawWsBilling = wsBillingRes?.rows?.[0]?.billing_preferences
-    const billingPreferences = (rawWsBilling && typeof rawWsBilling === 'object' && !Array.isArray(rawWsBilling))
-      ? rawWsBilling
-      : {}
+    const billingPreferences = sanitizeBillingPreferencesForClient(rawWsBilling)
 
     let role = 'Owner'
     let permissions = null
@@ -2697,6 +2695,26 @@ router.put('/profile', apiLimiter, requireAuth, async (req, res) => {
   }
 })
 
+function sanitizeBillingPreferencesForClient(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {}
+  if (!raw.gstConnector || typeof raw.gstConnector !== 'object' || Array.isArray(raw.gstConnector)) {
+    return raw
+  }
+  const safeConnector = { ...raw.gstConnector }
+  const hasClientSecret = Boolean(safeConnector.clientSecret)
+  const hasApiPassword = Boolean(safeConnector.apiPassword)
+  delete safeConnector.clientSecret
+  delete safeConnector.apiPassword
+  return {
+    ...raw,
+    gstConnector: {
+      ...safeConnector,
+      hasClientSecret,
+      hasApiPassword,
+    },
+  }
+}
+
 /* PUT /api/auth/workspace — Update workspace / shop details including logo */
 router.put('/workspace', apiLimiter, requireAuth, requireOwnerOrAdmin, async (req, res) => {
   try {
@@ -2741,6 +2759,16 @@ router.put('/workspace', apiLimiter, requireAuth, requireOwnerOrAdmin, async (re
       targetLogo !== null
 
     if (targetBillingPrefs && !hasWorkspaceIdentityChange) {
+      let strippedPrefsJson = targetBillingPrefs
+      try {
+        const parsedPrefs = JSON.parse(targetBillingPrefs)
+        if (parsedPrefs && typeof parsedPrefs === 'object' && !Array.isArray(parsedPrefs)) {
+          delete parsedPrefs.gstConnector
+          strippedPrefsJson = JSON.stringify(parsedPrefs)
+        }
+      } catch {
+        // Keep validated JSON string
+      }
       const migrateIfEmpty = Boolean(req.body?.migrateIfEmpty)
       if (migrateIfEmpty) {
         const migRes = await query(
@@ -2749,14 +2777,14 @@ router.put('/workspace', apiLimiter, requireAuth, requireOwnerOrAdmin, async (re
            WHERE user_id::text = $1
              AND (billing_preferences IS NULL OR billing_preferences = '{}'::jsonb)
            RETURNING billing_preferences`,
-          [targetWorkspaceId, targetBillingPrefs]
+          [targetWorkspaceId, strippedPrefsJson]
         )
         if (migRes.rows.length === 0) {
           const existingRes = await query(
             `SELECT billing_preferences FROM shop_profiles WHERE user_id::text = $1 LIMIT 1`,
             [targetWorkspaceId]
           )
-          const existingPrefs = existingRes.rows[0]?.billing_preferences || {}
+          const existingPrefs = sanitizeBillingPreferencesForClient(existingRes.rows[0]?.billing_preferences)
           return res.json({ migrated: false, billingPreferences: existingPrefs })
         }
         const wsCacheIds = Array.from(new Set([String(targetWorkspaceId || ''), String(workspaceId || '')].filter(Boolean)))
@@ -2766,13 +2794,13 @@ router.put('/workspace', apiLimiter, requireAuth, requireOwnerOrAdmin, async (re
           ...wsCacheIds.map(id => deleteCachedPattern(redis, `auth:profile:${id}:*`)),
           deleteCachedPattern(redis, `auth:profile:default:*`),
         ])
-        return res.json({ migrated: true, billingPreferences: migRes.rows[0].billing_preferences })
+        return res.json({ migrated: true, billingPreferences: sanitizeBillingPreferencesForClient(migRes.rows[0].billing_preferences) })
       }
       const prefsUpdateRes = await query(
         `UPDATE shop_profiles
-         SET billing_preferences = $2::jsonb
+         SET billing_preferences = COALESCE(billing_preferences, '{}'::jsonb) || $2::jsonb
          WHERE user_id::text = $1`,
-        [targetWorkspaceId, targetBillingPrefs]
+        [targetWorkspaceId, strippedPrefsJson]
       )
       if (!prefsUpdateRes.rowCount) {
         return res.status(404).json({ error: 'Workspace profile not found' })
@@ -2787,6 +2815,18 @@ router.put('/workspace', apiLimiter, requireAuth, requireOwnerOrAdmin, async (re
       return res.json({ message: 'Billing preferences saved successfully!' })
     }
 
+    let mergedWsBillingPrefs = targetBillingPrefs
+    if (targetBillingPrefs) {
+      try {
+        const parsedPrefs = JSON.parse(targetBillingPrefs)
+        if (parsedPrefs && typeof parsedPrefs === 'object' && !Array.isArray(parsedPrefs)) {
+          delete parsedPrefs.gstConnector
+          mergedWsBillingPrefs = JSON.stringify(parsedPrefs)
+        }
+      } catch {
+        // Keep validated JSON string
+      }
+    }
     const wsUpdateRes = await query(
       `UPDATE shop_profiles
        SET shop_name           = COALESCE(NULLIF($1, ''), shop_name),
@@ -2794,9 +2834,22 @@ router.put('/workspace', apiLimiter, requireAuth, requireOwnerOrAdmin, async (re
            gstin               = COALESCE($3, gstin),
            address             = COALESCE($4, address),
            logo_url            = COALESCE($5, logo_url),
-           billing_preferences = COALESCE($7::jsonb, billing_preferences)
+           billing_preferences = CASE
+             WHEN $7::jsonb IS NULL AND $3 IS NULL THEN billing_preferences
+             WHEN $3 IS NULL THEN COALESCE(billing_preferences, '{}'::jsonb) || $7::jsonb
+             ELSE jsonb_set(
+               COALESCE(billing_preferences, '{}'::jsonb) || COALESCE($7::jsonb, '{}'::jsonb),
+               '{gstConnector}',
+               CASE
+                 WHEN jsonb_typeof(billing_preferences->'gstConnector') = 'object'
+                   THEN billing_preferences->'gstConnector'
+                 ELSE '{}'::jsonb
+               END || jsonb_build_object('gstin', $3::text),
+               true
+             )
+           END
        WHERE user_id::text = $6`,
-      [targetName, targetPhone, targetGstin, targetAddress, targetLogo, targetWorkspaceId, targetBillingPrefs]
+      [targetName, targetPhone, targetGstin, targetAddress, targetLogo, targetWorkspaceId, mergedWsBillingPrefs]
     )
     if (!wsUpdateRes.rowCount) {
       return res.status(404).json({ error: 'Workspace profile not found' })
@@ -2874,17 +2927,27 @@ router.put('/complete-profile', apiLimiter, requireAuth, async (req, res) => {
     if (isOwnerSession) {
       await query(
         `UPDATE shop_profiles
-         SET first_name       = $1,
-             last_name        = $2,
-             phone            = $3,
-             shop_name        = $4,
-             gstin            = $5,
-             address          = COALESCE($6, address),
-             billing_country  = COALESCE($7, billing_country),
-             usage_type       = COALESCE($8, usage_type),
-             referral_source  = COALESCE($9, referral_source),
-             workspace_handle = COALESCE($10, workspace_handle),
-             logo_url         = COALESCE($11, logo_url)
+         SET first_name          = $1,
+             last_name           = $2,
+             phone               = $3,
+             shop_name           = $4,
+             gstin               = $5,
+             address             = COALESCE($6, address),
+             billing_country     = COALESCE($7, billing_country),
+             usage_type          = COALESCE($8, usage_type),
+             referral_source     = COALESCE($9, referral_source),
+             workspace_handle    = COALESCE($10, workspace_handle),
+             logo_url            = COALESCE($11, logo_url),
+             billing_preferences = jsonb_set(
+               COALESCE(billing_preferences, '{}'::jsonb),
+               '{gstConnector}',
+               CASE
+                 WHEN jsonb_typeof(billing_preferences->'gstConnector') = 'object'
+                   THEN billing_preferences->'gstConnector'
+                 ELSE '{}'::jsonb
+               END || jsonb_build_object('gstin', $5::text),
+               true
+             )
          WHERE LOWER(email) = LOWER($12)`,
         [firstName, lastName, phone, rawShop, gstin, address, billingCountry, usageType, referralSource, finalHandle, logoUrl, userEmail]
       )
@@ -2919,6 +2982,7 @@ router.put('/complete-profile', apiLimiter, requireAuth, async (req, res) => {
       hasInvitedWorkspaces = (invCheck.rows?.length || 0) > 0
     }
 
+    bumpProfileCacheGen([req.workspaceId, userId, 'default'].filter(Boolean))
     const warmOps = [
       deleteCached(redis, `user_auth_prof:${userEmail}`),
       setCached(redis, `user_id_map:${userEmail}`, userId, 3600),

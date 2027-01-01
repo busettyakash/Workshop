@@ -14,15 +14,9 @@ import api from '../../api/client'
 import { getBillingPreferences, clearBillingViewCache, syncBillingPreferencesFromServer } from '../../utils/billingPreferences'
 import { clearCache } from '../../utils/apiCache'
 import { getManualTemplateFields, formatTemplateFieldLabel } from '../../utils/billTemplateRenderer'
+import { extractCodeFromGstin } from '../../utils/gstTaxSplit'
+import { getPackageQuantity, isContainerUomName, getBulkUnitDetails } from '../Products/productUnitHelpers'
 
-function getPackageQuantity(item, fallback = 1) {
-  const parsed = Number.parseFloat(item?.package_quantity ?? item?.packageQuantity)
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback
-}
-function isContainerUomName(unitName) {
-  const clean = String(unitName || '').trim().toLowerCase()
-  return Boolean(clean)
-}
 function resolveProductUnitDisplay(item) {
   const code = String(item?.unit || '').trim()
   const rawName = String(item?.unit_name || '').trim()
@@ -30,13 +24,6 @@ function resolveProductUnitDisplay(item) {
   const singular = rawName.length > 2 && rawName.toLowerCase().endsWith('s') ? rawName.slice(0, -1) : name
   const pluralName = rawName || name
   return { code, name: singular || name, pluralName, bulk: Boolean(rawName && isContainerUomName(rawName)), hasExplicitUnit: Boolean(code || rawName) }
-}
-function getBulkUnitDetails(unit, unitName = '') {
-  const short = String(unit || '').trim()
-  const rawName = String(unitName || '').trim()
-  if (!short && !rawName) return null
-  const name = rawName || short
-  return { isBulk: Boolean(rawName && isContainerUomName(rawName)), short: short || name, name, pluralName: rawName || name, unitName: name }
 }
 function formatStockDisplayFromBase(totalBaseQty, packageQuantity = 1, unit = '', unitName = '') {
   const total = Number.parseFloat(totalBaseQty || 0) || 0
@@ -473,8 +460,9 @@ export default function BillForm() {
             name: foundProd.name,
             product_name: foundProd.name,
             productName: foundProd.name,
-            hsn_code: foundProd.hsn_code || foundProd.sku || '10064000',
-            hsn: foundProd.hsn_code || foundProd.sku || '10064000',
+            official_hsn: foundProd.official_hsn || foundProd.hsn_code || '',
+            hsn_code: foundProd.official_hsn || foundProd.hsn_code || '',
+            hsn: foundProd.official_hsn || foundProd.hsn_code || '',
             price: priceToUse,
             qty: 1,
             discount: 0,
@@ -577,8 +565,9 @@ export default function BillForm() {
           name: prod.name,
           product_name: prod.name,
           productName: prod.name,
-          hsn_code: prod.hsn_code || prod.sku || '10064000',
-          hsn: prod.hsn_code || prod.sku || '10064000',
+          official_hsn: prod.official_hsn || prod.hsn_code || '',
+          hsn_code: prod.official_hsn || prod.hsn_code || '',
+          hsn: prod.official_hsn || prod.hsn_code || '',
           price: priceToUse,
           qty: 1,
           discount: 0,
@@ -786,8 +775,9 @@ export default function BillForm() {
           name: li.name || li.product_name || li.productName || 'Product',
           product_name: li.name || li.product_name || li.productName || 'Product',
           productName: li.name || li.product_name || li.productName || 'Product',
-          hsn_code: li.hsn_code || li.hsn || '10064000',
-          hsn: li.hsn_code || li.hsn || '10064000',
+          official_hsn: li.official_hsn || li.hsn_code || li.hsn || '',
+          hsn_code: li.official_hsn || li.hsn_code || li.hsn || '',
+          hsn: li.official_hsn || li.hsn_code || li.hsn || '',
           qty: Number.parseFloat(li.qty || 1),
           price: Number.parseFloat(li.price || 0),
           discount: Number.parseFloat(li.discount || 0),
@@ -1764,6 +1754,7 @@ export default function BillForm() {
                 fromName={shopProfile?.shop_name || shopProfile?.shopName || shopProfile?.business_name || ''}
                 fromDetails={[
                   shopProfile?.gstin ? `GSTIN: ${shopProfile.gstin}` : '',
+                  extractCodeFromGstin(shopProfile?.gstin) ? `State Code: ${extractCodeFromGstin(shopProfile?.gstin)}` : '',
                   shopProfile?.phone || shopProfile?.shop_phone || '',
                   shopProfile?.email || shopProfile?.shop_email || '',
                   shopProfile?.address || shopProfile?.shop_address || '',
@@ -1771,6 +1762,7 @@ export default function BillForm() {
                 toName={selectedCustomer?.name || 'Walk-in Customer'}
                 toDetails={[
                   selectedCustomer?.gstin ? `GSTIN: ${selectedCustomer.gstin}` : '',
+                  extractCodeFromGstin(selectedCustomer?.gstin) ? `State Code: ${extractCodeFromGstin(selectedCustomer?.gstin)}` : '',
                   selectedCustomer?.phone,
                   selectedCustomer?.email,
                   selectedCustomer?.address,
@@ -1793,8 +1785,8 @@ export default function BillForm() {
                 <button
                   type="submit"
                   disabled={saving || lineItems.length === 0}
-                  className="btn-blue"
-                  style={{ height: 32, padding: '0 16px', borderRadius: '7px', fontSize: '0.78rem', justifyContent: 'center', background: (saving || lineItems.length === 0) ? '#9ca3af' : undefined, cursor: (saving || lineItems.length === 0) ? 'not-allowed' : 'pointer' }}
+                  className="attio-btn attio-btn-primary"
+                  style={{ justifyContent: 'center', background: (saving || lineItems.length === 0) ? '#9ca3af' : undefined, cursor: (saving || lineItems.length === 0) ? 'not-allowed' : 'pointer' }}
                 >
                   {saving && <Loader2 size={13} className="ws-chat-loader-spin" />}
                   {saving ? 'Creating Invoice...' : 'Create Invoice'}

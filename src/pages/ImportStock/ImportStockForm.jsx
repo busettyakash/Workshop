@@ -1148,13 +1148,12 @@ Total Quantity (Base Units): ${(Number.parseFloat(form.stock || 0) * (isContaine
         isOpen={hsnSearchOpen}
         initialQuery={form.name || ''}
         onClose={() => setHsnSearchOpen(false)}
-        onSelect={(code, description) => {
+        onSelect={(code) => {
           setForm(prev => ({
             ...prev,
             hsn_code: code,
-            name: prev.name?.trim() ? prev.name : (description || ''),
           }))
-          setErrors(prev => ({ ...prev, hsn_code: '', name: '' }))
+          setErrors(prev => ({ ...prev, hsn_code: '' }))
         }}
       />
     </div>

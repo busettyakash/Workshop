@@ -373,6 +373,31 @@ export default function GstPage() {
   const gstr3b = report?.gstr3b
   const validation = report?.validation
 
+  const toggleInvoiceSelection = useCallback((invId) => {
+    setSelectedInvoiceIds(prev => (prev.includes(invId) ? prev.filter(id => id !== invId) : [...prev, invId]))
+  }, [])
+
+  const toggleHsnSelection = useCallback((rowKey) => {
+    setSelectedHsnKeys(prev => (prev.includes(rowKey) ? prev.filter(k => k !== rowKey) : [...prev, rowKey]))
+  }, [])
+
+  const getInvoiceTypeTitle = (type) => {
+    if (type === 'B2B') return 'B2B — Business-to-Business (buyer has GSTIN)'
+    if (type === 'B2CL') return 'B2CL — B2C Large (inter-state > ₹1,00,000, no GSTIN)'
+    return 'B2CS — B2C Small (other no-GSTIN sales)'
+  }
+
+  const validationPopoverTone = (() => {
+    if (!validation?.issues?.length) return 'ws-gst-status-popover--ok'
+    return validation.errorCount > 0 ? 'ws-gst-status-popover--error' : 'ws-gst-status-popover--warn'
+  })()
+
+  const emptyInvoicesMessage = (() => {
+    if (loading) return `Loading GST invoices for ${period}…`
+    if (invoiceTypeFilter !== 'ALL') return `No ${invoiceTypeFilter} invoices found for ${period}.`
+    return `No GST invoices found for ${period}.`
+  })()
+
   return (
     <div className="ws-dash-layout">
       <Sidebar />
@@ -414,13 +439,8 @@ export default function GstPage() {
                         </button>
                       )}
                       {openStatusPopover === 'validation' && (
-                        <div
-                          className={`ws-gst-status-popover ws-gst-status-popover--wide ${
-                            validation?.issues?.length > 0
-                              ? (validation.errorCount > 0 ? 'ws-gst-status-popover--error' : 'ws-gst-status-popover--warn')
-                              : 'ws-gst-status-popover--ok'
-                          }`}
-                          role="dialog"
+                        <aside
+                          className={`ws-gst-status-popover ws-gst-status-popover--wide ${validationPopoverTone}`}
                           aria-label="Pre-filing validation details"
                         >
                           <div className="ws-gst-popover-head">
@@ -518,7 +538,7 @@ export default function GstPage() {
                               No pre-filing errors or warnings for {period}.
                             </p>
                           )}
-                        </div>
+                        </aside>
                       )}
                     </div>
                   )}
@@ -723,7 +743,7 @@ export default function GstPage() {
               </div>
             )}
 
-            <div className="ws-gst-section-tabs" role="group" aria-label="GST data sections">
+            <nav className="ws-gst-section-tabs" aria-label="GST data sections">
               <button
                 type="button"
                 aria-pressed={sectionTab === 'summary'}
@@ -750,7 +770,7 @@ export default function GstPage() {
                 HSN Summary
                 {report && <span className="ws-gst-tab-count">{gstr1?.hsnSummary?.length || 0}</span>}
               </button>
-            </div>
+            </nav>
 
             {sectionTab === 'summary' && (() => {
               const b2bRecords = gstr1?.b2b?.reduce((s, g) => s + g.inv.length, 0) || 0
@@ -1167,11 +1187,7 @@ export default function GstPage() {
                                 className="attio-chk"
                                 aria-label={`Select invoice ${inv.billNumber}`}
                                 checked={isSelected}
-                                onChange={() => {
-                                  setSelectedInvoiceIds(prev =>
-                                    prev.includes(inv.id) ? prev.filter(id => id !== inv.id) : [...prev, inv.id]
-                                  )
-                                }}
+                                onChange={() => toggleInvoiceSelection(inv.id)}
                               />
                             </td>
                             <td className="ws-gst-hsn-cell">{inv.customerGstin || '—'}</td>
@@ -1185,13 +1201,7 @@ export default function GstPage() {
                             <td>
                               <span
                                 className={`ws-gst-type-pill ws-gst-type-pill--${String(inv.invoiceType || 'b2cs').toLowerCase()}`}
-                                title={
-                                  inv.invoiceType === 'B2B'
-                                    ? 'B2B — Business-to-Business (buyer has GSTIN)'
-                                    : inv.invoiceType === 'B2CL'
-                                      ? 'B2CL — B2C Large (inter-state > ₹1,00,000, no GSTIN)'
-                                      : 'B2CS — B2C Small (other no-GSTIN sales)'
-                                }
+                                title={getInvoiceTypeTitle(inv.invoiceType)}
                               >
                                 {inv.invoiceType}
                               </span>
@@ -1209,13 +1219,7 @@ export default function GstPage() {
                     </tbody>
                   </table>
                 ) : (
-                  <div className="ws-gst-empty">
-                    {loading
-                      ? `Loading GST invoices for ${period}…`
-                      : (invoiceTypeFilter !== 'ALL'
-                          ? `No ${invoiceTypeFilter} invoices found for ${period}.`
-                          : `No GST invoices found for ${period}.`)}
-                  </div>
+                  <div className="ws-gst-empty">{emptyInvoicesMessage}</div>
                 )}
               </div>
               {!loading && filteredInvoices.length > 0 && (
@@ -1319,11 +1323,7 @@ export default function GstPage() {
                                 className="attio-chk"
                                 aria-label={`Select HSN ${row.hsn_sc || 'Missing'}`}
                                 checked={isSelected}
-                                onChange={() => {
-                                  setSelectedHsnKeys(prev =>
-                                    prev.includes(rowKey) ? prev.filter(k => k !== rowKey) : [...prev, rowKey]
-                                  )
-                                }}
+                                onChange={() => toggleHsnSelection(rowKey)}
                               />
                             </td>
                             <td className="ws-gst-hsn-cell">

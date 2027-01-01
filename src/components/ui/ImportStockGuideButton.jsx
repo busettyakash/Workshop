@@ -73,14 +73,21 @@ export default function ImportStockGuideButton({ variant = 'toolbar' }) {
       </button>
 
       {open && createPortal(
-        <div
-          role="dialog"
+        <dialog
+          open
           aria-modal="true"
           aria-labelledby="import-stock-guide-title"
-          onClick={() => setOpen(false)}
+          onClick={(e) => { if (e.target === e.currentTarget) setOpen(false) }}
+          onKeyDown={(e) => { if (e.key === 'Escape') setOpen(false) }}
           style={{
             position: 'fixed',
             inset: 0,
+            width: '100vw',
+            height: '100vh',
+            maxWidth: 'none',
+            maxHeight: 'none',
+            margin: 0,
+            border: 'none',
             background: 'rgba(15, 23, 42, 0.45)',
             display: 'flex',
             alignItems: 'center',
@@ -91,7 +98,6 @@ export default function ImportStockGuideButton({ variant = 'toolbar' }) {
         >
           <div
             ref={dialogRef}
-            onClick={(e) => e.stopPropagation()}
             style={{
               background: '#fff',
               borderRadius: 12,
@@ -192,7 +198,7 @@ export default function ImportStockGuideButton({ variant = 'toolbar' }) {
               </button>
             </div>
           </div>
-        </div>,
+        </dialog>,
         document.body
       )}
     </>

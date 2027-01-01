@@ -106,14 +106,21 @@ export default function HsnSearchModal({ isOpen, onClose, onSelect, initialQuery
   if (!isOpen) return null
 
   return (
-    <div
-      role="dialog"
+    <dialog
+      open
       aria-modal="true"
       aria-label="Search HSN/SAC Code"
-      onClick={onClose}
+      onClick={(e) => { if (e.target === e.currentTarget) onClose() }}
+      onKeyDown={(e) => { if (e.key === 'Escape') onClose() }}
       style={{
         position: 'fixed',
         inset: 0,
+        width: '100vw',
+        height: '100vh',
+        maxWidth: 'none',
+        maxHeight: 'none',
+        margin: 0,
+        border: 'none',
         background: 'rgba(15, 23, 42, 0.45)',
         display: 'flex',
         alignItems: 'center',
@@ -124,7 +131,6 @@ export default function HsnSearchModal({ isOpen, onClose, onSelect, initialQuery
     >
       <div
         ref={dialogRef}
-        onClick={(e) => e.stopPropagation()}
         style={{
           background: '#fff',
           borderRadius: 12,
@@ -304,6 +310,6 @@ export default function HsnSearchModal({ isOpen, onClose, onSelect, initialQuery
           </a>
         </div>
       </div>
-    </div>
+    </dialog>
   )
 }

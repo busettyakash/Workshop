@@ -156,7 +156,7 @@ export function enrichItemsWithCache(items, catalogMap = {}) {
 
     const catProd = findCatalogProduct(catalogMap, pId, cleanName, normName)
     const name = rawName || catProd?.name || 'Product Item'
-    const hsnCode = resolveHsnCode(item.hsn_code || item.hsn || item.sku || '', catProd, catalogMap, cleanName)
+    const hsnCode = resolveHsnCode(item.official_hsn || item.hsn_code || item.hsn || '', catProd, catalogMap, cleanName)
     const pkgQty = resolveItemPackageQuantity(item, catProd, name)
     const rawUnit = item.unit || catProd?.unit || ''
     const rawUnitName = item.unit_name || catProd?.unit_name || ''

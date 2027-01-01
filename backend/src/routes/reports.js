@@ -1116,7 +1116,7 @@ function formatInventoryStockLabels(stock, bagWeight, unit, looseKg, unitName = 
 
 async function buildInventoryOverview(userId) {
   const { rows: prods } = await query(
-    `SELECT id, name, COALESCE(NULLIF(TRIM(sku), ''), NULLIF(TRIM(official_hsn), ''), '—') AS sku_ref,
+    `SELECT id, name, COALESCE(NULLIF(TRIM(official_hsn), ''), '—') AS sku_ref,
             COALESCE(NULLIF(TRIM(category), ''), 'Uncategorized') AS category,
             COALESCE(price, 0) AS price, COALESCE(stock, 0) AS stock,
             COALESCE(package_quantity, 1) AS package_quantity,
@@ -1656,20 +1656,20 @@ async function buildSalesReportPayload(userId, dateBounds) {
       params
     ),
     query(
-      `SELECT id, name, sku, official_hsn AS hsn_code, category, unit, unit_name, stock, loose_kg,
+      `SELECT id, name, official_hsn AS hsn_code, category, unit, unit_name, stock, loose_kg,
               COALESCE(package_quantity, 1) AS package_quantity
        FROM products
        WHERE user_id::text = $1::text`,
       prodParams
     ),
     query(
-      `SELECT name, sku, official_hsn AS hsn_code,
+      `SELECT name, official_hsn AS hsn_code,
               SUM(COALESCE(stock, add_stock_qty, 0)) AS purchased_qty
        FROM import_stock i
        WHERE i.user_id::text = $1::text
          AND ($2::timestamptz IS NULL OR i.created_at >= $2::timestamptz)
          AND ($3::timestamptz IS NULL OR i.created_at < $3::timestamptz)
-       GROUP BY name, sku, official_hsn`,
+       GROUP BY name, official_hsn`,
       params
     ),
     query(
@@ -1685,7 +1685,6 @@ async function buildSalesReportPayload(userId, dateBounds) {
   ])
 
   const productsById = new Map()
-  const productsBySku = new Map()
   const productsByName = new Map()
   const productsByNormName = new Map()
   const normalizeNameKey = (v) => String(v || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
@@ -1697,14 +1696,11 @@ async function buildSalesReportPayload(userId, dateBounds) {
   for (const purchase of purchasesRes.rows) {
     const qty = Number.parseFloat(purchase.purchased_qty ?? purchase.stock ?? purchase.add_stock_qty ?? 0) || 0
     if (qty <= 0) continue
-    const skuKey = String(purchase.sku || '').trim().toLowerCase()
     const nameKey = normalizeNameKey(purchase.name)
-    if (skuKey && skuKey !== 'n/a') addPurchasedQty(`sku:${skuKey}`, qty)
     if (nameKey) addPurchasedQty(`name:${nameKey}`, qty)
   }
   for (const p of prodsRes.rows) {
     productsById.set(String(p.id), p)
-    if (p.sku && p.sku !== 'N/A') productsBySku.set(String(p.sku).trim().toLowerCase(), p)
     if (p.name) {
       productsByName.set(String(p.name).trim().toLowerCase(), p)
       const norm = normalizeNameKey(p.name)
@@ -1771,9 +1767,7 @@ async function buildSalesReportPayload(userId, dateBounds) {
       lines = rawJsonItems.map(it => {
         const prodId = it?.product_id || it?.id || it?.productId || null
         const rawName = String(it?.name || it?.product_name || it?.productName || 'Item').trim()
-        const rawSku = String(it?.sku || '').trim().toLowerCase()
         const matched = (prodId && productsById.get(String(prodId)))
-          || (rawSku && rawSku !== 'n/a' && productsBySku.get(rawSku))
           || productsByName.get(rawName.toLowerCase())
           || productsByNormName.get(normalizeNameKey(rawName))
           || null
@@ -1786,8 +1780,8 @@ async function buildSalesReportPayload(userId, dateBounds) {
           quantity: qty,
           price,
           line_total: lineTotal,
-          sku: matched?.sku || it?.sku || '',
-          hsn_code: matched?.hsn_code || it?.hsn_code || '',
+          sku: '',
+          hsn_code: matched?.hsn_code || it?.official_hsn || '',
           category: matched?.category || it?.category || 'General',
           unit: it?.unit || it?.unitLabel || matched?.unit || '',
           sold_unit: it?.unit || it?.unitLabel || '',
@@ -1830,10 +1824,8 @@ async function buildSalesReportPayload(userId, dateBounds) {
       const grossLine = Number.parseFloat(line.line_total ?? (qty * unitPrice)) || 0
       if (qty <= 0 && grossLine <= 0) continue
 
-      const lineSkuKey = String(line.sku || '').trim().toLowerCase()
       const lineNameClean = String(line.product_name || '').trim().toLowerCase()
       const prod = (line.product_id && productsById.get(String(line.product_id)))
-        || (lineSkuKey && lineSkuKey !== 'n/a' && productsBySku.get(lineSkuKey))
         || (lineNameClean && productsByName.get(lineNameClean))
         || productsByNormName.get(normalizeNameKey(lineNameClean))
         || null
@@ -1841,10 +1833,9 @@ async function buildSalesReportPayload(userId, dateBounds) {
       const category = String(prod?.category || line.category || 'Uncategorized').trim() || 'Uncategorized'
       const unit = String(prod?.unit || line.unit || '').trim()
       const unitName = String(prod?.unit_name || line.unit_name || '').trim()
-      const sku = String(prod?.sku || line.sku || '').trim()
+      const sku = ''
       const hsnCode = String(prod?.hsn_code || line.hsn_code || '').trim()
-      const skuLookup = sku && sku !== 'N/A' ? purchasedByKey.get(`sku:${sku.toLowerCase()}`) : 0
-      const purchasedQty = skuLookup || purchasedByKey.get(`name:${normalizeNameKey(productName)}`) || 0
+      const purchasedQty = purchasedByKey.get(`name:${normalizeNameKey(productName)}`) || 0
 
       categorySet.add(category)
       billCategories.add(category)
@@ -2087,7 +2078,7 @@ async function buildPurchaseReportPayload(userId, dateBounds) {
       params
     ),
     query(
-      `SELECT id, name, sku, official_hsn AS hsn_code, price, stock, loose_kg, unit, unit_name,
+      `SELECT id, name, official_hsn AS hsn_code, price, stock, loose_kg, unit, unit_name,
               COALESCE(package_quantity, 1) AS package_quantity
        FROM products
        WHERE user_id::text = $1::text
@@ -2096,21 +2087,16 @@ async function buildPurchaseReportPayload(userId, dateBounds) {
     )
   ])
 
-  const catalogBySku = new Map()
   const catalogByName = new Map()
   for (const p of prodsRes.rows) {
-    const skuKey = String(p.sku || '').trim().toLowerCase()
     const nameKey = String(p.name || '').trim().toLowerCase()
-    if (skuKey && skuKey !== 'n/a' && !catalogBySku.has(skuKey)) catalogBySku.set(skuKey, p)
     if (nameKey && !catalogByName.has(nameKey)) catalogByName.set(nameKey, p)
   }
 
   const rows = []
   for (const i of importsRes.rows) {
-    const skuLookup = String(i.sku || '').trim().toLowerCase()
     const nameLookup = String(i.name || '').trim().toLowerCase()
-    const p = (skuLookup && skuLookup !== 'n/a' ? catalogBySku.get(skuLookup) : null)
-      || (nameLookup ? catalogByName.get(nameLookup) : null)
+    const p = (nameLookup ? catalogByName.get(nameLookup) : null)
       || null
     if (String(i.status || '').toLowerCase() === 'added' && !p?.id) continue
     rows.push({

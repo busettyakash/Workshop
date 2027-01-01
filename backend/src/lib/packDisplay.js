@@ -172,15 +172,13 @@ export function resolveInvoiceLinePresentation(li, idx, { catalogMap = {}, items
     rawUnit
   })
 
-  const rawPlatformHsn = li?.sku || dbProd?.sku || ''
-  const platformHsn = (!rawPlatformHsn || rawPlatformHsn === '—' || rawPlatformHsn === '-') ? '—' : String(rawPlatformHsn).trim()
   const rawOfficialHsn = li?.official_hsn || dbProd?.official_hsn || ''
   const officialHsn = (!rawOfficialHsn || rawOfficialHsn === '—' || rawOfficialHsn === '-') ? '' : String(rawOfficialHsn).trim()
   const hsnCode = officialHsn || '—'
 
   return {
     hsnCode,
-    platformHsn,
+    platformHsn: '—',
     officialHsn: officialHsn || '—',
     prodName,
     subtext,

@@ -120,7 +120,6 @@ async function ensureProductsSchema() {
       created_at TIMESTAMP DEFAULT NOW()
     );
     ALTER TABLE product_stock_history ADD COLUMN IF NOT EXISTS loose_kg_after NUMERIC(10, 2);
-    CREATE INDEX IF NOT EXISTS idx_products_user_sku ON products (user_id, sku);
   `)
 }
 
@@ -199,7 +198,7 @@ async function fetchProductsWithCursor(res, { userId, searchPattern, categoryFil
        SELECT products.*
        FROM products
        WHERE (products.user_id::text = $1::text OR products.user_id = 'default-user' OR $1 = 'default-user')
-         AND ($2::text IS NULL OR COALESCE(products.name, '') ILIKE $2 OR COALESCE(products.sku, '') ILIKE $2 OR COALESCE(products.official_hsn, '') ILIKE $2)
+         AND ($2::text IS NULL OR COALESCE(products.name, '') ILIKE $2 OR COALESCE(products.official_hsn, '') ILIKE $2)
          AND ($3::text IS NULL OR products.category = $3)
          AND ($4::text IS NULL OR products.status = $4)
          AND ($9::date IS NULL OR (products.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date = $9::date)
@@ -254,7 +253,7 @@ async function fetchProductsWithOffset({ userId, searchPattern, categoryFilter, 
        SELECT products.*, COUNT(*) OVER() AS _total_count
        FROM products
        WHERE (products.user_id::text = $1::text OR products.user_id = 'default-user' OR $1 = 'default-user')
-         AND ($2::text IS NULL OR COALESCE(products.name, '') ILIKE $2 OR COALESCE(products.sku, '') ILIKE $2 OR COALESCE(products.official_hsn, '') ILIKE $2)
+         AND ($2::text IS NULL OR COALESCE(products.name, '') ILIKE $2 OR COALESCE(products.official_hsn, '') ILIKE $2)
          AND ($3::text IS NULL OR products.category = $3)
          AND ($4::text IS NULL OR products.status = $4)
          AND ($8::date IS NULL OR (products.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date = $8::date)
@@ -348,13 +347,13 @@ router.get('/', async (req, res) => {
 
 async function findProductForPriceHistory(productId, userId) {
   let { rows: prodRows } = await query(
-    `SELECT * FROM products WHERE (id::text = $1 OR sku = $1 OR name = $1) AND (user_id::text = $2 OR user_id = 'default-user') ORDER BY updated_at DESC LIMIT 1`,
+    `SELECT * FROM products WHERE (id::text = $1 OR name = $1) AND (user_id::text = $2 OR user_id = 'default-user') ORDER BY updated_at DESC LIMIT 1`,
     [productId, userId]
   )
 
   if (!prodRows.length) {
     const { rows: impRows } = await query(
-      `SELECT i.*, p.id as real_prod_id FROM import_stock i LEFT JOIN products p ON (p.sku = i.sku OR p.name = i.name) WHERE i.id::text = $1 LIMIT 1`,
+      `SELECT i.*, p.id as real_prod_id FROM import_stock i LEFT JOIN products p ON (LOWER(TRIM(p.name)) = LOWER(TRIM(i.name))) WHERE i.id::text = $1 LIMIT 1`,
       [productId]
     )
     if (impRows.length && impRows[0].real_prod_id) {
@@ -459,9 +458,9 @@ async function backfillInitialStockHistory(productId, userId) {
   const impRes = await query(
     `SELECT * FROM import_stock 
      WHERE (user_id = $1 OR user_id = 'default-user') 
-       AND ((sku IS NOT NULL AND sku <> '' AND sku <> 'N/A' AND sku = $2) OR LOWER(TRIM(name)) = LOWER(TRIM($3)))
+       AND LOWER(TRIM(name)) = LOWER(TRIM($2))
      ORDER BY id DESC LIMIT 1`,
-    [userId, prod.sku || 'N/A', prod.name]
+    [userId, prod.name]
   )
 
   const impItem = impRes.rows[0]
@@ -547,7 +546,7 @@ router.get('/:id', async (req, res) => {
 /* POST /api/products */
 router.post('/', async (req, res) => {
   const userId = req.workspaceId
-  const { name, sku, hsn_code, official_hsn, category, price, price_covers, updated_price, updated_price_date, stock, unit, unit_name, status, description, next_restock_time } = req.body
+  const { name, hsn_code, official_hsn, category, price, price_covers, updated_price, updated_price_date, stock, unit, unit_name, status, description, next_restock_time } = req.body
   const parsedHsn = parseAndValidateHsn(official_hsn ?? hsn_code)
   if (parsedHsn.error) return res.status(400).json({ error: parsedHsn.error })
   const packageQty = parsePackageQuantityInput(req.body, 1)
@@ -575,10 +574,10 @@ router.post('/', async (req, res) => {
 
   try {
     const { rows } = await query(
-      `INSERT INTO products (name, sku, official_hsn, category, price, price_covers, updated_price, updated_price_date, stock, unit, unit_name, status, description, next_restock_time, user_id, package_quantity, created_by_name, created_by_email, created_by_role, created_at, updated_at)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,NOW(),NOW()) RETURNING *`,
+      `INSERT INTO products (name, official_hsn, category, price, price_covers, updated_price, updated_price_date, stock, unit, unit_name, status, description, next_restock_time, user_id, package_quantity, created_by_name, created_by_email, created_by_role, created_at, updated_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,NOW(),NOW()) RETURNING *`,
       [
-        name, sku || finalHsn, finalHsn, category, price,
+        name, finalHsn, category, price,
         price_covers ? Number.parseFloat(price_covers) : null,
         updated_price ? Number.parseFloat(updated_price) : null,
         updated_price_date || new Date().toISOString().split('T')[0],
@@ -685,7 +684,7 @@ async function recordProductStockAndPriceUpdates(updatedProd, oldProduct, userId
 /* PUT /api/products/:id */
 router.put('/:id', async (req, res) => {
   const userId = req.workspaceId
-  const { name, sku, hsn_code, official_hsn, category, price, price_covers, updated_price, updated_price_date, stock, unit, unit_name, status, description, next_restock_time } = req.body
+  const { name, hsn_code, official_hsn, category, price, price_covers, updated_price, updated_price_date, stock, unit, unit_name, status, description, next_restock_time } = req.body
   const hasExplicitHsn = official_hsn !== undefined || hsn_code !== undefined
   const rawHsnValue = official_hsn !== undefined ? official_hsn : hsn_code
   const parsedHsn = hasExplicitHsn
@@ -720,24 +719,23 @@ router.put('/:id', async (req, res) => {
     const { rows } = await query(
       `UPDATE products SET
          name=COALESCE($1,name),
-         sku=COALESCE($2,sku),
-         official_hsn=CASE WHEN $18::boolean THEN $3 ELSE official_hsn END,
-         category=COALESCE($4,category),
-         price=COALESCE($5,price),
-         price_covers=COALESCE($6,price_covers),
-         updated_price=COALESCE($7,updated_price),
-         updated_price_date=COALESCE($8,updated_price_date),
-         stock=COALESCE($9,stock),
-         status=COALESCE($10,status),
-         description=COALESCE($11,description),
-         next_restock_time=COALESCE($12,next_restock_time),
-         package_quantity=COALESCE($13,package_quantity),
-         unit=COALESCE($14,unit),
-         unit_name=COALESCE($15,unit_name),
+         official_hsn=CASE WHEN $17::boolean THEN $2 ELSE official_hsn END,
+         category=COALESCE($3,category),
+         price=COALESCE($4,price),
+         price_covers=COALESCE($5,price_covers),
+         updated_price=COALESCE($6,updated_price),
+         updated_price_date=COALESCE($7,updated_price_date),
+         stock=COALESCE($8,stock),
+         status=COALESCE($9,status),
+         description=COALESCE($10,description),
+         next_restock_time=COALESCE($11,next_restock_time),
+         package_quantity=COALESCE($12,package_quantity),
+         unit=COALESCE($13,unit),
+         unit_name=COALESCE($14,unit_name),
          updated_at=NOW()
-       WHERE id=$16 AND user_id=$17 RETURNING *`,
+       WHERE id=$15 AND user_id=$16 RETURNING *`,
       [
-        name, sku || finalHsn, finalHsn, category, price,
+        name, finalHsn, category, price,
         price_covers !== undefined && price_covers !== null && price_covers !== '' ? Number.parseFloat(price_covers) : oldProduct?.price_covers,
         finalUpdatedPrice,
         finalUpdatedPriceDate,

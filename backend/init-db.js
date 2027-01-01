@@ -66,7 +66,6 @@ async function createTables() {
       CREATE TABLE IF NOT EXISTS products (
         id SERIAL PRIMARY KEY,
         name VARCHAR(255) NOT NULL,
-        sku VARCHAR(100),
         category VARCHAR(100),
         price DECIMAL(10, 2) NOT NULL,
         stock INT DEFAULT 0,
@@ -123,7 +122,6 @@ async function createTables() {
       CREATE TABLE IF NOT EXISTS import_stock (
         id SERIAL PRIMARY KEY,
         name VARCHAR(255) NOT NULL,
-        sku VARCHAR(100),
         category VARCHAR(100),
         price DECIMAL(10, 2),
         stock INT DEFAULT 0,
@@ -699,7 +697,6 @@ async function createTables() {
       "CREATE INDEX IF NOT EXISTS idx_products_user_name_lower ON products(user_id, LOWER(TRIM(name)))",
       "CREATE INDEX IF NOT EXISTS idx_products_user_updated_created ON products(user_id, updated_at DESC, created_at DESC)",
       "CREATE INDEX IF NOT EXISTS idx_products_name_trgm ON products USING gin (name gin_trgm_ops)",
-      "CREATE INDEX IF NOT EXISTS idx_products_sku_trgm ON products USING gin (sku gin_trgm_ops)",
       "CREATE INDEX IF NOT EXISTS idx_products_hsn_trgm ON products USING gin (official_hsn gin_trgm_ops)",
 
       // product_price_history & product_stock_history
@@ -711,10 +708,8 @@ async function createTables() {
       "CREATE INDEX IF NOT EXISTS idx_import_stock_user_created ON import_stock(user_id, created_at DESC, id DESC)",
       "CREATE INDEX IF NOT EXISTS idx_import_stock_user_status_created ON import_stock(user_id, status, created_at DESC, id DESC)",
       "CREATE INDEX IF NOT EXISTS idx_import_stock_user_name ON import_stock(user_id, name)",
-      "CREATE INDEX IF NOT EXISTS idx_import_stock_user_sku ON import_stock(user_id, sku)",
       "CREATE INDEX IF NOT EXISTS idx_import_stock_user_name_lower ON import_stock(user_id, LOWER(TRIM(name)))",
       "CREATE INDEX IF NOT EXISTS idx_import_stock_name_trgm ON import_stock USING gin (name gin_trgm_ops)",
-      "CREATE INDEX IF NOT EXISTS idx_import_stock_sku_trgm ON import_stock USING gin (sku gin_trgm_ops)",
       "CREATE INDEX IF NOT EXISTS idx_import_stock_hsn_trgm ON import_stock USING gin (official_hsn gin_trgm_ops)",
       "CREATE INDEX IF NOT EXISTS idx_import_stock_buyer_trgm ON import_stock USING gin (buyer_name gin_trgm_ops)",
       "CREATE INDEX IF NOT EXISTS idx_import_stock_payments_stock_user_created ON import_stock_payments(import_stock_id, user_id, created_at DESC)",
@@ -830,7 +825,7 @@ async function createTables() {
         CROSS JOIN LATERAL (
           SELECT COALESCE(
             (SELECT MAX(psh.stock_before::numeric) FROM product_stock_history psh WHERE psh.product_id = p.id),
-            (SELECT i_sub.stock::numeric FROM import_stock i_sub WHERE (i_sub.user_id = p.user_id OR i_sub.user_id = 'default-user') AND (i_sub.sku = p.sku OR LOWER(TRIM(i_sub.name)) = LOWER(TRIM(p.name))) ORDER BY i_sub.id DESC LIMIT 1),
+            (SELECT i_sub.stock::numeric FROM import_stock i_sub WHERE (i_sub.user_id = p.user_id OR i_sub.user_id = 'default-user') AND LOWER(TRIM(i_sub.name)) = LOWER(TRIM(p.name)) ORDER BY i_sub.id DESC LIMIT 1),
             p.stock::numeric,
             0
           ) AS original_stock
@@ -839,7 +834,7 @@ async function createTables() {
           SELECT id, buyer_name, created_at
           FROM import_stock
           WHERE (user_id = p.user_id OR user_id = 'default-user')
-            AND (sku = p.sku OR LOWER(TRIM(name)) = LOWER(TRIM(p.name)))
+            AND LOWER(TRIM(name)) = LOWER(TRIM(p.name))
           ORDER BY id DESC LIMIT 1
         ) i ON true
         WHERE orig.original_stock > 0

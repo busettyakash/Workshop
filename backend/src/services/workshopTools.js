@@ -22,7 +22,7 @@ import {
 
 const DATASET_HANDLERS = {
   products: async (userId, searchPattern, status, limit) => {
-    let sql = `SELECT id, name, sku, official_hsn, category, price, updated_price, price_covers, COALESCE(package_quantity, 1) AS package_quantity, stock, unit, status, description, created_by_name, created_at
+    let sql = `SELECT id, name, official_hsn, category, price, updated_price, price_covers, COALESCE(package_quantity, 1) AS package_quantity, stock, unit, status, description, created_by_name, created_at
                FROM products
                WHERE user_id::text = $1::text`
     const params = [userId]
@@ -32,7 +32,7 @@ const DATASET_HANDLERS = {
     }
     if (searchPattern) {
       params.push(searchPattern)
-      sql += ` AND (COALESCE(name, '') ILIKE $${params.length} OR COALESCE(sku, '') ILIKE $${params.length} OR COALESCE(official_hsn, '') ILIKE $${params.length} OR COALESCE(category, '') ILIKE $${params.length})`
+      sql += ` AND (COALESCE(name, '') ILIKE $${params.length} OR COALESCE(official_hsn, '') ILIKE $${params.length} OR COALESCE(category, '') ILIKE $${params.length})`
     }
     params.push(limit)
     sql += ` ORDER BY id DESC LIMIT $${params.length}`
@@ -44,7 +44,6 @@ const DATASET_HANDLERS = {
       SELECT 
         i.id,
         i.name,
-        i.sku,
         i.official_hsn,
         i.category,
         i.stock,
@@ -86,7 +85,7 @@ const DATASET_HANDLERS = {
     }
     if (searchPattern) {
       params.push(searchPattern)
-      sql += ` AND (COALESCE(i.name, '') ILIKE $${params.length} OR COALESCE(i.sku, '') ILIKE $${params.length} OR COALESCE(i.buyer_name, '') ILIKE $${params.length} OR COALESCE(i.category, '') ILIKE $${params.length})`
+      sql += ` AND (COALESCE(i.name, '') ILIKE $${params.length} OR COALESCE(i.official_hsn, '') ILIKE $${params.length} OR COALESCE(i.buyer_name, '') ILIKE $${params.length} OR COALESCE(i.category, '') ILIKE $${params.length})`
     }
     params.push(limit)
     sql += ` ORDER BY i.id DESC LIMIT $${params.length}`
@@ -246,7 +245,7 @@ const DATASET_HANDLERS = {
     if (canReadProducts) {
       tasks.push(
         query(
-          `SELECT id, name, sku, category, price, updated_price, updated_price_date, updated_at, unit
+          `SELECT id, name, official_hsn, category, price, updated_price, updated_price_date, updated_at, unit
            FROM products
            WHERE user_id::text = $1::text
              AND updated_price IS NOT NULL
@@ -652,9 +651,8 @@ function buildUpdatedStockFields(args, primary, stockUnit) {
   }
 }
 
-async function findExistingImportStock(userId, { id, sku, name }) {
+async function findExistingImportStock(userId, { id, name }) {
   const searchId = id ? Number.parseInt(id, 10) : null
-  const searchSku = sku ? String(sku).trim() : null
   const searchName = name ? String(name).trim() : null
 
   if (searchId) {
@@ -662,16 +660,12 @@ async function findExistingImportStock(userId, { id, sku, name }) {
     if (res.rows.length) return res.rows
   }
 
-  if (searchSku || searchName) {
+  if (searchName) {
     const res = await query(
       `SELECT * FROM import_stock 
-       WHERE user_id = $1
-         AND (
-           ($2::text IS NOT NULL AND sku IS NOT NULL AND LOWER(TRIM(sku)) = LOWER(TRIM($2)))
-           OR ($3::text IS NOT NULL AND LOWER(TRIM(name)) = LOWER(TRIM($3)))
-         )
+       WHERE user_id = $1 AND LOWER(TRIM(name)) = LOWER(TRIM($2))
        ORDER BY (CASE WHEN status = 'added' THEN 1 WHEN status = 'active' THEN 2 ELSE 3 END), id DESC`,
-      [userId, searchSku || null, searchName || null]
+      [userId, searchName]
     )
     if (res.rows.length) return res.rows
   }
@@ -714,15 +708,15 @@ export async function handleUpdateImportStock(args, userId, reqUser) {
   const f = buildUpdatedStockFields(args || {}, primary, stockUnit)
   const { rows } = await query(
     `UPDATE import_stock 
-     SET name = $1, sku = $2, official_hsn = $3, category = $4, price = $5, buying_price = $6,
-         price_covers = $7, updated_price = $8, stock = $9, unit = $10, unit_name = $11, package_quantity = $12,
-         buyer_name = $13, buyer_phone = $14, buyer_city = $15, buyer_state = $16,
-         status = $17, description = $18, note = $19, total_amount = $20, balance_due = $21,
+     SET name = $1, official_hsn = $2, category = $3, price = $4, buying_price = $5,
+         price_covers = $6, updated_price = $7, stock = $8, unit = $9, unit_name = $10, package_quantity = $11,
+         buyer_name = $12, buyer_phone = $13, buyer_city = $14, buyer_state = $15,
+         status = $16, description = $17, note = $18, total_amount = $19, balance_due = $20,
          updated_at = NOW()
-     WHERE id = $22 AND user_id = $23
+     WHERE id = $21 AND user_id = $22
      RETURNING *`,
     [
-      f.finalName, f.finalSku, f.finalHsn, f.finalCategory, f.finalSellingPrice, f.finalBuyingPrice,
+      f.finalName, f.finalHsn, f.finalCategory, f.finalSellingPrice, f.finalBuyingPrice,
       f.finalPriceCovers, f.finalUpdatedPrice, f.finalStock, f.finalUnit, f.finalUnitName, f.finalBagWeight,
       f.finalBuyerName, f.finalBuyerPhone, f.finalBuyerCity, f.finalBuyerState,
       f.finalStatus, f.finalDesc, f.finalNote, f.totalAmount, f.balanceDue,
@@ -732,12 +726,9 @@ export async function handleUpdateImportStock(args, userId, reqUser) {
 
   await query(
     `UPDATE products 
-     SET name = $1, category = $2, price = $3, stock = $4, unit = $5, unit_name = $6, package_quantity = $7, updated_at = NOW()
-     WHERE user_id = $8 AND (
-       (sku IS NOT NULL AND sku <> '' AND sku <> 'N/A' AND sku = $9)
-       OR LOWER(TRIM(name)) = LOWER(TRIM($10))
-     )`,
-    [f.finalName, f.finalCategory, f.finalSellingPrice, f.finalStock, f.finalUnit, f.finalUnitName, f.finalBagWeight, userId, f.finalSku || 'N/A', f.finalName]
+     SET name = $1, official_hsn = $2, category = $3, price = $4, stock = $5, unit = $6, unit_name = $7, package_quantity = $8, updated_at = NOW()
+     WHERE user_id = $9 AND LOWER(TRIM(name)) = LOWER(TRIM($10))`,
+    [f.finalName, f.finalHsn, f.finalCategory, f.finalSellingPrice, f.finalStock, f.finalUnit, f.finalUnitName, f.finalBagWeight, userId, f.finalName]
   ).catch(() => { })
 
   clearProductHsnCache(userId)
@@ -814,13 +805,10 @@ export async function handleAddImportStock(args, userId, reqUser) {
 
   const existingCheck = await query(
     `SELECT id FROM import_stock 
-     WHERE user_id = $1 AND (
-       LOWER(TRIM(name)) = LOWER(TRIM($2))
-       OR ($3::text IS NOT NULL AND sku IS NOT NULL AND LOWER(TRIM(sku)) = LOWER(TRIM($3)))
-     )
+     WHERE user_id = $1 AND LOWER(TRIM(name)) = LOWER(TRIM($2))
      ORDER BY (CASE WHEN status = 'added' THEN 1 WHEN status = 'active' THEN 2 ELSE 3 END), id DESC
      LIMIT 1`,
-    [userId, name.trim(), sku ? sku.trim() : null]
+    [userId, name.trim()]
   )
 
   if (existingCheck.rows.length > 0) {
@@ -859,22 +847,21 @@ export async function handleAddImportStock(args, userId, reqUser) {
 
   const { rows } = await query(
     `INSERT INTO import_stock (
-      name, sku, official_hsn, category, price, buying_price, price_covers, updated_price,
+      name, official_hsn, category, price, buying_price, price_covers, updated_price,
       stock, status, unit, unit_name, description, package_quantity,
       buyer_name, buyer_phone, buyer_city, buyer_state, note,
       total_amount, balance_due, amount_paid, paid_amount,
       created_by_name, created_by_email, created_by_role, user_id, created_at, updated_at
     )
      VALUES (
-      $1, $2, $3, $4, $5, $6, $7, $8,
-      $9, $10, $11, $12, $13, $14,
-      $15, $16, $17, $18, $19,
-      $20, $21, 0, 0,
-      $22, $23, $24, $25, NOW(), NOW()
+      $1, $2, $3, $4, $5, $6, $7,
+      $8, $9, $10, $11, $12, $13,
+      $14, $15, $16, $17, $18,
+      $19, $20, 0, 0,
+      $21, $22, $23, $24, NOW(), NOW()
     ) RETURNING *`,
     [
       name.trim(),
-      sku ? sku.trim() : null,
       hsnCheck.value,
       category ? category.trim() : null,
       sellingPriceVal,
@@ -913,13 +900,12 @@ export async function handleDeleteImportStock(args, userId, req) {
   if (req && !hasWorkspacePermission(req, 'import_stock', 'delete')) {
     return { error: 'Forbidden: Missing import_stock.delete permission' }
   }
-  const { id, name, sku } = args || {}
+  const { id, name } = args || {}
   const parsedId = id || null
-  const trimmedSku = sku ? String(sku).trim() : null
   const trimmedName = name ? String(name).trim() : null
 
-  if (!parsedId && !trimmedSku && !trimmedName) {
-    return { error: 'id, name, or sku is required to delete' }
+  if (!parsedId && !trimmedName) {
+    return { error: 'id or name is required to delete' }
   }
 
   const { rows } = await query(
@@ -927,11 +913,10 @@ export async function handleDeleteImportStock(args, userId, req) {
      WHERE user_id = $1
        AND (
          ($2::integer IS NOT NULL AND id = $2)
-         OR ($3::text IS NOT NULL AND sku IS NOT NULL AND LOWER(TRIM(sku)) = LOWER(TRIM($3)))
-         OR ($4::text IS NOT NULL AND LOWER(TRIM(name)) = LOWER(TRIM($4)))
+         OR ($3::text IS NOT NULL AND LOWER(TRIM(name)) = LOWER(TRIM($3)))
        )
      RETURNING id, name`,
-    [userId, parsedId, trimmedSku, trimmedName]
+    [userId, parsedId, trimmedName]
   )
 
   clearProductHsnCache(userId)

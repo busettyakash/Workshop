@@ -163,7 +163,7 @@ export async function buildGstReportData(workspaceId, range) {
   const endUtc = new Date(`${range.endDate}T00:00:00+05:30`).toISOString()
 
   // Run all queries on a single pooled connection via querySerial to avoid extra pool.connect/TLS/set_config handshakes
-  const [shopRes, billsRes, purchasesRes, uomsRes] = await querySerial([
+  const [shopRes, billsRes, purchasesRes, uomsRes, prodsRes] = await querySerial([
     {
       text: `SELECT shop_name, gstin, address
              FROM shop_profiles
@@ -199,7 +199,7 @@ export async function buildGstReportData(workspaceId, range) {
       params: [workspaceId, startUtc, endUtc],
     },
     {
-      text: `SELECT id, name, sku, official_hsn AS hsn_code, stock, buying_price, price_covers, unit, unit_name,
+      text: `SELECT id, name, official_hsn, stock, buying_price, price_covers, unit, unit_name,
                     COALESCE(package_quantity, 1) AS package_quantity,
                     buyer_name AS supplier_name, buyer_state, created_at
              FROM import_stock
@@ -215,7 +215,36 @@ export async function buildGstReportData(workspaceId, range) {
              WHERE user_id::text = $1::text`,
       params: [workspaceId],
     },
+    {
+      text: `SELECT id, name, official_hsn
+             FROM products
+             WHERE user_id::text = $1::text`,
+      params: [workspaceId],
+    },
   ])
+
+  const prodHsnById = new Map()
+  const prodHsnByName = new Map()
+  for (const p of prodsRes.rows) {
+    const h = String(p.official_hsn || '').trim()
+    if (!h) continue
+    prodHsnById.set(String(p.id), h)
+    const nameKey = String(p.name || '').trim().toLowerCase()
+    if (nameKey) prodHsnByName.set(nameKey, h)
+  }
+  const resolveItemOfficialHsn = (item) => {
+    const pid = item?.product_id ?? item?.productId ?? item?.id
+    if (pid !== undefined && pid !== null && prodHsnById.has(String(pid))) {
+      return prodHsnById.get(String(pid))
+    }
+    const nameKey = String(item?.name || item?.product_name || item?.productName || '').trim().toLowerCase()
+    if (nameKey && prodHsnByName.has(nameKey)) {
+      return prodHsnByName.get(nameKey)
+    }
+    const direct = String(item?.official_hsn || '').trim()
+    if (direct && !/^SKU-/i.test(direct)) return direct
+    return ''
+  }
 
   // Build workspace UOM -> UQC lookup directly from the workspace's `uoms` table
   const workspaceUomMap = new Map()
@@ -394,7 +423,7 @@ export async function buildGstReportData(workspaceId, range) {
               ? round2(rawQty * pkgQty)
               : rawQty
             const lineVal = zeroLineValues[idx] ?? 0
-            const hsn = String(item.official_hsn || item.hsn_code || item.hsn || '').trim()
+            const hsn = resolveItemOfficialHsn(item)
             if (!hsn || !validateHsnCode(hsn)) {
               const hsnIssue = hsn ? `invalid HSN "${hsn}"` : 'missing HSN code'
               warnings.push({
@@ -640,7 +669,7 @@ export async function buildGstReportData(workspaceId, range) {
     const lineCgstList = allocateByWeights(taxSplit.cgst, lineTaxables)
     const lineSgstList = allocateByWeights(taxSplit.sgst, lineTaxables)
     items.forEach((item, idx) => {
-      const hsn = String(item.official_hsn || item.hsn_code || item.hsn || '').trim()
+      const hsn = resolveItemOfficialHsn(item)
       if (!hsn || !validateHsnCode(hsn)) {
         const hsnIssue = hsn ? `invalid HSN "${hsn}"` : 'missing HSN code'
         warnings.push({

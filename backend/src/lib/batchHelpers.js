@@ -34,7 +34,6 @@ function buildDeductionNote({ isBaseUnit, bw, qty, rawUnit, prodUnit, unitName, 
 function matchProductForItem(item, products) {
   const prodId = item.product_id || item.id || item.productId
   const itemName = (item.name || item.product_name || item.productName || '').trim().toLowerCase()
-  const itemCode = (item.hsn_code || item.hsn || item.sku || '').trim()
 
   if (prodId) {
     const idStr = String(prodId)
@@ -44,10 +43,6 @@ function matchProductForItem(item, products) {
   if (itemName) {
     const byName = products.find(p => (p.name || '').trim().toLowerCase() === itemName)
     if (byName) return byName
-  }
-  if (itemCode) {
-    const byCode = products.find(p => p.sku && p.sku === itemCode)
-    if (byCode) return byCode
   }
   return null
 }
@@ -73,30 +68,26 @@ export async function deductStockForItemsBatch({
 
   const ids = []
   const namesLower = []
-  const codes = []
   for (const item of validItems) {
     const prodId = item.product_id || item.id || item.productId
     const itemName = (item.name || item.product_name || item.productName || '').trim().toLowerCase()
-    const itemCode = (item.hsn_code || item.hsn || item.sku || '').trim()
     if (prodId) ids.push(String(prodId))
     if (itemName) namesLower.push(itemName)
-    if (itemCode) codes.push(itemCode)
   }
 
-  if (ids.length === 0 && namesLower.length === 0 && codes.length === 0) return
+  if (ids.length === 0 && namesLower.length === 0) return
 
   const effectiveUser = userId || 'default-user'
   const prodRes = await dbQuery(
-    `SELECT id, name, sku, official_hsn, stock, loose_kg, COALESCE(package_quantity, 1) AS package_quantity, unit, unit_name
+    `SELECT id, name, official_hsn, stock, loose_kg, COALESCE(package_quantity, 1) AS package_quantity, unit, unit_name
      FROM products
      WHERE (user_id::text = $1::text OR user_id = 'default-user' OR $1 = 'default-user')
        AND (
          (cardinality($2::text[]) > 0 AND id::text = ANY($2::text[]))
          OR (cardinality($3::text[]) > 0 AND LOWER(TRIM(name)) = ANY($3::text[]))
-         OR (cardinality($4::text[]) > 0 AND sku = ANY($4::text[]))
        )
      FOR UPDATE`,
-    [effectiveUser, [...new Set(ids)], [...new Set(namesLower)], [...new Set(codes)]]
+    [effectiveUser, [...new Set(ids)], [...new Set(namesLower)]]
   )
 
   const products = prodRes?.rows || []
@@ -313,28 +304,24 @@ export async function restoreStockForItemsBatch({
 
   const ids = []
   const namesLower = []
-  const codes = []
   for (const item of validItems) {
     const rawId = Number.parseInt(item.product_id ?? item.productId, 10)
     const itemName = (item.name || item.product_name || item.productName || '').trim().toLowerCase()
-    const itemCode = (item.hsn_code || item.hsn || item.sku || '').trim()
     if (Number.isInteger(rawId) && rawId > 0) ids.push(rawId)
     if (itemName) namesLower.push(itemName)
-    if (itemCode) codes.push(itemCode)
   }
-  if (ids.length === 0 && namesLower.length === 0 && codes.length === 0) return
+  if (ids.length === 0 && namesLower.length === 0) return
 
   const prodRes = await dbQuery(
-    `SELECT id, name, sku, official_hsn, stock, loose_kg, COALESCE(package_quantity, 1) AS package_quantity, unit, unit_name
+    `SELECT id, name, official_hsn, stock, loose_kg, COALESCE(package_quantity, 1) AS package_quantity, unit, unit_name
      FROM products
      WHERE (user_id::text = $1::text OR user_id = 'default-user' OR $1 = 'default-user')
        AND (
          (cardinality($2::int[]) > 0 AND id = ANY($2::int[]))
          OR (cardinality($3::text[]) > 0 AND LOWER(TRIM(name)) = ANY($3::text[]))
-         OR (cardinality($4::text[]) > 0 AND sku = ANY($4::text[]))
        )
      FOR UPDATE`,
-    [effectiveUser, [...new Set(ids)], [...new Set(namesLower)], [...new Set(codes)]]
+    [effectiveUser, [...new Set(ids)], [...new Set(namesLower)]]
   )
 
   const products = prodRes?.rows || []

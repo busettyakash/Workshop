@@ -123,9 +123,9 @@ function GstTrendChart({ data = [] }) {
                     const isSingleRate = rates.length === 1
                     const singleRate = isSingleRate ? rates[0] : null
                     const fmtRate = (r) => `${Number.isInteger(r) ? r : Number(r.toFixed(2))}%`
-                    const gstLabel = isSingleRate
-                      ? `GST (${fmtRate(singleRate)})`
-                      : (rates.length > 1 ? `GST (${rates.map(fmtRate).join(', ')})` : 'GST')
+                    let gstLabel = 'GST'
+                    if (isSingleRate) gstLabel = `GST (${fmtRate(singleRate)})`
+                    else if (rates.length > 1) gstLabel = `GST (${rates.map(fmtRate).join(', ')})`
                     const halfLabel = isSingleRate ? ` (${fmtRate(singleRate / 2)})` : ''
                     const igstLabel = isSingleRate ? ` (${fmtRate(singleRate)})` : ''
                     return (
@@ -929,11 +929,11 @@ export default function GstPage() {
                         <div className="ws-gst-chart-legend">
                           <span className="ws-gst-chart-legend-item">
                             <span className="ws-gst-dot" style={{ background: '#2563eb' }} />
-                            Taxable Value
+                            <span>Taxable Value</span>
                           </span>
                           <span className="ws-gst-chart-legend-item">
                             <span className="ws-gst-dot" style={{ background: '#0f766e' }} />
-                            GST Tax
+                            <span>GST Tax</span>
                           </span>
                         </div>
                       </div>

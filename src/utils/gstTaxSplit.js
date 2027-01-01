@@ -56,7 +56,7 @@ export function resolveStateCode(raw) {
     const padded = text.padStart(2, '0')
     return VALID_STATE_CODES.has(padded) ? padded : null
   }
-  const normalized = text.toLowerCase().replace(/&amp;/gi, '&').replace(/&/g, ' and ').replace(/\s+/g, ' ').trim()
+  const normalized = text.toLowerCase().replace(/&amp;/gi, '&').replaceAll('&', ' and ').replace(/\s+/g, ' ').trim()
   return Object.hasOwn(STATE_NAME_TO_CODE, normalized) ? STATE_NAME_TO_CODE[normalized] : null
 }
 

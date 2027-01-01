@@ -71,7 +71,7 @@ export function extractStateCodeFromGstin(raw) {
 function normalizeStateName(stateOrCode) {
   return String(stateOrCode || '')
     .replace(/&amp;/gi, '&')
-    .replace(/&/g, ' and ')
+    .replaceAll('&', ' and ')
     .replace(/\s+/g, ' ')
     .trim()
     .toLowerCase()

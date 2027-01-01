@@ -900,11 +900,12 @@ export default function BillPreview({ bill, quote, type, shopName, shopGstin, sh
                           {it.itemDisc > 0.01 ? `- ${INR(it.itemDisc)}` : '—'}
                         </td>
                         <td className="text-right" style={{ verticalAlign: 'top', textAlign: 'right', fontSize: 10, color: '#475569', lineHeight: 1.35 }}>
-                          {taxAmt > 0
-                            ? (isInterState
-                                ? `IGST (${effectiveTaxRate}%)`
-                                : `CGST (${halfTaxRate}%) + SGST (${halfTaxRate}%)`)
-                            : '-'}
+                          {(() => {
+                            if (taxAmt <= 0) return '-'
+                            return isInterState
+                              ? `IGST (${effectiveTaxRate}%)`
+                              : `CGST (${halfTaxRate}%) + SGST (${halfTaxRate}%)`
+                          })()}
                         </td>
                       </tr>
                     )) : (

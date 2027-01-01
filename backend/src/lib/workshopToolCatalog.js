@@ -295,6 +295,18 @@ export const WORKSHOP_TOOLS = [
       to: z.string().optional().describe('Optional end date in YYYY-MM-DD format'),
       includeNonGst: z.boolean().optional().describe('Include Table 8 nil/non-GST summary (default true)')
     }
+  },
+  {
+    name: 'search_hsn_sac',
+    title: 'Search Official HSN/SAC Codes',
+    description: 'Search the official GST portal HSN/SAC directory (hsn_sac_master) by code prefix or product/service description to look up official 4, 6, or 8-digit HSN/SAC codes and technical descriptions.',
+    annotations: { readOnlyHint: true },
+    schema: {
+      query: z.string().describe('HSN/SAC code digits (e.g. "1006" or "9983") or product/service description (e.g. "Basmati Rice", "software")'),
+      searchBy: z.enum(['byCode', 'byDesc']).optional().describe('Search mode: "byCode" for numeric code prefix or "byDesc" for description (auto-detected if omitted)'),
+      category: z.enum(['goods', 'services', 'all']).optional().describe('Filter by goods, services, or all (default all)'),
+      limit: z.number().int().min(1).max(30).optional().describe('Maximum matching codes to return (default 15)')
+    }
   }
 ]
 

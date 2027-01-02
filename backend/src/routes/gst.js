@@ -876,12 +876,12 @@ export function buildGstr1OfflineJson(report, { includeNonGst = true } = {}) {
         existing.csamt = round2(existing.csamt + Number(row.csamt || 0))
       }
     }
-    return Array.from(merged.values()).map(r => cleanHsnRow(r))
+    return Array.from(merged.values()).map((r, idx) => cleanHsnRow(r, idx))
   }
   const hsnPayload = useSplitHsn
     ? {
-      hsn_b2b: report.gstr1.hsnSummary.filter(r => r.segment === 'b2b').map(r => cleanHsnRow(r)),
-      hsn_b2c: report.gstr1.hsnSummary.filter(r => r.segment !== 'b2b').map(r => cleanHsnRow(r)),
+      hsn_b2b: report.gstr1.hsnSummary.filter(r => r.segment === 'b2b').map((r, idx) => cleanHsnRow(r, idx)),
+      hsn_b2c: report.gstr1.hsnSummary.filter(r => r.segment !== 'b2b').map((r, idx) => cleanHsnRow(r, idx)),
     }
     : {
       data: mergeHsnRows(report.gstr1.hsnSummary),

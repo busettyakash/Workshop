@@ -417,19 +417,23 @@ const CAT_BILL_FILTER_FROM_WHERE = buildBillFilterFromWhere({
   extraCondition: `AND COALESCE(NULLIF(TRIM(p.category), ''), 'Others') ILIKE $2`
 })
 
+const BILL_IST_EXPR = `(b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')`
+const BILL_CATEGORY_EXPR = `COALESCE(NULLIF(TRIM(p.category), ''), 'Others')`
+const LINE_REV_WITH_GST_EXPR = `CASE WHEN bt.subtotal > 0 THEN (bi.quantity * bi.price) * (b.amount / bt.subtotal) ELSE (bi.quantity * bi.price) END`
+
 async function queryBarData({ timeConfig, series, params }) {
   const { buckets, groupBy } = timeConfig
 
   const barRes = await query(
     `SELECT
-         (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date::text AS date_str,
-         EXTRACT(MONTH FROM (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')) AS month_num,
-         EXTRACT(YEAR FROM (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')) AS year_num,
-         COALESCE(NULLIF(TRIM(p.category), ''), 'Others') AS category,
+         ${BILL_IST_EXPR}::date::text AS date_str,
+         EXTRACT(MONTH FROM ${BILL_IST_EXPR}) AS month_num,
+         EXTRACT(YEAR FROM ${BILL_IST_EXPR}) AS year_num,
+         ${BILL_CATEGORY_EXPR} AS category,
          COALESCE(SUM(bi.quantity * bi.price), 0) AS category_revenue,
-         COALESCE(SUM(CASE WHEN bt.subtotal > 0 THEN (bi.quantity * bi.price) * (b.amount / bt.subtotal) ELSE (bi.quantity * bi.price) END), 0) AS category_revenue_with_gst
+         COALESCE(SUM(${LINE_REV_WITH_GST_EXPR}), 0) AS category_revenue_with_gst
        ${BM_BILL_FILTER_FROM_WHERE}
-       GROUP BY (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date, EXTRACT(MONTH FROM (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')), EXTRACT(YEAR FROM (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')), COALESCE(NULLIF(TRIM(p.category), ''), 'Others')`,
+       GROUP BY ${BILL_IST_EXPR}::date, EXTRACT(MONTH FROM ${BILL_IST_EXPR}), EXTRACT(YEAR FROM ${BILL_IST_EXPR}), ${BILL_CATEGORY_EXPR}`,
     params
   )
 
@@ -451,12 +455,12 @@ async function queryBarData({ timeConfig, series, params }) {
 async function queryDonutData({ params, categoryColors }) {
   const donutRes = await query(
     `SELECT 
-       COALESCE(NULLIF(TRIM(p.category), ''), 'Others') AS label,
+       ${BILL_CATEGORY_EXPR} AS label,
        COUNT(DISTINCT b.id) AS count,
        COALESCE(SUM(bi.quantity * bi.price), 0) AS total_revenue,
-       COALESCE(SUM(CASE WHEN bt.subtotal > 0 THEN (bi.quantity * bi.price) * (b.amount / bt.subtotal) ELSE (bi.quantity * bi.price) END), 0) AS total_revenue_with_gst
+       COALESCE(SUM(${LINE_REV_WITH_GST_EXPR}), 0) AS total_revenue_with_gst
      ${BM_BILL_FILTER_FROM_WHERE}
-     GROUP BY COALESCE(NULLIF(TRIM(p.category), ''), 'Others')
+     GROUP BY ${BILL_CATEGORY_EXPR}
      ORDER BY count DESC`,
     params
   )

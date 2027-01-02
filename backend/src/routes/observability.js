@@ -35,43 +35,47 @@ function getConfiguredCredentials() {
   return { username, password }
 }
 
-/**
- * Checks whether credentials on the unified /login endpoint match the dedicated
- * observability operator account. Returns null when not targeting that account
- * so normal Workshop user login proceeds untouched.
- */
-export function tryObservabilityLogin(email, password) {
-  const creds = getConfiguredCredentials()
-  const secret = getObservabilityJwtSecret()
-  if (!creds || !secret) return null
-
-  const normalizedInput = String(email || '').trim().toLowerCase()
-  const normalizedTarget = creds.username.toLowerCase()
-  if (!safeEquals(normalizedInput, normalizedTarget)) return null
-
-  if (typeof password !== 'string') {
-    return { matched: true, ok: false }
-  }
-  const passOk = safeEquals(password, creds.password)
-  if (!passOk) {
-    return { matched: true, ok: false }
-  }
-
-  const token = jwt.sign(
+function signObservabilityToken(username, secret) {
+  return jwt.sign(
     {
-      sub: creds.username,
+      sub: username,
       role: 'observability_admin',
       scope: 'observability',
     },
     secret,
     { expiresIn: '8h' }
   )
+}
+
+function getObservabilityContext() {
+  const creds = getConfiguredCredentials()
+  const secret = getObservabilityJwtSecret()
+  if (!creds || !secret) return null
+  return { creds, secret }
+}
+
+/**
+ * Checks whether credentials on the unified /login endpoint match the dedicated
+ * observability operator account. Returns null when not targeting that account
+ * so normal Workshop user login proceeds untouched.
+ */
+export function tryObservabilityLogin(email, password) {
+  const ctx = getObservabilityContext()
+  if (!ctx) return null
+
+  const normalizedInput = String(email || '').trim().toLowerCase()
+  const normalizedTarget = ctx.creds.username.toLowerCase()
+  if (!safeEquals(normalizedInput, normalizedTarget)) return null
+
+  if (typeof password !== 'string' || !safeEquals(password, ctx.creds.password)) {
+    return { matched: true, ok: false }
+  }
 
   return {
     matched: true,
     ok: true,
-    token,
-    user: { username: creds.username },
+    token: signObservabilityToken(ctx.creds.username, ctx.secret),
+    user: { username: ctx.creds.username },
   }
 }
 
@@ -104,9 +108,8 @@ export function requireObservabilityAuth(req, res, next) {
 }
 
 router.post('/login', authLimiter, (req, res) => {
-  const creds = getConfiguredCredentials()
-  const secret = getObservabilityJwtSecret()
-  if (!creds || !secret) {
+  const ctx = getObservabilityContext()
+  if (!ctx) {
     return res.status(503).json({
       error: 'Observability credentials are not configured on the server. Set OBSERVABILITY_USER and OBSERVABILITY_PASSWORD.',
     })
@@ -118,25 +121,15 @@ router.post('/login', authLimiter, (req, res) => {
     return res.status(400).json({ error: 'Username and password are required.' })
   }
 
-  const userOk = safeEquals(username, creds.username)
-  const passOk = safeEquals(password, creds.password)
-  if (!userOk || !passOk) {
+  if (!safeEquals(username, ctx.creds.username) || !safeEquals(password, ctx.creds.password)) {
     return res.status(401).json({ error: 'Invalid observability credentials.' })
   }
 
-  const token = jwt.sign(
-    {
-      sub: creds.username,
-      role: 'observability_admin',
-      scope: 'observability',
-    },
-    secret,
-    { expiresIn: '8h' }
-  )
-
+  const token = signObservabilityToken(ctx.creds.username, ctx.secret)
+  const { username: obsUser } = ctx.creds
   return res.json({
     token,
-    user: { username: creds.username },
+    user: { username: obsUser },
     expiresIn: '8h',
   })
 })

@@ -3,7 +3,7 @@ import { requireAuth } from '../middleware/auth.js'
 import { apiLimiter } from '../middleware/rateLimit.js'
 import redis from '../lib/redis.js'
 import { query } from '../lib/db.js'
-import crypto from 'crypto'
+import crypto from 'node:crypto'
 import insforge from '../lib/insforge.js'
 import { getCached, setCached, deleteCachedPattern, clearMemoryCachePrefix, deleteCached } from '../lib/fastCache.js'
 import {
@@ -113,65 +113,65 @@ async function callGeminiWithFallback(apiMessages, options = {}) {
   let lastErrText = ''
   let lastStatus = 502
 
-    async function tryModelAt(index) {
-      if (index >= MODELS.length) {
-        return { ok: false, status: lastStatus, error: lastErrText }
-      }
-      if (signal?.aborted) {
-        return { ok: false, status: 499, error: 'Request aborted' }
-      }
-      const modelCandidate = MODELS[index]
-      const headerController = new AbortController()
-      const headerTimer = setTimeout(
-        () => headerController.abort(new Error(`Gemini header timeout (${modelCandidate})`)),
-        stream ? 20000 : 15000
-      )
-      const combinedSignal = signal && typeof AbortSignal.any === 'function'
-        ? AbortSignal.any([signal, headerController.signal])
-        : (signal || headerController.signal)
-      try {
-        const resCandidate = await fetch('https://generativelanguage.googleapis.com/v1beta/openai/chat/completions', {
-          method: 'POST',
-          headers: {
-            'Authorization': `Bearer ${apiKey}`,
-            'Content-Type': 'application/json'
-          },
-          body: JSON.stringify({
-            model: modelCandidate,
-            messages: apiMessages,
-            ...(includeTools ? { tools: WORKSHOP_CHAT_TOOLS } : {}),
-            max_tokens: 3072,
-            temperature: 0.5,
-            stream: Boolean(stream)
-          }),
-          signal: combinedSignal
-        })
-        if (resCandidate.ok) {
-          // Clear header timeout as soon as successful response headers arrive so streaming
-          // body reads are never aborted mid-response by a header timer.
-          clearTimeout(headerTimer)
-          return { ok: true, response: resCandidate, model: modelCandidate }
-        }
-        lastStatus = resCandidate.status
-        try {
-          lastErrText = await resCandidate.text()
-        } finally {
-          clearTimeout(headerTimer)
-        }
-        console.warn('[GEMINI MODEL FAIL] model=%s status=%s', modelCandidate, resCandidate.status)
-        if (resCandidate.status === 401 || resCandidate.status === 403) {
-          console.error('[GEMINI AUTH FAIL] Invalid or missing permission on GEMINI_API_KEY (status=%s)', resCandidate.status)
-          return { ok: false, status: resCandidate.status, error: lastErrText }
-        }
-      } catch (fetchErr) {
-        clearTimeout(headerTimer)
-        lastErrText = fetchErr.message
-        console.warn('[GEMINI FETCH ERROR] model=%s err=%s', modelCandidate, fetchErr.message)
-      }
-      return tryModelAt(index + 1)
+  async function tryModelAt(index) {
+    if (index >= MODELS.length) {
+      return { ok: false, status: lastStatus, error: lastErrText }
     }
+    if (signal?.aborted) {
+      return { ok: false, status: 499, error: 'Request aborted' }
+    }
+    const modelCandidate = MODELS[index]
+    const headerController = new AbortController()
+    const headerTimer = setTimeout(
+      () => headerController.abort(new Error(`Gemini header timeout (${modelCandidate})`)),
+      stream ? 20000 : 15000
+    )
+    const combinedSignal = signal && typeof AbortSignal.any === 'function'
+      ? AbortSignal.any([signal, headerController.signal])
+      : (signal || headerController.signal)
+    try {
+      const resCandidate = await fetch('https://generativelanguage.googleapis.com/v1beta/openai/chat/completions', {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${apiKey}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          model: modelCandidate,
+          messages: apiMessages,
+          ...(includeTools ? { tools: WORKSHOP_CHAT_TOOLS } : {}),
+          max_tokens: 3072,
+          temperature: 0.5,
+          stream: Boolean(stream)
+        }),
+        signal: combinedSignal
+      })
+      if (resCandidate.ok) {
+        // Clear header timeout as soon as successful response headers arrive so streaming
+        // body reads are never aborted mid-response by a header timer.
+        clearTimeout(headerTimer)
+        return { ok: true, response: resCandidate, model: modelCandidate }
+      }
+      lastStatus = resCandidate.status
+      try {
+        lastErrText = await resCandidate.text()
+      } finally {
+        clearTimeout(headerTimer)
+      }
+      console.warn('[GEMINI MODEL FAIL] model=%s status=%s', modelCandidate, resCandidate.status)
+      if (resCandidate.status === 401 || resCandidate.status === 403) {
+        console.error('[GEMINI AUTH FAIL] Invalid or missing permission on GEMINI_API_KEY (status=%s)', resCandidate.status)
+        return { ok: false, status: resCandidate.status, error: lastErrText }
+      }
+    } catch (fetchErr) {
+      clearTimeout(headerTimer)
+      lastErrText = fetchErr.message
+      console.warn('[GEMINI FETCH ERROR] model=%s err=%s', modelCandidate, fetchErr.message)
+    }
+    return tryModelAt(index + 1)
+  }
 
-    return tryModelAt(0)
+  return tryModelAt(0)
 }
 
 function mergeToolCallDeltas(toolCallsMap, deltaToolCalls) {
@@ -272,79 +272,79 @@ async function parseOpenRouterStream(response, onDelta) {
   return { content, toolCalls }
 }
 
-  /* POST /api/chat — send a message and get AI response (supports SSE streaming) */
-  router.post('/', async (req, res) => {
-    const { messages, conversationId, title, stream } = req.body
+/* POST /api/chat — send a message and get AI response (supports SSE streaming) */
+router.post('/', async (req, res) => {
+  const { messages, conversationId, title, stream } = req.body
 
-    if (!messages || !Array.isArray(messages) || messages.length === 0) {
-      return res.status(400).json({ error: 'messages array is required' })
-    }
+  if (!messages || !Array.isArray(messages) || messages.length === 0) {
+    return res.status(400).json({ error: 'messages array is required' })
+  }
 
-    const wantsStream = Boolean(stream) || String(req.headers.accept || '').includes('text/event-stream')
-    let sseStarted = false
-    const initSse = () => {
-      if (sseStarted) return
-      sseStarted = true
-      res.status(200)
-      res.setHeader('Content-Type', 'text/event-stream; charset=utf-8')
-      res.setHeader('Cache-Control', 'no-cache, no-transform')
-      res.setHeader('Connection', 'keep-alive')
-      res.setHeader('X-Accel-Buffering', 'no')
-      res.flushHeaders?.()
-    }
+  const wantsStream = Boolean(stream) || String(req.headers.accept || '').includes('text/event-stream')
+  let sseStarted = false
+  const initSse = () => {
+    if (sseStarted) return
+    sseStarted = true
+    res.status(200)
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8')
+    res.setHeader('Cache-Control', 'no-cache, no-transform')
+    res.setHeader('Connection', 'keep-alive')
+    res.setHeader('X-Accel-Buffering', 'no')
+    res.flushHeaders?.()
+  }
 
-    const chatStartedAt = Date.now()
-    const userId = req.workspaceId
-    const lastMsg = messages.at(-1)?.content || ''
+  const chatStartedAt = Date.now()
+  const userId = req.workspaceId
+  const lastMsg = messages.at(-1)?.content || ''
 
-    const cacheKey = `chat_cache:v3:${userId}:${crypto.createHash('sha256').update(lastMsg.toLowerCase().trim()).digest('hex')}`
-    if (shouldReadChatCache(messages)) {
-      try {
-        const cached = await redis.get(cacheKey)
-        if (cached) {
-          const durationMs = Date.now() - chatStartedAt
-          console.log('[CHAT CACHE HIT] %dms', durationMs)
-          saveSession(userId, conversationId, messages, cached, title).catch(() => { })
-          if (wantsStream) {
-            initSse()
-            res.write(`data: ${JSON.stringify({ delta: cached, cached: true })}\n\n`)
-            res.write(`data: ${JSON.stringify({ done: true, cached: true, durationMs })}\n\n`)
-            res.write('data: [DONE]\n\n')
-            return res.end()
-          }
-          return res.json({ content: cached, cached: true })
-        }
-      } catch { }
-    }
-
-    const streamController = new AbortController()
-    const streamTimeout = setTimeout(() => streamController.abort(new Error('AI timeout')), 90000)
-    const onResClose = () => {
-      if (!res.writableEnded) streamController.abort(new Error('Client disconnected'))
-    }
-    res.on('close', onResClose)
-
+  const cacheKey = `chat_cache:v3:${userId}:${crypto.createHash('sha256').update(lastMsg.toLowerCase().trim()).digest('hex')}`
+  if (shouldReadChatCache(messages)) {
     try {
-      const dealChatResponse = await handleDealP2PChat(conversationId, userId, lastMsg)
-      if (dealChatResponse) {
+      const cached = await redis.get(cacheKey)
+      if (cached) {
+        const durationMs = Date.now() - chatStartedAt
+        console.log('[CHAT CACHE HIT] %dms', durationMs)
+        saveSession(userId, conversationId, messages, cached, title).catch(() => { })
         if (wantsStream) {
           initSse()
-          res.write(`data: ${JSON.stringify({ delta: dealChatResponse, cached: false })}\n\n`)
-          res.write(`data: ${JSON.stringify({ done: true, cached: false })}\n\n`)
+          res.write(`data: ${JSON.stringify({ delta: cached, cached: true })}\n\n`)
+          res.write(`data: ${JSON.stringify({ done: true, cached: true, durationMs })}\n\n`)
           res.write('data: [DONE]\n\n')
           return res.end()
         }
-        return res.json({ content: dealChatResponse, cached: false })
+        return res.json({ content: cached, cached: true })
       }
+    } catch { }
+  }
 
-      if (!getGeminiApiKey()) {
-        return res.status(500).json({ error: 'Gemini API key not configured. Set GEMINI_API_KEY in backend/.env.' })
+  const streamController = new AbortController()
+  const streamTimeout = setTimeout(() => streamController.abort(new Error('AI timeout')), 90000)
+  const onResClose = () => {
+    if (!res.writableEnded) streamController.abort(new Error('Client disconnected'))
+  }
+  res.on('close', onResClose)
+
+  try {
+    const dealChatResponse = await handleDealP2PChat(conversationId, userId, lastMsg)
+    if (dealChatResponse) {
+      if (wantsStream) {
+        initSse()
+        res.write(`data: ${JSON.stringify({ delta: dealChatResponse, cached: false })}\n\n`)
+        res.write(`data: ${JSON.stringify({ done: true, cached: false })}\n\n`)
+        res.write('data: [DONE]\n\n')
+        return res.end()
       }
+      return res.json({ content: dealChatResponse, cached: false })
+    }
 
-      const todayIst = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' })
-      const systemPrompt = {
-        role: 'system',
-        content: `You are Workshop AI, a helpful business assistant for a retail/wholesale management platform called Workshop. 
+    if (!getGeminiApiKey()) {
+      return res.status(500).json({ error: 'Gemini API key not configured. Set GEMINI_API_KEY in backend/.env.' })
+    }
+
+    const todayIst = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' })
+    const systemPrompt = {
+      role: 'system',
+      content: `You are Workshop AI, a helpful business assistant for a retail/wholesale management platform called Workshop. 
 Today's date (IST): ${todayIst}. Use this date to resolve relative requests like "today", "yesterday", or "two days back" immediately.
 You help users with: sales analysis, inventory management, customer relations, billing, workflow automation, and business insights.
 Be concise, friendly, and actionable. Use markdown for formatting when helpful. Current context: Indian retail/wholesale business platform.
@@ -412,420 +412,420 @@ CRITICAL GST & GSTR-1 RULES:
 
 You can call these tools: ${WORKSHOP_CHAT_TOOLS.map((tool) => tool.function.name).join(', ')}.
 When presenting data tables, format them cleanly with proper columns and values.`
-      }
+    }
 
-      if (typeof lastMsg === 'string' && lastMsg.length > 16000) {
-        return res.status(400).json({ error: 'Message is too long (maximum 16,000 characters).' })
-      }
+    if (typeof lastMsg === 'string' && lastMsg.length > 16000) {
+      return res.status(400).json({ error: 'Message is too long (maximum 16,000 characters).' })
+    }
 
-      // Send only the most recent 8 turns; compact only prior history so the latest user message stays intact
-      const recentSlice = messages.slice(-8)
-      const recentMessages = recentSlice.map((m, idx) => {
-        const isLatest = idx === recentSlice.length - 1
-        return {
-          role: m.role,
-          content: !isLatest && typeof m.content === 'string' && m.content.length > 2500
-            ? `${m.content.slice(0, 2500)}\n…`
-            : m.content
-        }
+    // Send only the most recent 8 turns; compact only prior history so the latest user message stays intact
+    const recentSlice = messages.slice(-8)
+    const recentMessages = recentSlice.map((m, idx) => {
+      const isLatest = idx === recentSlice.length - 1
+      return {
+        role: m.role,
+        content: !isLatest && typeof m.content === 'string' && m.content.length > 2500
+          ? `${m.content.slice(0, 2500)}\n…`
+          : m.content
+      }
+    })
+    const apiMessages = [systemPrompt, ...recentMessages]
+    let loopCount = 0
+    let finalContent = ''
+    let hasFinalTextWithoutTools = false
+    let streamedAnyDelta = false
+    let synthTextEmitted = false
+    let preambleRetries = 0
+
+    while (loopCount < 5) {
+      const allowTools = loopCount < 4
+      // Keep the first tool-calling turn non-streaming so free models do not drop
+      // tool_call deltas or leak "Let me pull..." preambles. Follow-up turns already
+      // have tool results, so stream them so the final answer appears as it is written.
+      const useStream = wantsStream && loopCount > 0
+      const llmResult = await callGeminiWithFallback(apiMessages, {
+        stream: useStream,
+        includeTools: allowTools,
+        signal: streamController.signal
       })
-      const apiMessages = [systemPrompt, ...recentMessages]
-      let loopCount = 0
-      let finalContent = ''
-      let hasFinalTextWithoutTools = false
-      let streamedAnyDelta = false
-      let synthTextEmitted = false
-      let preambleRetries = 0
-
-      while (loopCount < 5) {
-        const allowTools = loopCount < 4
-        // Keep the first tool-calling turn non-streaming so free models do not drop
-        // tool_call deltas or leak "Let me pull..." preambles. Follow-up turns already
-        // have tool results, so stream them so the final answer appears as it is written.
-        const useStream = wantsStream && loopCount > 0
-        const llmResult = await callGeminiWithFallback(apiMessages, {
-          stream: useStream,
-          includeTools: allowTools,
-          signal: streamController.signal
-        })
-        if (!llmResult.ok) {
-          // If tools already fetched data, break out to plain-text synthesis / local fallback
-          // instead of failing the whole request with 502.
-          if (loopCount > 0 && apiMessages.some(m => m.role === 'tool')) {
-            console.warn('[CHAT TOOL FOLLOWUP FAIL] loop=%s status=%s — falling back to synthesis', loopCount, llmResult.status)
-            break
-          }
-          const isAuthFail = llmResult.status === 401 || llmResult.status === 403
-          const errorMsg = isAuthFail
-            ? 'AI provider rejected GEMINI_API_KEY (401/403). Update GEMINI_API_KEY in backend/.env.'
-            : 'AI service unavailable'
-          if (sseStarted) {
-            res.write(`data: ${JSON.stringify({ error: errorMsg })}\n\n`)
-            res.write('data: [DONE]\n\n')
-            return res.end()
-          }
-          return res.status(502).json({ error: errorMsg, details: llmResult.error })
-        }
-
-        let assistantMessage = null
-        let toolCalls = []
-
-        if (useStream) {
-          initSse()
-          let parsedStream
-          try {
-            parsedStream = await parseOpenRouterStream(llmResult.response, (delta) => {
-              streamedAnyDelta = true
-              if (!res.writableEnded) {
-                res.write(`data: ${JSON.stringify({ delta })}\n\n`)
-              }
-            })
-          } catch (streamErr) {
-            console.warn('[CHAT STREAM READ ERROR] loop=%s err=%s', loopCount, streamErr.message)
-            if (apiMessages.some(m => m.role === 'tool')) {
-              break
-            }
-            throw streamErr
-          }
-          toolCalls = parsedStream.toolCalls
-          assistantMessage = {
-            role: 'assistant',
-            content: parsedStream.content || null,
-            ...(toolCalls.length > 0 ? { tool_calls: toolCalls } : {})
-          }
-        } else {
-          const data = await llmResult.response.json()
-          assistantMessage = data.choices?.[0]?.message
-          if (!assistantMessage) {
-            throw new Error('Empty response from AI model')
-          }
-          toolCalls = assistantMessage.tool_calls || []
-        }
-
-        if (toolCalls.length > 0) {
-          apiMessages.push(assistantMessage)
-
-          const toolMessages = await Promise.all(
-            toolCalls.map(async (toolCall) => {
-              const { name: toolName, arguments: toolArgsStr } = toolCall.function
-              let args = {}
-              try {
-                args = JSON.parse(toolArgsStr)
-              } catch { }
-
-              let toolResult
-              try {
-                toolResult = await executeWorkshopTool(toolName, args, userId, req)
-              } catch (err) {
-                console.error('[CHAT TOOL ERROR] tool=%s error=%s', toolName, err.message)
-                toolResult = { error: err.message }
-              }
-
-              const compactedResult = compactForLlm(toolResult)
-              let toolContent = compactedResult === undefined
-                ? JSON.stringify({ empty: true })
-                : JSON.stringify(compactedResult)
-              if (toolContent.length > 14000) {
-                toolContent = JSON.stringify({
-                  truncated: true,
-                  note: 'Showing first portion of records; list exact customer names, bill numbers, dates, and amounts present here.',
-                  preview: toolContent.slice(0, 13500)
-                })
-              }
-
-              return {
-                role: 'tool',
-                tool_call_id: toolCall.id,
-                name: toolName,
-                content: toolContent
-              }
-            })
-          )
-          apiMessages.push(...toolMessages)
-          loopCount++
-        } else {
-          const textContent = String(assistantMessage.content || '').trim()
-          const looksLikeToolPreamble =
-            allowTools &&
-            preambleRetries < 1 &&
-            textContent.length < 320 &&
-            (/\b(?:let me|i['’]?ll|i will)\s+(?:pull|fetch|check|query|look up|get|retrieve)\b/i.test(textContent) ||
-              /\b(?:let me|i['’]?ll|i will)\s+(?:create|generate|make|draft|save|update|add|record|send|cancel)\b/i.test(textContent))
-          if (looksLikeToolPreamble) {
-            preambleRetries++
-            apiMessages.push(
-              { role: 'assistant', content: textContent },
-              {
-                role: 'user',
-                content: 'Proceed now by calling the appropriate tool(s) and return the actual data and final answer.'
-              }
-            )
-            loopCount++
-            continue
-          }
-          finalContent += textContent
-          if (textContent) {
-            hasFinalTextWithoutTools = true
-          }
+      if (!llmResult.ok) {
+        // If tools already fetched data, break out to plain-text synthesis / local fallback
+        // instead of failing the whole request with 502.
+        if (loopCount > 0 && apiMessages.some(m => m.role === 'tool')) {
+          console.warn('[CHAT TOOL FOLLOWUP FAIL] loop=%s status=%s — falling back to synthesis', loopCount, llmResult.status)
           break
         }
-      }
-
-      let synthOutput = ''
-      if (!hasFinalTextWithoutTools && loopCount > 0) {
-        // Flatten tool results into plain text so free models (including Gemma/Llama)
-        // that reject role:"tool" messages always produce a clean summary.
-        const lastUserMsg = [...messages].reverse().find(m => m.role === 'user')?.content || ''
-        const toolMsgs = apiMessages.filter(m => m.role === 'tool')
-        const toolSummaryContext = toolMsgs
-          .map(m => `[${m.name} result]\n${String(m.content || '').slice(0, 8000)}`)
-          .join('\n\n')
-        const synthResult = await callGeminiWithFallback(
-          [
-            {
-              role: 'system',
-              content: 'You are Workshop AI. Summarize the business data provided below clearly and concisely with exact invoice numbers, amounts (₹), dates, and totals.'
-            },
-            {
-              role: 'user',
-              content: `Question: ${lastUserMsg}\n\nData retrieved from database:\n${toolSummaryContext}`
-            }
-          ],
-          { stream: false, includeTools: false, signal: streamController.signal }
-        )
-        if (synthResult.ok) {
-          const synthData = await synthResult.response.json()
-          const synthText = synthData.choices?.[0]?.message?.content || ''
-          if (synthText.trim()) {
-            synthOutput = synthText.trim()
-            finalContent = synthOutput
-            hasFinalTextWithoutTools = true
-            synthTextEmitted = true
-          }
-        }
-        if (!hasFinalTextWithoutTools) {
-          console.warn('[CHAT SYNTH FAIL] synthResult ok=%s status=%s', synthResult.ok, synthResult.status)
-          // Deterministic fallback when free models rate-limit/fail after tool calls succeeded
-          const formattedParts = []
-          for (const tm of toolMsgs) {
-            try {
-              const parsed = JSON.parse(tm.content)
-              let rows = null
-              if (Array.isArray(parsed)) rows = parsed
-              else if (Array.isArray(parsed?.bills)) rows = parsed.bills
-              else if (Array.isArray(parsed?.data)) rows = parsed.data
-              else if (Array.isArray(parsed?.items)) rows = parsed.items
-              else if (Array.isArray(parsed?.results)) rows = parsed.results
-              if (rows && rows.length > 0) {
-                const lines = rows.slice(0, 15).map((r) => {
-                  const id = r.bill_number || r.quote_number || r.name || r.sku || r.id || ''
-                  const who = r.customer_name || r.supplier_name || r.buyer_name || ''
-                  const whoPart = who ? ` · ${who}` : ''
-                  if (r.remaining_balance_due !== undefined || r.total_supplier_cost !== undefined) {
-                    const total = r.total_supplier_cost ?? '—'
-                    const paid = r.total_paid_to_supplier ?? '—'
-                    const due = r.remaining_balance_due ?? '—'
-                    const sellAmt = r.selling_price ?? r.price
-                    const sellPart = sellAmt !== undefined && sellAmt !== null ? `, Selling Price: ₹${sellAmt}` : ''
-                    const statusPart = r.status ? ` (${r.status})` : ''
-                    const loc = [r.buyer_phone, r.buyer_city, r.buyer_state].filter(Boolean).join(', ')
-                    const locPart = loc ? ` · ${loc}` : ''
-                    return `- **${id}**${whoPart} — Total: ₹${total}, Paid: ₹${paid}, Balance Due: ₹${due}${sellPart}${statusPart}${locPart}`
-                  }
-                  const amt = r.amount ?? r.total_amount ?? r.balance_due ?? r.price ?? r.selling_price
-                  const status = r.status ? ` (${r.status})` : ''
-                  const amtStr = amt !== undefined && amt !== null ? ` — ₹${amt}` : ''
-                  return `- **${id}**${whoPart}${amtStr}${status}`
-                })
-                const plural = rows.length === 1 ? '' : 's'
-                formattedParts.push(`Here is the latest **${tm.name}** data (${rows.length} record${plural}):\n${lines.join('\n')}`)
-              } else if (rows?.length === 0) {
-                formattedParts.push(`No matching records found for **${tm.name}**.`)
-              }
-            } catch {
-              // ignore unparseable tool output
-            }
-          }
-          if (formattedParts.length > 0) {
-            synthOutput = formattedParts.join('\n\n')
-            finalContent = synthOutput
-            synthTextEmitted = true
-          }
-        }
-      }
-
-      if (!finalContent.trim()) {
-        console.warn('[CHAT EMPTY RESPONSE] loopCount=%s wantsStream=%s', loopCount, wantsStream)
-      }
-
-      const fallbackMsg = 'Sorry, I could not generate a response.'
-      const content = finalContent.trim() || fallbackMsg
-
-      const durationMs = Date.now() - chatStartedAt
-      if (content !== fallbackMsg && shouldWriteChatCache(messages, loopCount)) {
-        redis.set(cacheKey, content, { ex: 3600 }).catch(() => { })
-      }
-      saveSession(userId, conversationId, messages, content, title).catch(() => { })
-
-      if (wantsStream) {
-        initSse()
-        if (synthTextEmitted && synthOutput && !res.writableEnded) {
-          res.write(`data: ${JSON.stringify({ delta: (streamedAnyDelta ? '\n\n' : '') + synthOutput })}\n\n`)
-        } else if (!streamedAnyDelta && !res.writableEnded) {
-          res.write(`data: ${JSON.stringify({ delta: content })}\n\n`)
-        }
-        if (!res.writableEnded) {
-          res.write(`data: ${JSON.stringify({ done: true, cached: false, durationMs })}\n\n`)
+        const isAuthFail = llmResult.status === 401 || llmResult.status === 403
+        const errorMsg = isAuthFail
+          ? 'AI provider rejected GEMINI_API_KEY (401/403). Update GEMINI_API_KEY in backend/.env.'
+          : 'AI service unavailable'
+        if (sseStarted) {
+          res.write(`data: ${JSON.stringify({ error: errorMsg })}\n\n`)
           res.write('data: [DONE]\n\n')
           return res.end()
         }
-        return undefined
+        return res.status(502).json({ error: errorMsg, details: llmResult.error })
       }
 
-      return res.json({ content, cached: false, durationMs })
-    } catch (err) {
-      console.error('[CHAT ERROR]', err)
-      if (sseStarted && !res.writableEnded) {
-        res.write(`data: ${JSON.stringify({ error: err.message || 'AI response failed' })}\n\n`)
+      let assistantMessage = null
+      let toolCalls = []
+
+      if (useStream) {
+        initSse()
+        let parsedStream
+        try {
+          parsedStream = await parseOpenRouterStream(llmResult.response, (delta) => {
+            streamedAnyDelta = true
+            if (!res.writableEnded) {
+              res.write(`data: ${JSON.stringify({ delta })}\n\n`)
+            }
+          })
+        } catch (streamErr) {
+          console.warn('[CHAT STREAM READ ERROR] loop=%s err=%s', loopCount, streamErr.message)
+          if (apiMessages.some(m => m.role === 'tool')) {
+            break
+          }
+          throw streamErr
+        }
+        toolCalls = parsedStream.toolCalls
+        assistantMessage = {
+          role: 'assistant',
+          content: parsedStream.content || null,
+          ...(toolCalls.length > 0 ? { tool_calls: toolCalls } : {})
+        }
+      } else {
+        const data = await llmResult.response.json()
+        assistantMessage = data.choices?.[0]?.message
+        if (!assistantMessage) {
+          throw new Error('Empty response from AI model')
+        }
+        toolCalls = assistantMessage.tool_calls || []
+      }
+
+      if (toolCalls.length > 0) {
+        apiMessages.push(assistantMessage)
+
+        const toolMessages = await Promise.all(
+          toolCalls.map(async (toolCall) => {
+            const { name: toolName, arguments: toolArgsStr } = toolCall.function
+            let args = {}
+            try {
+              args = JSON.parse(toolArgsStr)
+            } catch { }
+
+            let toolResult
+            try {
+              toolResult = await executeWorkshopTool(toolName, args, userId, req)
+            } catch (err) {
+              console.error('[CHAT TOOL ERROR] tool=%s error=%s', toolName, err.message)
+              toolResult = { error: err.message }
+            }
+
+            const compactedResult = compactForLlm(toolResult)
+            let toolContent = compactedResult === undefined
+              ? JSON.stringify({ empty: true })
+              : JSON.stringify(compactedResult)
+            if (toolContent.length > 14000) {
+              toolContent = JSON.stringify({
+                truncated: true,
+                note: 'Showing first portion of records; list exact customer names, bill numbers, dates, and amounts present here.',
+                preview: toolContent.slice(0, 13500)
+              })
+            }
+
+            return {
+              role: 'tool',
+              tool_call_id: toolCall.id,
+              name: toolName,
+              content: toolContent
+            }
+          })
+        )
+        apiMessages.push(...toolMessages)
+        loopCount++
+      } else {
+        const textContent = String(assistantMessage.content || '').trim()
+        const looksLikeToolPreamble =
+          allowTools &&
+          preambleRetries < 1 &&
+          textContent.length < 320 &&
+          (/\b(?:let me|i['’]?ll|i will)\s+(?:pull|fetch|check|query|look up|get|retrieve)\b/i.test(textContent) ||
+            /\b(?:let me|i['’]?ll|i will)\s+(?:create|generate|make|draft|save|update|add|record|send|cancel)\b/i.test(textContent))
+        if (looksLikeToolPreamble) {
+          preambleRetries++
+          apiMessages.push(
+            { role: 'assistant', content: textContent },
+            {
+              role: 'user',
+              content: 'Proceed now by calling the appropriate tool(s) and return the actual data and final answer.'
+            }
+          )
+          loopCount++
+          continue
+        }
+        finalContent += textContent
+        if (textContent) {
+          hasFinalTextWithoutTools = true
+        }
+        break
+      }
+    }
+
+    let synthOutput = ''
+    if (!hasFinalTextWithoutTools && loopCount > 0) {
+      // Flatten tool results into plain text so free models (including Gemma/Llama)
+      // that reject role:"tool" messages always produce a clean summary.
+      const lastUserMsg = [...messages].reverse().find(m => m.role === 'user')?.content || ''
+      const toolMsgs = apiMessages.filter(m => m.role === 'tool')
+      const toolSummaryContext = toolMsgs
+        .map(m => `[${m.name} result]\n${String(m.content || '').slice(0, 8000)}`)
+        .join('\n\n')
+      const synthResult = await callGeminiWithFallback(
+        [
+          {
+            role: 'system',
+            content: 'You are Workshop AI. Summarize the business data provided below clearly and concisely with exact invoice numbers, amounts (₹), dates, and totals.'
+          },
+          {
+            role: 'user',
+            content: `Question: ${lastUserMsg}\n\nData retrieved from database:\n${toolSummaryContext}`
+          }
+        ],
+        { stream: false, includeTools: false, signal: streamController.signal }
+      )
+      if (synthResult.ok) {
+        const synthData = await synthResult.response.json()
+        const synthText = synthData.choices?.[0]?.message?.content || ''
+        if (synthText.trim()) {
+          synthOutput = synthText.trim()
+          finalContent = synthOutput
+          hasFinalTextWithoutTools = true
+          synthTextEmitted = true
+        }
+      }
+      if (!hasFinalTextWithoutTools) {
+        console.warn('[CHAT SYNTH FAIL] synthResult ok=%s status=%s', synthResult.ok, synthResult.status)
+        // Deterministic fallback when free models rate-limit/fail after tool calls succeeded
+        const formattedParts = []
+        for (const tm of toolMsgs) {
+          try {
+            const parsed = JSON.parse(tm.content)
+            let rows = null
+            if (Array.isArray(parsed)) rows = parsed
+            else if (Array.isArray(parsed?.bills)) rows = parsed.bills
+            else if (Array.isArray(parsed?.data)) rows = parsed.data
+            else if (Array.isArray(parsed?.items)) rows = parsed.items
+            else if (Array.isArray(parsed?.results)) rows = parsed.results
+            if (rows && rows.length > 0) {
+              const lines = rows.slice(0, 15).map((r) => {
+                const id = r.bill_number || r.quote_number || r.name || r.sku || r.id || ''
+                const who = r.customer_name || r.supplier_name || r.buyer_name || ''
+                const whoPart = who ? ` · ${who}` : ''
+                if (r.remaining_balance_due !== undefined || r.total_supplier_cost !== undefined) {
+                  const total = r.total_supplier_cost ?? '—'
+                  const paid = r.total_paid_to_supplier ?? '—'
+                  const due = r.remaining_balance_due ?? '—'
+                  const sellAmt = r.selling_price ?? r.price
+                  const sellPart = sellAmt !== undefined && sellAmt !== null ? `, Selling Price: ₹${sellAmt}` : ''
+                  const statusPart = r.status ? ` (${r.status})` : ''
+                  const loc = [r.buyer_phone, r.buyer_city, r.buyer_state].filter(Boolean).join(', ')
+                  const locPart = loc ? ` · ${loc}` : ''
+                  return `- **${id}**${whoPart} — Total: ₹${total}, Paid: ₹${paid}, Balance Due: ₹${due}${sellPart}${statusPart}${locPart}`
+                }
+                const amt = r.amount ?? r.total_amount ?? r.balance_due ?? r.price ?? r.selling_price
+                const status = r.status ? ` (${r.status})` : ''
+                const amtStr = amt !== undefined && amt !== null ? ` — ₹${amt}` : ''
+                return `- **${id}**${whoPart}${amtStr}${status}`
+              })
+              const plural = rows.length === 1 ? '' : 's'
+              formattedParts.push(`Here is the latest **${tm.name}** data (${rows.length} record${plural}):\n${lines.join('\n')}`)
+            } else if (rows?.length === 0) {
+              formattedParts.push(`No matching records found for **${tm.name}**.`)
+            }
+          } catch {
+            // ignore unparseable tool output
+          }
+        }
+        if (formattedParts.length > 0) {
+          synthOutput = formattedParts.join('\n\n')
+          finalContent = synthOutput
+          synthTextEmitted = true
+        }
+      }
+    }
+
+    if (!finalContent.trim()) {
+      console.warn('[CHAT EMPTY RESPONSE] loopCount=%s wantsStream=%s', loopCount, wantsStream)
+    }
+
+    const fallbackMsg = 'Sorry, I could not generate a response.'
+    const content = finalContent.trim() || fallbackMsg
+
+    const durationMs = Date.now() - chatStartedAt
+    if (content !== fallbackMsg && shouldWriteChatCache(messages, loopCount)) {
+      redis.set(cacheKey, content, { ex: 3600 }).catch(() => { })
+    }
+    saveSession(userId, conversationId, messages, content, title).catch(() => { })
+
+    if (wantsStream) {
+      initSse()
+      if (synthTextEmitted && synthOutput && !res.writableEnded) {
+        res.write(`data: ${JSON.stringify({ delta: (streamedAnyDelta ? '\n\n' : '') + synthOutput })}\n\n`)
+      } else if (!streamedAnyDelta && !res.writableEnded) {
+        res.write(`data: ${JSON.stringify({ delta: content })}\n\n`)
+      }
+      if (!res.writableEnded) {
+        res.write(`data: ${JSON.stringify({ done: true, cached: false, durationMs })}\n\n`)
         res.write('data: [DONE]\n\n')
         return res.end()
       }
-      return res.status(500).json({ error: err.message })
-    } finally {
-      clearTimeout(streamTimeout)
-      res.off('close', onResClose)
+      return undefined
     }
-  })
 
-  /* GET /api/chat/sessions — list chat sessions for the user */
-  router.get('/sessions', async (req, res) => {
-    const cacheKey = req.query._t ? null : `chat:sessions:${req.workspaceId}`
-    try {
-      if (cacheKey) {
-        const cached = await getCached(redis, cacheKey, 200)
-        if (cached) return res.json(cached)
-      }
-      const { rows } = await query(
-        `SELECT id, conversation_id, title, last_message, updated_at 
+    return res.json({ content, cached: false, durationMs })
+  } catch (err) {
+    console.error('[CHAT ERROR]', err)
+    if (sseStarted && !res.writableEnded) {
+      res.write(`data: ${JSON.stringify({ error: err.message || 'AI response failed' })}\n\n`)
+      res.write('data: [DONE]\n\n')
+      return res.end()
+    }
+    return res.status(500).json({ error: err.message })
+  } finally {
+    clearTimeout(streamTimeout)
+    res.off('close', onResClose)
+  }
+})
+
+/* GET /api/chat/sessions — list chat sessions for the user */
+router.get('/sessions', async (req, res) => {
+  const cacheKey = req.query._t ? null : `chat:sessions:${req.workspaceId}`
+  try {
+    if (cacheKey) {
+      const cached = await getCached(redis, cacheKey, 200)
+      if (cached) return res.json(cached)
+    }
+    const { rows } = await query(
+      `SELECT id, conversation_id, title, last_message, updated_at 
        FROM chat_sessions 
        WHERE user_id = $1 
        ORDER BY updated_at DESC 
        LIMIT 20`,
-        [req.workspaceId]
-      )
-      if (cacheKey) void setCached(redis, cacheKey, rows, 120)
-      res.json(rows)
-    } catch (err) {
-      console.error('Sessions list error')
-      res.status(500).json({ error: err.message })
-    }
-  })
+      [req.workspaceId]
+    )
+    if (cacheKey) void setCached(redis, cacheKey, rows, 120)
+    res.json(rows)
+  } catch (err) {
+    console.error('Sessions list error')
+    res.status(500).json({ error: err.message })
+  }
+})
 
-  /* GET /api/chat/sessions/:id — get full session details and messages */
-  router.get('/sessions/:id', async (req, res) => {
-    const cacheKey = `chat:session:${req.workspaceId}:${req.params.id}`
-    try {
-      const cached = await getCached(redis, cacheKey, 200)
-      if (cached) return res.json(cached)
+/* GET /api/chat/sessions/:id — get full session details and messages */
+router.get('/sessions/:id', async (req, res) => {
+  const cacheKey = `chat:session:${req.workspaceId}:${req.params.id}`
+  try {
+    const cached = await getCached(redis, cacheKey, 200)
+    if (cached) return res.json(cached)
 
-      const { rows } = await query(
-        `SELECT id, conversation_id, title, messages, last_message, updated_at 
+    const { rows } = await query(
+      `SELECT id, conversation_id, title, messages, last_message, updated_at 
        FROM chat_sessions 
        WHERE id = $1 AND user_id = $2`,
-        [req.params.id, req.workspaceId]
-      )
+      [req.params.id, req.workspaceId]
+    )
 
-      if (rows.length > 0) {
-        const payload = {
-          id: rows[0].id,
-          conversation_id: rows[0].conversation_id,
-          title: rows[0].title,
-          messages: rows[0].messages || [],
-          last_message: rows[0].last_message,
-          updated_at: rows[0].updated_at
-        }
-        void setCached(redis, cacheKey, payload, 120)
-        return res.json(payload)
+    if (rows.length > 0) {
+      const payload = {
+        id: rows[0].id,
+        conversation_id: rows[0].conversation_id,
+        title: rows[0].title,
+        messages: rows[0].messages || [],
+        last_message: rows[0].last_message,
+        updated_at: rows[0].updated_at
       }
+      void setCached(redis, cacheKey, payload, 120)
+      return res.json(payload)
+    }
 
-      // Fallback check for deal peer-to-peer chats if needed
-      const dealRows = await query(
-        `SELECT cs.id, cs.conversation_id, cs.title, cs.messages, cs.last_message, cs.updated_at 
+    // Fallback check for deal peer-to-peer chats if needed
+    const dealRows = await query(
+      `SELECT cs.id, cs.conversation_id, cs.title, cs.messages, cs.last_message, cs.updated_at 
        FROM chat_sessions cs
        WHERE cs.id = $1 AND cs.conversation_id IN (
          SELECT 'deal-' || id FROM deals WHERE user_id = $2::text OR company_shop_id = $2::text
        )`,
-        [req.params.id, req.workspaceId]
-      )
+      [req.params.id, req.workspaceId]
+    )
 
-      if (!dealRows.length) return res.status(404).json({ error: 'Session not found' })
+    if (!dealRows.length) return res.status(404).json({ error: 'Session not found' })
 
-      const dealPayload = {
-        id: dealRows[0].id,
-        conversation_id: dealRows[0].conversation_id,
-        title: dealRows[0].title,
-        messages: dealRows[0].messages || [],
-        last_message: dealRows[0].last_message,
-        updated_at: dealRows[0].updated_at
-      }
-      void setCached(redis, cacheKey, dealPayload, 60)
-      res.json(dealPayload)
-    } catch (err) {
-      console.error('Session load error')
-      res.status(500).json({ error: err.message })
+    const dealPayload = {
+      id: dealRows[0].id,
+      conversation_id: dealRows[0].conversation_id,
+      title: dealRows[0].title,
+      messages: dealRows[0].messages || [],
+      last_message: dealRows[0].last_message,
+      updated_at: dealRows[0].updated_at
     }
-  })
+    void setCached(redis, cacheKey, dealPayload, 60)
+    res.json(dealPayload)
+  } catch (err) {
+    console.error('Session load error')
+    res.status(500).json({ error: err.message })
+  }
+})
 
-  /* DELETE /api/chat/sessions/:id */
-  router.delete('/sessions/:id', async (req, res) => {
-    try {
-      await query(
-        `DELETE FROM chat_sessions WHERE id = $1 AND user_id = $2`,
-        [req.params.id, req.workspaceId]
-      )
-      await Promise.all([
-        deleteCached(redis, `chat:sessions:${req.workspaceId}`),
-        deleteCached(redis, `chat:session:${req.workspaceId}:${req.params.id}`)
-      ]).catch(() => { })
-      res.json({ message: 'Session deleted' })
-    } catch (err) {
-      res.status(500).json({ error: err.message })
-    }
-  })
+/* DELETE /api/chat/sessions/:id */
+router.delete('/sessions/:id', async (req, res) => {
+  try {
+    await query(
+      `DELETE FROM chat_sessions WHERE id = $1 AND user_id = $2`,
+      [req.params.id, req.workspaceId]
+    )
+    await Promise.all([
+      deleteCached(redis, `chat:sessions:${req.workspaceId}`),
+      deleteCached(redis, `chat:session:${req.workspaceId}:${req.params.id}`)
+    ]).catch(() => { })
+    res.json({ message: 'Session deleted' })
+  } catch (err) {
+    res.status(500).json({ error: err.message })
+  }
+})
 
-  // Helper: save/update chat session in DB
-  async function saveSession(userId, conversationId, messages, aiResponse, title) {
-    const allMessages = [
-      ...messages,
-      { role: 'assistant', content: aiResponse }
-    ]
-    const lastUserMsg = messages.filter(m => m.role === 'user').pop()?.content || ''
-    const sessionTitle = title || (lastUserMsg.length > 50 ? lastUserMsg.slice(0, 50) + '...' : lastUserMsg)
+// Helper: save/update chat session in DB
+async function saveSession(userId, conversationId, messages, aiResponse, title) {
+  const allMessages = [
+    ...messages,
+    { role: 'assistant', content: aiResponse }
+  ]
+  const lastUserMsg = messages.filter(m => m.role === 'user').pop()?.content || ''
+  const sessionTitle = title || (lastUserMsg.length > 50 ? lastUserMsg.slice(0, 50) + '...' : lastUserMsg)
 
-    if (conversationId) {
-      // Upsert by conversation_id
-      await query(
-        `INSERT INTO chat_sessions (user_id, conversation_id, title, messages, last_message, updated_at)
+  if (conversationId) {
+    // Upsert by conversation_id
+    await query(
+      `INSERT INTO chat_sessions (user_id, conversation_id, title, messages, last_message, updated_at)
        VALUES ($1, $2, $3, $4::jsonb, $5, NOW())
        ON CONFLICT (conversation_id) DO UPDATE 
          SET messages = $4::jsonb, 
              last_message = $5, 
              title = COALESCE(EXCLUDED.title, chat_sessions.title),
              updated_at = NOW()`,
-        [userId, conversationId, sessionTitle, JSON.stringify(allMessages), lastUserMsg.slice(0, 255)]
-      )
-    } else {
-      await query(
-        `INSERT INTO chat_sessions (user_id, title, messages, last_message, updated_at)
+      [userId, conversationId, sessionTitle, JSON.stringify(allMessages), lastUserMsg.slice(0, 255)]
+    )
+  } else {
+    await query(
+      `INSERT INTO chat_sessions (user_id, title, messages, last_message, updated_at)
        VALUES ($1, $2, $3::jsonb, $4, NOW())`,
-        [userId, sessionTitle, JSON.stringify(allMessages), lastUserMsg.slice(0, 255)]
-      )
-    }
-    clearMemoryCachePrefix(`chat:session:${userId}:`)
-    await Promise.all([
-      deleteCached(redis, `chat:sessions:${userId}`),
-      deleteCachedPattern(redis, `chat:session:${userId}:*`)
-    ]).catch(() => { })
+      [userId, sessionTitle, JSON.stringify(allMessages), lastUserMsg.slice(0, 255)]
+    )
   }
+  clearMemoryCachePrefix(`chat:session:${userId}:`)
+  await Promise.all([
+    deleteCached(redis, `chat:sessions:${userId}`),
+    deleteCachedPattern(redis, `chat:session:${userId}:*`)
+  ]).catch(() => { })
+}
 
-  export default router
+export default router

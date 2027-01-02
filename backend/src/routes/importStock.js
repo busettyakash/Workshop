@@ -522,15 +522,18 @@ router.get('/:id', async (req, res) => {
   }
 })
 
+function extractHsnUpdate(body = {}) {
+  const hasExplicitHsn = body.official_hsn !== undefined || body.hsn_code !== undefined
+  const rawHsnValue = body.official_hsn !== undefined ? body.official_hsn : body.hsn_code
+  const parsed = hasExplicitHsn ? parseAndValidateHsn(rawHsnValue) : { value: null, error: null }
+  return { hasExplicitHsn, ...parsed }
+}
+
 /* POST /api/import-stock */
 router.post('/', async (req, res) => {
   const userId = req.workspaceId
-  const { name, hsn_code, official_hsn, category, price, buying_price, price_covers, updated_price, updated_price_date, stock, status, unit, unit_name, description, buyer_name, buyer_phone, buyer_city, buyer_state, note, add_stock_qty } = req.body
-  const hasExplicitHsn = official_hsn !== undefined || hsn_code !== undefined
-  const rawHsnValue = official_hsn !== undefined ? official_hsn : hsn_code
-  const parsedHsn = hasExplicitHsn
-    ? parseAndValidateHsn(rawHsnValue)
-    : { value: null, error: null }
+  const { name, category, price, buying_price, price_covers, updated_price, updated_price_date, stock, status, unit, unit_name, description, buyer_name, buyer_phone, buyer_city, buyer_state, note, add_stock_qty } = req.body
+  const parsedHsn = extractHsnUpdate(req.body)
   if (parsedHsn.error) return res.status(400).json({ error: parsedHsn.error })
   const cleanHsnCode = parsedHsn.value
   const packageQtyVal = parsePackageQuantityInput(req.body, 1)
@@ -666,12 +669,8 @@ async function syncProductStockFromImportEdit(userId, oldRec, body, finalUpdated
   )
 
   const nextPkgQty = parsePackageQuantityInput(body, 1)
-  const hasExplicitSyncHsn = body.official_hsn !== undefined || body.hsn_code !== undefined
-  const rawSyncHsnValue = body.official_hsn !== undefined ? body.official_hsn : body.hsn_code
-  const parsedSyncHsn = hasExplicitSyncHsn
-    ? parseAndValidateHsn(rawSyncHsnValue)
-    : { value: null, error: null }
-  const syncHsnProvided = hasExplicitSyncHsn && !parsedSyncHsn.error
+  const parsedSyncHsn = extractHsnUpdate(body)
+  const syncHsnProvided = parsedSyncHsn.hasExplicitHsn && !parsedSyncHsn.error
   await query(
     `UPDATE products SET name=$1, official_hsn=CASE WHEN $14::boolean THEN $2 ELSE official_hsn END, category=$3, price=$4, price_covers=$5, updated_price=$6, updated_price_date=$7, stock=$8, unit=$9, unit_name=$10, description=$11, package_quantity=$12, updated_at=NOW()
      WHERE id=$13`,
@@ -697,14 +696,10 @@ async function syncProductStockFromImportEdit(userId, oldRec, body, finalUpdated
 /* PUT /api/import-stock/:id */
 router.put('/:id', async (req, res) => {
   const userId = req.workspaceId
-  const { name, hsn_code, official_hsn, category, price, buying_price, price_covers, updated_price, updated_price_date, stock, status, unit, unit_name, description, buyer_name, buyer_phone, buyer_city, buyer_state, note, add_stock_qty } = req.body
-  const hasExplicitHsn = official_hsn !== undefined || hsn_code !== undefined
-  const rawHsnValue = official_hsn !== undefined ? official_hsn : hsn_code
-  const parsedHsn = hasExplicitHsn
-    ? parseAndValidateHsn(rawHsnValue)
-    : { value: null, error: null }
+  const { name, category, price, buying_price, price_covers, updated_price, updated_price_date, stock, status, unit, unit_name, description, buyer_name, buyer_phone, buyer_city, buyer_state, note, add_stock_qty } = req.body
+  const parsedHsn = extractHsnUpdate(req.body)
   if (parsedHsn.error) return res.status(400).json({ error: parsedHsn.error })
-  const cleanHsnCode = parsedHsn.value
+  const { hasExplicitHsn, value: cleanHsnCode } = parsedHsn
   const packageQtyVal = parsePackageQuantityInput(req.body, 1)
   console.log('%s PUT /:id', LOG_PREFIX)
   try {

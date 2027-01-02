@@ -108,13 +108,7 @@ router.get('/', async (req, res) => {
       const cursorId = cursor.id || null
       const { rows } = await query(
         `SELECT people.*, 
-           COALESCE(
-             NULLIF(TRIM(people.created_by_name), 'Admin'),
-             NULLIF(TRIM(CONCAT(sp.first_name, ' ', sp.last_name)), ''),
-             sp.shop_name,
-             'Admin'
-           ) AS created_by_name, 
-            CASE WHEN people.created_by_role ILIKE 'member' THEN 'Member' ELSE 'Admin' END AS created_by_role 
+           ${PERSON_CREATOR_COLUMNS}
          FROM people
          LEFT JOIN shop_profiles sp ON people.user_id::text = sp.user_id::text
          WHERE people.user_id = $1
@@ -180,19 +174,46 @@ router.get('/', async (req, res) => {
   }
 })
 
-/* POST /api/people */
-router.post('/', async (req, res) => {
-  const userId = req.workspaceId
-  const { name, email, phone, persona, status, notes, company, company_name, address, gstin } = req.body
-  if (!name) return res.status(400).json({ error: 'name is required' })
+const PERSON_CREATOR_COLUMNS = `
+  COALESCE(
+    NULLIF(TRIM(people.created_by_name), 'Admin'),
+    NULLIF(TRIM(CONCAT(sp.first_name, ' ', sp.last_name)), ''),
+    sp.shop_name,
+    'Admin'
+  ) AS created_by_name,
+  CASE WHEN people.created_by_role ILIKE 'member' THEN 'Member' ELSE 'Admin' END AS created_by_role`
+
+function parseAndValidatePersonPayload(body = {}) {
+  const { name, email, phone, persona, status, notes, company, company_name, address, gstin } = body
+  if (!name) return { error: 'name is required' }
   const normalizedPersona = String(persona || 'Lead').trim().toLowerCase()
   const isCustOrVendor = normalizedPersona === 'customer' || normalizedPersona === 'vendor'
   const trimmedAddress = String(address || '').trim()
   const normalizedGstin = isCustOrVendor ? String(gstin || '').trim().toUpperCase().slice(0, 15) : ''
   if (isCustOrVendor && !trimmedAddress) {
-    return res.status(400).json({ error: 'Address is required for Customer and Vendor' })
+    return { error: 'Address is required for Customer and Vendor' }
   }
-  const compVal = company || company_name || ''
+  return {
+    data: {
+      name,
+      email: email || '',
+      phone: phone || '',
+      persona: persona || 'Lead',
+      status: status || 'active',
+      notes: notes || '',
+      compVal: company || company_name || '',
+      trimmedAddress,
+      normalizedGstin,
+    },
+  }
+}
+
+/* POST /api/people */
+router.post('/', async (req, res) => {
+  const userId = req.workspaceId
+  const parsed = parseAndValidatePersonPayload(req.body)
+  if (parsed.error) return res.status(400).json({ error: parsed.error })
+  const { name, email, phone, persona, status, notes, compVal, trimmedAddress, normalizedGstin } = parsed.data
   const creatorName = (req.user?.firstName || req.user?.first_name)
     ? `${req.user.firstName || req.user.first_name} ${req.user?.lastName || req.user?.last_name || ''}`.trim()
     : (req.user?.shopName || req.user?.email?.split('@')[0] || 'Admin')
@@ -202,7 +223,7 @@ router.post('/', async (req, res) => {
     const { rows } = await query(
       `INSERT INTO people (name, email, phone, persona, status, notes, company, company_name, address, gstin, user_id, created_by_name, created_by_email, created_by_role, created_at, updated_at)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,NOW(),NOW()) RETURNING *`,
-      [name, email || '', phone || '', persona || 'Lead', status || 'active', notes || '', compVal, compVal, trimmedAddress, normalizedGstin, userId, creatorName, creatorEmail, creatorRole]
+      [name, email, phone, persona, status, notes, compVal, compVal, trimmedAddress, normalizedGstin, userId, creatorName, creatorEmail, creatorRole]
     )
     await clearPeopleCache(userId)
     res.status(201).json(rows[0])
@@ -356,21 +377,14 @@ router.get('/:id', async (req, res) => {
 /* PUT /api/people/:id */
 router.put('/:id', async (req, res) => {
   const userId = req.workspaceId
-  const { name, email, phone, persona, status, notes, company, company_name, address, gstin } = req.body
-  if (!name) return res.status(400).json({ error: 'name is required' })
-  const normalizedPersona = String(persona || 'Lead').trim().toLowerCase()
-  const isCustOrVendor = normalizedPersona === 'customer' || normalizedPersona === 'vendor'
-  const trimmedAddress = String(address || '').trim()
-  const normalizedGstin = isCustOrVendor ? String(gstin || '').trim().toUpperCase().slice(0, 15) : ''
-  if (isCustOrVendor && !trimmedAddress) {
-    return res.status(400).json({ error: 'Address is required for Customer and Vendor' })
-  }
-  const compVal = company || company_name || ''
+  const parsed = parseAndValidatePersonPayload(req.body)
+  if (parsed.error) return res.status(400).json({ error: parsed.error })
+  const { name, email, phone, persona, status, notes, compVal, trimmedAddress, normalizedGstin } = parsed.data
   try {
     const { rows } = await query(
       `UPDATE people SET name=$1, email=$2, phone=$3, persona=$4, status=$5, notes=$6, company=$7, company_name=$8, address=$9, gstin=$10, updated_at=NOW()
        WHERE id=$11 AND user_id = $12 RETURNING *`,
-      [name, email || '', phone || '', persona || 'Lead', status || 'active', notes || '', compVal, compVal, trimmedAddress, normalizedGstin, req.params.id, userId]
+      [name, email, phone, persona, status, notes, compVal, compVal, trimmedAddress, normalizedGstin, req.params.id, userId]
     )
     if (!rows.length) return res.status(404).json({ error: 'Person not found' })
     await clearPeopleCache(userId)

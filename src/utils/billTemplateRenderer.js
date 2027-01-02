@@ -620,9 +620,9 @@ export function renderCustomBillTemplate(templateHtml, data) {
         igstTr.appendChild(valTd)
         const insertBefore = Boolean(totalRow) && /\b(?:Total\s*Amount|Grand\s*Total|Total)\b/i.test(anchorRow.textContent || '')
         if (insertBefore) {
-          anchorRow.parentNode.insertBefore(igstTr, anchorRow)
+          anchorRow.before(igstTr)
         } else {
-          anchorRow.parentNode.insertBefore(igstTr, anchorRow.nextSibling)
+          anchorRow.after(igstTr)
         }
         const headHtml = doc.head ? doc.head.innerHTML : ''
         output = isWholeDocForAnchor

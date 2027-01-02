@@ -817,7 +817,7 @@ export default function PlatformShowcase() {
             {/* Right: scroll-driven chapters matching Image 1, Image 2, and wave report */}
             <div className="ws-ps-globe-right">
               {!useScrollCards && (
-                <div className="ws-ps-tabs" role="tablist" aria-label="Report chapters">
+                <div className="ws-ps-tabs" role="tablist" tabIndex={-1} aria-label="Report chapters">
                   {Object.entries(REPORT_TABS).map(([key, cfg]) => (
                     <button
                       key={key}

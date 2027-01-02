@@ -236,7 +236,7 @@ export default function Login() {
           </button>
         </div>
 
-        <OtpInput value={otp} onChange={setOtp} length={6} disabled={loading} autoFocus />
+        <OtpInput value={otp} onChange={setOtp} length={6} disabled={loading} />
 
         <button
           type="submit"

@@ -81,10 +81,10 @@ function writeIdempotencyMemory(cacheKey, value) {
 function resolveIdempotencyEnvelope(raw) {
   if (!raw) return null
   const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw
-  if (parsed && parsed.response && parsed.response.id) {
+  if (parsed?.response?.id) {
     return { fingerprint: parsed.fingerprint || null, response: parsed.response }
   }
-  if (parsed && parsed.id) {
+  if (parsed?.id) {
     return { fingerprint: null, response: parsed }
   }
   return null
@@ -1526,15 +1526,15 @@ function normalizeParsedBillItems(rawItems) {
       const hsnCheck = rawHsn ? parseAndValidateHsn(rawHsn) : { value: '', error: null }
       const rawQty = item?.stock ?? item?.quantity
       const hasQty = rawQty !== undefined && rawQty !== null && String(rawQty).trim() !== ''
-      const qty = hasQty ? Number.parseFloat(rawQty) : NaN
+      const qty = hasQty ? Number.parseFloat(rawQty) : Number.NaN
 
       const rawPkgQty = item?.package_quantity
       const hasPkgQty = rawPkgQty !== undefined && rawPkgQty !== null && String(rawPkgQty).trim() !== ''
-      const pkgQty = hasPkgQty ? Number.parseFloat(rawPkgQty) : NaN
+      const pkgQty = hasPkgQty ? Number.parseFloat(rawPkgQty) : Number.NaN
 
       const rawBuyPrice = item?.buying_price ?? item?.rate
       const hasBuyPrice = rawBuyPrice !== undefined && rawBuyPrice !== null && String(rawBuyPrice).trim() !== ''
-      const buyPrice = hasBuyPrice ? Number.parseFloat(rawBuyPrice) : NaN
+      const buyPrice = hasBuyPrice ? Number.parseFloat(rawBuyPrice) : Number.NaN
 
       const priceCovers = Number.parseFloat(item?.price_covers ?? 0)
       const taxRate = Number.parseFloat(item?.tax_rate ?? 0)

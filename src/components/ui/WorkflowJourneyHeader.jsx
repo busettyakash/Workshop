@@ -119,6 +119,10 @@ export default function WorkflowJourneyHeader({
                 stateText = 'Current step'
               }
 
+              let stepIcon = idx + 1
+              if (isError) stepIcon = <X size={10} strokeWidth={2.5} />
+              else if (isDone) stepIcon = <Check size={10} strokeWidth={2.5} />
+
               return (
                 <React.Fragment key={m.id || m.label}>
                   <button
@@ -129,7 +133,7 @@ export default function WorkflowJourneyHeader({
                     onClick={() => { if (m.stepNumber) onStepSelect?.(m.stepNumber) }}
                   >
                     <span className={`ws-wjh-step-index ${stateClass}`} aria-hidden="true">
-                      {isError ? <X size={10} strokeWidth={2.5} /> : isDone ? <Check size={10} strokeWidth={2.5} /> : idx + 1}
+                      {stepIcon}
                     </span>
                     <span className="ws-wjh-step-label">{m.label}</span>
                     <span className="ws-wjh-sr-only"> — {m.stateLabel || stateText}</span>

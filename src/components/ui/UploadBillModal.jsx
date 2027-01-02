@@ -128,7 +128,9 @@ export default function UploadBillModal({ onClose, onSaved }) {
     progressTimerRef.current = setInterval(() => {
       setParseProgress((prev) => {
         if (prev >= 92) return prev
-        const step = prev < 50 ? 6 : prev < 78 ? 3 : 1
+        let step = 1
+        if (prev < 50) step = 6
+        else if (prev < 78) step = 3
         const next = Math.min(92, prev + step)
         if (next >= 55) setParseStage('Extracting supplier & item details...')
         else if (next >= 22) setParseStage('Uploading bill...')
@@ -179,8 +181,8 @@ export default function UploadBillModal({ onClose, onSaved }) {
           // are never over-multiplied by package_quantity.
           if (hasPack && Number.isFinite(buy) && buy >= 0 && Number.isFinite(pc) && pc > 0) {
             const hasLineCheck = Number.isFinite(qty) && qty > 0 && Number.isFinite(lineAmt) && lineAmt > 0
-            const totalAsQuoted = hasLineCheck ? qty * pkgQty * (buy / pc) : NaN
-            const totalAsPerPack = hasLineCheck ? qty * buy : NaN
+            const totalAsQuoted = hasLineCheck ? qty * pkgQty * (buy / pc) : Number.NaN
+            const totalAsPerPack = hasLineCheck ? qty * buy : Number.NaN
             const matchesPerPack = hasLineCheck
               && Math.abs(totalAsPerPack - lineAmt) <= Math.max(1, lineAmt * 0.02)
               && Math.abs(totalAsPerPack - lineAmt) < Math.abs(totalAsQuoted - lineAmt)
@@ -252,10 +254,12 @@ export default function UploadBillModal({ onClose, onSaved }) {
         const prevPc = getEffectiveCovers(it)
         const baseRate = Number.isFinite(it._base_buy_rate)
           ? it._base_buy_rate
-          : (Number.isFinite(currentBuy) && currentBuy >= 0 && prevPc > 0 ? currentBuy / prevPc : null)
-        if (Number.isFinite(nextPc) && nextPc > 0 && Number.isFinite(baseRate)) {
-          next.buying_price = Math.round((baseRate * nextPc) * 100) / 100
-          next._base_buy_rate = baseRate
+          : null
+        const fallbackRate = (Number.isFinite(currentBuy) && currentBuy >= 0 && prevPc > 0) ? currentBuy / prevPc : null
+        const resolvedBaseRate = baseRate ?? fallbackRate
+        if (Number.isFinite(nextPc) && nextPc > 0 && Number.isFinite(resolvedBaseRate)) {
+          next.buying_price = Math.round((resolvedBaseRate * nextPc) * 100) / 100
+          next._base_buy_rate = resolvedBaseRate
         }
       }
       return next
@@ -361,7 +365,8 @@ export default function UploadBillModal({ onClose, onSaved }) {
       }
       const errMsg = err?.response?.data?.error || 'Failed to save one or more items.'
       const totalSaved = savedCountRef.current
-      const suffix = totalSaved > 0 ? ` (${totalSaved} item${totalSaved === 1 ? '' : 's'} already saved; remaining kept for retry.)` : ''
+      const savedWord = totalSaved === 1 ? 'item' : 'items'
+      const suffix = totalSaved > 0 ? ` (${totalSaved} ${savedWord} already saved; remaining kept for retry.)` : ''
       setError(`${errMsg}${suffix}`)
     } finally {
       setSaving(false)
@@ -589,7 +594,7 @@ export default function UploadBillModal({ onClose, onSaved }) {
                   </div>
                   <div style={{ display: 'grid', gridTemplateColumns: '2fr 1.2fr 1fr', gap: 10 }}>
                     <label style={LABEL_STYLE}>
-                      Supplier Name
+                      <span>Supplier Name</span>
                       <input
                         style={INPUT_STYLE}
                         value={supplier.buyer_name}
@@ -598,7 +603,7 @@ export default function UploadBillModal({ onClose, onSaved }) {
                       />
                     </label>
                     <label style={LABEL_STYLE}>
-                      GSTIN
+                      <span>GSTIN</span>
                       <input
                         style={INPUT_STYLE}
                         value={supplier.gstin}
@@ -607,7 +612,7 @@ export default function UploadBillModal({ onClose, onSaved }) {
                       />
                     </label>
                     <label style={LABEL_STYLE}>
-                      Phone
+                      <span>Phone</span>
                       <input
                         style={INPUT_STYLE}
                         value={supplier.buyer_phone}
@@ -618,7 +623,7 @@ export default function UploadBillModal({ onClose, onSaved }) {
                   </div>
                   <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 10 }}>
                     <label style={LABEL_STYLE}>
-                      City
+                      <span>City</span>
                       <input
                         style={INPUT_STYLE}
                         value={supplier.buyer_city}
@@ -627,7 +632,7 @@ export default function UploadBillModal({ onClose, onSaved }) {
                       />
                     </label>
                     <label style={LABEL_STYLE}>
-                      State
+                      <span>State</span>
                       <input
                         style={INPUT_STYLE}
                         value={supplier.buyer_state}
@@ -636,7 +641,7 @@ export default function UploadBillModal({ onClose, onSaved }) {
                       />
                     </label>
                     <label style={LABEL_STYLE}>
-                      Import Status
+                      <span>Import Status</span>
                       <select
                         style={INPUT_STYLE}
                         value={status}
@@ -662,7 +667,9 @@ export default function UploadBillModal({ onClose, onSaved }) {
                     const packName = String(it.unit_name || '').trim()
                     const packSingular = packName.replace(/s$/i, '') || 'Pack'
                     const isBag = Boolean(packName) && isContainerUomName(packName)
-                    const pcNum = hasCovers ? rawPcNum : (isBag ? bwNum : 1)
+                    let pcNum = 1
+                    if (hasCovers) pcNum = rawPcNum
+                    else if (isBag) pcNum = bwNum
                     const totalBaseQty = isBag ? qtyNum * bwNum : qtyNum
                     // Match backend POST /import-stock: when Covers > 0, buying_price covers `price_covers` base units;
                     // when Covers is blank/0, buying_price is per container (stockQty * buying_price).
@@ -732,7 +739,7 @@ export default function UploadBillModal({ onClose, onSaved }) {
 
                         <div style={{ display: 'grid', gridTemplateColumns: 'minmax(180px, 2fr) minmax(110px, 1fr) minmax(100px, 1fr) 84px 80px 84px', gap: 10 }}>
                           <label style={LABEL_STYLE}>
-                            Product Name
+                            <span>Product Name</span>
                             <input
                               style={INPUT_STYLE}
                               value={it.name}
@@ -741,7 +748,7 @@ export default function UploadBillModal({ onClose, onSaved }) {
                             />
                           </label>
                           <label style={LABEL_STYLE}>
-                            HSN/SAC
+                            <span>HSN/SAC</span>
                             <input
                               style={INPUT_STYLE}
                               value={it.official_hsn}
@@ -750,7 +757,7 @@ export default function UploadBillModal({ onClose, onSaved }) {
                             />
                           </label>
                           <label style={LABEL_STYLE}>
-                            Category
+                            <span>Category</span>
                             <input
                               style={INPUT_STYLE}
                               value={it.category}
@@ -759,7 +766,7 @@ export default function UploadBillModal({ onClose, onSaved }) {
                             />
                           </label>
                           <label style={LABEL_STYLE}>
-                            Qty ({packName || baseUnit})
+                            <span>Qty ({packName || baseUnit})</span>
                             <input
                               type="number"
                               style={INPUT_STYLE}
@@ -768,7 +775,7 @@ export default function UploadBillModal({ onClose, onSaved }) {
                             />
                           </label>
                           <label style={LABEL_STYLE}>
-                            Base Unit
+                            <span>Base Unit</span>
                             <input
                               style={INPUT_STYLE}
                               value={it.unit}
@@ -776,7 +783,7 @@ export default function UploadBillModal({ onClose, onSaved }) {
                             />
                           </label>
                           <label style={LABEL_STYLE}>
-                            Per {packSingular} ({baseUnit})
+                            <span>Per {packSingular} ({baseUnit})</span>
                             <input
                               type="number"
                               style={INPUT_STYLE}
@@ -788,7 +795,7 @@ export default function UploadBillModal({ onClose, onSaved }) {
 
                         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1.1fr 0.9fr 0.75fr 1.4fr', gap: 10 }}>
                           <label style={LABEL_STYLE}>
-                            Pack Unit (UOM)
+                            <span>Pack Unit (UOM)</span>
                             <input
                               style={INPUT_STYLE}
                               value={it.unit_name}
@@ -797,7 +804,7 @@ export default function UploadBillModal({ onClose, onSaved }) {
                             />
                           </label>
                           <label style={LABEL_STYLE}>
-                            Buying Rate (₹)
+                            <span>Buying Rate (₹)</span>
                             <input
                               type="number"
                               style={INPUT_STYLE}
@@ -811,7 +818,7 @@ export default function UploadBillModal({ onClose, onSaved }) {
                             )}
                           </label>
                           <label style={LABEL_STYLE}>
-                            Price Covers ({baseUnit})
+                            <span>Price Covers ({baseUnit})</span>
                             <input
                               type="number"
                               style={INPUT_STYLE}
@@ -821,7 +828,7 @@ export default function UploadBillModal({ onClose, onSaved }) {
                             />
                           </label>
                           <label style={LABEL_STYLE}>
-                            GST (%)
+                            <span>GST (%)</span>
                             <input
                               type="number"
                               style={INPUT_STYLE}
@@ -831,7 +838,7 @@ export default function UploadBillModal({ onClose, onSaved }) {
                             />
                           </label>
                           <label style={{ ...LABEL_STYLE, fontWeight: 600, color: '#1d4ed8' }}>
-                            Selling Price (₹ per {pcNum} {baseUnit}) *
+                            <span>Selling Price (₹ per {pcNum} {baseUnit}) *</span>
                             <input
                               type="number"
                               value={it.selling_price}
@@ -914,7 +921,11 @@ export default function UploadBillModal({ onClose, onSaved }) {
               disabled={saving || items.length === 0}
             >
               {saving ? <Loader2 size={13} className="ws-spin" /> : null}
-              {saving ? 'Saving...' : `Save ${items.length} Item${items.length === 1 ? '' : 's'}`}
+              {(() => {
+                if (saving) return 'Saving...'
+                const label = items.length === 1 ? 'Item' : 'Items'
+                return `Save ${items.length} ${label}`
+              })()}
             </button>
           )}
         </div>

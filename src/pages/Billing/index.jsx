@@ -1201,6 +1201,7 @@ export default function Billing() {
     try {
       const res = await api.delete(`/billing/${id}`)
       const deletedNum = res.data?.bill_number || displayId || `INV-${String(id).padStart(5, '0')}`
+      window.dispatchEvent(new Event('ws_billing_changed'))
       dispatch(addToast({ message: `Invoice ${deletedNum} deleted successfully`, type: 'success' }))
       void fetchData()
     } catch {

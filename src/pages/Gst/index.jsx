@@ -316,15 +316,21 @@ export default function GstPage() {
       const nextWs = getActiveWorkspaceId()
       setWorkspaceId(prev => (prev === nextWs ? prev : nextWs))
     }
+    const handleBillingChanged = () => {
+      const active = currentScopeRef.current
+      loadSummary(active.fromDate, active.toDate)
+    }
     window.addEventListener('storage', syncWorkspace)
     window.addEventListener('ws_workspace_changed', syncWorkspace)
+    window.addEventListener('ws_billing_changed', handleBillingChanged)
     window.addEventListener('focus', syncWorkspace)
     return () => {
       window.removeEventListener('storage', syncWorkspace)
       window.removeEventListener('ws_workspace_changed', syncWorkspace)
+      window.removeEventListener('ws_billing_changed', handleBillingChanged)
       window.removeEventListener('focus', syncWorkspace)
     }
-  }, [])
+  }, [loadSummary])
 
   useEffect(() => {
     loadSummary(fromDate, toDate)
@@ -703,18 +709,20 @@ export default function GstPage() {
               </div>
             )}
 
-            {!report && loading ? (
+            {!report && loading && (
               <div className="ws-gst-loading-shell">
                 <LogoLoader size={38} label="Loading GST returns..." showLabel />
               </div>
-            ) : loadError && !report ? (
+            )}
+            {!loading && loadError && !report && (
               <div className="ws-gst-alert ws-gst-alert--error">
                 <div className="ws-gst-alert-head">
                   <AlertTriangle size={14} strokeWidth={1.7} />
                   <strong>{loadError}</strong>
                 </div>
               </div>
-            ) : (
+            )}
+            {(report || (!loading && !loadError)) && (
             <div className={`ws-gst-content-shell ${loading ? 'is-refreshing' : ''}`}>
             {report && (
               <div className="ws-gst-kpis">

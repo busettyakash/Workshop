@@ -40,8 +40,9 @@ const ROUTE_TTL_MAP = [
   { prefix: '/emails',         ttl: TTL.SHORT  },
   { prefix: '/chat/sessions',  ttl: 15 * 1000  },
 
-  // Never cache auth / live chat completions
+  // Never cache auth, GST returns, or live chat completions
   { prefix: '/auth',           ttl: TTL.NONE   },
+  { prefix: '/gst',            ttl: TTL.NONE   },
   { prefix: '/chat',           ttl: TTL.NONE   },
 ]
 

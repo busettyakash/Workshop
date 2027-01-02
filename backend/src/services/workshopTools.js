@@ -791,51 +791,12 @@ export async function handleUpdateImportStock(args, userId, reqUser) {
   }
 }
 
-function buildReviewImportNote({
-  buyer_name, buyer_phone, buyer_city, buyer_state,
-  name, category, package_quantity, unit, unit_name, buying_price, price_covers, updated_price, stock
-}) {
-  const bw = Number.parseFloat(package_quantity) || 1
-  const pc = Number.parseFloat(price_covers) || 0
-  const buyP = Number.parseFloat(buying_price || 0)
-  let buyRateValue = buyP
-  if (pc > 0) {
-    buyRateValue = buyP / pc
-  } else if (bw > 0) {
-    buyRateValue = buyP / bw
-  }
-  const buyRate = buyRateValue.toFixed(2)
-  const locationText = [buyer_city, buyer_state].filter(Boolean).join(', ') || 'Not provided'
-  const totalUnitName = unit_name || unit
-  const stockFactor = isContainerUomName(unit_name) ? bw : 1
-  return `=== REVIEW IMPORT STOCK SUMMARY ===
-
-SUPPLIER / BUYER DETAILS:
-Name: ${buyer_name || 'Not provided'}
-Phone: ${buyer_phone || 'Not provided'}
-Location: ${locationText}
-
-PRODUCT SPECIFICATIONS:
-Product Name: ${name}
-Category: ${category || 'General'}
-Package Quantity: ${bw} ${unit} per pack
-
-PRICING & UNIT RATE ANALYSIS:
-Buying Price (Supplier): ₹${buyP > 0 ? buyP.toFixed(2) : '—'} (₹${buyRate} / ${unit} cost)
-Updated Market Price: ${updated_price ? `₹${Number.parseFloat(updated_price).toFixed(2)}` : '—'}
-
-TOTAL INVENTORY STOCK:
-Total Quantity: ${stock} ${totalUnitName}
-Package Quantity: ${bw} ${unit} / pack
-Total Volume / Quantity: ${(Number.parseFloat(stock || 0) * stockFactor).toLocaleString('en-IN')} ${totalUnitName}`
-}
-
 /**
  * Stages a new product in import_stock or updates a matching existing entry.
  */
 export async function handleAddImportStock(args, userId, reqUser) {
   const {
-    name, sku, hsn_code, category, price, selling_price, buying_price, price_covers,
+    name, category, price, selling_price, buying_price, price_covers,
     updated_price, stock, status,
     buyer_name, buyer_phone, buyer_city, buyer_state, description, note
   } = args || {}
@@ -848,8 +809,7 @@ export async function handleAddImportStock(args, userId, reqUser) {
     return { error: 'Enter a valid supplier phone number (7-15 digits)' }
   }
 
-  const rawHsnInput = args?.official_hsn !== undefined ? args.official_hsn : hsn_code
-  const hsnCheck = parseAndValidateHsn(rawHsnInput)
+  const hsnCheck = parseAndValidateHsn(args?.official_hsn)
   if (hsnCheck.error) return { error: hsnCheck.error }
 
   const existingCheck = await query(
@@ -885,12 +845,7 @@ export async function handleAddImportStock(args, userId, reqUser) {
   const totalAmount = buyingPriceVal !== null
     ? calculateStockTotalAmount(stockQty, bagWeightVal, unitNameVal, buyingPriceVal, priceCoversVal || 0)
     : 0
-  const reviewNote = note || buildReviewImportNote({
-    buyer_name, buyer_phone, buyer_city, buyer_state,
-    name: name.trim(), sku, category, package_quantity: bagWeightVal,
-    unit: unitVal, unit_name: unitNameVal, buying_price: buyingPriceVal, price_covers: priceCoversVal,
-    updated_price: updatedPriceVal, stock: stockQty
-  })
+  const reviewNote = note ? String(note).trim() : null
 
   const creatorName = (reqUser?.firstName || reqUser?.first_name)
     ? `${reqUser.firstName || reqUser.first_name} ${reqUser?.lastName || reqUser?.last_name || ''}`.trim()
@@ -1556,12 +1511,12 @@ export async function handleAddImportStockPayment(args, userId, req) {
   if (!Number.isFinite(amount) || amount <= 0) {
     return { error: 'A valid payment amount greater than zero is required.' }
   }
-  if (!args?.id && !args?.name && !args?.sku) {
-    return { error: 'Import stock id, name, or sku is required.' }
+  if (!args?.id && !args?.name && !args?.official_hsn) {
+    return { error: 'Import stock id, name, or official_hsn is required.' }
   }
   const existingRows = await findExistingImportStock(userId, args)
   if (!existingRows.length) {
-    return { error: `Import stock item not found for ${args.id || args.sku || args.name}.` }
+    return { error: `Import stock item not found for ${args.id || args.official_hsn || args.name}.` }
   }
   const item = existingRows[0]
   const paymentMode = String(args.payment_mode || 'Cash').trim() || 'Cash'

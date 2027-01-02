@@ -17,9 +17,6 @@ function getInitialLayout(storageKey) {
   } catch {
     // ignore storage errors
   }
-  if (typeof window !== 'undefined' && window.matchMedia('(max-width: 640px)').matches) {
-    return 'cards'
-  }
   return 'table'
 }
 

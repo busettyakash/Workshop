@@ -52,7 +52,7 @@ function resolvePackDisplay(rawUnit, qty, packageQuantity, dbUnit, isQuoteFlow =
   } else if (unitName) {
     sub = unitName
   }
-  return { displayQty: qty, displayUnit, subtext: sub }
+  return { displayQty: qty, displayUnit, unitCode: unitCode || unitName, subtext: sub }
 }
 
 const CUSTOM_PREVIEW_WIDTH = 800
@@ -392,7 +392,7 @@ export default function BillPreview({ bill, quote, type, shopName, shopGstin, sh
         pkgQty = 1
       }
 
-      const { displayQty, displayUnit, subtext } = resolvePackDisplay(unitRaw, qty, pkgQty, dbProd?.unit, isQuoteFlow, dbProd?.unit_name || li.unit_name)
+      const { displayQty, displayUnit, unitCode, subtext } = resolvePackDisplay(unitRaw, qty, pkgQty, dbProd?.unit, isQuoteFlow, dbProd?.unit_name || li.unit_name)
       const uomShort = String(dbProd?.unit || unitRaw || dbProd?.unit_name || li.unit_name || '').trim()
       const pc = Number.parseFloat(dbProd?.price_covers ?? li.price_covers ?? 0)
       const bw = pkgQty
@@ -457,6 +457,7 @@ export default function BillPreview({ bill, quote, type, shopName, shopGstin, sh
         subtext,
         displayQty,
         displayUnit,
+        unitCode,
         qty,
         price: effectivePrice,
         hasBenchmark,
@@ -528,7 +529,7 @@ export default function BillPreview({ bill, quote, type, shopName, shopGstin, sh
         description: it.prodName,
         subtext: it.subtext,
         qty: it.displayQty,
-        unit: it.displayUnit,
+        unit: it.unitCode,
         qtyDisplay: `${it.displayQty} ${it.displayUnit}`,
         rateFormatted: INR(it.hasBenchmark ? it.benchmarkRate : it.price),
         unitPrice: INR(it.hasBenchmark ? it.benchmarkRate : it.price),

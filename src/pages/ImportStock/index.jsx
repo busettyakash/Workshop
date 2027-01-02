@@ -4,7 +4,7 @@ import Sidebar from '../../components/layout/Sidebar'
 import Topbar from '../../components/layout/Topbar'
 import { useAppDispatch, useAppSelector } from '../../redux/hooks'
 import { setActiveNav, selectSidebarOpen, addToast } from '../../redux/slices/uiSlice'
-import { Plus, Download, Trash2, Check, Eye } from 'lucide-react'
+import { Plus, Download, Trash2, Check, Eye, FileUp } from 'lucide-react'
 import { getAvatarColor, getSingleLetter, getCategoryTagStyle } from '../../utils/tableHelpers'
 import { getOfficialHsnInfo } from '../../utils/gstTaxSplit'
 import api from '../../api/client'
@@ -13,6 +13,7 @@ import ViewSettingsButton from '../../components/ui/ViewSettingsButton'
 import ViewSettingsControls from '../../components/ui/ViewSettingsControls'
 import ListLayoutToggle from '../../components/ui/ListLayoutToggle'
 import ImportStockGuideButton from '../../components/ui/ImportStockGuideButton'
+import UploadBillModal from '../../components/ui/UploadBillModal'
 import FilterRuleBar from '../../components/ui/FilterRuleBar'
 import NoFilterMatches from '../../components/ui/NoFilterMatches'
 import { applyFilterRules, deriveFilterFields, hasActiveFilterRules } from '../../components/ui/filterRuleUtils'
@@ -82,6 +83,7 @@ export default function ImportStock() {
   const [loading, setLoading] = useState(true)
   const [selectedIds, setSelectedIds] = useState([])
   const [selectedPricing, setSelectedPricing] = useState(null)
+  const [showUploadBill, setShowUploadBill] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState({ isOpen: false, id: null, name: '' })
 
   const handleToggleSelect = (id) => {
@@ -397,6 +399,17 @@ export default function ImportStock() {
                 </button>
 
                 <ImportCalculatorButton variant="toolbar" />
+
+                {canCreate && (
+                  <button
+                    type="button"
+                    className="attio-btn"
+                    onClick={() => setShowUploadBill(true)}
+                    title="Upload supplier bill image or PDF to auto-fill import stock"
+                  >
+                    <FileUp size={13} style={{ marginRight: '4px' }} /> Upload Bill
+                  </button>
+                )}
 
                 {canCreate && (
                   <button className="attio-btn attio-btn-primary" onClick={() => navigate('/import-stock/add')}>
@@ -832,6 +845,27 @@ export default function ImportStock() {
 
       {selectedPricing && (
         <PricingModal product={selectedPricing} onClose={() => setSelectedPricing(null)} />
+      )}
+
+      {showUploadBill && (
+        <UploadBillModal
+          onClose={(didSaveAny) => {
+            setShowUploadBill(false)
+            if (didSaveAny) {
+              setPage(1)
+              void fetchProducts(1, debouncedSearch)
+            }
+          }}
+          onSaved={(count) => {
+            setShowUploadBill(false)
+            dispatch(addToast({
+              message: `Imported ${count} item${count === 1 ? '' : 's'} from supplier bill`,
+              type: 'success',
+            }))
+            setPage(1)
+            void fetchProducts(1, debouncedSearch)
+          }}
+        />
       )}
 
       <ConfirmModal

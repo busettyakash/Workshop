@@ -67,7 +67,7 @@ function resolveUnit(rawUnit, packageQuantity, dbUnit, customUnitName = '') {
   } else if (unitName) {
     subtext = unitName
   }
-  return { displayUnit: unitName, subtext }
+  return { displayUnit: unitName, unitCode: unitCode || unitName, subtext }
 }
 
 function parseObject(value) {
@@ -181,7 +181,7 @@ function buildQuoteTemplateData(quote, productsMap, shopProfile, customFields = 
         || Object.values(productsMap).find((p) => {
           if (!p?.name || !normSearch) return false
           const pNorm = p.name.toLowerCase().replace(/[-_]/g, ' ').trim()
-          return pNorm === normSearch || pNorm.includes(normSearch) || normSearch.includes(pNorm)
+          return pNorm === normSearch
         })
         || null
 
@@ -191,7 +191,7 @@ function buildQuoteTemplateData(quote, productsMap, shopProfile, customFields = 
         dbProd?.package_quantity ?? dbProd?.packageQuantity ?? 0
       )
       const pkgQty = !Number.isNaN(rawPkgQty) && rawPkgQty > 0 ? rawPkgQty : 1
-      const { displayUnit, subtext } = resolveUnit(
+      const { displayUnit, unitCode, subtext } = resolveUnit(
         li.unit || li.unitLabel || dbProd?.unit || '',
         pkgQty,
         dbProd?.unit || '',
@@ -233,7 +233,7 @@ function buildQuoteTemplateData(quote, productsMap, shopProfile, customFields = 
         description: prodName,
         subtext,
         qty,
-        unit: displayUnit,
+        unit: unitCode,
         qtyDisplay: `${qty} ${displayUnit}`.trim(),
         rateFormatted: INR(rateVal),
         unitPrice: INR(rateVal),

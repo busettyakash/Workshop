@@ -249,6 +249,8 @@ app.use(cors({
   },
   credentials: true,
 }))
+// Allow up to 16 MB JSON specifically for Base64-encoded 10 MiB bill uploads on /api/import-stock/parse-bill
+app.use('/api/import-stock/parse-bill', express.json({ limit: '16mb' }))
 app.use(express.json({
   limit: '2mb',
   verify: (req, _res, buf) => {

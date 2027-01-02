@@ -1,4 +1,5 @@
 import { Router } from 'express'
+import { createHash, randomUUID } from 'node:crypto'
 import { query } from '../lib/db.js'
 import { ensureSchemaOnce } from '../lib/schemaReady.js'
 import { requireAuth, requirePermission } from '../middleware/auth.js'
@@ -15,6 +16,79 @@ router.use(apiLimiter)
 router.use(requireAuth)
 
 const LOG_PREFIX = '[ImportStock]'
+const IDEMPOTENCY_TTL_MS = 15 * 60 * 1000
+const IDEMPOTENCY_TTL_SEC = 15 * 60
+const idempotencyMemoryCache = new Map()
+const idempotencyInFlight = new Map()
+
+function buildImportStockFingerprint(body, cleanHsnCode, packageQtyVal) {
+  const payload = {
+    name: String(body?.name || '').trim(),
+    official_hsn: cleanHsnCode || '',
+    category: body?.category ? String(body.category).trim() : '',
+    stock: Number.parseFloat(body?.stock) || 0,
+    unit: String(body?.unit || '').trim(),
+    unit_name: body?.unit_name ? String(body.unit_name).trim() : '',
+    package_quantity: packageQtyVal,
+    buying_price: body?.buying_price !== undefined && body?.buying_price !== null && body?.buying_price !== '' ? Number.parseFloat(body.buying_price) : null,
+    price_covers: body?.price_covers !== undefined && body?.price_covers !== null && body?.price_covers !== '' ? Number.parseFloat(body.price_covers) : null,
+    updated_price: body?.updated_price !== undefined && body?.updated_price !== null && body?.updated_price !== '' ? Number.parseFloat(body.updated_price) : null,
+    updated_price_date: body?.updated_price_date ? String(body.updated_price_date).trim() : '',
+    description: body?.description ? String(body.description).trim() : '',
+    add_stock_qty: body?.add_stock_qty !== undefined && body?.add_stock_qty !== null && body?.add_stock_qty !== '' ? Number.parseFloat(body.add_stock_qty) : null,
+    price: Number.parseFloat(body?.price) || 0,
+    status: String(body?.status || 'pending').trim().toLowerCase(),
+    buyer_name: body?.buyer_name ? String(body.buyer_name).trim() : '',
+    buyer_phone: body?.buyer_phone ? String(body.buyer_phone).trim() : '',
+    buyer_city: body?.buyer_city ? String(body.buyer_city).trim() : '',
+    buyer_state: body?.buyer_state ? String(body.buyer_state).trim() : '',
+    note: body?.note ? String(body.note).trim() : '',
+  }
+  return createHash('sha256').update(JSON.stringify(payload)).digest('hex')
+}
+
+function readIdempotencyMemory(cacheKey) {
+  const entry = idempotencyMemoryCache.get(cacheKey)
+  if (!entry) return null
+  if (entry.expiresAt <= Date.now()) {
+    idempotencyMemoryCache.delete(cacheKey)
+    return null
+  }
+  return entry.value
+}
+
+function writeIdempotencyMemory(cacheKey, value) {
+  const now = Date.now()
+  if (idempotencyMemoryCache.has(cacheKey)) {
+    idempotencyMemoryCache.delete(cacheKey)
+  }
+  // Map iterates in insertion order and all entries share IDEMPOTENCY_TTL_MS,
+  // so evicting expired entries from the front is O(1) amortized.
+  for (const [k, v] of idempotencyMemoryCache.entries()) {
+    if (v.expiresAt <= now) {
+      idempotencyMemoryCache.delete(k)
+    } else {
+      break
+    }
+  }
+  if (idempotencyMemoryCache.size >= 500) {
+    const oldestKey = idempotencyMemoryCache.keys().next().value
+    if (oldestKey !== undefined) idempotencyMemoryCache.delete(oldestKey)
+  }
+  idempotencyMemoryCache.set(cacheKey, { value, expiresAt: now + IDEMPOTENCY_TTL_MS })
+}
+
+function resolveIdempotencyEnvelope(raw) {
+  if (!raw) return null
+  const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw
+  if (parsed && parsed.response && parsed.response.id) {
+    return { fingerprint: parsed.fingerprint || null, response: parsed.response }
+  }
+  if (parsed && parsed.id) {
+    return { fingerprint: null, response: parsed }
+  }
+  return null
+}
 
 import { parsePaginationParams, encodeCursor } from '../utils/pagination.js'
 
@@ -187,6 +261,9 @@ async function syncImportStockFinancials(importStockId, userId) {
 }
 
 router.use(async (req, _res, next) => {
+  if (req.path === '/parse-bill') {
+    return next()
+  }
   try {
     ensureSchemaOnce('import_stock_indexes_v1', async () => {
       await query('CREATE INDEX IF NOT EXISTS idx_import_stock_payments_stock_user_created ON import_stock_payments (import_stock_id, user_id, created_at DESC)')
@@ -194,12 +271,16 @@ router.use(async (req, _res, next) => {
       console.warn('[ImportStock Index Setup Warning]', err.message)
     })
     const schemaPromise = ensureSchemaOnce('import_stock', ensureImportStockSchema)
-    if (req.method !== 'GET' && req.method !== 'HEAD') {
+    if (req.method !== 'GET' && req.method !== 'HEAD' && req.method !== 'DELETE') {
       await schemaPromise
+    } else {
+      schemaPromise.catch((err) => {
+        console.warn('[ImportStock Schema Warning]', err.message)
+      })
     }
-    next()
+    return next()
   } catch (err) {
-    next(err)
+    return next(err)
   }
 })
 
@@ -316,70 +397,76 @@ ${PRODUCT_LOOKUP_LATERAL}
 }
 
 async function fetchImportStockOffset(res, { userId, searchPattern, statusFilter, createdDateFilter, paymentDateFilter, sortMode, limit, offset, page, cacheKey }) {
-  const [rowsRes, countRes] = await Promise.all([
-    query(
-      `WITH page_rows AS (
-         SELECT i.*
-         FROM import_stock i
-         WHERE i.user_id = $1
-           AND ($2::text IS NULL OR i.name ILIKE $2 OR i.official_hsn ILIKE $2 OR i.buyer_name ILIKE $2)
-           AND ($3::text IS NULL OR i.status = $3)
-           AND ($7::date IS NULL OR (i.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date = $7::date)
-           AND ($8::date IS NULL OR EXISTS (
-             SELECT 1 FROM import_stock_payments ip_f
-             WHERE ip_f.import_stock_id = i.id AND ip_f.user_id = i.user_id
-               AND COALESCE((ip_f.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date, ip_f.payment_date) = $8::date
-           ))
-         ORDER BY
-           CASE WHEN $4::text = 'name_asc' THEN i.name END ASC,
-           CASE WHEN $4::text = 'name_desc' THEN i.name END DESC,
-           CASE WHEN $4::text = 'default' THEN i.created_at END DESC,
-           i.id DESC
-         LIMIT $5 OFFSET $6
-       )
-       SELECT
-         i.*,
-         COALESCE(
-           NULLIF(TRIM(i.created_by_name), 'Admin'),
-           NULLIF(TRIM(CONCAT(sp.first_name, ' ', sp.last_name)), ''),
-           sp.shop_name,
-           'Admin'
-         ) AS created_by_name,
-         CASE WHEN i.created_by_role ILIKE 'member' THEN 'Member' ELSE 'Admin' END AS created_by_role,
-         p.id AS product_id,
-         i.stock AS batch_stock,
-         i.unit_name AS batch_unit_name,
-         i.price_covers AS batch_price_covers,
-         COALESCE(pay_agg.payments_total, 0) AS payments_total,
-         COALESCE(pay_agg.payments_count, 0) AS payments_count,
-         pay_agg.last_payment_mode,
-       pay_agg.last_payment_at,
-       pay_agg.last_payment_date,
-         CASE WHEN i.status = 'added' THEN COALESCE(p.stock, i.stock) ELSE i.stock END AS stock,
-         CASE WHEN i.status = 'added' THEN COALESCE(p.loose_kg, i.loose_kg) ELSE i.loose_kg END AS loose_kg,
-         CASE WHEN i.status = 'added' THEN COALESCE(p.unit_name, i.unit_name) ELSE i.unit_name END AS unit_name,
-         CASE WHEN i.status = 'added' THEN COALESCE(p.price_covers, i.price_covers) ELSE i.price_covers END AS price_covers,
-         CASE 
-           WHEN i.status = 'added' THEN COALESCE(p.updated_price, i.updated_price)
-           ELSE i.updated_price
-         END AS updated_price,
-         CASE 
-           WHEN i.status = 'added' AND p.updated_price IS NOT NULL THEN COALESCE(GREATEST(p.updated_price_date, (p.updated_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date), p.updated_price_date, i.updated_price_date, (i.updated_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date)
-           WHEN i.updated_price IS NOT NULL THEN COALESCE(GREATEST(i.updated_price_date, (i.updated_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date), i.updated_price_date, (i.updated_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date)
-           ELSE COALESCE(p.updated_price_date, i.updated_price_date)
-         END AS updated_price_date
-       FROM page_rows i
-       LEFT JOIN shop_profiles sp ON i.user_id::text = sp.user_id::text
-${PAYMENTS_AGG_LATERAL}
-${PRODUCT_LOOKUP_LATERAL}
+  const rowsRes = await query(
+    `WITH filtered AS (
+       SELECT i.*, COUNT(*) OVER() AS _total_count
+       FROM import_stock i
+       WHERE i.user_id = $1
+         AND ($2::text IS NULL OR i.name ILIKE $2 OR i.official_hsn ILIKE $2 OR i.buyer_name ILIKE $2)
+         AND ($3::text IS NULL OR i.status = $3)
+         AND ($7::date IS NULL OR (i.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date = $7::date)
+         AND ($8::date IS NULL OR EXISTS (
+           SELECT 1 FROM import_stock_payments ip_f
+           WHERE ip_f.import_stock_id = i.id AND ip_f.user_id = i.user_id
+             AND COALESCE((ip_f.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date, ip_f.payment_date) = $8::date
+         ))
+     ),
+     page_rows AS (
+       SELECT *
+       FROM filtered i
        ORDER BY
          CASE WHEN $4::text = 'name_asc' THEN i.name END ASC,
          CASE WHEN $4::text = 'name_desc' THEN i.name END DESC,
          CASE WHEN $4::text = 'default' THEN i.created_at END DESC,
-         i.id DESC`,
-      [userId, searchPattern, statusFilter, sortMode, limit, offset, createdDateFilter, paymentDateFilter]
-    ),
-    query(
+         i.id DESC
+       LIMIT $5 OFFSET $6
+     )
+     SELECT
+       i.*,
+       COALESCE(
+         NULLIF(TRIM(i.created_by_name), 'Admin'),
+         NULLIF(TRIM(CONCAT(sp.first_name, ' ', sp.last_name)), ''),
+         sp.shop_name,
+         'Admin'
+       ) AS created_by_name,
+       CASE WHEN i.created_by_role ILIKE 'member' THEN 'Member' ELSE 'Admin' END AS created_by_role,
+       p.id AS product_id,
+       i.stock AS batch_stock,
+       i.unit_name AS batch_unit_name,
+       i.price_covers AS batch_price_covers,
+       COALESCE(pay_agg.payments_total, 0) AS payments_total,
+       COALESCE(pay_agg.payments_count, 0) AS payments_count,
+       pay_agg.last_payment_mode,
+       pay_agg.last_payment_at,
+       pay_agg.last_payment_date,
+       CASE WHEN i.status = 'added' THEN COALESCE(p.stock, i.stock) ELSE i.stock END AS stock,
+       CASE WHEN i.status = 'added' THEN COALESCE(p.loose_kg, i.loose_kg) ELSE i.loose_kg END AS loose_kg,
+       CASE WHEN i.status = 'added' THEN COALESCE(p.unit_name, i.unit_name) ELSE i.unit_name END AS unit_name,
+       CASE WHEN i.status = 'added' THEN COALESCE(p.price_covers, i.price_covers) ELSE i.price_covers END AS price_covers,
+       CASE 
+         WHEN i.status = 'added' THEN COALESCE(p.updated_price, i.updated_price)
+         ELSE i.updated_price
+       END AS updated_price,
+       CASE 
+         WHEN i.status = 'added' AND p.updated_price IS NOT NULL THEN COALESCE(GREATEST(p.updated_price_date, (p.updated_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date), p.updated_price_date, i.updated_price_date, (i.updated_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date)
+         WHEN i.updated_price IS NOT NULL THEN COALESCE(GREATEST(i.updated_price_date, (i.updated_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date), i.updated_price_date, (i.updated_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date)
+         ELSE COALESCE(p.updated_price_date, i.updated_price_date)
+       END AS updated_price_date
+     FROM page_rows i
+     LEFT JOIN shop_profiles sp ON i.user_id::text = sp.user_id::text
+${PAYMENTS_AGG_LATERAL}
+${PRODUCT_LOOKUP_LATERAL}
+     ORDER BY
+       CASE WHEN $4::text = 'name_asc' THEN i.name END ASC,
+       CASE WHEN $4::text = 'name_desc' THEN i.name END DESC,
+       CASE WHEN $4::text = 'default' THEN i.created_at END DESC,
+       i.id DESC`,
+    [userId, searchPattern, statusFilter, sortMode, limit, offset, createdDateFilter, paymentDateFilter]
+  )
+
+  let total = rowsRes.rows.length > 0 ? (Number.parseInt(rowsRes.rows[0]._total_count, 10) || 0) : 0
+  if (rowsRes.rows.length === 0 && offset > 0) {
+    const countRes = await query(
       `SELECT COUNT(*) FROM import_stock i
        WHERE i.user_id = $1
          AND ($2::text IS NULL OR i.name ILIKE $2 OR i.official_hsn ILIKE $2 OR i.buyer_name ILIKE $2)
@@ -392,10 +479,9 @@ ${PRODUCT_LOOKUP_LATERAL}
          ))`,
       [userId, searchPattern, statusFilter, createdDateFilter, paymentDateFilter]
     )
-  ])
-
-  const total = Number.parseInt(countRes.rows[0]?.count, 10) || 0
-  const rows = rowsRes.rows.map(withPackageQuantity)
+    total = Number.parseInt(countRes.rows[0]?.count, 10) || 0
+  }
+  const rows = rowsRes.rows.map(({ _total_count, ...rest }) => withPackageQuantity(rest))
   const totalPages = Math.ceil(total / limit) || 1
 
   const hasNextPage = page < totalPages
@@ -564,52 +650,203 @@ router.post('/', async (req, res) => {
   const creatorEmail = req.user?.email || ''
   const creatorRole = req.memberRole?.toLowerCase() === 'member' ? 'Member' : 'Admin'
 
-  try {
-    const stockQty = Number.parseFloat(stock) || 0
-    const buyingPriceVal = Number.parseFloat(buying_price) || 0
-    const priceCoversVal = Number.parseFloat(price_covers) || 0
+  const idempotencyKey = String(req.get('Idempotency-Key') || req.body?.idempotency_key || '').trim().slice(0, 128)
+  const idemCacheKey = idempotencyKey ? `import_stock:idem:result:${userId}:${idempotencyKey}` : null
+  const idemLockKey = idempotencyKey ? `import_stock:idem:lock:${userId}:${idempotencyKey}` : null
+  const reqFingerprint = idemCacheKey ? buildImportStockFingerprint(req.body, cleanHsnCode, packageQtyVal) : null
 
-    let totalAmount = 0
-    const stockFactor = isContainerUomName(unit_name) ? packageQtyVal : 1
-    if (priceCoversVal > 0) {
-      totalAmount = stockQty * stockFactor * (buyingPriceVal / priceCoversVal)
-    } else {
-      totalAmount = stockQty * buyingPriceVal
+  const respondFromEnvelope = (envelope) => {
+    if (envelope.fingerprint && envelope.fingerprint !== reqFingerprint) {
+      return res.status(409).json({ error: 'Idempotency-Key was already used with a different payload.' })
     }
-    totalAmount = Math.round(totalAmount * 100) / 100
-    const balanceDue = totalAmount
+    return res.status(201).json(envelope.response)
+  }
 
-    const { rows } = await query(
-      `INSERT INTO import_stock (
-        name, official_hsn, category, price, buying_price, price_covers, updated_price, updated_price_date,
-        stock, status, unit, unit_name, description, user_id, package_quantity, buyer_name, buyer_phone,
-        buyer_city, buyer_state, note, add_stock_qty, total_amount, amount_paid, paid_amount,
-        balance_due, created_by_name, created_by_email, created_by_role, created_at, updated_at
+  try {
+    if (idemCacheKey) {
+      const memHit = readIdempotencyMemory(idemCacheKey)
+      if (memHit) return respondFromEnvelope(memHit)
+
+      const inFlightInitial = idempotencyInFlight.get(idemCacheKey)
+      if (inFlightInitial) {
+        if (inFlightInitial.fingerprint !== reqFingerprint) {
+          return res.status(409).json({ error: 'Idempotency-Key was already used with a different payload.' })
+        }
+        const inFlightResult = await inFlightInitial.promise
+        if (inFlightResult) return respondFromEnvelope(inFlightResult)
+      }
+
+      const redisHit = await withTimeout(redis.get(idemCacheKey).catch(() => null), 250)
+      const parsedRedis = resolveIdempotencyEnvelope(redisHit)
+      if (parsedRedis) {
+        writeIdempotencyMemory(idemCacheKey, parsedRedis)
+        return respondFromEnvelope(parsedRedis)
+      }
+
+      // Recheck memory and in-flight after an async Redis miss returns so a
+      // delayed stale miss cannot cause a duplicate insert in the same process.
+      const memRecheck = readIdempotencyMemory(idemCacheKey)
+      if (memRecheck) return respondFromEnvelope(memRecheck)
+
+      const inFlightRecheck = idempotencyInFlight.get(idemCacheKey)
+      if (inFlightRecheck) {
+        if (inFlightRecheck.fingerprint !== reqFingerprint) {
+          return res.status(409).json({ error: 'Idempotency-Key was already used with a different payload.' })
+        }
+        const inFlightResult = await inFlightRecheck.promise
+        if (inFlightResult) return respondFromEnvelope(inFlightResult)
+      }
+    }
+
+    const executeInsert = async () => {
+      const stockQty = Number.parseFloat(stock) || 0
+      const buyingPriceVal = Number.parseFloat(buying_price) || 0
+      const priceCoversVal = Number.parseFloat(price_covers) || 0
+
+      let totalAmount = 0
+      const stockFactor = isContainerUomName(unit_name) ? packageQtyVal : 1
+      if (priceCoversVal > 0) {
+        totalAmount = stockQty * stockFactor * (buyingPriceVal / priceCoversVal)
+      } else {
+        totalAmount = stockQty * buyingPriceVal
+      }
+      totalAmount = Math.round(totalAmount * 100) / 100
+      const balanceDue = totalAmount
+
+      const { rows } = await query(
+        `INSERT INTO import_stock (
+          name, official_hsn, category, price, buying_price, price_covers, updated_price, updated_price_date,
+          stock, status, unit, unit_name, description, user_id, package_quantity, buyer_name, buyer_phone,
+          buyer_city, buyer_state, note, add_stock_qty, total_amount, amount_paid, paid_amount,
+          balance_due, created_by_name, created_by_email, created_by_role, created_at, updated_at
+        )
+         VALUES (
+          $1, $2, $3, $4, $5, $6, $7, $8,
+          $9, $10, $11, $12, $13, $14, $15, $16, $17,
+          $18, $19, $20, $21, $22, 0, 0,
+          $23, $24, $25, $26, NOW(), NOW()
+        ) RETURNING *`,
+        [
+          name, cleanHsnCode, category, price,
+          buying_price !== undefined && buying_price !== null && buying_price !== '' ? Number.parseFloat(buying_price) : null,
+          price_covers ? Number.parseFloat(price_covers) : null,
+          updated_price ? Number.parseFloat(updated_price) : null,
+          updated_price_date || getIndianDateStr(),
+          stock || 0, status || 'pending', unit || '', unit_name ? String(unit_name).trim() : null, description, userId, packageQtyVal,
+          buyer_name || null, buyer_phone || null, buyer_city || null, buyer_state || null,
+          note || null,
+          add_stock_qty ? Number.parseFloat(add_stock_qty) : null,
+          totalAmount,
+          balanceDue,
+          creatorName, creatorEmail, creatorRole
+        ]
       )
-       VALUES (
-        $1, $2, $3, $4, $5, $6, $7, $8,
-        $9, $10, $11, $12, $13, $14, $15, $16, $17,
-        $18, $19, $20, $21, $22, 0, 0,
-        $23, $24, $25, $26, NOW(), NOW()
-      ) RETURNING *`,
-      [
-        name, cleanHsnCode, category, price,
-        buying_price ? Number.parseFloat(buying_price) : null,
-        price_covers ? Number.parseFloat(price_covers) : null,
-        updated_price ? Number.parseFloat(updated_price) : null,
-        updated_price_date || getIndianDateStr(),
-        stock || 0, status || 'pending', unit || '', unit_name ? String(unit_name).trim() : null, description, userId, packageQtyVal,
-        buyer_name || null, buyer_phone || null, buyer_city || null, buyer_state || null,
-        note || null,
-        add_stock_qty ? Number.parseFloat(add_stock_qty) : null,
-        totalAmount,
-        balanceDue,
-        creatorName, creatorEmail, creatorRole
-      ]
-    )
+      const created = withPackageQuantity(rows[0])
+      const envelope = { fingerprint: reqFingerprint, response: created }
+      await clearImportStockCache(userId)
+      if (idemCacheKey) {
+        writeIdempotencyMemory(idemCacheKey, envelope)
+        await withTimeout(redis.set(idemCacheKey, JSON.stringify(envelope), { ex: IDEMPOTENCY_TTL_SEC }).catch(() => { }), 250)
+      }
+      return envelope
+    }
+
+    let createdEnvelope
+    if (idemCacheKey) {
+      const lockToken = randomUUID()
+      const LOCK_TIMEOUT = Symbol('lock_timeout')
+      let acquiredCrossWorkerLock = false
+      let redisLockChecked = false
+      let lockTimer
+      try {
+        const lockRes = await Promise.race([
+          redis.set(idemLockKey, lockToken, { nx: true, ex: 120 }),
+          new Promise((resolve) => {
+            lockTimer = setTimeout(() => resolve(LOCK_TIMEOUT), 250)
+          }),
+        ])
+        if (lockRes !== LOCK_TIMEOUT) {
+          redisLockChecked = true
+          acquiredCrossWorkerLock = lockRes === 'OK' || lockRes === true
+        }
+      } catch {
+        // Redis unavailable: fall back to in-process coordination below.
+        redisLockChecked = false
+      } finally {
+        clearTimeout(lockTimer)
+      }
+
+      if (redisLockChecked && !acquiredCrossWorkerLock) {
+        for (let attempt = 0; attempt < 5; attempt += 1) {
+          await new Promise((resolve) => setTimeout(resolve, 150))
+          const polled = resolveIdempotencyEnvelope(await withTimeout(redis.get(idemCacheKey).catch(() => null), 250))
+          if (polled) {
+            writeIdempotencyMemory(idemCacheKey, polled)
+            return respondFromEnvelope(polled)
+          }
+        }
+        return res.status(409).json({ error: 'A duplicate import stock request is still in progress. Please retry shortly.' })
+      }
+
+      try {
+        // Re-check memory, in-flight, and Redis after lock handling so a request
+        // that finished just before we acquired the lock (or while Redis failed)
+        // is reused instead of inserting a duplicate row.
+        const memAfterLock = readIdempotencyMemory(idemCacheKey)
+        if (memAfterLock) return respondFromEnvelope(memAfterLock)
+
+        const inFlightAfterLock = idempotencyInFlight.get(idemCacheKey)
+        if (inFlightAfterLock) {
+          if (inFlightAfterLock.fingerprint !== reqFingerprint) {
+            return res.status(409).json({ error: 'Idempotency-Key was already used with a different payload.' })
+          }
+          const inFlightResult = await inFlightAfterLock.promise
+          if (inFlightResult) return respondFromEnvelope(inFlightResult)
+        }
+
+        if (acquiredCrossWorkerLock) {
+          const redisAfterLock = resolveIdempotencyEnvelope(await withTimeout(redis.get(idemCacheKey).catch(() => null), 250))
+          if (redisAfterLock) {
+            writeIdempotencyMemory(idemCacheKey, redisAfterLock)
+            return respondFromEnvelope(redisAfterLock)
+          }
+
+          // Synchronously recheck memory and in-flight right after the final async
+          // Redis read, with no intervening await before reserving idempotencyInFlight.
+          const memFinal = readIdempotencyMemory(idemCacheKey)
+          if (memFinal) return respondFromEnvelope(memFinal)
+
+          const inFlightFinal = idempotencyInFlight.get(idemCacheKey)
+          if (inFlightFinal) {
+            if (inFlightFinal.fingerprint !== reqFingerprint) {
+              return res.status(409).json({ error: 'Idempotency-Key was already used with a different payload.' })
+            }
+            const inFlightResult = await inFlightFinal.promise
+            if (inFlightResult) return respondFromEnvelope(inFlightResult)
+          }
+        }
+
+        const insertPromise = executeInsert()
+        idempotencyInFlight.set(idemCacheKey, { fingerprint: reqFingerprint, promise: insertPromise })
+        try {
+          createdEnvelope = await insertPromise
+        } finally {
+          idempotencyInFlight.delete(idemCacheKey)
+        }
+      } finally {
+        if (acquiredCrossWorkerLock) {
+          const currentOwner = await withTimeout(redis.get(idemLockKey).catch(() => null), 200)
+          if (currentOwner === lockToken) {
+            await withTimeout(redis.del(idemLockKey).catch(() => { }), 200)
+          }
+        }
+      }
+    } else {
+      createdEnvelope = await executeInsert()
+    }
+
     console.log('%s POST / SUCCESS', LOG_PREFIX)
-    await clearImportStockCache(userId)
-    res.status(201).json(withPackageQuantity(rows[0]))
+    res.status(201).json(createdEnvelope.response)
   } catch (err) {
     console.error('%s POST / ERROR', LOG_PREFIX)
     res.status(500).json({ error: err.message })
@@ -1240,6 +1477,286 @@ router.post('/:id/add-to-products', async (req, res) => {
     console.error('%s POST /:id/add-to-products ERROR', LOG_PREFIX)
     return res.status(500).json({ error: err.message })
   }
+})
+
+const ALLOWED_BILL_MIME_TYPES = new Set([
+  'image/jpeg',
+  'image/jpg',
+  'image/png',
+  'image/webp',
+  'application/pdf',
+])
+const MAX_BILL_BYTES = 10 * 1024 * 1024
+
+function extractJsonObject(rawText) {
+  const cleaned = String(rawText || '').trim()
+  const start = cleaned.indexOf('{')
+  const end = cleaned.lastIndexOf('}')
+  if (start === -1 || end === -1 || end <= start) return null
+  return JSON.parse(cleaned.slice(start, end + 1))
+}
+
+const NON_PRODUCT_LINE_LABELS = new Set([
+  'cgst', 'sgst', 'utgst', 'igst', 'gst', 'cess',
+  'round off', 'roud off', 'sub total', 'subtotal',
+  'grand total', 'total', 'tax total', 'balance due',
+  'discount', 'less discount',
+])
+
+function isNonProductLine(name) {
+  let normalized = String(name || '').trim().toLowerCase().replaceAll(/\s+/g, ' ')
+  const atIdx = normalized.indexOf('@')
+  if (atIdx > 0) normalized = normalized.slice(0, atIdx).trimEnd()
+  const colonIdx = normalized.indexOf(':')
+  if (colonIdx > 0) normalized = normalized.slice(0, colonIdx).trimEnd()
+  if (normalized.endsWith('%')) {
+    const lastSpace = normalized.lastIndexOf(' ')
+    if (lastSpace > 0) normalized = normalized.slice(0, lastSpace).trimEnd()
+  }
+  return NON_PRODUCT_LINE_LABELS.has(normalized)
+}
+
+function normalizeParsedBillItems(rawItems) {
+  if (!Array.isArray(rawItems)) return []
+  return rawItems
+    .map((item) => {
+      const name = String(item?.name || '').trim()
+      if (!name || isNonProductLine(name)) return null
+      const rawHsn = String(item?.official_hsn || item?.hsn_code || '').replaceAll(/\D/g, '')
+      const hsnCheck = rawHsn ? parseAndValidateHsn(rawHsn) : { value: '', error: null }
+      const rawQty = item?.stock ?? item?.quantity
+      const hasQty = rawQty !== undefined && rawQty !== null && String(rawQty).trim() !== ''
+      const qty = hasQty ? Number.parseFloat(rawQty) : NaN
+
+      const rawPkgQty = item?.package_quantity
+      const hasPkgQty = rawPkgQty !== undefined && rawPkgQty !== null && String(rawPkgQty).trim() !== ''
+      const pkgQty = hasPkgQty ? Number.parseFloat(rawPkgQty) : NaN
+
+      const rawBuyPrice = item?.buying_price ?? item?.rate
+      const hasBuyPrice = rawBuyPrice !== undefined && rawBuyPrice !== null && String(rawBuyPrice).trim() !== ''
+      const buyPrice = hasBuyPrice ? Number.parseFloat(rawBuyPrice) : NaN
+
+      const priceCovers = Number.parseFloat(item?.price_covers ?? 0)
+      const taxRate = Number.parseFloat(item?.tax_rate ?? 0)
+      const lineAmount = Number.parseFloat(item?.line_amount ?? item?.amount ?? 0)
+      return {
+        name,
+        official_hsn: hsnCheck.error ? '' : (hsnCheck.value || ''),
+        category: String(item?.category || '').trim(),
+        stock: Number.isFinite(qty) && qty >= 0 ? qty : '',
+        unit: String(item?.unit || '').trim(),
+        unit_name: String(item?.unit_name || '').trim(),
+        package_quantity: Number.isFinite(pkgQty) && pkgQty > 0 ? pkgQty : '',
+        buying_price: Number.isFinite(buyPrice) && buyPrice >= 0 ? buyPrice : '',
+        price_covers: Number.isFinite(priceCovers) && priceCovers > 0 ? priceCovers : '',
+        tax_rate: Number.isFinite(taxRate) && taxRate >= 0 ? taxRate : 0,
+        line_amount: Number.isFinite(lineAmount) && lineAmount > 0 ? lineAmount : null,
+      }
+    })
+    .filter(Boolean)
+}
+
+export async function callGeminiParseBill({ apiKey, mimeType, fileBase64, fetchImpl = fetch, modelTimeoutMs = 20000 }) {
+  const custom = String(process.env.GEMINI_MODEL || '').trim()
+  const defaults = ['gemini-3.5-flash-lite', 'gemini-3.8-flash']
+  const models = custom
+    ? [custom, ...defaults.filter((m) => m !== custom)]
+    : defaults
+
+  const prompt = `Read this supplier bill / invoice / receipt image or PDF (any template: Tally, Busy, Marg, Vyapar, Zoho, e-invoice, thermal receipt, distributor memo, or handwritten bill) and return STRICT JSON only (no markdown fences, no commentary).
+Return this exact shape:
+{
+  "issuer_company": {
+    "name": "",
+    "phone": "",
+    "city": "",
+    "state": "",
+    "gstin": ""
+  },
+  "bill_to_buyer": {
+    "name": "",
+    "city": "",
+    "state": ""
+  },
+  "invoice": {
+    "invoice_number": "",
+    "invoice_date": "",
+    "grand_total": null
+  },
+  "items": [
+    {
+      "name": "",
+      "official_hsn": "",
+      "category": "",
+      "stock": null,
+      "unit": "",
+      "unit_name": "",
+      "package_quantity": null,
+      "buying_price": null,
+      "price_covers": null,
+      "tax_rate": null,
+      "line_amount": null
+    }
+  ]
+}
+RULES:
+1. "issuer_company" is the SELLER/SUPPLIER who issued this bill — regardless of layout (header box, centered letterhead, "Sold By"/"From" block, footer signature "for <Company Name>", or top of thermal receipt). Extract its name, first 10-digit phone number (check header/contact/footer), GSTIN/UIN, city, and state.
+2. "bill_to_buyer" is the CUSTOMER ("Buyer", "Bill To", "Ship To", "Consignee", "Party", "To"). NEVER put the buyer into "issuer_company".
+3. "invoice": extract Invoice/Bill/Memo/Receipt number, invoice date, and final payable grand_total (including GST & round off). Leave "" or null if missing.
+4. "items": include ONLY actual product/service line items. EXCLUDE tax rows (CGST, SGST, IGST, Cess), Round Off, Freight/Transport charges, Discounts, Sub Totals, and Grand Totals.
+5. "official_hsn": digits only (4, 6, or 8 digits), or "" if not printed. Never invent codes or defaults.
+6. Packed/container items (adapt to whichever format the template uses):
+   - Total weight/qty + pack count sub-line (e.g. "265 kgs" and "5 Bags"): "stock" = 5, "unit_name" = "Bags", "unit" = "kgs", "package_quantity" = 265 / 5 = 53.
+   - Explicit pack size (e.g. "10 Bags x 50 kg" or "20 Cartons of 12 pcs"): "stock" = 10, "unit_name" = "Bags", "unit" = "kgs", "package_quantity" = 50.
+   - Container count & rate per container with no inner size shown (e.g. "10 Bags @ ₹1500/Bag"): "stock" = 10, "unit_name" = "Bags", "unit" = "Bags", "package_quantity" = 1, "buying_price" = 1500, "price_covers" = 1.
+   - Loose/unpacked item: "stock" = printed quantity, "unit" = printed unit, "unit_name" = "", "package_quantity" = 1.
+7. "buying_price" and "line_amount": ALWAYS extract pre-GST (taxable) values.
+   - If the template prints a trade/line discount before GST, compute effective taxable "buying_price" so (stock * package_quantity * buying_price / price_covers) equals the item's taxable "line_amount".
+   - If the bill shows GST-inclusive rates only, divide out the GST rate so "buying_price" and "line_amount" are pre-GST.
+8. "stock", "unit", and "price_covers" MUST stay in the exact same unit, and always cross-check against "line_amount":
+   - If (stock * buying_price) matches "line_amount" for a packed item, "buying_price" is per pack/container so set "price_covers" = "package_quantity" (even if the bill's "per" column prints the base unit).
+   - If (stock * package_quantity * buying_price / price_covers) matches "line_amount", keep that matching "price_covers".
+   - Rate per 1 kg/pc/ltr/etc.: "price_covers": 1 with that same "unit".
+   - Rate per bulk unit (e.g. qtl, ton, dozen, 100 kg): match "price_covers" to the exact unit used by "unit" (or convert both quantity and "price_covers" to the same base unit).
+9. "tax_rate": total GST percentage for the item (CGST% + SGST% or IGST%, or 0 if not taxed/composite/exempt).
+10. "category": ONLY fill if a category/group column or label is explicitly printed on the bill. Otherwise ALWAYS return "" so the user can fill it manually. NEVER guess or infer a category from the product name.
+11. Keep any missing/unreadable text field as "" and numeric field as null. Never guess or hardcode values not visible on the bill.`
+
+  const errors = []
+  let sawOverload = false
+  for (const model of models) {
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const controller = new AbortController()
+      const timer = setTimeout(() => controller.abort(), modelTimeoutMs)
+      try {
+        const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`
+        const response = await fetchImpl(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal: controller.signal,
+          body: JSON.stringify({
+            contents: [
+              {
+                parts: [
+                  { text: prompt },
+                  { inlineData: { mimeType, data: fileBase64 } },
+                ],
+              },
+            ],
+            generationConfig: {
+              temperature: 0.1,
+              responseMimeType: 'application/json',
+            },
+          }),
+        })
+        if (!response.ok) {
+          const errBody = await response.text().catch(() => '')
+          const isTransient = response.status === 503 || response.status === 429
+          if (isTransient) sawOverload = true
+          errors.push(`Model ${model} returned HTTP ${response.status}: ${errBody.slice(0, 160)}`)
+          if (isTransient && attempt === 0) {
+            await new Promise((resolve) => setTimeout(resolve, 900))
+            continue
+          }
+          break
+        }
+        const data = await response.json()
+        const text = data?.candidates?.[0]?.content?.parts?.[0]?.text || ''
+        const parsed = extractJsonObject(text)
+        if (!parsed) {
+          errors.push(`Model ${model} returned invalid JSON`)
+          break
+        }
+        return { ok: true, parsed }
+      } catch (err) {
+        const msg = err?.name === 'AbortError'
+          ? `Model ${model} timed out after ${Math.round(modelTimeoutMs / 1000)}s`
+          : (err?.message || String(err))
+        errors.push(msg)
+        break
+      } finally {
+        clearTimeout(timer)
+      }
+    }
+  }
+  return { ok: false, overloaded: sawOverload, error: errors.join(' | ') || 'Gemini bill extraction failed' }
+}
+
+function detectBillMimeFromBuffer(buf) {
+  if (!Buffer.isBuffer(buf) || buf.length < 4) return null
+  // PDF: %PDF-
+  if (buf.length >= 5 && buf[0] === 0x25 && buf[1] === 0x50 && buf[2] === 0x44 && buf[3] === 0x46 && buf[4] === 0x2D) {
+    return 'application/pdf'
+  }
+  // JPEG: FF D8 FF
+  if (buf[0] === 0xFF && buf[1] === 0xD8 && buf[2] === 0xFF) {
+    return 'image/jpeg'
+  }
+  // PNG: 89 50 4E 47 0D 0A 1A 0A
+  if (buf.length >= 8 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4E && buf[3] === 0x47
+    && buf[4] === 0x0D && buf[5] === 0x0A && buf[6] === 0x1A && buf[7] === 0x0A) {
+    return 'image/png'
+  }
+  // WebP: RIFF....WEBP
+  if (buf.length >= 12 && buf.toString('ascii', 0, 4) === 'RIFF' && buf.toString('ascii', 8, 12) === 'WEBP') {
+    return 'image/webp'
+  }
+  return null
+}
+
+/* POST /api/import-stock/parse-bill — Extract supplier bill fields via Gemini Vision/PDF */
+router.post('/parse-bill', requirePermission('import_stock', 'create'), async (req, res) => {
+  const apiKey = String(process.env.GEMINI_API_KEY || '').trim()
+  if (!apiKey) {
+    return res.status(503).json({ error: 'Bill auto-extract requires GEMINI_API_KEY to be configured on the server.' })
+  }
+
+  const rawBase64 = String(req.body?.fileBase64 || '').trim()
+  const rawMime = String(req.body?.mimeType || '').trim().toLowerCase()
+  const mimeType = rawMime === 'image/jpg' ? 'image/jpeg' : rawMime
+  if (!rawBase64 || !ALLOWED_BILL_MIME_TYPES.has(mimeType)) {
+    return res.status(400).json({ error: 'Please upload a valid JPG, PNG, WebP image or PDF bill.' })
+  }
+
+  const cleanBase64 = rawBase64.replace(/^data:[^;]+;base64,/i, '')
+  const buf = Buffer.from(cleanBase64, 'base64')
+  if (buf.length === 0 || buf.length > MAX_BILL_BYTES) {
+    return res.status(400).json({ error: 'Bill file must be between 1 byte and 10 MB.' })
+  }
+
+  const detectedMime = detectBillMimeFromBuffer(buf)
+  if (!detectedMime || !ALLOWED_BILL_MIME_TYPES.has(detectedMime)) {
+    return res.status(400).json({ error: 'Unsupported or corrupted file content. Please upload a valid JPG, PNG, WebP image or PDF bill.' })
+  }
+
+  const result = await callGeminiParseBill({ apiKey, mimeType: detectedMime, fileBase64: cleanBase64 })
+  if (!result.ok) {
+    console.error('%s POST /parse-bill ERROR: %s', LOG_PREFIX, result.error)
+    if (result.overloaded) {
+      return res.status(503).json({ error: 'AI bill reader is temporarily busy. Please wait a few seconds and click Retry.' })
+    }
+    return res.status(502).json({ error: 'Could not read bill details. Please try a clearer image or PDF.' })
+  }
+
+  const issuer = result.parsed?.issuer_company || result.parsed?.seller || {}
+  const invoice = result.parsed?.invoice || {}
+  const items = normalizeParsedBillItems(result.parsed?.items)
+
+  return res.json({
+    supplier: {
+      buyer_name: String(issuer.name || issuer.seller_name || '').trim(),
+      buyer_phone: String(issuer.phone || issuer.seller_phone || '').trim(),
+      buyer_city: String(issuer.city || issuer.seller_city || '').trim(),
+      buyer_state: String(issuer.state || issuer.seller_state || '').trim(),
+      gstin: String(issuer.gstin || issuer.seller_gstin || '').trim(),
+    },
+    invoice: {
+      invoice_number: String(invoice.invoice_number || '').trim(),
+      invoice_date: String(invoice.invoice_date || '').trim(),
+      grand_total: Number.isFinite(Number.parseFloat(invoice.grand_total)) ? Number.parseFloat(invoice.grand_total) : null,
+    },
+    items,
+  })
 })
 
 /* DELETE /api/import-stock/:id */

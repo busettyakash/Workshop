@@ -1,101 +1,86 @@
-import React from 'react'
+import React, { useEffect, useRef } from 'react'
 import { AlertTriangle, X } from 'lucide-react'
+import './ConfirmModal.css'
 
-export default function ConfirmModal({ 
-  isOpen, 
-  title = 'Confirm Action', 
-  message = 'Are you sure you want to perform this action?', 
-  confirmLabel = 'Delete', 
-  cancelLabel = 'Cancel', 
-  onConfirm, 
-  onCancel 
+export default function ConfirmModal({
+  isOpen,
+  title = 'Confirm Action',
+  message = 'Are you sure you want to perform this action?',
+  confirmLabel = 'Delete',
+  cancelLabel = 'Cancel',
+  confirmBg = '#dc2626',
+  confirmHoverBg = '#b91c1c',
+  icon = null,
+  onConfirm,
+  onCancel,
 }) {
+  const dialogRef = useRef(null)
+  const previousFocusRef = useRef(null)
+
+  useEffect(() => {
+    if (!isOpen) return undefined
+    previousFocusRef.current = document.activeElement
+    dialogRef.current?.focus()
+    return () => previousFocusRef.current?.focus?.()
+  }, [isOpen])
+
   if (!isOpen) return null
 
   return (
-    <div className="ws-modal-backdrop" onClick={onCancel} style={{ zIndex: 1010 }}>
-      <div 
-        className="ws-modal-card" 
-        style={{ 
-          maxWidth: 400, 
-          borderRadius: '16px', 
-          border: '1px solid rgba(229, 231, 235, 0.8)',
-          boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.08), 0 10px 10px -5px rgba(0, 0, 0, 0.04)',
-          overflow: 'hidden',
-          background: '#ffffff'
-        }} 
-        onClick={e => e.stopPropagation()}
+    <dialog
+      open
+      className="ws-modal-backdrop ws-confirm-modal-backdrop"
+      aria-labelledby="confirm-modal-title"
+      onClick={onCancel}
+      onKeyDown={(e) => { if (e.key === 'Escape') onCancel() }}
+    >
+      <div
+        className="ws-modal-card ws-confirm-modal-card"
+        aria-modal="true"
+        tabIndex={-1}
+        ref={dialogRef}
+        onClick={(e) => e.stopPropagation()}
+        onKeyDown={(e) => { if (e.key === 'Escape') onCancel() }}
       >
-        {/* Header */}
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '16px 20px', borderBottom: '1px solid #f3f4f6' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: 28, height: 28, borderRadius: '50%', background: '#fee2e2', color: '#ef4444' }}>
-              <AlertTriangle size={15} />
-            </div>
-            <h3 style={{ fontSize: '0.9375rem', fontWeight: 700, color: '#111827', margin: 0 }}>{title}</h3>
+        <div className="ws-cm-header">
+          <div className="ws-cm-title-row">
+            {icon || <AlertTriangle size={16} strokeWidth={1.9} className="ws-cm-icon" aria-hidden="true" />}
+            <h3 id="confirm-modal-title" className="ws-cm-title">{title}</h3>
           </div>
-          <button 
-            type="button" 
-            onClick={onCancel} 
-            style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#9ca3af', padding: 4, borderRadius: 4, display: 'flex', alignItems: 'center', justifyContent: 'center', transition: 'all 0.15s' }}
-            onMouseEnter={e => e.currentTarget.style.background = '#f3f4f6'}
-            onMouseLeave={e => e.currentTarget.style.background = 'none'}
+          <button
+            type="button"
+            className="ws-cm-close"
+            onClick={onCancel}
+            aria-label={cancelLabel}
           >
             <X size={15} />
           </button>
         </div>
 
-        {/* Body */}
-        <div style={{ padding: '20px', fontSize: '0.875rem', color: '#4b5563', lineHeight: 1.5 }}>
+        <div className="ws-cm-body">
           {message}
         </div>
 
-        {/* Footer */}
-        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, padding: '14px 20px', background: '#f9fafb', borderTop: '1px solid #f3f4f6' }}>
+        <div className="ws-cm-footer">
           <button
             type="button"
+            className="ws-cm-btn ws-cm-btn--cancel"
             onClick={onCancel}
-            style={{ 
-              height: 36, 
-              padding: '0 16px', 
-              border: '1px solid #d1d5db', 
-              borderRadius: '8px', 
-              background: '#ffffff', 
-              color: '#374151', 
-              fontSize: '0.8125rem', 
-              fontWeight: 600, 
-              cursor: 'pointer', 
-              transition: 'background 0.15s',
-              fontFamily: 'inherit'
-            }}
-            onMouseEnter={e => e.currentTarget.style.background = '#f9fafb'}
-            onMouseLeave={e => e.currentTarget.style.background = '#ffffff'}
           >
             {cancelLabel}
           </button>
           <button
             type="button"
+            className="ws-cm-btn ws-cm-btn--confirm"
+            style={{ background: confirmBg }}
+            onMouseEnter={(e) => { e.currentTarget.style.background = confirmHoverBg }}
+            onMouseLeave={(e) => { e.currentTarget.style.background = confirmBg }}
             onClick={onConfirm}
-            style={{ 
-              height: 36, 
-              padding: '0 16px', 
-              border: 'none', 
-              borderRadius: '8px', 
-              background: '#dc2626', 
-              color: '#ffffff', 
-              fontSize: '0.8125rem', 
-              fontWeight: 600, 
-              cursor: 'pointer', 
-              transition: 'background 0.15s',
-              fontFamily: 'inherit'
-            }}
-            onMouseEnter={e => e.currentTarget.style.background = '#b91c1c'}
-            onMouseLeave={e => e.currentTarget.style.background = '#dc2626'}
           >
             {confirmLabel}
           </button>
         </div>
       </div>
-    </div>
+    </dialog>
   )
 }

@@ -1,0 +1,19 @@
+{
+  "mcpServers": {
+    "workshop-local-stdio": {
+      "command": "node",
+      "args": [
+        "c:/Users/91630/Downloads/Workshop-new-features/Workshop/backend/src/mcp/stdio.js"
+      ],
+      "env": {
+        "MCP_USER_EMAIL": "busettyakash@gmail.com"
+      }
+    },
+    "workshop-remote-https": {
+      "url": "https://workshop-workspace-stage.vercel.app/mcp",
+      "headers": {
+        "Authorization": "Bearer YOUR_MCP_API_KEY_OR_WORKSHOP_JWT"
+      }
+    }
+  }
+}

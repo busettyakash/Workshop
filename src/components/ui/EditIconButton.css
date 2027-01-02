@@ -1,0 +1,29 @@
+.ws-edit-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 6px;
+  border: none;
+  border-radius: 6px;
+  background: #f5f3ff;
+  color: #7c3aed;
+  cursor: pointer;
+  transition: background-color 0.15s, color 0.15s;
+}
+
+.ws-edit-icon-btn:hover {
+  background: #ede9fe;
+  color: #6d28d9;
+}
+
+.ws-edit-icon-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.ws-edit-icon-btn--label {
+  gap: 5px;
+  padding: 6px 12px;
+  font-size: 0.8rem;
+  font-weight: 500;
+}

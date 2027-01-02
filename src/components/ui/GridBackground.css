@@ -1,0 +1,86 @@
+@property --ui-gb-r {
+  syntax: "<percentage>";
+  inherits: false;
+  initial-value: 0%;
+}
+
+.ui-gb {
+  /* Workshop brand blue-slate tint instead of black */
+  --ui-gb-color: rgba(37, 99, 235, 0.105);
+  --ui-gb-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  position: relative;
+  isolation: isolate;
+  overflow-x: clip;
+  overflow-y: visible;
+}
+
+.ui-gb-grid {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  -webkit-mask-image: radial-gradient(ellipse 90% 95% at 50% 32%, #000 35%, transparent var(--ui-gb-fade));
+  mask-image: radial-gradient(ellipse 90% 95% at 50% 32%, #000 35%, transparent var(--ui-gb-fade));
+}
+
+.ui-gb.ws-hero-grid-bg {
+  margin-top: -72px;
+  padding-top: 72px;
+}
+
+.ui-gb-reveal {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+}
+
+.ui-gb[data-reveal] .ui-gb-reveal {
+  --ui-gb-r: 0%;
+  -webkit-mask-image: radial-gradient(circle farthest-corner at center, #000 var(--ui-gb-r), transparent calc(var(--ui-gb-r) + 14%));
+  mask-image: radial-gradient(circle farthest-corner at center, #000 var(--ui-gb-r), transparent calc(var(--ui-gb-r) + 14%));
+}
+
+.ui-gb[data-reveal][data-shown] .ui-gb-reveal {
+  animation: ui-gb-reveal 1.5s var(--ui-gb-ease) forwards;
+}
+
+.ui-gb-lines {
+  position: absolute;
+  inset: 0;
+  background-image:
+    linear-gradient(to right, var(--ui-gb-line, var(--ui-gb-color)) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--ui-gb-line, var(--ui-gb-color)) 1px, transparent 1px);
+  background-size: var(--ui-gb-size, 48px) var(--ui-gb-size, 48px);
+  background-position: 0 0;
+  will-change: background-position;
+  animation: ui-gb-drift var(--ui-gb-speed, 2.8s) linear infinite;
+}
+
+.ui-gb[data-static] .ui-gb-lines {
+  animation: none;
+}
+
+.ui-gb-content {
+  position: relative;
+  z-index: 1;
+  height: 100%;
+}
+
+@keyframes ui-gb-drift {
+  0% { background-position: 0 0; }
+  100% { background-position: var(--ui-gb-dx, -48px) var(--ui-gb-dy, 48px); }
+}
+
+@keyframes ui-gb-reveal {
+  from { --ui-gb-r: 0%; }
+  to { --ui-gb-r: 100%; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ui-gb-lines { animation: none; }
+  .ui-gb[data-reveal] .ui-gb-reveal {
+    -webkit-mask-image: none;
+    mask-image: none;
+    animation: none;
+  }
+}

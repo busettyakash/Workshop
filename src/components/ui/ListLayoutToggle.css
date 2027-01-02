@@ -1,0 +1,90 @@
+/* Sliding-pill List / Board segmented control (clean style, crisp rounded box). */
+.ws-list-layout-toggle {
+  --seg-ease: cubic-bezier(0.25, 0.9, 0.3, 1);
+  display: inline-flex;
+  align-items: center;
+  height: 32px;
+  padding: 2px;
+  box-sizing: border-box;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  background: #f1f5f9;
+  font-family: var(--font-body, 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif);
+  flex-shrink: 0;
+  -webkit-font-smoothing: antialiased;
+}
+
+.ws-list-layout-track {
+  position: relative;
+  display: flex;
+  align-items: center;
+  height: 100%;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.ws-list-layout-pill {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  right: 100%;
+  z-index: 0;
+  border-radius: 6px;
+  background: #ffffff;
+  box-shadow: 0 0 0 0.5px rgba(15, 23, 42, 0.06), 0 1px 2px rgba(15, 23, 42, 0.08);
+  opacity: 0;
+  pointer-events: none;
+  transition: left 200ms var(--seg-ease), right 200ms var(--seg-ease), opacity 120ms ease;
+}
+
+/* Leading edge slides slightly faster than trailing edge for a crisp stretch */
+.ws-list-layout-pill[data-dir="right"] {
+  transition-duration: 220ms, 160ms, 120ms;
+}
+
+.ws-list-layout-pill[data-dir="left"] {
+  transition-duration: 160ms, 220ms, 120ms;
+}
+
+.ws-list-layout-btn {
+  position: relative;
+  z-index: 1;
+  height: 100%;
+  padding: 0 11px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: #64748b;
+  font-family: inherit;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color 90ms ease;
+}
+
+.ws-list-layout-btn:hover:not(.is-active) {
+  color: #0f172a;
+}
+
+.ws-list-layout-btn.is-active {
+  color: #0f172a;
+}
+
+.ws-list-layout-btn:focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: -2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ws-list-layout-pill,
+  .ws-list-layout-btn {
+    transition: none !important;
+  }
+}

@@ -1,0 +1,222 @@
+.ws-pricing-section {
+  width: 100%;
+  background: #ffffff;
+  padding: 56px 24px 72px;
+  font-family: var(--font-body);
+}
+
+.ws-pricing-inner {
+  max-width: 960px;
+  margin: 0 auto;
+}
+
+.ws-pricing-header {
+  text-align: center;
+  max-width: 660px;
+  margin: 0 auto 28px;
+}
+
+.ws-pricing-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  color: #1d4ed8;
+  font-size: 0.75rem;
+  font-weight: 600;
+  margin-bottom: 12px;
+}
+
+.ws-pricing-title {
+  margin: 0 0 8px;
+  font-family: var(--font-body);
+  font-size: clamp(1.75rem, 3vw, 2.3rem);
+  font-weight: 600;
+  letter-spacing: -0.025em;
+  line-height: 1.15;
+  color: #0f172a;
+}
+
+.ws-pricing-subtitle {
+  margin: 0;
+  font-size: 0.92rem;
+  line-height: 1.5;
+  color: #475569;
+}
+
+.ws-pricing-single-wrap {
+  max-width: 680px;
+  margin: 0 auto;
+}
+
+.ws-pricing-card {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid #60a5fa;
+  border-radius: 14px;
+  background: #ffffff;
+  overflow: hidden;
+  box-shadow: 0 10px 30px -16px rgba(37, 99, 235, 0.24);
+}
+
+.ws-pricing-card-top {
+  padding: 24px 28px 22px;
+  border-bottom: 1px solid #f1f5f9;
+  display: flex;
+  flex-direction: column;
+}
+
+.ws-pricing-name-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.ws-pricing-name-wrap {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.ws-pricing-cube-svg {
+  flex-shrink: 0;
+  display: block;
+}
+
+.ws-pricing-plan-name {
+  margin: 0;
+  font-family: var(--font-body);
+  font-size: 1.15rem;
+  font-weight: 600;
+  color: #0f172a;
+}
+
+.ws-pricing-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  border-radius: 6px;
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  color: #1d4ed8;
+  font-size: 0.72rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.ws-pricing-desc {
+  margin: 0 0 18px;
+  font-size: 0.86rem;
+  line-height: 1.5;
+  color: #475569;
+}
+
+.ws-pricing-price-row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.ws-pricing-price {
+  font-family: var(--font-body);
+  font-size: 2.5rem;
+  font-weight: 600;
+  letter-spacing: -0.035em;
+  line-height: 1;
+  color: #0f172a;
+}
+
+.ws-pricing-price-suffix {
+  font-size: 0.86rem;
+  color: #64748b;
+  font-weight: 500;
+}
+
+.ws-pricing-future-note {
+  margin: 0 0 18px;
+  font-size: 0.78rem;
+  line-height: 1.4;
+  color: #64748b;
+}
+
+.ws-pricing-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 40px;
+  width: 100%;
+  border-radius: 8px;
+  font-size: 0.85rem;
+  font-weight: 600;
+  text-decoration: none;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.ws-pricing-btn--primary {
+  background: #2563eb;
+  color: #ffffff;
+  border: 1px solid #2563eb;
+}
+
+.ws-pricing-btn--primary:hover {
+  background: #1d4ed8;
+  border-color: #1d4ed8;
+}
+
+.ws-pricing-features-wrap {
+  padding: 20px 28px 26px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.ws-pricing-features-title {
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: #0f172a;
+}
+
+.ws-pricing-features {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 20px;
+}
+
+.ws-pricing-feature {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 0.81rem;
+  line-height: 1.4;
+  color: #334155;
+}
+
+.ws-pricing-check {
+  color: #2563eb;
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+@media (max-width: 600px) {
+  .ws-pricing-section {
+    padding: 40px 16px 48px;
+  }
+
+  .ws-pricing-card-top,
+  .ws-pricing-features-wrap {
+    padding-left: 18px;
+    padding-right: 18px;
+  }
+
+  .ws-pricing-features {
+    grid-template-columns: 1fr;
+  }
+}

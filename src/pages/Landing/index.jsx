@@ -1,20 +1,23 @@
-import React from 'react'
-import { Link } from 'react-router-dom'
+import React, { Suspense, lazy } from 'react'
+import { Link } from 'react-router'
+import { preloadRoute } from '../../routes/routeLoaders'
 import WorkshopLogo from '../../components/WorkshopLogo'
+import ErrorBoundary from '../../components/ui/ErrorBoundary'
 import HeroSection from './HeroSection'
-import AutomateSection from './AutomateSection'
-import AskWorkshopSection from './AskWorkshopSection'
-import ConnectDataSection from './ConnectDataSection'
-import ReportingSection from './ReportingSection'
-import BuildFastSection from './BuildFastSection'
-import FinalCTASection from './FinalCTASection'
-import LandingFooter from './LandingFooter'
+import GridBackground from '../../components/ui/GridBackground'
+import { ScrollProgressBar, RevealSection } from './LandingMotion'
 import './Landing.css'
 import './LandingFixes.css'
+
+const LiveContextMcpSection = lazy(() => import('./LiveContextMcpSection'))
+const PlatformShowcase = lazy(() => import('./PlatformShowcase'))
+const FinalCTASection = lazy(() => import('./FinalCTASection'))
+const LandingFooter = lazy(() => import('./LandingFooter'))
 
 export default function Landing() {
   return (
     <div className="ws-landing">
+      <ScrollProgressBar />
       {/* ── Navbar ── */}
       <nav className="ws-nav">
         <div className="ws-nav-inner">
@@ -25,61 +28,71 @@ export default function Landing() {
 
           <div className="ws-nav-links">
             <a href="#platform" className="ws-nav-link">Platform</a>
-            <a href="#resources" className="ws-nav-link">Resources</a>
-            <a href="#customers" className="ws-nav-link">Customers</a>
-            <a href="#pricing" className="ws-nav-link">Pricing</a>
+            <Link to="/customers" className="ws-nav-link" onMouseEnter={() => preloadRoute('/customers')} onFocus={() => preloadRoute('/customers')}>Customers</Link>
+            <Link to="/pricing" className="ws-nav-link" onMouseEnter={() => preloadRoute('/pricing')} onFocus={() => preloadRoute('/pricing')}>Pricing</Link>
           </div>
 
           <div className="ws-nav-cta">
-            <Link to="/login" className="ws-nav-signin">Sign in</Link>
-            <Link to="/signup" className="ws-nav-start">Start for free</Link>
+            <Link
+              to="/login"
+              className="ws-nav-signin"
+              onMouseEnter={() => preloadRoute('/login')}
+              onFocus={() => preloadRoute('/login')}
+            >
+              Sign in
+            </Link>
+            <Link
+              to="/signup"
+              className="ws-nav-start"
+              onMouseEnter={() => preloadRoute('/signup')}
+              onFocus={() => preloadRoute('/signup')}
+            >
+              Start for free
+            </Link>
           </div>
         </div>
       </nav>
 
-      {/* ── 1. Hero ── */}
-      <HeroSection />
+      <main>
+        {/* ── 1. Hero with live moving grid behind navbar & hero ── */}
+        <GridBackground className="ws-hero-grid-bg" size={48} speed={2.8} direction="diagonal" fade={96} reveal={false}>
+          <HeroSection />
+        </GridBackground>
 
-      {/* ── UNIFIED PLATFORM SHOWCASE ── */}
-      <section className="cds-section">
-        <div className="cds-inner">
-
-          {/* Big headline */}
-          <div className="ws-big-headline ws-automate-headline" style={{ marginBottom: '40px', maxWidth: '850px' }}>
-            <h2 className="ws-big-headline-title" style={{ fontSize: '1.8rem', lineHeight: '1.3' }}>
-              <strong style={{ color: '#0a0a0a', fontWeight: 700 }}>Retail at full throttle.</strong>{' '}
-              <span style={{ color: '#666', fontWeight: 500 }}>
-                Execute your revenue strategy with precision. Design powerful workflows,
-                deploy AI, integrate your data and build detailed reports — all in one platform.
-              </span>
-            </h2>
-          </div>
-
-          <div className="cds-unified-wrapper">
-            {/* ── 2. "Retail at full throttle" + Automate workflow ── */}
-            <AutomateSection />
-
-            {/* ── 3. Deploy AI / Ask Workshop ── */}
-            <AskWorkshopSection />
-
-            {/* ── 4. Connect any type of data ── */}
-            <ConnectDataSection />
-          </div>
-
+        {/* ── 1b. Live Context & MCP Showcase ── */}
+        <div id="platform" style={{ scrollMarginTop: 72 }}>
+          <ErrorBoundary fallback={() => null}>
+            <Suspense fallback={<div style={{ minHeight: '640px', background: '#ffffff' }} aria-hidden="true" />}>
+              <LiveContextMcpSection />
+            </Suspense>
+          </ErrorBoundary>
         </div>
-      </section>
 
-      {/* ── 6. Business Metrics Reporting ── */}
-      <ReportingSection />
+        {/* ── 2–5. New Attio × Dovetail Platform Showcase ── */}
+        <ErrorBoundary fallback={() => null}>
+          <Suspense fallback={<div style={{ minHeight: '1200px', background: '#ffffff' }} aria-hidden="true" />}>
+            <RevealSection>
+              <PlatformShowcase />
+            </RevealSection>
+          </Suspense>
+        </ErrorBoundary>
 
-      {/* ── 7. Build fast ── */}
-      <BuildFastSection />
-
-      {/* ── 8. Final CTA ── */}
-      <FinalCTASection />
+        <ErrorBoundary fallback={() => null}>
+          <Suspense fallback={null}>
+            {/* ── 6. Final CTA ── */}
+            <RevealSection>
+              <FinalCTASection />
+            </RevealSection>
+          </Suspense>
+        </ErrorBoundary>
+      </main>
 
       {/* ── 9. Footer ── */}
-      <LandingFooter />
+      <ErrorBoundary fallback={() => null}>
+        <Suspense fallback={null}>
+          <LandingFooter />
+        </Suspense>
+      </ErrorBoundary>
     </div>
   )
 }

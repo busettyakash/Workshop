@@ -821,6 +821,7 @@ function computeBillTotals(items, discount, rawTaxRate, rawTaxAmount) {
   if (!Array.isArray(items) || items.length === 0) {
     throw badRequestError('At least one line item is required')
   }
+  let appliedLineDiscounts = 0
   const itemsSubtotal = items.reduce((acc, item) => {
     const rawQty = item?.qty ?? item?.quantity ?? 1
     const qty = Number.parseFloat(rawQty)
@@ -829,9 +830,12 @@ function computeBillTotals(items, discount, rawTaxRate, rawTaxAmount) {
     }
     const price = parseFiniteNonNegative(item?.price ?? item?.rate, 'Item price')
     const itemDisc = parseFiniteNonNegative(item?.discount, 'Item discount')
-    return acc + Math.max(0, (qty * price) - itemDisc)
+    const lineGross = qty * price
+    appliedLineDiscounts += Math.min(lineGross, itemDisc)
+    return acc + Math.max(0, lineGross - itemDisc)
   }, 0)
   const orderDiscount = parseFiniteNonNegative(discount, 'Discount')
+  const appliedOrderDiscount = Math.min(itemsSubtotal, orderDiscount)
   const taxRate = parseFiniteNonNegative(rawTaxRate, 'Tax rate')
   if (taxRate > 100) {
     throw badRequestError('Tax rate cannot exceed 100%')
@@ -844,7 +848,8 @@ function computeBillTotals(items, discount, rawTaxRate, rawTaxAmount) {
     taxAmount = Number(((taxableBase * taxRate) / 100).toFixed(2))
   }
   const finalAmount = Number((taxableBase + taxAmount).toFixed(2))
-  return { finalAmount, taxRate, taxAmount, orderDiscount }
+  const totalDiscount = Number((appliedLineDiscounts + appliedOrderDiscount).toFixed(2))
+  return { finalAmount, taxRate, taxAmount, orderDiscount, totalDiscount }
 }
 
 async function generateUniqueBillNumber(customBillNum, userId) {
@@ -932,7 +937,7 @@ export async function createBillWithItems({ userId, user = null, memberRole = nu
     finalAmount,
     taxRate: finalTaxRate,
     taxAmount: finalTaxAmount,
-    orderDiscount,
+    totalDiscount: finalDiscount,
   } = computeBillTotals(items, discount, tax_rate, tax_amount)
   const parsedCustomerId = Number.isInteger(Number(customer_id)) && Number(customer_id) > 0 ? Number.parseInt(customer_id, 10) : null
   const [billNumber, catalogMap] = await Promise.all([
@@ -948,14 +953,12 @@ export async function createBillWithItems({ userId, user = null, memberRole = nu
   const creatorEmail = user?.email || ''
   const creatorRole = String(memberRole || '').toLowerCase() === 'member' ? 'Member' : 'Admin'
 
-  const lineDiscountsSum = (items || []).reduce((acc, it) => acc + (Number.parseFloat(it.discount) || 0), 0)
-  const finalDiscount = orderDiscount >= lineDiscountsSum ? orderDiscount : (orderDiscount + lineDiscountsSum)
-
   let client
   let hasTxError = false
   try {
     client = await pool.connect()
     const txQuery = (text, params) => client.query(text, params)
+    // Always apply session RLS context on checkout so pooled connections can never carry stale settings.
     if (userId) {
       await client.query(`SELECT set_config('app.current_user_id', $1, false), set_config('app.bypass_rls', 'off', false)`, [String(userId)])
     } else {
@@ -1009,7 +1012,9 @@ export async function createBillWithItems({ userId, user = null, memberRole = nu
         deleteCachedPattern(redis, `import_stock_note:${userId}*`),
       )
     }
-    await withTimeout(Promise.allSettled(cacheInvalidations), 600)
+    // Clear in-memory caches synchronously and bound Redis invalidation to 250ms
+    // so a subsequent GET never reuses stale data while bill creation stays fast.
+    await withTimeout(Promise.allSettled(cacheInvalidations), 250)
 
     return billRecord
   } catch (err) {
@@ -1135,6 +1140,7 @@ async function loadBillItemsForRestore(billRow, dbQuery) {
 async function setupWorkspaceClient(userId) {
   const client = await pool.connect()
   try {
+    // Always apply session RLS context on checkout so pooled connections can never carry stale settings.
     if (userId) {
       await client.query(`SELECT set_config('app.current_user_id', $1, false), set_config('app.bypass_rls', 'off', false)`, [String(userId)])
     } else {

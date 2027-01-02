@@ -753,7 +753,6 @@ export default function BillForm() {
       }
       const resolvedTaxAmount = netSubtotalSnapshot * (resolvedTaxRate / 100)
       const resolvedTotal = netSubtotalSnapshot + resolvedTaxAmount
-      const totalDiscount = lineDiscountsSnapshot + orderDiscountSnapshot
       const cleanTemplateFields = {}
       for (const fieldKey of manualTemplateFields) {
         const val = String(templateFields[fieldKey] ?? '').trim()
@@ -765,7 +764,7 @@ export default function BillForm() {
         amount: resolvedTotal,
         status: formSnapshot.status,
         due_date: formSnapshot.status === 'unpaid' ? formSnapshot.due_date : null,
-        discount: Number.parseFloat(totalDiscount || 0),
+        discount: Number.parseFloat(orderDiscountSnapshot || 0),
         tax_rate: resolvedTaxRate,
         tax_amount: Number(resolvedTaxAmount.toFixed(2)),
         notes: resolvedNotes,

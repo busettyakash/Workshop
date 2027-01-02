@@ -1322,7 +1322,7 @@ async function buildInventoryOverview(userId) {
         { key: 'Low Stock', label: 'Low Stock', count: lowCount },
         { key: 'Healthy', label: 'Healthy', count: healthyCount }
       ],
-      columns: ['Product', 'Category', 'SKU / HSN', 'Stock Value', 'Unit Price', 'Status', 'On Hand', 'Via Bill', 'Via Quote', 'Updated'],
+      columns: ['Product', 'Category', 'HSN/SAC', 'Stock Value', 'Unit Price', 'Status', 'On Hand', 'Via Bill', 'Via Quote', 'Updated'],
       rows
     }
   }
@@ -1833,7 +1833,6 @@ async function buildSalesReportPayload(userId, dateBounds) {
       const category = String(prod?.category || line.category || 'Uncategorized').trim() || 'Uncategorized'
       const unit = String(prod?.unit || line.unit || '').trim()
       const unitName = String(prod?.unit_name || line.unit_name || '').trim()
-      const sku = ''
       const hsnCode = String(prod?.hsn_code || line.hsn_code || '').trim()
       const purchasedQty = purchasedByKey.get(`name:${normalizeNameKey(productName)}`) || 0
 
@@ -1862,7 +1861,7 @@ async function buildSalesReportPayload(userId, dateBounds) {
           key: aggKey,
           productId: prod?.id || line.product_id || null,
           productName,
-          sku: sku || '—',
+          sku: hsnCode || '—',
           hsnCode: hsnCode || '—',
           category,
           unit,
@@ -2129,8 +2128,7 @@ async function buildPurchaseReportPayload(userId, dateBounds) {
     const category = String(r.category || 'Uncategorized').trim() || 'Uncategorized'
     const unit = String(r.unit || r.catalog_unit || '').trim()
     const unitName = String(r.unit_name || r.catalog_unit_name || '').trim()
-    const sku = String(r.sku || '').trim()
-    const hsnCode = String(r.hsn_code || '').trim()
+    const hsnCode = String(r.official_hsn || r.hsn_code || '').trim()
     const supplierName = String(r.buyer_name || '').trim() || 'Direct Supplier'
     const locationParts = [r.buyer_city, r.buyer_state].filter(v => v && String(v).trim()).map(v => String(v).trim())
     const supplierLocation = locationParts.join(', ')
@@ -2186,7 +2184,7 @@ async function buildPurchaseReportPayload(userId, dateBounds) {
         key: aggKey,
         productId: r.catalog_product_id || null,
         productName,
-        sku: sku || '—',
+        sku: hsnCode || '—',
         hsnCode: hsnCode || '—',
         category,
         unit,
@@ -2234,7 +2232,7 @@ async function buildPurchaseReportPayload(userId, dateBounds) {
       purchaseRows.push({
         id: r.id,
         productName,
-        sku: sku || '—',
+        sku: hsnCode || '—',
         hsnCode: hsnCode || '—',
         category,
         supplierName,

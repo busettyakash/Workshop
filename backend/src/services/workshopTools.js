@@ -607,7 +607,6 @@ function calculateStockTotalAmount(stockQty, packageQuantity, unitName, buyingPr
 
 function buildUpdatedStockFields(args, primary, stockUnit) {
   const finalName = args.name ? String(args.name).trim() : primary.name
-  const finalSku = args.sku ? String(args.sku).trim() : primary.sku
   const rawHsnInput = args.official_hsn !== undefined ? args.official_hsn : args.hsn_code
   let finalHsn = primary.official_hsn
   if (rawHsnInput !== undefined) {
@@ -644,7 +643,7 @@ function buildUpdatedStockFields(args, primary, stockUnit) {
   const balanceDue = Math.max(0, Math.round((totalAmount - paidAmount) * 100) / 100)
 
   return {
-    finalName, finalSku, finalHsn, finalCategory, finalSellingPrice, finalBuyingPrice,
+    finalName, finalHsn, finalCategory, finalSellingPrice, finalBuyingPrice,
     finalPriceCovers, finalUpdatedPrice, finalStock, finalUnit, finalUnitName, finalBagWeight,
     finalBuyerName, finalBuyerPhone, finalBuyerCity, finalBuyerState,
     finalStatus, finalDesc, finalNote, totalAmount, balanceDue

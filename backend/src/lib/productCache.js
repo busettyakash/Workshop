@@ -6,7 +6,7 @@ import { resolvePackageQuantity } from './packageQuantity.js'
 const localCache = new Map()
 const CACHE_TTL_MS = 30000 // 30 seconds in-memory TTL (reduced to lower heap usage)
 
-const HSN_MAP_CACHE_KEY_PREFIX = 'catalog:products_hsn_map_v4:'
+const HSN_MAP_CACHE_KEY_PREFIX = 'catalog:products_hsn_map_v5:'
 
 function buildProductMap(rows) {
   const map = {}
@@ -19,7 +19,6 @@ function buildProductMap(rows) {
     const pData = {
       id: p.id,
       hsn,
-      sku: p.sku || '',
       official_hsn: p.official_hsn || '',
       hsn_code: p.official_hsn || '',
       name: p.name,
@@ -72,7 +71,7 @@ export async function getProductHsnMap(workspaceId) {
   // Single batch fetch from Postgres DB scoped to workspace only
   try {
     const { rows } = await query(
-      'SELECT id, name, official_hsn, sku, unit, unit_name, COALESCE(package_quantity, 1) AS package_quantity, price_covers, price, updated_price FROM products WHERE user_id::text = $1',
+      'SELECT id, name, official_hsn, unit, unit_name, COALESCE(package_quantity, 1) AS package_quantity, price_covers, price, updated_price FROM products WHERE user_id::text = $1',
       [wsKey]
     )
     const map = buildProductMap(rows)
@@ -175,6 +174,7 @@ export function enrichItemsWithCache(items, catalogMap = {}) {
       name,
       product_name: name,
       productName: name,
+      official_hsn: hsnCode,
       hsn_code: hsnCode,
       hsn: hsnCode,
       unit: rawUnit,

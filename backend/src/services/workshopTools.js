@@ -20,9 +20,40 @@ import {
   calculateQuoteTotals
 } from '../lib/chatQuoteHelpers.js'
 
+function formatStockAndPriceDisplays(row) {
+  const stock = Number.parseFloat(row.stock || 0)
+  const unit = String(row.unit || '').trim() || 'unit'
+  const unitName = String(row.unit_name || '').trim()
+  const bw = Number.parseFloat(row.package_quantity || 1) || 1
+  const pc = Number.parseFloat(row.price_covers || 0)
+  const isContainer = unitName && isContainerUomName(unitName)
+
+  let stock_display = `${stock} ${unitName || unit}`
+  if (isContainer && bw > 1) {
+    stock_display = `${stock} ${unitName} (${bw} ${unit} each, total ${stock * bw} ${unit})`
+  }
+
+  const rawSell = Number.parseFloat(row.selling_price ?? row.price ?? 0)
+  const unitLabel = isContainer ? unitName.replace(/s$/i, '') : unit
+  let selling_price_display = `₹${rawSell.toFixed(2)}`
+  if (pc > 0 && bw > 0 && pc !== bw) {
+    const sellPerCovers = Math.round(((rawSell / bw) * pc) * 100) / 100
+    selling_price_display = `₹${rawSell.toFixed(2)} per ${unitLabel} (₹${sellPerCovers.toFixed(2)} per ${pc} ${unit})`
+  } else if (pc > 0) {
+    selling_price_display = `₹${rawSell.toFixed(2)} (per ${pc} ${unit})`
+  }
+
+  const out = { ...row, stock_display, selling_price_display }
+  if (row.buying_price !== undefined && row.buying_price !== null) {
+    const rawBuy = Number.parseFloat(row.buying_price || 0)
+    out.buying_price_display = pc > 0 ? `₹${rawBuy.toFixed(2)} (per ${pc} ${unit})` : `₹${rawBuy.toFixed(2)}`
+  }
+  return out
+}
+
 const DATASET_HANDLERS = {
   products: async (userId, searchPattern, status, limit) => {
-    let sql = `SELECT id, name, official_hsn, category, price, updated_price, price_covers, COALESCE(package_quantity, 1) AS package_quantity, stock, unit, status, description, created_by_name, created_at
+    let sql = `SELECT id, name, official_hsn, category, price, updated_price, price_covers, COALESCE(package_quantity, 1) AS package_quantity, stock, unit, unit_name, status, description, created_by_name, created_at
                FROM products
                WHERE user_id::text = $1::text`
     const params = [userId]
@@ -36,7 +67,8 @@ const DATASET_HANDLERS = {
     }
     params.push(limit)
     sql += ` ORDER BY id DESC LIMIT $${params.length}`
-    return query(sql, params)
+    const result = await query(sql, params)
+    return { ...result, rows: result.rows.map(formatStockAndPriceDisplays) }
   },
   import_stock: async (userId, searchPattern, status, limit) => {
     const stockFactorSql = `CASE WHEN LOWER(TRIM(COALESCE(i.unit_name, ''))) = ANY($2::text[]) THEN 1 ELSE GREATEST(COALESCE(i.package_quantity::numeric, 1), 1) END`
@@ -89,7 +121,8 @@ const DATASET_HANDLERS = {
     }
     params.push(limit)
     sql += ` ORDER BY i.id DESC LIMIT $${params.length}`
-    return query(sql, params)
+    const result = await query(sql, params)
+    return { ...result, rows: result.rows.map(formatStockAndPriceDisplays) }
   },
   bills: async (userId, searchPattern, status, limit) => {
     let sql = `SELECT b.id, b.bill_number, b.order_number, b.amount, b.discount, b.tax_rate, b.tax_amount, b.status, b.due_date, b.paid_at, b.notes, b.template_fields, b.created_at, b.items,
@@ -605,6 +638,17 @@ function calculateStockTotalAmount(stockQty, packageQuantity, unitName, buyingPr
   return Math.round(rawTotal * 100) / 100
 }
 
+function toStoredPackagePrice(rawPrice, priceCovers, packageQuantity) {
+  const p = Number.parseFloat(rawPrice)
+  if (!Number.isFinite(p)) return rawPrice
+  const pc = Number.parseFloat(priceCovers || 0)
+  const bw = Number.parseFloat(packageQuantity || 0)
+  if (pc > 0 && bw > 0 && pc !== bw) {
+    return Math.round(((p / pc) * bw) * 100) / 100
+  }
+  return p
+}
+
 function buildUpdatedStockFields(args, primary, stockUnit) {
   const finalName = args.name ? String(args.name).trim() : primary.name
   const rawHsnInput = args.official_hsn !== undefined ? args.official_hsn : args.hsn_code
@@ -614,20 +658,26 @@ function buildUpdatedStockFields(args, primary, stockUnit) {
   }
   const finalCategory = parseOptionalString(args.category, primary.category)
 
-  let finalSellingPrice = primary.price
-  if (args.selling_price !== undefined && args.selling_price !== null && args.selling_price !== '') {
-    finalSellingPrice = Number.parseFloat(args.selling_price)
-  } else if (args.price !== undefined && args.price !== null && args.price !== '') {
-    finalSellingPrice = Number.parseFloat(args.price)
-  }
-
-  const finalBuyingPrice = parseOptionalNumber(args.buying_price, primary.buying_price)
-  const finalPriceCovers = parseOptionalNumber(args.price_covers, primary.price_covers)
-  const finalUpdatedPrice = parseOptionalNumber(args.updated_price, primary.updated_price)
-  const finalStock = parseOptionalNumber(args.stock, Number.parseFloat(primary.stock) || 0)
   const finalUnit = stockUnit.unit
   const finalUnitName = stockUnit.unitName
   const finalBagWeight = stockUnit.packageQuantity
+  const finalPriceCovers = parseOptionalNumber(args.price_covers, primary.price_covers)
+  const finalBuyingPrice = parseOptionalNumber(args.buying_price, primary.buying_price)
+
+  let finalSellingPrice = primary.price
+  if (args.selling_price !== undefined && args.selling_price !== null && args.selling_price !== '') {
+    finalSellingPrice = toStoredPackagePrice(args.selling_price, finalPriceCovers, finalBagWeight)
+  } else if (args.price !== undefined && args.price !== null && args.price !== '') {
+    finalSellingPrice = toStoredPackagePrice(args.price, finalPriceCovers, finalBagWeight)
+  }
+
+  let finalUpdatedPrice = primary.updated_price
+  if (args.updated_price !== undefined && args.updated_price !== null && args.updated_price !== '') {
+    finalUpdatedPrice = toStoredPackagePrice(args.updated_price, finalPriceCovers, finalBagWeight)
+  } else if (args.updated_price === null || args.updated_price === '') {
+    finalUpdatedPrice = null
+  }
+  const finalStock = parseOptionalNumber(args.stock, Number.parseFloat(primary.stock) || 0)
   const finalBuyerName = parseOptionalString(args.buyer_name, primary.buyer_name)
   const finalBuyerPhone = parseOptionalString(args.buyer_phone, primary.buyer_phone)
   const finalBuyerCity = parseOptionalString(args.buyer_city, primary.buyer_city)
@@ -818,13 +868,17 @@ export async function handleAddImportStock(args, userId, reqUser) {
   if (stockUnit.error) return { error: stockUnit.error }
   const { unit: unitVal, unitName: unitNameVal, packageQuantity: bagWeightVal } = stockUnit
 
-  const sellingPriceVal = parseOptionalNumber(selling_price, parseOptionalNumber(price, null))
+  const rawSellingPriceVal = parseOptionalNumber(selling_price, parseOptionalNumber(price, null))
   const buyingPriceVal = parseOptionalNumber(buying_price, null)
   const priceCoversVal = parseOptionalNumber(price_covers, null)
-  const updatedPriceVal = parseOptionalNumber(updated_price, null)
-  if (!Number.isFinite(sellingPriceVal) || sellingPriceVal <= 0) {
+  const rawUpdatedPriceVal = parseOptionalNumber(updated_price, null)
+  if (!Number.isFinite(rawSellingPriceVal) || rawSellingPriceVal <= 0) {
     return { error: 'A positive selling_price (or fallback price) is required to add new import stock.' }
   }
+  const sellingPriceVal = toStoredPackagePrice(rawSellingPriceVal, priceCoversVal, bagWeightVal)
+  const updatedPriceVal = rawUpdatedPriceVal !== null
+    ? toStoredPackagePrice(rawUpdatedPriceVal, priceCoversVal, bagWeightVal)
+    : null
 
   const stockQty = Number.parseFloat(stock) || 0
   const statusVal = status || 'pending'

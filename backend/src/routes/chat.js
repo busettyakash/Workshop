@@ -356,6 +356,13 @@ CRITICAL ROLE & BUSINESS CONTEXT:
   When the user asks "how much amount to pay to the supplier / buyer for this product/batch" or "what is the remaining balance / due amount to pay for product [SKU/barcode/name]" (e.g. SKU 48765977), ALWAYS query "import_stock". This returns the supplier name, total supplier cost, total paid so far, and remaining balance due to the supplier.
 - Format all currency and prices with the Rupee symbol (₹).
 
+CRITICAL PRODUCT LOOKUP & CREATION RULES:
+- When the user mentions or asks about a product name (e.g. "do we have Rice?", "details for Taparia 150mm", or just sends a product name):
+  * ALWAYS call "query_business_data" on "products" (and "import_stock" when checking supplier/batch details or if not found in "products") using the product name as the search term.
+  * If the product IS found: reply clearly with its Name, official HSN/SAC code, Category, Stock (ALWAYS use "stock_display" when provided, e.g. "200 Bags (50 kgs each, total 10,000 kgs)" — never confuse container stock with the inner unit like "200 kgs"), and Price (use "selling_price_display" and "buying_price_display" when provided).
+  * If the product is NOT found: tell the user clearly that the product was not found in their workspace, and explicitly ask: "Would you like me to create this product?" Do NOT call "add_to_import_stock" until the user confirms.
+  * If the user says yes to creating it, guide them step-by-step using "list_uoms" and "search_hsn_sac" as needed, summarize the details, and call "add_to_import_stock" only after they confirm.
+
 CRITICAL STOCK EDITING & DEDUPLICATION RULES:
 - When the user asks to modify, update, change prices, change category, change status, or edit an EXISTING product/stock item (or supplies follow-up/updated values like "buyer price is 3500 and selling price is 400 and catageroy is grain and make satus active"):
   NEVER create a new product! ALWAYS call the "update_import_stock" tool!
@@ -372,6 +379,7 @@ CRITICAL QUOTATION CREATION RULES:
 - When the user asks to create, generate, make, or draft a quote/quotation, or asks for a quote number for a quote:
   NEVER claim a quote has been created or say you cannot generate a quote number! ALWAYS call the "create_quote" tool first.
 - "create_quote" saves the quote in the database and generates an official sequential/unique Quote Number (e.g. "QT-123456").
+- Delivery/transport details (such as "lorry", "truck", "van", "tempo", "auto", "pickup", or delivery date) belong in "notes" — NEVER treat transport/delivery type as a product line item!
 - Only pass "tax_rate" if the user explicitly asks for GST/tax; otherwise omit it (defaults to 0%).
 - If the user also asks to email/send an existing quote (or the quote you just created), use "send_quote_email" (or pass "send_email: true" when customer email is available).
 - In your confirmation reply, always show the exact returned Quote Number (QT-XXXXXX), Status, Customer Name, Items breakdown, and Total Amount (₹).
@@ -430,7 +438,7 @@ When presenting data tables, format them cleanly with proper columns and values.
       let preambleRetries = 0
 
       while (loopCount < 5) {
-        const allowTools = loopCount < 3
+        const allowTools = loopCount < 4
         // Keep the first tool-calling turn non-streaming so free models do not drop
         // tool_call deltas or leak "Let me pull..." preambles. Follow-up turns already
         // have tool results, so stream them so the final answer appears as it is written.
@@ -509,6 +517,7 @@ When presenting data tables, format them cleanly with proper columns and values.
               try {
                 toolResult = await executeWorkshopTool(toolName, args, userId, req)
               } catch (err) {
+                console.error('[CHAT TOOL ERROR] tool=%s error=%s', toolName, err.message)
                 toolResult = { error: err.message }
               }
 
@@ -540,7 +549,8 @@ When presenting data tables, format them cleanly with proper columns and values.
             allowTools &&
             preambleRetries < 1 &&
             textContent.length < 320 &&
-            /\b(?:let me|i['’]?ll|i will)\s+(?:pull|fetch|check|query|look up|get|retrieve)\b/i.test(textContent)
+            (/\b(?:let me|i['’]?ll|i will)\s+(?:pull|fetch|check|query|look up|get|retrieve)\b/i.test(textContent) ||
+              /\b(?:let me|i['’]?ll|i will)\s+(?:create|generate|make|draft|save|update|add|record|send|cancel)\b/i.test(textContent))
           if (looksLikeToolPreamble) {
             preambleRetries++
             apiMessages.push(

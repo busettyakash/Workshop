@@ -269,7 +269,7 @@ export default function PurchasePayments() {
     const rowsToExport = selectedIds.length > 0
       ? displayedRows.filter(r => selectedIds.includes(r.id))
       : displayedRows
-    const headers = ['ID', 'Supplier', 'Phone', 'Location', 'Product', 'SKU', 'Category', 'Purchased Qty', 'Unit', 'Buying Price', 'Total Cost', 'Paid Amount', 'Balance Due', 'Payment Status', 'Last Mode', 'Date']
+    const headers = ['ID', 'Supplier', 'Phone', 'Location', 'Product', 'HSN/SAC', 'Category', 'Purchased Qty', 'Unit', 'Buying Price', 'Total Cost', 'Paid Amount', 'Balance Due', 'Payment Status', 'Last Mode', 'Date']
     const csvRows = [headers.join(',')]
     for (const r of rowsToExport) {
       const bulkUnit = getBulkUnitDetails(r.unit, r.batch_unit_name || r.unit_name)
@@ -281,7 +281,7 @@ export default function PurchasePayments() {
         r.buyer_phone || '',
         locationStr,
         r.name || '',
-        r.sku || r.hsn_code || '',
+        r.official_hsn || '',
         r.category || '',
         r.fin.batchQty,
         uomLabel,
@@ -580,7 +580,7 @@ export default function PurchasePayments() {
                                       {row.name}
                                     </button>
                                     <span style={{ fontSize: '0.72rem', color: '#64748b' }}>
-                                      {row.sku || row.hsn_code || '—'}
+                                      {row.official_hsn || '—'}
                                     </span>
                                   </div>
                                 </td>

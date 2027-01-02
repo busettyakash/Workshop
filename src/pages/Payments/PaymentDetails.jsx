@@ -317,8 +317,8 @@ export default function PaymentDetails() {
                     Purchase Batch Details
                   </div>
                   <div style={{ display: 'grid', gridTemplateColumns: '110px 1fr', rowGap: 5, fontSize: '0.8125rem' }}>
-                    <span style={{ color: '#64748b' }}>SKU / HSN</span>
-                    <span style={{ color: '#0f172a', fontWeight: 500 }}>{stockItem?.sku || stockItem?.hsn_code || '—'}</span>
+                    <span style={{ color: '#64748b' }}>HSN/SAC</span>
+                    <span style={{ color: '#0f172a', fontWeight: 500 }}>{stockItem?.official_hsn || '—'}</span>
                     <span style={{ color: '#64748b' }}>Category</span>
                     <span style={{ color: '#0f172a', fontWeight: 500 }}>{stockItem?.category || 'General'}</span>
                     <span style={{ color: '#64748b' }}>Batch & Pack</span>

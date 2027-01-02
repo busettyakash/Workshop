@@ -221,6 +221,8 @@ export default function GstPage() {
   const [classifyingZeroTax, setClassifyingZeroTax] = useState(false)
   const downloadMenuRef = useRef(null)
   const downloadTriggerRef = useRef(null)
+  const fromDateWrapRef = useRef(null)
+  const pendingFocusRangeRef = useRef(null)
   const [showGuide, setShowGuide] = useState(false)
   const [selectedHsnKeys, setSelectedHsnKeys] = useState([])
   const [selectedInvoiceIds, setSelectedInvoiceIds] = useState([])
@@ -345,6 +347,15 @@ export default function GstPage() {
   }, [report])
 
   const handleDownloadJson = async (includeNonGst = true) => {
+    if (isCrossMonth || downloading || loading || !report || loadError) {
+      if (isCrossMonth) {
+        dispatch(addToast({
+          message: 'GSTR-1 JSON export requires From and To dates in the same month.',
+          type: 'error',
+        }))
+      }
+      return
+    }
     setShowDownloadMenu(false)
     const exportWs = workspaceId
     setDownloading(true)
@@ -366,14 +377,51 @@ export default function GstPage() {
       URL.revokeObjectURL(url)
       dispatch(addToast({ message: `Downloaded ${fileName}`, type: 'success' }))
     } catch (err) {
-      dispatch(addToast({
-        message: err?.response?.data?.error || 'Failed to download GSTR-1 JSON',
-        type: 'error',
-      }))
+      let msg = err?.response?.data?.error || 'Failed to download GSTR-1 JSON'
+      if (err?.response?.data instanceof Blob) {
+        try {
+          const parsed = JSON.parse(await err.response.data.text())
+          if (parsed?.error) msg = parsed.error
+        } catch {
+          // keep fallback message
+        }
+      }
+      dispatch(addToast({ message: msg, type: 'error' }))
     } finally {
       setDownloading(false)
     }
   }
+
+  const selectMonthRange = (yearMonth) => {
+    const [y, m] = yearMonth.split('-').map(Number)
+    const lastDay = String(new Date(y, m, 0).getDate()).padStart(2, '0')
+    const nextFrom = `${yearMonth}-01`
+    const nextTo = `${yearMonth}-${lastDay}`
+    pendingFocusRangeRef.current = { fromDate: nextFrom, toDate: nextTo, sawLoading: false }
+    setFromDate(nextFrom)
+    setToDate(nextTo)
+    setShowDownloadMenu(false)
+  }
+
+  useEffect(() => {
+    const target = pendingFocusRangeRef.current
+    if (!target) return
+    if (fromDate !== target.fromDate || toDate !== target.toDate) return
+    if (loading) {
+      target.sawLoading = true
+      return
+    }
+    if (!target.sawLoading) return
+    if (loadError || !report) {
+      pendingFocusRangeRef.current = null
+      fromDateWrapRef.current?.querySelector('button, input, [tabindex]')?.focus()
+      return
+    }
+    if (!downloading && downloadTriggerRef.current && !downloadTriggerRef.current.disabled) {
+      pendingFocusRangeRef.current = null
+      downloadTriggerRef.current.focus()
+    }
+  }, [loading, downloading, report, loadError, fromDate, toDate])
 
   const gstr1 = report?.gstr1
   const gstr3b = report?.gstr3b
@@ -552,7 +600,7 @@ export default function GstPage() {
               </div>
               <div className="ws-unified-header-actions">
               <div className="ws-gst-range-group">
-                <div className="ws-gst-datepicker">
+                <div ref={fromDateWrapRef} className="ws-gst-datepicker">
                   <DatePicker
                     size="sm"
                     value={fromDate}
@@ -596,7 +644,7 @@ export default function GstPage() {
                     className="attio-btn attio-btn-primary"
                     onClick={() => setShowDownloadMenu(prev => !prev)}
                     aria-expanded={showDownloadMenu}
-                    disabled={downloading || loading || !report || Boolean(loadError) || isCrossMonth}
+                    disabled={downloading || loading || !report || Boolean(loadError)}
                     title={isCrossMonth ? 'GSTR-1 JSON export requires From and To dates in the same month' : undefined}
                   >
                     {downloading ? <Loader2 size={14} className="ws-spin" /> : <Download size={14} strokeWidth={1.6} />}
@@ -608,7 +656,7 @@ export default function GstPage() {
                         position: 'absolute',
                         top: 'calc(100% + 6px)',
                         right: 0,
-                        minWidth: 252,
+                        minWidth: 264,
                         background: '#ffffff',
                         border: '1px solid #e2e8f0',
                         borderRadius: 8,
@@ -620,52 +668,83 @@ export default function GstPage() {
                         gap: 4,
                       }}
                     >
-                      <button
-                        type="button"
-                        style={{
-                          width: '100%',
-                          display: 'flex',
-                          flexDirection: 'column',
-                          alignItems: 'flex-start',
-                          gap: 3,
-                          padding: '9px 12px',
-                          border: 'none',
-                          borderRadius: 6,
-                          background: 'transparent',
-                          cursor: 'pointer',
-                          textAlign: 'left',
-                          fontFamily: 'inherit',
-                        }}
-                        onMouseEnter={(e) => { e.currentTarget.style.background = '#f1f5f9' }}
-                        onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent' }}
-                        onClick={() => handleDownloadJson(true)}
-                      >
-                        <span style={{ fontWeight: 600, fontSize: '0.8rem', lineHeight: 1.25, color: '#0f172a' }}>GST + Non-Tax JSON</span>
-                        <span style={{ fontWeight: 400, fontSize: '0.72rem', lineHeight: 1.3, color: '#64748b' }}>Includes Table 8 (Nil / Non-GST)</span>
-                      </button>
-                      <button
-                        type="button"
-                        style={{
-                          width: '100%',
-                          display: 'flex',
-                          flexDirection: 'column',
-                          alignItems: 'flex-start',
-                          gap: 3,
-                          padding: '9px 12px',
-                          border: 'none',
-                          borderRadius: 6,
-                          background: 'transparent',
-                          cursor: 'pointer',
-                          textAlign: 'left',
-                          fontFamily: 'inherit',
-                        }}
-                        onMouseEnter={(e) => { e.currentTarget.style.background = '#f1f5f9' }}
-                        onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent' }}
-                        onClick={() => handleDownloadJson(false)}
-                      >
-                        <span style={{ fontWeight: 600, fontSize: '0.8rem', lineHeight: 1.25, color: '#0f172a' }}>GST Only JSON</span>
-                        <span style={{ fontWeight: 400, fontSize: '0.72rem', lineHeight: 1.3, color: '#64748b' }}>Taxable invoices only (no Table 8)</span>
-                      </button>
+                      {isCrossMonth ? (
+                        <div style={{ padding: '8px 10px', display: 'flex', flexDirection: 'column', gap: 8 }}>
+                          <div style={{ fontSize: '0.76rem', fontWeight: 600, color: '#0f172a', lineHeight: 1.35 }}>
+                            Select a single filing month to export GSTR-1 JSON
+                          </div>
+                          <div style={{ fontSize: '0.72rem', color: '#64748b', lineHeight: 1.35 }}>
+                            GST portal requires one month per file. Current range spans <strong>{fromDate.slice(0, 7)}</strong> to <strong>{toDate.slice(0, 7)}</strong>.
+                          </div>
+                          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                            <button
+                              type="button"
+                              className="attio-btn"
+                              style={{ height: 28, padding: '0 10px', fontSize: '0.74rem' }}
+                              onClick={() => selectMonthRange(fromDate.slice(0, 7))}
+                            >
+                              {fromDate.slice(0, 7)}
+                            </button>
+                            <button
+                              type="button"
+                              className="attio-btn"
+                              style={{ height: 28, padding: '0 10px', fontSize: '0.74rem' }}
+                              onClick={() => selectMonthRange(toDate.slice(0, 7))}
+                            >
+                              {toDate.slice(0, 7)}
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <>
+                          <button
+                            type="button"
+                            style={{
+                              width: '100%',
+                              display: 'flex',
+                              flexDirection: 'column',
+                              alignItems: 'flex-start',
+                              gap: 3,
+                              padding: '9px 12px',
+                              border: 'none',
+                              borderRadius: 6,
+                              background: 'transparent',
+                              cursor: 'pointer',
+                              textAlign: 'left',
+                              fontFamily: 'inherit',
+                            }}
+                            onMouseEnter={(e) => { e.currentTarget.style.background = '#f1f5f9' }}
+                            onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent' }}
+                            onClick={() => handleDownloadJson(true)}
+                          >
+                            <span style={{ fontWeight: 600, fontSize: '0.8rem', lineHeight: 1.25, color: '#0f172a' }}>GST + Non-Tax JSON</span>
+                            <span style={{ fontWeight: 400, fontSize: '0.72rem', lineHeight: 1.3, color: '#64748b' }}>Includes Table 8 (Nil / Non-GST)</span>
+                          </button>
+                          <button
+                            type="button"
+                            style={{
+                              width: '100%',
+                              display: 'flex',
+                              flexDirection: 'column',
+                              alignItems: 'flex-start',
+                              gap: 3,
+                              padding: '9px 12px',
+                              border: 'none',
+                              borderRadius: 6,
+                              background: 'transparent',
+                              cursor: 'pointer',
+                              textAlign: 'left',
+                              fontFamily: 'inherit',
+                            }}
+                            onMouseEnter={(e) => { e.currentTarget.style.background = '#f1f5f9' }}
+                            onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent' }}
+                            onClick={() => handleDownloadJson(false)}
+                          >
+                            <span style={{ fontWeight: 600, fontSize: '0.8rem', lineHeight: 1.25, color: '#0f172a' }}>GST Only JSON</span>
+                            <span style={{ fontWeight: 400, fontSize: '0.72rem', lineHeight: 1.3, color: '#64748b' }}>Taxable invoices only (no Table 8)</span>
+                          </button>
+                        </>
+                      )}
                     </div>
                   )}
                 </div>

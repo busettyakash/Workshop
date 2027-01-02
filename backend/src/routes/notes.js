@@ -12,7 +12,7 @@ router.use(requireAuth)
 
 const clearNotesCache = async (userId) => {
   clearMemoryCachePrefix(`notes:${userId}:`)
-  await deleteCachedPattern(redis, `notes:${userId}:*`).catch(() => {})
+  await deleteCachedPattern(redis, `notes:${userId}:*`).catch(() => { })
 }
 
 const ensureTable = () =>
